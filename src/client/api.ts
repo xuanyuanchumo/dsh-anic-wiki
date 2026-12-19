@@ -12,6 +12,7 @@ import {
   isRecallTraceDto,
   isSearchResultDto,
   isStatusDto,
+  normalizeRoutePrefix,
 } from "../shared/ui-api";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
 
@@ -39,9 +40,7 @@ export interface UiApi {
 export function resolveUiPrefix(): string {
   const g = globalThis as Record<string, unknown>;
   const runtime = g.__ANIC_WIKI_PREFIX__ ?? g.__AWIKI_ROUTE_PREFIX__;
-  if (typeof runtime === "string" && /^\/[a-z0-9/_-]+$/i.test(runtime))
-    return runtime.replace(/\/+$/, "");
-  return ROUTE_PREFIX;
+  return normalizeRoutePrefix(runtime) ?? ROUTE_PREFIX;
 }
 
 function mapHttpError(status: number, serverError: unknown): UiApiError {
@@ -83,6 +82,7 @@ async function getJson<T>(
       method: "GET",
       headers: { Accept: "application/json" },
       credentials: "same-origin",
+      cache: "no-store",
       ...(signal ? { signal } : {}),
     });
   } catch (err) {
@@ -96,7 +96,8 @@ async function getJson<T>(
   let body: unknown;
   try {
     body = await res.json();
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") throw err;
     throw new UiApiError(
       res.ok ? "AW_INTERNAL" : "AW_STORE_UNAVAILABLE",
       "响应不是合法 JSON",
@@ -120,20 +121,21 @@ async function getJson<T>(
 
 /** 创建只读 API 客户端；fetcher 仅用于测试注入，生产默认 window.fetch。 */
 export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetcher): UiApi {
+  const safePrefix = normalizeRoutePrefix(prefix) ?? ROUTE_PREFIX;
   const doFetch: UiFetcher = fetcher ?? ((input, init) => fetch(input, init));
   return {
-    prefix,
-    status: (signal) => getJson(buildUiUrl(prefix, "status"), isStatusDto, doFetch, signal),
+    prefix: safePrefix,
+    status: (signal) => getJson(buildUiUrl(safePrefix, "status"), isStatusDto, doFetch, signal),
     search: (query, limit, signal) =>
       getJson(
-        buildUiUrl(prefix, "search", { q: query, limit }),
+        buildUiUrl(safePrefix, "search", { q: query, limit }),
         isSearchResultDto,
         doFetch,
         signal,
       ),
     recall: (limit, signal) =>
-      getJson(buildUiUrl(prefix, "recall", { limit }), isRecallTraceDto, doFetch, signal),
+      getJson(buildUiUrl(safePrefix, "recall", { limit }), isRecallTraceDto, doFetch, signal),
     proposals: (limit, signal) =>
-      getJson(buildUiUrl(prefix, "proposals", { limit }), isProposalDto, doFetch, signal),
+      getJson(buildUiUrl(safePrefix, "proposals", { limit }), isProposalDto, doFetch, signal),
   };
 }

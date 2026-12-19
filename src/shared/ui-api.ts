@@ -5,7 +5,13 @@
  * 失败模式：非法输入返回 null，不抛异常。
  * 质量属性：SEC-06、FR-28。
  */
-import { ROUTE_PREFIX, MAX_QUERY_CHARS, UI_MAX_SEARCH_RESULTS } from "../contracts/constants";
+import {
+  ROUTE_PREFIX,
+  MAX_QUERY_CHARS,
+  UI_MAX_REFRESH_INTERVAL_MS,
+  UI_MAX_SEARCH_RESULTS,
+  UI_MIN_REFRESH_INTERVAL_MS,
+} from "../contracts/constants";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "./dto";
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -139,12 +145,44 @@ export function isProposalDto(v: unknown): v is ProposalDto {
   });
 }
 
-/** 解析正整数查询参数并夹取到 [1, max]，非法返回 fallback。 */
+/**
+ * 归一化同源相对路由前缀：仅接受以单个 / 开头的非空段路径（禁止 // 协议相对、查询/片段与点段）。
+ * 合法返回去掉首尾空白和尾斜杠后的值；非法返回 undefined。
+ */
+export function normalizeRoutePrefix(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim().replace(/\/+$/, "");
+  if (!/^\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/i.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+/** UI 刷新间隔合法值：0（禁用轮询）或 [UI_MIN_REFRESH_INTERVAL_MS, UI_MAX_REFRESH_INTERVAL_MS] 内整数。 */
+export function isValidRefreshIntervalMs(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    (value === 0 || (value >= UI_MIN_REFRESH_INTERVAL_MS && value <= UI_MAX_REFRESH_INTERVAL_MS))
+  );
+}
+
+/** UI 检索引擎上限合法值：1..UI_MAX_SEARCH_RESULTS 内整数。 */
+export function isValidMaxSearchResults(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= UI_MAX_SEARCH_RESULTS
+  );
+}
+
+/** 解析正整数查询参数（仅十进制数字）并夹取到 [1, max]，非法返回 fallback。 */
 export function parseIntParam(raw: string | null, fallback: number, max: number): number {
-  if (raw === null || raw.trim() === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) return fallback;
-  return Math.min(n, max);
+  if (raw === null) return fallback;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return fallback;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(n, Math.max(1, Math.floor(max)));
 }
 
 /** 校验检索 q：trim 后按 Unicode 码点数 1..500 字符，失败返回 null。 */
@@ -162,7 +200,7 @@ export function buildUiUrl(
   route: "status" | "search" | "recall" | "proposals",
   params: Record<string, string | number | undefined> = {},
 ): string {
-  const base = (prefix || ROUTE_PREFIX).replace(/\/+$/, "");
+  const base = normalizeRoutePrefix(prefix) ?? ROUTE_PREFIX;
   const search = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== "") search.set(k, String(v));
@@ -172,6 +210,7 @@ export function buildUiUrl(
 }
 
 export function clampSearchLimit(limit: number, max = UI_MAX_SEARCH_RESULTS): number {
-  if (!Number.isInteger(limit)) return 5;
-  return Math.max(1, Math.min(limit, max));
+  const ceiling = isValidMaxSearchResults(max) ? max : UI_MAX_SEARCH_RESULTS;
+  if (!Number.isInteger(limit)) return Math.min(5, ceiling);
+  return Math.max(1, Math.min(limit, ceiling));
 }

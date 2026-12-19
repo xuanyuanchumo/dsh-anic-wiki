@@ -14,7 +14,7 @@ import {
   UI_MAX_SEARCH_RESULTS,
 } from "../contracts/constants";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
-import { parseIntParam } from "../shared/ui-api";
+import { normalizeRoutePrefix, parseIntParam } from "../shared/ui-api";
 
 export interface UiDataServices {
   status(): Promise<StatusDto>;
@@ -72,7 +72,7 @@ export function createUiHandler(
   enabled: () => boolean = () => true,
   routePrefix: string = ROUTE_PREFIX,
 ): UiHandler {
-  const prefix = routePrefix.length > 0 ? routePrefix : ROUTE_PREFIX;
+  const prefix = normalizeRoutePrefix(routePrefix) ?? ROUTE_PREFIX;
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = (req.method ?? "GET").toUpperCase();
     const headOnly = method === "HEAD";
@@ -153,8 +153,9 @@ export function registerWebRoutes(
 ): () => void {
   const svc = webServer as { register?: (route: unknown) => unknown } | undefined;
   if (!svc || typeof svc.register !== "function") return () => undefined;
+  const path = normalizeRoutePrefix(routePrefix) ?? ROUTE_PREFIX;
   try {
-    const d = svc.register({ kind: "prefix", path: routePrefix, handler });
+    const d = svc.register({ kind: "prefix", path, handler });
     return typeof d === "function" ? (d as () => void) : () => undefined;
   } catch (err) {
     logger?.warn?.(

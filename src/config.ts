@@ -129,9 +129,11 @@ function buildSchema(): unknown {
       routePrefix: Schema.string().default(ROUTE_PREFIX).description("只读 API 前缀"),
       maxSearchResults: Schema.number()
         .default(UI_MAX_SEARCH_RESULTS)
+        .step(1)
         .description("UI 检索上限（1–10）"),
       refreshIntervalMs: Schema.number()
         .default(UI_REFRESH_INTERVAL_MS)
+        .step(1)
         .description("UI 刷新间隔（0 禁用，或 500–60000 ms）"),
     })
       .default({})

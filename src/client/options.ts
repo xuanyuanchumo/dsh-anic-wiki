@@ -3,12 +3,12 @@
  * 边界：不访问 Node/Host 模块；不信任外部输入，非法值回落到默认。
  * 质量属性：COMPAT-02、SEC-06、FR-28。
  */
+import { UI_MAX_SEARCH_RESULTS, UI_REFRESH_INTERVAL_MS } from "../contracts/constants";
 import {
-  UI_MAX_REFRESH_INTERVAL_MS,
-  UI_MAX_SEARCH_RESULTS,
-  UI_MIN_REFRESH_INTERVAL_MS,
-  UI_REFRESH_INTERVAL_MS,
-} from "../contracts/constants";
+  isValidMaxSearchResults,
+  isValidRefreshIntervalMs,
+  normalizeRoutePrefix,
+} from "../shared/ui-api";
 import { resolveUiPrefix } from "./api";
 
 export interface ClientViewOptions {
@@ -41,10 +41,7 @@ export function unwrapConfigValue(value: unknown): unknown {
 
 /** 只接受以单个 / 开头、由字母数字/下划线/短横/斜杠组成的同源相对前缀。 */
 export function validRoutePrefix(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim().replace(/\/+$/, "");
-  if (!/^\/[a-z0-9/_-]+$/i.test(trimmed)) return undefined;
-  return trimmed;
+  return normalizeRoutePrefix(value);
 }
 
 /** 从 Cordis 客户端插件配置（{ui:{...}} 或扁平字段）提取选项；缺失/非法则省略以走默认。 */
@@ -55,22 +52,11 @@ export function readClientViewOptions(config: unknown): ClientViewOptions {
   const out: ClientViewOptions = {};
   const prefix = validRoutePrefix(ui.routePrefix ?? root.routePrefix);
   if (prefix) out.prefix = prefix;
-  // 与服务端 normalizeConfig 同语义：0 禁用轮询，或 [500, 60000] 内合法；其余忽略走默认。
+  // 与服务端 normalizeConfig 同语义：0 禁用轮询，或 [500, 60000] 内整数；其余忽略走默认。
   const refresh = ui.refreshIntervalMs ?? root.refreshIntervalMs;
-  if (typeof refresh === "number" && Number.isFinite(refresh)) {
-    const value = Math.floor(refresh);
-    if (
-      value === 0 ||
-      (value >= UI_MIN_REFRESH_INTERVAL_MS && value <= UI_MAX_REFRESH_INTERVAL_MS)
-    ) {
-      out.refreshIntervalMs = value;
-    }
-  }
+  if (isValidRefreshIntervalMs(refresh)) out.refreshIntervalMs = refresh;
   const max = ui.maxSearchResults ?? root.maxSearchResults;
-  if (typeof max === "number" && Number.isFinite(max)) {
-    const value = Math.floor(max);
-    if (value >= 1 && value <= UI_MAX_SEARCH_RESULTS) out.maxSearchResults = value;
-  }
+  if (isValidMaxSearchResults(max)) out.maxSearchResults = max;
   return out;
 }
 

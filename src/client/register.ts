@@ -143,18 +143,19 @@ export function registerGlobalPanel(
     return { ok: false };
   }
   const source = createClientViewOptionsSource(config);
-  const layout = resolveLayout(ctx);
-  const selectPanel =
-    typeof layout?.selectPanel === "function" ? layout.selectPanel.bind(layout) : undefined;
-  const closePanel = selectPanel
-    ? (): void => {
-        try {
-          selectPanel(null);
-        } catch (err) {
-          warn(ctx, `anic-wiki: 返回会话失败：${errorText(err)}`);
-        }
+  const buildClosePanel = (): (() => void) | undefined => {
+    const layout = resolveLayout(ctx);
+    const selectPanel =
+      typeof layout?.selectPanel === "function" ? layout.selectPanel.bind(layout) : undefined;
+    if (!selectPanel) return undefined;
+    return () => {
+      try {
+        selectPanel(null);
+      } catch (err) {
+        warn(ctx, `anic-wiki: 返回会话失败：${errorText(err)}`);
       }
-    : undefined;
+    };
+  };
 
   let closed = false;
   let mainMounted = false;
@@ -210,6 +211,7 @@ export function registerGlobalPanel(
     key: PANEL_ID,
     inject: () => {
       const injected: Record<string, unknown> = { hooks: { viewOptions: source } };
+      const closePanel = buildClosePanel();
       if (closePanel) injected.closePanel = closePanel;
       return injected;
     },
@@ -313,7 +315,7 @@ export function apply(
   );
   if (disposers.length === 0) return undefined;
   let disposed = false;
-  return () => {
+  const cleanup = (): void => {
     if (disposed) return;
     disposed = true;
     for (const d of disposers.reverse()) {
@@ -324,4 +326,12 @@ export function apply(
       }
     }
   };
+  if (typeof ctx.effect === "function") {
+    try {
+      ctx.effect(() => cleanup, "anic-wiki: client entries");
+    } catch (err) {
+      warn(ctx, `anic-wiki: 生命周期清理注册失败，退回返回式清理：${errorText(err)}`);
+    }
+  }
+  return cleanup;
 }

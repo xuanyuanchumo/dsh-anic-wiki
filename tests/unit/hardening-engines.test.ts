@@ -130,6 +130,19 @@ describe("config canonical fields & alias", () => {
     expect(high.degraded).toEqual(
       expect.arrayContaining(["config:ui.refreshIntervalMs", "config:ui.maxSearchResults"]),
     );
+    const decimal = normalizeConfig({
+      ui: { refreshIntervalMs: 1000.5, maxSearchResults: 3.5, routePrefix: "//evil/api" },
+    });
+    expect(decimal.cfg.ui.refreshIntervalMs).toBe(5000);
+    expect(decimal.cfg.ui.maxSearchResults).toBe(10);
+    expect(decimal.cfg.ui.routePrefix).toBe(fallbackUi.routePrefix);
+    expect(decimal.degraded).toEqual(
+      expect.arrayContaining([
+        "config:ui.refreshIntervalMs",
+        "config:ui.maxSearchResults",
+        "config:ui.routePrefix",
+      ]),
+    );
   });
 });
 

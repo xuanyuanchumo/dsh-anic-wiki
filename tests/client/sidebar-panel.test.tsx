@@ -283,4 +283,41 @@ describe("left sidebar panel slot contract", () => {
     expect(container.querySelector("button")).toBeNull();
     expect(svg.getAttribute("style")).toContain("display: block");
   });
+
+  it("resolves layout lazily at main entry inject time", () => {
+    const host = makeSlotsHost(["conversation.view", "main", "sidebar.panellist"]);
+    apply(host.ctx, {});
+    const main = host.bySlot("main")!;
+    const selectPanel = vi.fn();
+    host.ctx.get = (name: string) => (name === "layout" ? { selectPanel } : undefined);
+    const injected = (
+      main.entry.inject as () => {
+        closePanel?: () => void;
+      }
+    )();
+    expect(typeof injected.closePanel).toBe("function");
+    injected.closePanel!();
+    expect(selectPanel).toHaveBeenCalledWith(null);
+  });
+
+  it("registers cleanup through ctx.effect when the Cordis effect hook exists", () => {
+    const host = makeSlotsHost(["conversation.view", "main", "sidebar.panellist"], {
+      selectPanel: vi.fn(),
+    });
+    let effectCallback: (() => unknown) | undefined;
+    const effect = vi.fn((fn: () => unknown, _label?: string) => {
+      effectCallback = fn;
+      return () => undefined;
+    });
+    host.ctx.effect = effect;
+    apply(host.ctx, {});
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(effect.mock.calls[0]![1]).toBe("anic-wiki: client entries");
+    const disposer = effectCallback!();
+    expect(typeof disposer).toBe("function");
+    (disposer as () => void)();
+    for (const entry of host.entries) expect(entry.dispose).toHaveBeenCalledTimes(1);
+    (disposer as () => void)();
+    for (const entry of host.entries) expect(entry.dispose).toHaveBeenCalledTimes(1);
+  });
 });

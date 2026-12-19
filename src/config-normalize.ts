@@ -7,6 +7,11 @@
  */
 import type { AnicWikiConfig } from "./contracts/config";
 import {
+  isValidMaxSearchResults,
+  isValidRefreshIntervalMs,
+  normalizeRoutePrefix,
+} from "./shared/ui-api";
+import {
   DEFAULT_BUDGET,
   DEFAULT_DEADLINE_MS,
   DEFAULT_SNAPSHOT_MAX_TOKENS,
@@ -15,9 +20,7 @@ import {
   PROPOSAL_MAX,
   PROPOSAL_TTL_DAYS,
   ROUTE_PREFIX,
-  UI_MAX_REFRESH_INTERVAL_MS,
   UI_MAX_SEARCH_RESULTS,
-  UI_MIN_REFRESH_INTERVAL_MS,
   UI_REFRESH_INTERVAL_MS,
 } from "./contracts/constants";
 
@@ -99,27 +102,27 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
     degraded.push("config:compilation.autoCapture.mode");
   }
   const rawRoutePrefix = unwrap(ui.routePrefix);
-  const trimmedRoutePrefix =
-    typeof rawRoutePrefix === "string" ? rawRoutePrefix.trim().replace(/\/+$/, "") : "";
-  const routePrefixValid = /^\/[a-z0-9/_-]+$/i.test(trimmedRoutePrefix);
+  const normalizedRoutePrefix = normalizeRoutePrefix(rawRoutePrefix);
   if (
     rawRoutePrefix !== undefined &&
-    (!routePrefixValid || trimmedRoutePrefix !== rawRoutePrefix)
+    (normalizedRoutePrefix === undefined || normalizedRoutePrefix !== rawRoutePrefix)
   ) {
     degraded.push("config:ui.routePrefix");
   }
-  const routePrefix = routePrefixValid ? trimmedRoutePrefix : ROUTE_PREFIX;
+  const routePrefix = normalizedRoutePrefix ?? ROUTE_PREFIX;
   const rawRefreshInterval = unwrap(ui.refreshIntervalMs);
-  let refreshIntervalMs = UI_REFRESH_INTERVAL_MS;
-  if (rawRefreshInterval !== undefined) {
-    const validRefresh =
-      typeof rawRefreshInterval === "number" &&
-      Number.isFinite(rawRefreshInterval) &&
-      (rawRefreshInterval === 0 ||
-        (rawRefreshInterval >= UI_MIN_REFRESH_INTERVAL_MS &&
-          rawRefreshInterval <= UI_MAX_REFRESH_INTERVAL_MS));
-    if (validRefresh) refreshIntervalMs = Math.floor(rawRefreshInterval as number);
-    else degraded.push("config:ui.refreshIntervalMs");
+  const refreshIntervalMs = isValidRefreshIntervalMs(rawRefreshInterval)
+    ? rawRefreshInterval
+    : UI_REFRESH_INTERVAL_MS;
+  if (rawRefreshInterval !== undefined && !isValidRefreshIntervalMs(rawRefreshInterval)) {
+    degraded.push("config:ui.refreshIntervalMs");
+  }
+  const rawMaxSearchResults = unwrap(ui.maxSearchResults);
+  const maxSearchResults = isValidMaxSearchResults(rawMaxSearchResults)
+    ? rawMaxSearchResults
+    : UI_MAX_SEARCH_RESULTS;
+  if (rawMaxSearchResults !== undefined && !isValidMaxSearchResults(rawMaxSearchResults)) {
+    degraded.push("config:ui.maxSearchResults");
   }
   const cfg: AnicWikiConfig = {
     evidence: {
@@ -230,14 +233,7 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
     ui: {
       enabled: bool(ui.enabled, true, degraded, "ui.enabled"),
       routePrefix,
-      maxSearchResults: num(
-        ui.maxSearchResults,
-        UI_MAX_SEARCH_RESULTS,
-        1,
-        UI_MAX_SEARCH_RESULTS,
-        degraded,
-        "ui.maxSearchResults",
-      ),
+      maxSearchResults,
       refreshIntervalMs,
     },
     compat: {

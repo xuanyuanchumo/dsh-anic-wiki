@@ -11,6 +11,7 @@ import styles from "./workbench.module.css";
 import { createUiApi, resolveUiPrefix, type UiFetcher } from "./api";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
 import { MAX_QUERY_CHARS, UI_REFRESH_INTERVAL_MS } from "../contracts/constants";
+import { isValidRefreshIntervalMs } from "../shared/ui-api";
 import {
   ProposalsPanel,
   RecallPanel,
@@ -48,7 +49,9 @@ const PROPOSAL_LIMIT_OPTIONS = [20, 50];
 
 export function Workbench(props: WorkbenchProps = {}) {
   const surface = props.surface ?? "conversation";
-  const refreshMs = props.refreshIntervalMs ?? UI_REFRESH_INTERVAL_MS;
+  const refreshMs = isValidRefreshIntervalMs(props.refreshIntervalMs)
+    ? props.refreshIntervalMs
+    : UI_REFRESH_INTERVAL_MS;
   const maxResults = clampMaxResults(props.maxSearchResults);
   const api = useMemo(
     () => createUiApi(props.prefix ?? resolveUiPrefix(), props.fetcher),
@@ -160,7 +163,11 @@ export function Workbench(props: WorkbenchProps = {}) {
     };
     void loadStatus(true);
     const onVisible = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      if (
+        refreshMs > 0 &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
         void loadStatus(false);
       }
     };
@@ -229,6 +236,7 @@ export function Workbench(props: WorkbenchProps = {}) {
         fix: "缩短关键词后重试",
       });
       setSearchResult(null);
+      setLastQuery("");
       return Promise.resolve();
     }
     const limit = Math.max(1, Math.min(overrides?.limit ?? searchLimit, maxResults));
@@ -255,6 +263,16 @@ export function Workbench(props: WorkbenchProps = {}) {
         if (!ac.signal.aborted) setSearchLoading(false);
       });
   };
+
+  // 检索上限随配置热更新收缩时，同步上限并按当前上限重跑已有检索
+  useEffect(() => {
+    const clamped = Math.max(1, Math.min(searchLimit, maxResults));
+    if (clamped === searchLimit) return;
+    setSearchLimit(clamped);
+    if (lastQuery && (searchResult !== null || searchErr !== null)) {
+      void runSearch(undefined, { query: lastQuery, limit: clamped });
+    }
+  }, [maxResults]);
 
   const changeSearchLimit = (next: number) => {
     const clamped = Math.max(1, Math.min(next, maxResults));
@@ -289,89 +307,93 @@ export function Workbench(props: WorkbenchProps = {}) {
   };
 
   return (
-    <section
+    <div
       data-anic-wiki="1"
       data-anic-wiki-surface={surface}
       data-conversation-composer-overlay={surface === "conversation" ? "" : undefined}
-      className={surface === "main" ? `${styles.root} ${styles.rootMain}` : styles.root}
-      aria-label="Anic Wiki 工作台"
-      aria-busy={manualRefreshing}
+      style={{ display: "contents" }}
     >
-      <WorkbenchHeader
-        prefix={api.prefix}
-        updatedAt={statusUpdatedAt}
-        refreshing={manualRefreshing}
-        onRefresh={() => void refreshAll()}
-        surface={surface}
-        onBack={props.onBack}
-      />
-
-      {status && status.degraded.length > 0 ? (
-        <div className={styles.banner} role="status">
-          降级状态：{status.degraded.join("、")}
-        </div>
-      ) : null}
-
-      <WorkbenchTabs tab={tab} onTabChange={setTab} />
-
-      {tab === "status" ? (
-        <StatusPanel
-          status={status}
-          err={statusErr}
-          loading={statusLoading}
+      <section
+        className={surface === "main" ? `${styles.root} ${styles.rootMain}` : styles.root}
+        aria-label="Anic Wiki 工作台"
+        aria-busy={manualRefreshing}
+      >
+        <WorkbenchHeader
+          prefix={api.prefix}
           updatedAt={statusUpdatedAt}
-          onRetry={() => void loadStatus(status === null)}
+          refreshing={manualRefreshing}
+          onRefresh={() => void refreshAll()}
+          surface={surface}
+          onBack={props.onBack}
         />
-      ) : null}
-      {tab === "search" ? (
-        <SearchPanel
-          query={query}
-          onQueryChange={setQuery}
-          limit={searchLimit}
-          maxResults={maxResults}
-          onLimitChange={changeSearchLimit}
-          onSubmit={runSearch}
-          loading={searchLoading}
-          result={searchResult}
-          explainQuery={lastQuery}
-          err={searchErr}
-          onRetry={() =>
-            void runSearch(undefined, { query: lastQuery || query, limit: searchLimit })
-          }
-        />
-      ) : null}
-      {tab === "recall" ? (
-        <RecallPanel
-          recall={recall}
-          err={recallErr}
-          loading={recallLoading}
-          limit={recallLimit}
-          limitOptions={RECALL_LIMIT_OPTIONS}
-          onLimitChange={changeRecallLimit}
-          routeFilter={routeFilter}
-          onRouteFilterChange={setRouteFilter}
-          onRetry={() => void loadRecall()}
-        />
-      ) : null}
-      {tab === "proposals" ? (
-        <ProposalsPanel
-          proposals={proposals}
-          err={proposalErr}
-          loading={proposalLoading}
-          limit={proposalLimit}
-          limitOptions={PROPOSAL_LIMIT_OPTIONS}
-          onLimitChange={changeProposalLimit}
-          statusFilter={statusFilter}
-          onStatusFilterChange={setStatusFilter}
-          kindFilter={kindFilter}
-          onKindFilterChange={setKindFilter}
-          onRetry={() => void loadProposals()}
-        />
-      ) : null}
 
-      <footer className={styles.subtle}>
-        只读视图：不提供写入、审批或删除操作；写入请通过工具与宿主审批通道。
-      </footer>
-    </section>
+        {status && status.degraded.length > 0 ? (
+          <div className={styles.banner} role="status">
+            降级状态：{status.degraded.join("、")}
+          </div>
+        ) : null}
+
+        <WorkbenchTabs tab={tab} onTabChange={setTab} />
+
+        {tab === "status" ? (
+          <StatusPanel
+            status={status}
+            err={statusErr}
+            loading={statusLoading}
+            updatedAt={statusUpdatedAt}
+            onRetry={() => void loadStatus(status === null)}
+          />
+        ) : null}
+        {tab === "search" ? (
+          <SearchPanel
+            query={query}
+            onQueryChange={setQuery}
+            limit={searchLimit}
+            maxResults={maxResults}
+            onLimitChange={changeSearchLimit}
+            onSubmit={runSearch}
+            loading={searchLoading}
+            result={searchResult}
+            explainQuery={lastQuery}
+            err={searchErr}
+            onRetry={() =>
+              void runSearch(undefined, { query: lastQuery || query, limit: searchLimit })
+            }
+          />
+        ) : null}
+        {tab === "recall" ? (
+          <RecallPanel
+            recall={recall}
+            err={recallErr}
+            loading={recallLoading}
+            limit={recallLimit}
+            limitOptions={RECALL_LIMIT_OPTIONS}
+            onLimitChange={changeRecallLimit}
+            routeFilter={routeFilter}
+            onRouteFilterChange={setRouteFilter}
+            onRetry={() => void loadRecall()}
+          />
+        ) : null}
+        {tab === "proposals" ? (
+          <ProposalsPanel
+            proposals={proposals}
+            err={proposalErr}
+            loading={proposalLoading}
+            limit={proposalLimit}
+            limitOptions={PROPOSAL_LIMIT_OPTIONS}
+            onLimitChange={changeProposalLimit}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            kindFilter={kindFilter}
+            onKindFilterChange={setKindFilter}
+            onRetry={() => void loadProposals()}
+          />
+        ) : null}
+
+        <footer className={styles.subtle}>
+          只读视图：不提供写入、审批或删除操作；写入请通过工具与宿主审批通道。
+        </footer>
+      </section>
+    </div>
   );
 }
