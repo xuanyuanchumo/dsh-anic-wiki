@@ -4,7 +4,7 @@
  * 复制反馈跨结果重置并经 aria-live 区域播报。
  */
 import { describe, expect, it, vi } from "vite-plus/test";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Workbench } from "../../src/client/workbench";
 import type { SearchResultDto, StatusDto } from "../../src/shared/dto";
 
@@ -143,5 +143,68 @@ describe("Workbench accessibility and input boundaries", () => {
     expect(screen.getByRole("button", { name: "复制引用 [kb:doc-alpha-0001#1]" }).textContent).toBe(
       "复制引用",
     );
+  });
+
+  it("ignores a stale copy completion after a newer result arrives", async () => {
+    let releaseCopy!: () => void;
+    const writeText = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseCopy = resolve;
+        }),
+    );
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const itemResult: SearchResultDto = {
+      items: [
+        {
+          docId: "doc-alpha-0001",
+          chunkId: 1,
+          headingPath: "检索 > Alpha",
+          snippet: "Alpha beta",
+          score: 0.9,
+          offsets: { start: 0, end: 10 },
+        },
+      ],
+      truncated: false,
+      degradedReasons: [],
+    };
+    let searchCount = 0;
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return json(statusDto);
+      if (url.includes("/search")) {
+        searchCount++;
+        return json(itemResult);
+      }
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findByText("sqlite-fts5 · 1 文档 / 2 片段");
+    fireEvent.click(screen.getByRole("tab", { name: "检索" }));
+    const input = screen.getByLabelText("检索证据");
+    fireEvent.change(input, { target: { value: "Alpha" } });
+    fireEvent.submit(input.closest("form")!);
+    await screen.findByText("[kb:doc-alpha-0001#1]");
+    fireEvent.click(screen.getByRole("button", { name: "复制引用 [kb:doc-alpha-0001#1]" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+
+    // 旧复制仍在等待剪贴板时发起新检索，新结果到达后旧复制才迟到解决
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    await waitFor(() => expect(searchCount).toBe(2));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "搜索" }).textContent).toBe("搜索"),
+    );
+    await act(async () => {
+      releaseCopy();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("已复制")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(screen.getByRole("button", { name: "复制引用 [kb:doc-alpha-0001#1]" }).textContent).toBe(
+      "复制引用",
+    );
+    Reflect.deleteProperty(window.navigator, "clipboard");
   });
 });
