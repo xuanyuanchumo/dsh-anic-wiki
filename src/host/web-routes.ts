@@ -14,6 +14,7 @@ import {
   UI_MAX_SEARCH_RESULTS,
 } from "../contracts/constants";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
+import { parseIntParam } from "../shared/ui-api";
 
 export interface UiDataServices {
   status(): Promise<StatusDto>;
@@ -64,13 +65,6 @@ export function isCrossSite(req: IncomingMessage): boolean {
     }
   }
   return false;
-}
-
-function parseIntParam(raw: string | null, fallback: number, max: number): number {
-  if (raw === null || raw.trim() === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(1, Math.min(max, Math.floor(n)));
 }
 
 export function createUiHandler(

@@ -101,9 +101,16 @@ function normalizeConfig(input) {
 	const captureMode = rawCaptureMode === "off" || rawCaptureMode === "proposal" ? rawCaptureMode : "proposal";
 	if (rawCaptureMode !== void 0 && rawCaptureMode !== "off" && rawCaptureMode !== "proposal") degraded.push("config:compilation.autoCapture.mode");
 	const rawRoutePrefix = unwrap(ui.routePrefix);
-	let routePrefix = typeof rawRoutePrefix === "string" && /^\/[a-z0-9/_-]+$/i.test(rawRoutePrefix) ? rawRoutePrefix : ROUTE_PREFIX;
-	if (rawRoutePrefix !== void 0 && routePrefix !== rawRoutePrefix) degraded.push("config:ui.routePrefix");
-	routePrefix = routePrefix.replace(/\/+$/, "");
+	const trimmedRoutePrefix = typeof rawRoutePrefix === "string" ? rawRoutePrefix.trim().replace(/\/+$/, "") : "";
+	const routePrefixValid = /^\/[a-z0-9/_-]+$/i.test(trimmedRoutePrefix);
+	if (rawRoutePrefix !== void 0 && (!routePrefixValid || trimmedRoutePrefix !== rawRoutePrefix)) degraded.push("config:ui.routePrefix");
+	const routePrefix = routePrefixValid ? trimmedRoutePrefix : ROUTE_PREFIX;
+	const rawRefreshInterval = unwrap(ui.refreshIntervalMs);
+	let refreshIntervalMs = UI_REFRESH_INTERVAL_MS;
+	if (rawRefreshInterval !== void 0) {
+		if (typeof rawRefreshInterval === "number" && Number.isFinite(rawRefreshInterval) && (rawRefreshInterval === 0 || rawRefreshInterval >= 500 && rawRefreshInterval <= 6e4)) refreshIntervalMs = Math.floor(rawRefreshInterval);
+		else degraded.push("config:ui.refreshIntervalMs");
+	}
 	return {
 		cfg: {
 			evidence: {
@@ -146,7 +153,7 @@ function normalizeConfig(input) {
 				enabled: bool(ui.enabled, true, degraded, "ui.enabled"),
 				routePrefix,
 				maxSearchResults: num$1(ui.maxSearchResults, 10, 1, 10, degraded, "ui.maxSearchResults"),
-				refreshIntervalMs: num$1(ui.refreshIntervalMs, UI_REFRESH_INTERVAL_MS, 500, 6e4, degraded, "ui.refreshIntervalMs")
+				refreshIntervalMs
 			},
 			compat: { legacyToolNames: bool(compat.legacyToolNames, false, degraded, "compat.legacyToolNames") }
 		},
@@ -207,8 +214,8 @@ function buildSchema() {
 		ui: Schema.object({
 			enabled: Schema.boolean().default(true).description("注册只读工作台路由"),
 			routePrefix: Schema.string().default(ROUTE_PREFIX).description("只读 API 前缀"),
-			maxSearchResults: Schema.number().default(10).description("UI 检索上限"),
-			refreshIntervalMs: Schema.number().default(UI_REFRESH_INTERVAL_MS).description("UI 刷新间隔")
+			maxSearchResults: Schema.number().default(10).description("UI 检索上限（1–10）"),
+			refreshIntervalMs: Schema.number().default(UI_REFRESH_INTERVAL_MS).description("UI 刷新间隔（0 禁用，或 500–60000 ms）")
 		}).default({}).volatile(),
 		compat: Schema.object({ legacyToolNames: Schema.boolean().default(false).description("注册旧工具名别名（重载生效）") }).default({})
 	});
@@ -5133,6 +5140,14 @@ var SessionIntegration = class {
 		}
 	}
 };
+// src/shared/ui-api.ts
+/** 解析正整数查询参数并夹取到 [1, max]，非法返回 fallback。 */
+function parseIntParam(raw, fallback, max) {
+	if (raw === null || raw.trim() === "") return fallback;
+	const n = Number(raw);
+	if (!Number.isInteger(n) || n < 1) return fallback;
+	return Math.min(n, max);
+}
 // src/host/web-routes.ts
 const SECURITY_HEADERS = {
 	"Cache-Control": "no-store",
@@ -5165,12 +5180,6 @@ function isCrossSite(req) {
 		}
 	}
 	return false;
-}
-function parseIntParam(raw, fallback, max) {
-	if (raw === null || raw.trim() === "") return fallback;
-	const n = Number(raw);
-	if (!Number.isFinite(n)) return fallback;
-	return Math.max(1, Math.min(max, Math.floor(n)));
 }
 function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PREFIX) {
 	const prefix = routePrefix.length > 0 ? routePrefix : ROUTE_PREFIX;

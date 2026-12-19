@@ -3,7 +3,12 @@
  * 边界：不访问 Node/Host 模块；不信任外部输入，非法值回落到默认。
  * 质量属性：COMPAT-02、SEC-06、FR-28。
  */
-import { UI_MAX_SEARCH_RESULTS, UI_REFRESH_INTERVAL_MS } from "../contracts/constants";
+import {
+  UI_MAX_REFRESH_INTERVAL_MS,
+  UI_MAX_SEARCH_RESULTS,
+  UI_MIN_REFRESH_INTERVAL_MS,
+  UI_REFRESH_INTERVAL_MS,
+} from "../contracts/constants";
 import { resolveUiPrefix } from "./api";
 
 export interface ClientViewOptions {
@@ -50,13 +55,21 @@ export function readClientViewOptions(config: unknown): ClientViewOptions {
   const out: ClientViewOptions = {};
   const prefix = validRoutePrefix(ui.routePrefix ?? root.routePrefix);
   if (prefix) out.prefix = prefix;
+  // 与服务端 normalizeConfig 同语义：0 禁用轮询，或 [500, 60000] 内合法；其余忽略走默认。
   const refresh = ui.refreshIntervalMs ?? root.refreshIntervalMs;
   if (typeof refresh === "number" && Number.isFinite(refresh)) {
-    out.refreshIntervalMs = Math.max(0, Math.min(60_000, Math.floor(refresh)));
+    const value = Math.floor(refresh);
+    if (
+      value === 0 ||
+      (value >= UI_MIN_REFRESH_INTERVAL_MS && value <= UI_MAX_REFRESH_INTERVAL_MS)
+    ) {
+      out.refreshIntervalMs = value;
+    }
   }
   const max = ui.maxSearchResults ?? root.maxSearchResults;
   if (typeof max === "number" && Number.isFinite(max)) {
-    out.maxSearchResults = Math.max(1, Math.min(UI_MAX_SEARCH_RESULTS, Math.floor(max)));
+    const value = Math.floor(max);
+    if (value >= 1 && value <= UI_MAX_SEARCH_RESULTS) out.maxSearchResults = value;
   }
   return out;
 }
@@ -124,7 +137,7 @@ function sameViewOptions(a: ClientViewOptions, b: ClientViewOptions): boolean {
  * 首个订阅者出现时挂载宿主订阅，最后一个订阅者离开时自动清理，dispose 可强制释放。
  */
 export function createClientViewOptionsSource(config: unknown): ClientViewOptionsSource {
-  let snapshot = readClientViewOptions(config);
+  let snapshot: ClientViewOptions = Object.freeze(readClientViewOptions(config));
   let stopWatch: (() => void) | null = null;
   let disposed = false;
   const listeners = new Set<() => void>();
@@ -133,7 +146,7 @@ export function createClientViewOptionsSource(config: unknown): ClientViewOption
     if (disposed) return;
     const next = readClientViewOptions(config);
     if (sameViewOptions(snapshot, next)) return;
-    snapshot = next;
+    snapshot = Object.freeze(next);
     for (const listener of Array.from(listeners)) {
       try {
         listener();

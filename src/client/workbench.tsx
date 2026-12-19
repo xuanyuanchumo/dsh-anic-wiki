@@ -8,13 +8,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import styles from "./workbench.module.css";
-import { createUiApi, resolveUiPrefix, UiApiError, type UiFetcher } from "./api";
+import { createUiApi, resolveUiPrefix, type UiFetcher } from "./api";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
-import {
-  MAX_QUERY_CHARS,
-  UI_MAX_SEARCH_RESULTS,
-  UI_REFRESH_INTERVAL_MS,
-} from "../contracts/constants";
+import { MAX_QUERY_CHARS, UI_REFRESH_INTERVAL_MS } from "../contracts/constants";
 import {
   ProposalsPanel,
   RecallPanel,
@@ -22,13 +18,25 @@ import {
   StatusPanel,
   type ErrorInfo,
 } from "./views/panels";
-import { WorkbenchHeader, WorkbenchTabs, type WorkbenchTabId } from "./views/WorkbenchChrome";
+import {
+  WorkbenchHeader,
+  WorkbenchTabs,
+  type WorkbenchSurface,
+  type WorkbenchTabId,
+} from "./views/WorkbenchChrome";
+import { clampMaxResults, clockNow, isAbort, toErrorInfo } from "./workbench-utils";
+
+export type { WorkbenchSurface };
 
 export interface WorkbenchProps {
   prefix?: string;
   refreshIntervalMs?: number;
   maxSearchResults?: number;
   fetcher?: UiFetcher;
+  /** conversation：会话页签（预留 composer 空间）；main：左侧栏入口打开的全局面板。 */
+  surface?: WorkbenchSurface;
+  /** 全局面板的“返回会话”动作；仅 main 表面显示。 */
+  onBack?: (() => void) | undefined;
 }
 
 export type { ErrorInfo };
@@ -38,35 +46,8 @@ type Tab = WorkbenchTabId;
 const RECALL_LIMIT_OPTIONS = [5, 10];
 const PROPOSAL_LIMIT_OPTIONS = [20, 50];
 
-function toErrorInfo(err: unknown): ErrorInfo {
-  if (err instanceof UiApiError) return { code: err.code, text: err.message, fix: err.fix };
-  if (err instanceof Error && err.name === "AbortError")
-    return { code: "ABORTED", text: "请求已取消", fix: "重新加载" };
-  return {
-    code: "AW_INTERNAL",
-    text: "工作台遇到未预期错误",
-    fix: "点击刷新；若持续失败请查看宿主日志",
-  };
-}
-
-function isAbort(err: unknown): boolean {
-  return err instanceof Error && err.name === "AbortError";
-}
-
-function clampMaxResults(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value)) return UI_MAX_SEARCH_RESULTS;
-  return Math.max(1, Math.min(UI_MAX_SEARCH_RESULTS, Math.floor(value)));
-}
-
-function clockNow(): string {
-  try {
-    return new Date().toLocaleTimeString("zh-CN", { hour12: false });
-  } catch {
-    return "";
-  }
-}
-
 export function Workbench(props: WorkbenchProps = {}) {
+  const surface = props.surface ?? "conversation";
   const refreshMs = props.refreshIntervalMs ?? UI_REFRESH_INTERVAL_MS;
   const maxResults = clampMaxResults(props.maxSearchResults);
   const api = useMemo(
@@ -228,6 +209,8 @@ export function Workbench(props: WorkbenchProps = {}) {
     const raw = overrides?.query ?? query;
     const q = raw.trim();
     if (!q) {
+      searchAbort.current?.abort();
+      setSearchLoading(false);
       setSearchErr({
         code: "AW_BAD_REQUEST",
         text: "请输入检索词",
@@ -237,7 +220,9 @@ export function Workbench(props: WorkbenchProps = {}) {
       setLastQuery("");
       return Promise.resolve();
     }
-    if (q.length > MAX_QUERY_CHARS) {
+    if (Array.from(q).length > MAX_QUERY_CHARS) {
+      searchAbort.current?.abort();
+      setSearchLoading(false);
       setSearchErr({
         code: "AW_BAD_REQUEST",
         text: `检索词超过 ${MAX_QUERY_CHARS} 字符`,
@@ -306,8 +291,9 @@ export function Workbench(props: WorkbenchProps = {}) {
   return (
     <section
       data-anic-wiki="1"
-      data-conversation-composer-overlay=""
-      className={styles.root}
+      data-anic-wiki-surface={surface}
+      data-conversation-composer-overlay={surface === "conversation" ? "" : undefined}
+      className={surface === "main" ? `${styles.root} ${styles.rootMain}` : styles.root}
       aria-label="Anic Wiki 工作台"
       aria-busy={manualRefreshing}
     >
@@ -316,6 +302,8 @@ export function Workbench(props: WorkbenchProps = {}) {
         updatedAt={statusUpdatedAt}
         refreshing={manualRefreshing}
         onRefresh={() => void refreshAll()}
+        surface={surface}
+        onBack={props.onBack}
       />
 
       {status && status.degraded.length > 0 ? (

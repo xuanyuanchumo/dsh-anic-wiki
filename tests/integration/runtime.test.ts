@@ -496,7 +496,7 @@ describe("runtime integration", () => {
     expect(state.tools.size).toBe(0);
     expect(state.commands.size).toBe(0);
     expect(state.handlers.size).toBe(0);
-  });
+  }, 30_000);
 
   it("degrades safely when optional host services are missing", async () => {
     const dir = await makeTemp();

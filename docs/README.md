@@ -14,7 +14,7 @@ derived_from: []
 
 > 本目录是 `dsh-anic-wiki` 研究卷与开发文档集的唯一入口。阅读顺序：**研究（为什么这么设计）→ 需求（做什么/验收标准）→ 总体设计 → 详细设计（含数学模型）→ 开发指南 → 测试计划 → 发布流程 → 决策记录**。
 >
-> 当前状态（文档集 0.2.0 / 包版本 0.1.0）：研究卷（01–05 + 5 篇 ADR）与开发文档集（需求 2、总体设计 2、详细设计 3、开发 1、测试 1、发布 1，共 10 篇）已按 **TS + React + Vite + Vitest + Vite+** 技术栈与数学模型升级，并已按全量审计回写实现：29 个测试文件 142 项通过 + 基准 1 项默认跳过（共 30 文件 / 143 项）、17 道门禁在 DSH 自带 Node 24.22.3 下全绿；Host/Client 构建、10 个 `awiki_*` 工具、宿主 LLM 复用（`ctx.llm` + `agentDefaultModel`）、`ctx.subprocess` 文档提取与纯 Node DOCX 回退、none/embedding 向量 lane、CJK 短查询回退、两阶段审批与 Error Book、双通道观测均落地。真实 DSH `0.3.0-rc.4` 契约已完成：`settings.configure({auto:true})`/volatile 实时生效、`output.render` 与受支持 Schema 子集、真实 `(session,event)` 折叠与无 session pre-step 归因、审批 `exec.agent` 透传、`sessionRecords` 实验接缝诚实降级；2026-12-19 客户端按官方 `slots.md`/`client-modules.md` 重构为稳定模块级组件 `AnicWikiSlotView` + entry `inject` hooks 可观测配置源（懒订阅、稳定 snapshot、值不变不通知），并完成文件守卫符号链接/字节上限、Vault 旧布局读取、提案/队列配额、观测清理回放、证据混合融合、路由过滤与内存倒排同分容量修复等加固（新增 `hardening-stores.test.ts`/`hardening-engines.test.ts`）；真实隔离沙箱与无头 Chrome 曾验证「Anic Wiki/知识库」页签、四视图真实只读 API 200 与 0 console error，最新代码的真机复验记录见 [宿主冒烟记录](05-测试/宿主冒烟记录.md)。实现状态、已知差异与剩余 S5 项见 [开发指南 §1](04-开发/01-开发指南.md)。
+> 当前状态（文档集 0.2.0 / 包版本 0.1.0）：研究卷（01–05 + 6 篇 ADR）与开发文档集（需求 2、总体设计 2、详细设计 3、开发 1、测试 1、发布 1，共 10 篇）已按 **TS + React + Vite + Vitest + Vite+** 技术栈与数学模型升级，并已按全量审计回写实现：默认测试 30 个测试文件 151 项通过，另有基准文件 1 项默认跳过（共 31 文件 / 152 项）、17 道门禁在 DSH 自带 Node 24.22.3 下全绿、`vp check` 166 文件 0 告警；Host/Client 构建（host.js 267,031 B / host.d.ts 29,641 B / client.js 43,615 B）、10 个 `awiki_*` 工具、宿主 LLM 复用（`ctx.llm` + `agentDefaultModel`）、`ctx.subprocess` 文档提取与纯 Node DOCX 回退、none/embedding 向量 lane、CJK 短查询回退、两阶段审批与 Error Book、双通道观测均落地。真实 DSH `0.3.0-rc.4` 契约已完成：`settings.configure({auto:true})`/volatile 实时生效、`output.render` 与受支持 Schema 子集、真实 `(session,event)` 折叠与无 session pre-step 归因、审批 `exec.agent` 透传、`sessionRecords` 实验接缝诚实降级；2026-12-19 客户端按官方 `slots.md`/`client-modules.md` 实现**双入口**（[ADR-006](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md)）：会话页签「Anic Wiki/知识库」（`conversation.view`，entry `inject` hooks 可观测配置源）+ 左侧栏入口 `sidebar.panellist` 与全局面板 `main`（同 id `dsh-anic-wiki`，`scope: root`，主面板无 composer 预留、`<h1>` 标题、可选 `layout` 返回会话；仅 main 注册成功才挂侧栏行，无 layout 不显示返回按钮，侧栏图标内联 SVG）；同时完成文件守卫符号链接/字节上限、Vault 旧布局读取、提案/队列配额、观测清理回放、证据混合融合、路由过滤、UI 配置 0 语义与 `routePrefix:"//"` 修复、Unicode 码点校验、参数解析单一实现与内存倒排同分容量修复等加固（新增 `hardening-stores.test.ts`/`hardening-engines.test.ts`/`sidebar-panel.test.tsx`）；真实隔离沙箱与无头 Chrome 已验证「Anic Wiki/知识库」页签四视图真实只读 API 200、0 console error，以及本轮左侧栏入口/全局面板/四页签/真实 `/search`/返回会话专项探针与修正选择器后的会话页签 `[role=tab]` 专项复验（均 `ERRORS=[]`、stderr 空），记录见 [宿主冒烟记录](05-测试/宿主冒烟记录.md) §2.4/§2.6。实现状态、已知差异与剩余 S5 项见 [开发指南 §1](04-开发/01-开发指南.md)。
 
 ## 1. 文档链与导航
 
@@ -48,6 +48,7 @@ derived_from: []
 | 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.2.0 |
 | 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.2.0 |
 | 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.2.0 |
+| 决策 | [ADR-006 客户端双入口：会话页签与左侧栏全局面板](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | current | 0.2.0 |
 
 > 说明：文档链按阶段组织（`01-研究`、`01-需求`、`02-总体设计`、`03-详细设计`、`04-开发`、`05-测试`、`06-发布`、`07-决策`）。实现期产生的 `宿主冒烟记录.md`、`基准记录.md`、`发布记录.md` 在首次执行时创建并登记到本页与 manifest。研究卷保留不删；实现期设计变更以“新增 ADR + 更新详细设计”方式记录。
 
@@ -88,7 +89,7 @@ derived_from: []
 | 发布、回退、写发布记录 | 发布流程与检查清单（含 `dsh.client` 与 `dist/` 发布物） |
 | 设计或评审某个质量属性 | 01 号文档对应章节 + 04 号文档追溯矩阵（含风险 R-15/R-16） |
 | 查某个 DSH 接缝的准确语义 | 02 号文档 §3 宿主契约表 + `dsh-plugin-dev-kb` 官方镜像 |
-| 解释为什么这样决策 | 07-决策 下对应 ADR（001–005） |
+| 解释为什么这样决策 | 07-决策 下对应 ADR（001–006；客户端双入口与降级见 ADR-006） |
 
 ## 5. 文档变更流程
 

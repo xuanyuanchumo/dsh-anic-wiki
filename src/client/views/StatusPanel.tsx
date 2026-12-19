@@ -22,7 +22,9 @@ function healthWarnings(status: StatusDto): string[] {
   if (status.tools.failed > 0) warnings.push(`工具注册失败 ${status.tools.failed} 个`);
   if (!status.ui.enabled) warnings.push(`只读 UI 未启用：${status.ui.reason || "unknown"}`);
   if (status.evidence.backend === "memory") warnings.push("证据索引运行在内存回退模式");
+  if (status.evidence.backend === "unavailable") warnings.push("证据索引不可用");
   if (status.compilation.vault === "memory") warnings.push("Wiki Vault 运行在内存回退模式");
+  if (status.compilation.vault === "unavailable") warnings.push("Wiki Vault 不可用");
   return warnings;
 }
 

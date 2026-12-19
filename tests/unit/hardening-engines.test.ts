@@ -101,6 +101,36 @@ describe("config canonical fields & alias", () => {
     expect(flags.cfg.audit.sessionRecords).toBe(true);
     expect(flags.degraded).toEqual([]);
   });
+
+  it("validates UI route prefix and refresh/max ranges with 0 as polling-off", () => {
+    const fallbackUi = normalizeConfig({}).cfg.ui;
+    const zero = normalizeConfig({ ui: { refreshIntervalMs: 0 } });
+    expect(zero.cfg.ui.refreshIntervalMs).toBe(0);
+    expect(zero.degraded).toEqual([]);
+    const bounds = normalizeConfig({ ui: { refreshIntervalMs: 500, maxSearchResults: 10 } });
+    expect(bounds.cfg.ui.refreshIntervalMs).toBe(500);
+    expect(bounds.cfg.ui.maxSearchResults).toBe(10);
+    expect(bounds.degraded).toEqual([]);
+    const bad = normalizeConfig({
+      ui: { routePrefix: "//", refreshIntervalMs: 499, maxSearchResults: 0 },
+    });
+    expect(bad.cfg.ui.routePrefix).toBe(fallbackUi.routePrefix);
+    expect(bad.cfg.ui.refreshIntervalMs).toBe(5000);
+    expect(bad.cfg.ui.maxSearchResults).toBe(10);
+    expect(bad.degraded).toEqual(
+      expect.arrayContaining([
+        "config:ui.routePrefix",
+        "config:ui.refreshIntervalMs",
+        "config:ui.maxSearchResults",
+      ]),
+    );
+    const high = normalizeConfig({ ui: { refreshIntervalMs: 60001, maxSearchResults: 11 } });
+    expect(high.cfg.ui.refreshIntervalMs).toBe(5000);
+    expect(high.cfg.ui.maxSearchResults).toBe(10);
+    expect(high.degraded).toEqual(
+      expect.arrayContaining(["config:ui.refreshIntervalMs", "config:ui.maxSearchResults"]),
+    );
+  });
 });
 
 describe("evidence hybrid retrieval", () => {

@@ -31,6 +31,9 @@ if (!/exports\.apply\b/.test(client) || !/exports\.inject\b/.test(client)) {
 }
 if (!client.includes("conversation.view"))
   fail("dist/client.js missing conversation.view slot registration");
+if (!client.includes("sidebar.panellist"))
+  fail("dist/client.js missing sidebar.panellist slot registration");
+if (!/([`"'])main\1/.test(client)) fail("dist/client.js missing main panel slot registration");
 if (!client.includes("activate") || !client.includes("deactivate")) {
   fail("dist/client.js missing legacy activate/deactivate");
 }
