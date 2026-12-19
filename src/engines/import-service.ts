@@ -14,6 +14,12 @@ import { DomainError } from "../contracts/errors";
 import { CHUNK_MAX_CHARS, CHUNK_MIN_CHARS } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
 import { splitDocument } from "../core/chunk";
+import {
+  DEFAULT_KB_ID,
+  buildKnowledgeBaseDescriptors,
+  isKnownKnowledgeBaseId,
+  normalizeKnowledgeBaseId,
+} from "../shared/knowledge-bases";
 import type { FileGuard } from "../stores/file-guard";
 
 export type ImportFormat = "auto" | "md" | "txt" | "json" | "yaml" | "docx" | "pdf";
@@ -26,6 +32,8 @@ export interface ImportResult {
   sha256: string;
   outcome: "imported" | "replaced" | "unchanged";
   degraded: boolean;
+  /** 文档所属知识库。 */
+  kbId: string;
 }
 
 /** 已通过守卫与幂等/冲突检查、可执行（同步或后台）的导入计划。 */
@@ -40,6 +48,8 @@ export interface PreparedImport {
   byteSize: number;
   existing: boolean;
   replace: boolean;
+  /** 目标知识库（已校验在注册表内）。 */
+  kbId: string;
 }
 
 export type ImportPlan = { kind: "unchanged"; result: ImportResult } | PreparedImport;
@@ -119,7 +129,10 @@ export class ImportService {
     path: string;
     format?: ImportFormat;
     replace?: boolean;
+    kbId?: string;
   }): Promise<ImportPlan> {
+    const descriptors = buildKnowledgeBaseDescriptors(this.deps.config.knowledgeBases.custom);
+    const kbId = this.resolveKbId(input.kbId, descriptors);
     const format = detectFormat(input.format ?? "auto", input.path);
     if (format === "docx" || format === "pdf") {
       const can =
@@ -147,7 +160,9 @@ export class ImportService {
         "检查证据索引或使用独立数据目录重新导入",
       );
     }
-    if (existing && existing.sha256 === sha256) {
+    const existingKbId = existing?.kbId ?? DEFAULT_KB_ID;
+    const kbChanged = existing !== undefined && existingKbId !== kbId;
+    if (existing && existing.sha256 === sha256 && !kbChanged) {
       const res: ImportResult = {
         docId,
         sourceName,
@@ -156,6 +171,7 @@ export class ImportService {
         sha256,
         outcome: "unchanged",
         degraded: false,
+        kbId,
       };
       this.emit({
         type: "ingest",
@@ -164,10 +180,11 @@ export class ImportService {
         outcome: "unchanged",
         reason: "same_sha",
         contentHash: sha256.slice(0, 16),
+        kbId,
       });
       return { kind: "unchanged", result: res };
     }
-    if (existing && input.replace === false) {
+    if (existing && input.replace === false && !kbChanged) {
       throw new DomainError(
         "AW_BAD_REQUEST",
         "文档已存在且 replace=false",
@@ -185,7 +202,27 @@ export class ImportService {
       byteSize: bytes.byteLength,
       existing: Boolean(existing),
       replace: input.replace !== false,
+      kbId,
     };
+  }
+
+  private resolveKbId(
+    requested: string | undefined,
+    descriptors: ReturnType<typeof buildKnowledgeBaseDescriptors>,
+  ): string {
+    const fallback =
+      normalizeKnowledgeBaseId(this.deps.config.knowledgeBases.defaultWrite) ?? DEFAULT_KB_ID;
+    const safeFallback = isKnownKnowledgeBaseId(descriptors, fallback) ? fallback : DEFAULT_KB_ID;
+    if (requested === undefined || requested.trim() === "") return safeFallback;
+    const normalized = normalizeKnowledgeBaseId(requested);
+    if (!normalized || !isKnownKnowledgeBaseId(descriptors, normalized)) {
+      throw new DomainError(
+        "AW_BAD_REQUEST",
+        `未知知识库：${requested.slice(0, 40)}`,
+        "使用 general/experience/project 或配置中声明的自定义知识库 ID",
+      );
+    }
+    return normalized;
   }
 
   /** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
@@ -199,6 +236,7 @@ export class ImportService {
       sha256: plan.sha256,
       byteSize: plan.byteSize,
       chunks: drafts,
+      kbId: plan.kbId,
     };
     const importedAt = this.deps.now().toISOString();
     await this.deps.index.replaceDocument(doc, importedAt);
@@ -212,6 +250,7 @@ export class ImportService {
       sha256: plan.sha256,
       outcome,
       degraded: false,
+      kbId: plan.kbId,
     };
     if (this.deps.onImported) await this.deps.onImported(result, plan.realPath);
     this.emit({
@@ -221,6 +260,7 @@ export class ImportService {
       outcome,
       reason: plan.existing ? "content_changed" : "new",
       contentHash: plan.sha256.slice(0, 16),
+      kbId: plan.kbId,
     });
     return result;
   }

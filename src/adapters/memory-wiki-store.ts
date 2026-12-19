@@ -9,6 +9,11 @@ import type { PageRecord, ProposalRecord, WikiStore } from "../contracts/ports";
 import { DomainError } from "../contracts/errors";
 import { MAX_PAGE_BYTES } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
+import {
+  inferLegacyKnowledgeBaseId,
+  normalizeKnowledgeBaseId,
+  pageKnowledgeBaseId,
+} from "../shared/knowledge-bases";
 import { pageToMarkdown } from "./vault-fs-store";
 
 export class MemoryWikiStore implements WikiStore {
@@ -63,8 +68,12 @@ export class MemoryWikiStore implements WikiStore {
       patch.operation === "append" && current
         ? `${current.body.replace(/\n*$/, "")}\n\n${patch.body.trim()}\n`
         : `${patch.body.trim()}\n`;
+    const kbId =
+      normalizeKnowledgeBaseId(patch.kbId) ??
+      (current ? pageKnowledgeBaseId(current) : inferLegacyKnowledgeBaseId(patch.type));
     const page: Omit<PageRecord, "sha256"> = {
       pageId: proposal.targetPageId,
+      kbId,
       title: patch.title || current?.title || proposal.targetPageId,
       type: patch.type || current?.type || "other",
       aliases: patch.aliases.length ? patch.aliases : (current?.aliases ?? []),

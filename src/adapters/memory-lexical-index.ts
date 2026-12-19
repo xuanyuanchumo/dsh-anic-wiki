@@ -16,6 +16,7 @@ import type {
 import { bm25fScore, countOccurrences, likeScore, normalizeScore } from "../core/bm25";
 import { canonicalJson, sha256Hex } from "../core/hash";
 import { indexKeys, normalizeQuery, queryTerms, shouldUseFts5 } from "../core/tokenize";
+import { documentKnowledgeBaseId } from "../shared/knowledge-bases";
 
 export class MemoryLexicalIndex implements LexicalIndex {
   readonly kind = "memory" as const;
@@ -68,7 +69,15 @@ export class MemoryLexicalIndex implements LexicalIndex {
       byteSize: doc.byteSize,
       chunkCount: doc.chunks.length,
       importedAt,
+      kbId: documentKnowledgeBaseId(doc),
     });
+  }
+
+  private matchesScope(docId: string, kbIds: string[] | undefined): boolean {
+    if (kbIds === undefined) return true;
+    if (kbIds.length === 0) return false;
+    const kb = this.docs.get(docId)?.kbId ?? "general";
+    return kbIds.includes(kb);
   }
 
   private async deleteDocument(docId: string): Promise<void> {
@@ -170,6 +179,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
       const length = this.rowLength.get(rowId);
       if (!ch || length === undefined) continue;
       if (query.docId && ch.docId !== query.docId) continue;
+      if (!this.matchesScope(ch.docId, query.kbIds)) continue;
       let scoreRaw = 0;
       for (const td of termData) {
         let tfH = 64;
@@ -235,6 +245,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
     const hits: SearchHit[] = [];
     for (const ch of this.chunks.values()) {
       if (query.docId && ch.docId !== query.docId) continue;
+      if (!this.matchesScope(ch.docId, query.kbIds)) continue;
       const raw = likeScore(ch.headingPath.toLowerCase(), ch.content.toLowerCase(), lowered);
       if (raw <= 0) continue;
       hits.push({
@@ -272,7 +283,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
     const parts: unknown[] = [];
     for (const d of docs) {
       const chunks = await this.listChunks(d.docId);
-      parts.push([d.docId, chunks.map((c) => [c.ordinal, c.contentHash])]);
+      parts.push([d.docId, d.kbId ?? "general", chunks.map((c) => [c.ordinal, c.contentHash])]);
     }
     return sha256Hex(canonicalJson(parts));
   }

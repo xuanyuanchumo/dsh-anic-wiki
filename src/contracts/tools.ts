@@ -44,6 +44,7 @@ export const SEARCH_SCHEMA = objectSchema(
     },
     topK: { type: "integer", description: "返回条数 1-10，默认 5" },
     docId: { type: "string", description: "限定文档 ID" },
+    kb: { type: "string", description: "限定知识库 ID（general/experience/project 或自定义）" },
   },
   ["query"],
 );

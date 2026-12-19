@@ -7,6 +7,14 @@
  */
 import type { AnicWikiConfig } from "./contracts/config";
 import {
+  DEFAULT_KB_ID,
+  buildKnowledgeBaseDescriptors,
+  isKnownKnowledgeBaseId,
+  normalizeCustomKnowledgeBaseList,
+  normalizeKnowledgeBaseId,
+  normalizeKnowledgeBaseScope,
+} from "./shared/knowledge-bases";
+import {
   isValidMaxSearchResults,
   isValidRefreshIntervalMs,
   normalizeRoutePrefix,
@@ -82,6 +90,7 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
   const raw = obj(input);
   const evidence = obj(raw.evidence);
   const vector = obj(evidence.vector);
+  const knowledgeBases = obj(raw.knowledgeBases);
   const compilation = obj(raw.compilation);
   const autoCapture = obj(compilation.autoCapture);
   const llm = obj(compilation.llm);
@@ -124,6 +133,24 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
   if (rawMaxSearchResults !== undefined && !isValidMaxSearchResults(rawMaxSearchResults)) {
     degraded.push("config:ui.maxSearchResults");
   }
+  const customParsed = normalizeCustomKnowledgeBaseList(unwrap(knowledgeBases.custom));
+  if (customParsed.degraded) degraded.push("config:knowledgeBases.custom");
+  const kbDescriptors = buildKnowledgeBaseDescriptors(customParsed.items);
+  const rawDefaultWrite = unwrap(knowledgeBases.defaultWrite);
+  const defaultWriteId = normalizeKnowledgeBaseId(rawDefaultWrite);
+  const defaultWrite =
+    defaultWriteId && isKnownKnowledgeBaseId(kbDescriptors, defaultWriteId)
+      ? defaultWriteId
+      : DEFAULT_KB_ID;
+  if (
+    rawDefaultWrite !== undefined &&
+    (!defaultWriteId || !isKnownKnowledgeBaseId(kbDescriptors, defaultWriteId))
+  ) {
+    degraded.push("config:knowledgeBases.defaultWrite");
+  }
+  const rawRecallScope = unwrap(knowledgeBases.recallScope);
+  const recallScopeParsed = normalizeKnowledgeBaseScope(rawRecallScope, kbDescriptors);
+  if (recallScopeParsed.degraded) degraded.push("config:knowledgeBases.recallScope");
   const cfg: AnicWikiConfig = {
     evidence: {
       maxSourceBytes: num(
@@ -135,6 +162,11 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
         "evidence.maxSourceBytes",
       ),
       vector: { enabled: bool(vector.enabled, false, degraded, "evidence.vector.enabled") },
+    },
+    knowledgeBases: {
+      defaultWrite,
+      recallScope: recallScopeParsed.kbIds,
+      custom: customParsed.items,
     },
     compilation: {
       autoCapture: { mode: captureMode },

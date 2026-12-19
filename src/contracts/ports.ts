@@ -23,6 +23,8 @@ export interface DocumentInput {
   sha256: string;
   byteSize: number;
   chunks: ChunkInput[];
+  /** 所属知识库；缺省按 general 处理（兼容旧调用方）。 */
+  kbId?: string;
 }
 
 export interface StoredDocument {
@@ -33,6 +35,8 @@ export interface StoredDocument {
   byteSize: number;
   chunkCount: number;
   importedAt: string;
+  /** 所属知识库；旧索引升级后默认 general。 */
+  kbId?: string;
 }
 
 export interface StoredChunk extends ChunkInput {
@@ -56,6 +60,8 @@ export interface SearchQuery {
   query: string;
   topK: number;
   docId?: string;
+  /** 限定知识库范围；undefined 表示全部，空数组表示无结果。 */
+  kbIds?: string[];
 }
 
 export interface LexicalIndex {
@@ -87,6 +93,8 @@ export interface PageRecord {
   updated: string;
   contentHash: string;
   sha256: string;
+  /** 所属知识库；缺省按页面类型推断（project → project，其余 general）。 */
+  kbId?: string;
 }
 
 export interface PagePatch {
@@ -98,6 +106,8 @@ export interface PagePatch {
   summary: string;
   body: string;
   sources: string[];
+  /** 目标知识库；缺省保留现有页面归属，新页面按类型推断。 */
+  kbId?: string;
 }
 
 export interface ProposalRecord {
@@ -113,6 +123,8 @@ export interface ProposalRecord {
   status: "pending" | "committed" | "denied" | "expired";
   createdAt: string;
   expiresAt: string;
+  /** 提案归属知识库（可由 patch.kbId 回填）。 */
+  kbId?: string;
 }
 
 export interface WikiStore {

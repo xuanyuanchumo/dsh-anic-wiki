@@ -22,6 +22,8 @@ export interface EvidenceSearchOptions {
   topK?: number;
   docId?: string;
   mode?: "auto" | "lexical" | "hybrid";
+  /** 限定知识库范围；undefined 表示全部，空数组表示无结果。 */
+  kbIds?: string[];
 }
 
 interface RawChunk {
@@ -42,6 +44,27 @@ function toDto(raw: RawChunk, terms: string[], score: number): SearchItemDto {
     score,
     offsets: { start: raw.start + sn.relStart, end: raw.start + sn.relEnd },
   };
+}
+
+async function buildKbFilter(
+  sources: EvidenceSearchSources,
+  options: EvidenceSearchOptions,
+  hits: Array<{ docId: string }>,
+): Promise<(docId: string) => boolean> {
+  const kbIds = options.kbIds;
+  if (kbIds === undefined) return () => true;
+  if (kbIds.length === 0) return () => false;
+  const allowed = new Set(kbIds);
+  const docKb = new Map<string, string>();
+  for (const docId of new Set(hits.map((h) => h.docId))) {
+    try {
+      const doc = await sources.index.getDocument(docId);
+      docKb.set(docId, doc?.kbId ?? "general");
+    } catch {
+      docKb.set(docId, "general");
+    }
+  }
+  return (docId: string) => allowed.has(docKb.get(docId) ?? "general");
 }
 
 export async function searchEvidenceHybrid(
@@ -66,6 +89,7 @@ export async function searchEvidenceHybrid(
           query: nq.normalized,
           topK: lexicalLimit,
           ...(options.docId ? { docId: options.docId } : {}),
+          ...(options.kbIds !== undefined ? { kbIds: options.kbIds } : {}),
         });
 
   let vectorHits: Array<{ docId: string; chunkId: number; score: number }> = [];
@@ -83,6 +107,7 @@ export async function searchEvidenceHybrid(
   if (vectorRequested && lane && laneUsable) {
     try {
       const raw = await lane.search(nq.normalized, hybridLimit);
+      const kbAllowed = await buildKbFilter(sources, options, raw);
       vectorHits = raw
         .filter(
           (h) =>
@@ -93,6 +118,7 @@ export async function searchEvidenceHybrid(
             Number.isFinite(h.score),
         )
         .filter((h) => !options.docId || h.docId === options.docId)
+        .filter((h) => kbAllowed(h.docId))
         .slice(0, hybridLimit);
     } catch {
       vectorHits = [];

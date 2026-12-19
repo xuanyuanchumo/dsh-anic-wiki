@@ -4,6 +4,7 @@
  * 质量属性：FR-28、SEC-06、RD-04。
  */
 import styles from "../workbench.module.css";
+import chrome from "./chrome.module.css";
 import type { ProposalDto } from "../../shared/dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { PROPOSAL_KIND_LABELS, PROPOSAL_STATUS_LABELS, labelOf } from "./format";
@@ -97,7 +98,7 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
             <option value="repair">修复</option>
           </select>
         </label>
-        <button type="button" className={styles.button} onClick={onRetry} disabled={loading}>
+        <button type="button" className={chrome.button} onClick={onRetry} disabled={loading}>
           {loading ? "加载中…" : "刷新提案"}
         </button>
       </div>
@@ -122,8 +123,11 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
               <li key={p.proposalId} className={styles.item}>
                 <div className={styles.itemHead}>
                   <span className={styles.mono}>{p.proposalId}</span>
-                  <span className={`${styles.badge} ${styles[`status_${p.status}`] ?? ""}`}>
-                    {labelOf(PROPOSAL_STATUS_LABELS, p.status)}
+                  <span className={styles.itemActions}>
+                    {p.kbId ? <span className={styles.badge}>{p.kbId}</span> : null}
+                    <span className={`${styles.badge} ${styles[`status_${p.status}`] ?? ""}`}>
+                      {labelOf(PROPOSAL_STATUS_LABELS, p.status)}
+                    </span>
                   </span>
                 </div>
                 <div className={styles.subtle}>

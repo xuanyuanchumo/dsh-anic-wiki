@@ -49,6 +49,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
 
   const [query, setQuery] = useState("");
   const [searchLimit, setSearchLimit] = useState(() => Math.min(5, maxResults));
+  const [kbFilter, setKbFilter] = useState("all");
   const [lastQuery, setLastQuery] = useState("");
   const [searchResult, setSearchResult] = useState<SearchResultDto | null>(null);
   const [searchErr, setSearchErr] = useState<ErrorInfo | null>(null);
@@ -211,11 +212,13 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
 
   const runSearch = (
     e?: FormEvent,
-    overrides?: { query?: string; limit?: number },
+    overrides?: { query?: string; limit?: number; kb?: string },
   ): Promise<void> => {
     e?.preventDefault();
     const raw = overrides?.query ?? query;
     const q = raw.trim();
+    const scope = overrides?.kb ?? kbFilter;
+    const kb = scope !== "all" ? scope : undefined;
     const reject = (text: string, fix: string): Promise<void> => {
       cancelController(searchAbort);
       setSearchLoading(false);
@@ -239,7 +242,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
       setSearchResult(null);
     }
     return api
-      .search(q, limit, ac.signal)
+      .search(q, limit, ac.signal, kb)
       .then((dto) => {
         if (!ac.signal.aborted && aliveRef.current) setSearchResult(dto);
       })
@@ -272,6 +275,23 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
       void runSearch(undefined, { query: lastQuery, limit: clamped });
     }
   };
+
+  const changeKbFilter = (next: string): void => {
+    setKbFilter(next);
+    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
+      void runSearch(undefined, { query: lastQuery, limit: searchLimit, kb: next });
+    }
+  };
+
+  // 状态刷新发现当前所选自定义知识库已被移除时，自动回退到“全部”并重跑检索
+  useEffect(() => {
+    if (kbFilter === "all" || !status?.knowledgeBases) return;
+    if (status.knowledgeBases.some((kb) => kb.id === kbFilter)) return;
+    setKbFilter("all");
+    if (lastQuery && (searchResult !== null || searchLoading)) {
+      void runSearch(undefined, { query: lastQuery, limit: searchLimit, kb: "all" });
+    }
+  }, [status, kbFilter]);
 
   const changeRecallLimit = (next: number): void => {
     setRecallLimit(next);
@@ -315,6 +335,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     searchErr,
     searchLoading,
     maxResults,
+    kbFilter,
+    changeKbFilter,
     runSearch,
     changeSearchLimit,
     retryStatus: () => void loadStatus(true),

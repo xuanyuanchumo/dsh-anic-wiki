@@ -11,6 +11,11 @@ import { DomainError } from "../contracts/errors";
 import { CHRONICLE_DIR, MAX_PAGE_BYTES } from "../contracts/constants";
 import { parseFrontmatter, serializeFrontmatter } from "../core/frontmatter";
 import { canonicalJson, sha256Hex } from "../core/hash";
+import {
+  inferLegacyKnowledgeBaseId,
+  normalizeKnowledgeBaseId,
+  pageKnowledgeBaseId,
+} from "../shared/knowledge-bases";
 import type { FileGuard } from "../stores/file-guard";
 
 const PAGE_TYPES = [
@@ -24,6 +29,7 @@ const PAGE_TYPES = [
 ] as const;
 const FM_ORDER = [
   "pageId",
+  "kb",
   "type",
   "title",
   "aliases",
@@ -90,6 +96,7 @@ export function pageToMarkdown(
   const data: Record<string, unknown> = {
     ...extras,
     pageId: page.pageId,
+    kb: page.kbId ?? inferLegacyKnowledgeBaseId(page.type),
     type: page.type,
     title: page.title,
     aliases: page.aliases,
@@ -107,10 +114,12 @@ export function pageToMarkdown(
 export function buildPageFromFiles(pageId: string, raw: string): PageRecord {
   const { data, body } = parseFrontmatter(raw);
   const title = typeof data.title === "string" && data.title.trim() !== "" ? data.title : pageId;
+  const type = asType(data.type);
   return {
     pageId,
+    kbId: normalizeKnowledgeBaseId(data.kb) ?? inferLegacyKnowledgeBaseId(type),
     title,
-    type: asType(data.type),
+    type,
     aliases: asStringArray(data.aliases),
     tags: asStringArray(data.tags),
     summary:
@@ -335,8 +344,12 @@ export class VaultFsStore implements WikiStore {
       patch.operation === "append" && current
         ? `${current.body.replace(/\n*$/, "")}\n\n${patch.body.trim()}\n`
         : `${patch.body.trim()}\n`;
+    const kbId =
+      normalizeKnowledgeBaseId(patch.kbId) ??
+      (current ? pageKnowledgeBaseId(current) : inferLegacyKnowledgeBaseId(patch.type));
     const page: Omit<PageRecord, "sha256"> = {
       pageId: target,
+      kbId,
       title: patch.title || current?.title || target,
       type: patch.type || current?.type || "other",
       aliases: patch.aliases.length ? patch.aliases : (current?.aliases ?? []),

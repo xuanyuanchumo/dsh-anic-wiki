@@ -12,8 +12,10 @@ import { sha256Hex } from "../core/hash";
 import { localDateKey } from "../core/temporal";
 import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import type { PagePatch, ProposalRecord } from "../contracts/ports";
+import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optStr, reqStr } from "./validate";
+import { defaultWriteKb, optToolKb } from "./kb";
 
 const MEMORY_SAVE_SCHEMA = objectSchema(
   {
@@ -28,6 +30,7 @@ const MEMORY_SAVE_SCHEMA = objectSchema(
     },
     pageId: { type: "string", description: "target=page 时必填：已有页面的 pageId（≤64 字符）" },
     title: { type: "string", description: "可选展示标题（≤120 字符）" },
+    kb: { type: "string", description: "目标知识库 ID（缺省取现有页面归属或 defaultWrite）" },
   },
   ["content"],
 );
@@ -52,6 +55,7 @@ export function createMemorySaveTool(rt: ToolRuntime) {
           );
         }
         const target = targetRaw;
+        const kb = optToolKb(rt.config, optStr(args, "kb", 40));
         const now = rt.now();
         const nowIso = now.toISOString();
         const expiresIso = new Date(now.getTime() + PROPOSAL_TTL_DAYS * 86_400_000).toISOString();
@@ -60,14 +64,19 @@ export function createMemorySaveTool(rt: ToolRuntime) {
         let existingRecord: Awaited<ReturnType<typeof rt.wiki.getPage>>;
         let patch: PagePatch;
         let kind: ProposalRecord["kind"];
+        let targetKb: string;
 
         if (target === "chronicle") {
           const date = localDateKey(now);
           targetPageId = `daily-${date}`;
           existingRecord = await rt.wiki.getPage(targetPageId);
+          targetKb =
+            kb ??
+            (existingRecord ? pageKnowledgeBaseId(existingRecord) : defaultWriteKb(rt.config));
           const summary = truncateSafe(content.replace(/\s+/g, " "), 160, "…");
           patch = {
             operation: existingRecord ? "append" : "create",
+            ...(kb || !existingRecord ? { kbId: targetKb } : {}),
             title: existingRecord?.title ?? `Daily ${date}`,
             type: "daily",
             aliases: existingRecord?.aliases ?? [],
@@ -100,8 +109,10 @@ export function createMemorySaveTool(rt: ToolRuntime) {
               "先用 awiki_compile 创建页面，或改用 target=chronicle",
             );
           }
+          targetKb = kb ?? pageKnowledgeBaseId(existingRecord);
           patch = {
             operation: "update",
+            ...(kb ? { kbId: kb } : {}),
             title: optStr(args, "title", 120) ?? existingRecord.title,
             type: existingRecord.type,
             aliases: existingRecord.aliases,
@@ -113,17 +124,18 @@ export function createMemorySaveTool(rt: ToolRuntime) {
           kind = "page";
         }
 
-        const proposalId = `p-${sha256Hex(`${targetPageId}|${content}|${nowIso}`).slice(0, 16)}`;
+        const proposalId = `p-${sha256Hex(`${targetPageId}|${targetKb}|${content}|${nowIso}`).slice(0, 16)}`;
         const proposal: ProposalRecord = {
           proposalId,
           kind,
           targetPageId,
+          kbId: targetKb,
           baseSha256: existingRecord?.sha256 ?? null,
           patch,
           sources: existingRecord?.sources ?? [],
           summary: truncateSafe(content.replace(/\s+/g, " "), 120, "…"),
           origin: "memory_save",
-          originRef: `memory_save:${sha256Hex(`${targetPageId}|${content}`).slice(0, 16)}`,
+          originRef: `memory_save:${sha256Hex(`${targetPageId}|${targetKb}|${content}`).slice(0, 16)}`,
           status: "pending",
           createdAt: nowIso,
           expiresAt: expiresIso,
@@ -137,6 +149,7 @@ export function createMemorySaveTool(rt: ToolRuntime) {
                 committed: true,
                 proposalId: prior.proposalId,
                 pageId: prior.targetPageId,
+                kbId: prior.kbId ?? prior.patch.kbId,
                 status: prior.status,
                 deduplicated: true,
               },
@@ -149,6 +162,7 @@ export function createMemorySaveTool(rt: ToolRuntime) {
             {
               proposalId: prior.proposalId,
               pageId: prior.targetPageId,
+              kbId: prior.kbId ?? prior.patch.kbId,
               status: prior.status,
               deduplicated: true,
             },
@@ -161,6 +175,7 @@ export function createMemorySaveTool(rt: ToolRuntime) {
             committed: true,
             proposalId,
             pageId: targetPageId,
+            kbId: targetKb,
             status: pub.status,
             sha256: pub.sha256,
           });
@@ -173,7 +188,7 @@ export function createMemorySaveTool(rt: ToolRuntime) {
           pub.status === "denied"
             ? "修改内容后重新提交或与审批人确认"
             : "在宿主审批界面通过该提案，或稍后重试提交",
-          { proposalId, pageId: targetPageId, status: pub.status },
+          { proposalId, pageId: targetPageId, kbId: targetKb, status: pub.status },
         );
       }),
   );

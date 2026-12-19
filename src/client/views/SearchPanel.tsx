@@ -5,9 +5,11 @@
  */
 import { useEffect, useState, type FormEvent } from "react";
 import styles from "../workbench.module.css";
+import chrome from "./chrome.module.css";
 import type { SearchResultDto } from "../../shared/dto";
 import { MAX_QUERY_CHARS } from "../../contracts/constants";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { Icon } from "./Icon";
 import { copyToClipboard, highlightParts } from "./format";
 
 export interface SearchPanelProps {
@@ -23,6 +25,9 @@ export interface SearchPanelProps {
   explainQuery: string;
   err: ErrorInfo | null;
   onRetry: () => void;
+  kbFilter?: string;
+  kbOptions?: ReadonlyArray<{ id: string; label: string }>;
+  onKbFilterChange?: (kb: string) => void;
 }
 
 function limitOptions(maxResults: number, current: number): number[] {
@@ -46,6 +51,9 @@ export function SearchPanel(props: SearchPanelProps) {
     explainQuery,
     err,
     onRetry,
+    kbFilter = "all",
+    kbOptions = [],
+    onKbFilterChange,
   } = props;
   const [copyState, setCopyState] = useState<{ key: string; ok: boolean } | null>(null);
   const panelId = `${idPrefix}-panel-search`;
@@ -53,6 +61,7 @@ export function SearchPanel(props: SearchPanelProps) {
   const options = limitOptions(maxResults, limit);
   const chars = Array.from(query).length;
   const overLimit = chars > MAX_QUERY_CHARS;
+  const activeKbLabel = kbOptions.find((kb) => kb.id === kbFilter)?.label ?? "全部知识库";
 
   // 新结果或新查询词到达时重置复制反馈，避免相同 docId#chunkId 残留“已复制/复制失败”
   useEffect(() => setCopyState(null), [result, explainQuery]);
@@ -71,19 +80,37 @@ export function SearchPanel(props: SearchPanelProps) {
       aria-busy={loading}
     >
       <form className={styles.form} onSubmit={onSubmit}>
-        <input
-          className={styles.input}
-          type="search"
-          aria-label="检索证据"
-          placeholder="输入关键词，例如：预算 延迟"
-          aria-describedby={hintId}
-          aria-invalid={overLimit || undefined}
-          autoComplete="off"
-          spellCheck={false}
-          enterKeyHint="search"
-          value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
-        />
+        <div className={styles.searchField}>
+          <Icon name="search" size={15} className={styles.searchIcon} />
+          <input
+            className={styles.input}
+            type="search"
+            aria-label="检索证据"
+            placeholder="输入关键词，例如：预算 延迟"
+            aria-describedby={hintId}
+            aria-invalid={overLimit || undefined}
+            autoComplete="off"
+            spellCheck={false}
+            enterKeyHint="search"
+            value={query}
+            onChange={(e) => onQueryChange(e.target.value)}
+          />
+        </div>
+        {kbOptions.length > 0 && onKbFilterChange ? (
+          <select
+            className={styles.select}
+            aria-label="知识库范围"
+            value={kbFilter}
+            onChange={(e) => onKbFilterChange(e.target.value)}
+          >
+            <option value="all">全部知识库</option>
+            {kbOptions.map((kb) => (
+              <option key={kb.id} value={kb.id}>
+                {kb.label}
+              </option>
+            ))}
+          </select>
+        ) : null}
         <select
           className={styles.select}
           aria-label="结果上限"
@@ -96,7 +123,11 @@ export function SearchPanel(props: SearchPanelProps) {
             </option>
           ))}
         </select>
-        <button type="submit" className={styles.button} disabled={loading}>
+        <button
+          type="submit"
+          className={`${chrome.button} ${chrome.buttonPrimary}`}
+          disabled={loading}
+        >
           {loading ? "检索中…" : "搜索"}
         </button>
       </form>
@@ -120,8 +151,9 @@ export function SearchPanel(props: SearchPanelProps) {
       ) : null}
       {!loading && result && result.items.length > 0 ? (
         <>
-          <div className={styles.subtle} aria-live="polite">
-            返回 {result.items.length} 条结果
+          <div className={styles.resultSummary} aria-live="polite">
+            <span>返回 {result.items.length} 条结果</span>
+            <span>知识库范围：{activeKbLabel}</span>
           </div>
           <ul className={styles.list}>
             {result.items.map((it) => {
@@ -136,7 +168,7 @@ export function SearchPanel(props: SearchPanelProps) {
                       <span className={styles.badge}>score {it.score.toFixed(3)}</span>
                       <button
                         type="button"
-                        className={styles.smallButton}
+                        className={chrome.smallButton}
                         aria-label={`复制引用 ${ref}`}
                         onClick={() => void copyRef(key, ref)}
                       >

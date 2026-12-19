@@ -5,16 +5,38 @@
  * 失败模式：装配失败记录 error 日志并返回 undefined（其余插件继续运行）。
  * 质量属性：COMPAT-01/02、REL-05、EXT-03。
  */
-/**
- * 配置契约类型（纯层，无宿主依赖）：供 config schema 与 config-normalize 共享。
- * 质量属性：MNT-01、COMPAT-02、SEC-02。
- */
+type KnowledgeBaseKind = "general" | "experience" | "project" | "custom";
+type KnowledgeBaseCaptureMode = "off" | "proposal";
+interface KnowledgeBaseCustomConfig {
+  id: string;
+  label: string;
+  description: string;
+  captureMode: KnowledgeBaseCaptureMode;
+}
+interface KnowledgeBaseSummaryDto {
+  id: string;
+  kind: KnowledgeBaseKind;
+  label: string;
+  description: string;
+  builtin: boolean;
+  captureMode: KnowledgeBaseCaptureMode;
+  documents: number;
+  pages: number;
+}
 interface AnicWikiConfig {
   evidence: {
     maxSourceBytes: number;
     vector: {
       enabled: boolean;
     };
+  };
+  knowledgeBases: {
+    /** 新建页面/导入文档未显式指定 kb 时的默认写入知识库（必为注册表内 id）。 */
+    defaultWrite: string;
+    /** 逐轮召回的默认知识库范围；空数组表示全部知识库。 */
+    recallScope: string[];
+    /** 配置化扩展知识库（最多 16 个；非法条目剔除并降级）。 */
+    custom: KnowledgeBaseCustomConfig[];
   };
   compilation: {
     autoCapture: {
@@ -96,6 +118,8 @@ interface DocumentInput {
   sha256: string;
   byteSize: number;
   chunks: ChunkInput[];
+  /** 所属知识库；缺省按 general 处理（兼容旧调用方）。 */
+  kbId?: string;
 }
 interface StoredDocument {
   docId: string;
@@ -105,6 +129,8 @@ interface StoredDocument {
   byteSize: number;
   chunkCount: number;
   importedAt: string;
+  /** 所属知识库；旧索引升级后默认 general。 */
+  kbId?: string;
 }
 interface StoredChunk extends ChunkInput {
   docId: string;
@@ -125,6 +151,8 @@ interface SearchQuery {
   query: string;
   topK: number;
   docId?: string;
+  /** 限定知识库范围；undefined 表示全部，空数组表示无结果。 */
+  kbIds?: string[];
 }
 interface LexicalIndex {
   readonly kind: "sqlite-fts5" | "memory";
@@ -154,6 +182,8 @@ interface PageRecord {
   updated: string;
   contentHash: string;
   sha256: string;
+  /** 所属知识库；缺省按页面类型推断（project → project，其余 general）。 */
+  kbId?: string;
 }
 interface PagePatch {
   operation: "create" | "update" | "append";
@@ -164,6 +194,8 @@ interface PagePatch {
   summary: string;
   body: string;
   sources: string[];
+  /** 目标知识库；缺省保留现有页面归属，新页面按类型推断。 */
+  kbId?: string;
 }
 interface ProposalRecord {
   proposalId: string;
@@ -178,6 +210,8 @@ interface ProposalRecord {
   status: "pending" | "committed" | "denied" | "expired";
   createdAt: string;
   expiresAt: string;
+  /** 提案归属知识库（可由 patch.kbId 回填）。 */
+  kbId?: string;
 }
 interface WikiStore {
   readonly kind: "fs" | "memory";
@@ -404,7 +438,7 @@ declare class ProposalStore {
   listAll(): Promise<ProposalRecord[]>;
   findByOriginRef(originRef: string): Promise<ProposalRecord | undefined>;
   updateStatus(proposalId: string, status: ProposalRecord["status"]): Promise<ProposalRecord | undefined>;
-  metadataForUi(limit: number, preloaded?: ProposalRecord[]): Promise<Array<Pick<ProposalRecord, "proposalId" | "kind" | "targetPageId" | "origin" | "status" | "summary" | "createdAt" | "sources">>>;
+  metadataForUi(limit: number, preloaded?: ProposalRecord[]): Promise<Array<Pick<ProposalRecord, "proposalId" | "kind" | "targetPageId" | "origin" | "status" | "summary" | "createdAt" | "sources" | "kbId">>>;
   pendingCount(): Promise<number>;
   private maintenanceUnlocked;
   /** 维护：过期 pending 标 expired；按留存/配额/committed 保留策略清理旧提案。 */
@@ -441,13 +475,6 @@ declare class CaptureQueue {
   drain(maxSteps?: number): Promise<number>;
   private emit;
 }
-/**
- * Host/Client 共享 DTO 类型。
- * 职责：字段命名唯一真相源，供工具、只读 API 与 React 视图使用。
- * 边界：纯类型/常量，无 Node/DOM 依赖。
- * 失败模式：N/A。
- * 质量属性：FR-28、MNT-01。
- */
 interface SearchItemDto {
   docId: string;
   chunkId: number;
@@ -480,6 +507,8 @@ interface RecallTraceItem {
   droppedPlanes?: "wiki" | "evidence" | "both" | null;
   degraded: boolean;
   createdAt: string;
+  /** 本次召回生效的知识库范围；缺省/空数组表示全部知识库。 */
+  kbScope?: string[];
 }
 interface StatusDto {
   version: string;
@@ -516,6 +545,8 @@ interface StatusDto {
     enabled: boolean;
     reason: string;
   };
+  /** 多知识库注册表与计数摘要；旧 Host 可缺省，客户端回退内置三类。 */
+  knowledgeBases?: KnowledgeBaseSummaryDto[];
 }
 type IntentRoute = "evidence" | "wiki" | "both" | "none";
 interface IntentFeatures {
@@ -590,6 +621,7 @@ interface RecallTraceFull extends RecallTraceItem {
     evidence: number;
     wiki: number;
   };
+  kbScope: string[];
 }
 interface RecallResult {
   plan: BudgetPlan;
@@ -624,12 +656,15 @@ declare class RecallEngine {
     query: string;
     sessionHash?: string;
     turn?: number;
+    /** 单次召回显式覆盖知识库范围；缺省读取配置 recallScope（空数组=全部）。 */
+    kbIds?: string[];
   }): Promise<RecallResult>;
   /** 工具/UI 共用的只读证据检索（含 snippet 与降级原因）；按需启用注入的向量 lane。 */
   searchEvidence(query: string, options?: {
     topK?: number;
     docId?: string;
     mode?: "auto" | "lexical" | "hybrid";
+    kbIds?: string[];
   }): Promise<{
     dto: SearchResultDto;
     degraded: boolean;
@@ -641,6 +676,7 @@ declare class RecallEngine {
     evidenceMeta?: WikiSearchOptions["evidenceMeta"];
     nowMs?: number;
     pages?: PageRecord[];
+    kbIds?: string[];
   }): Promise<{
     items: WikiSearchItem[];
     total: number;
@@ -850,6 +886,8 @@ interface CompileInput {
   relatedPageIds?: string[];
   /** 是否请求宿主 LLM 增强（默认 false；仅在 llmEnabled 且 llm 端口可用时生效）。 */
   useLlm?: boolean;
+  /** 目标知识库；缺省保留现有页面归属，新页面取 defaultKbId。 */
+  kbId?: string;
 }
 interface CompileResult {
   ok: boolean;
@@ -872,6 +910,8 @@ interface CompilerDeps {
   llm?: LlmEnhancer;
   /** 配置门控 compilation.llm.enabled（默认 false）；函数形式用于 volatile 即时读取。 */
   llmEnabled?: boolean | (() => boolean);
+  /** 新建页面的默认知识库（函数形式实时读取配置；非法/缺省按页面类型推断）。 */
+  defaultKbId?: () => string;
 }
 declare class CompilerEngine {
   private readonly deps;
@@ -885,6 +925,7 @@ declare class CompilerEngine {
     summary?: string;
     targetPageId?: string;
     useLlm?: boolean;
+    kbId?: string;
     wikiIndex: {
       getChunk: (docId: string, chunkId: number) => Promise<{
         content: string;
@@ -919,6 +960,8 @@ interface ImportResult {
   sha256: string;
   outcome: "imported" | "replaced" | "unchanged";
   degraded: boolean;
+  /** 文档所属知识库。 */
+  kbId: string;
 }
 /** 已通过守卫与幂等/冲突检查、可执行（同步或后台）的导入计划。 */
 interface PreparedImport {
@@ -932,6 +975,8 @@ interface PreparedImport {
   byteSize: number;
   existing: boolean;
   replace: boolean;
+  /** 目标知识库（已校验在注册表内）。 */
+  kbId: string;
 }
 type ImportPlan = {
   kind: "unchanged";
@@ -957,7 +1002,9 @@ declare class ImportService {
     path: string;
     format?: ImportFormat;
     replace?: boolean;
+    kbId?: string;
   }): Promise<ImportPlan>;
+  private resolveKbId;
   /** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
   executeImport(plan: PreparedImport): Promise<ImportResult>;
   private extractDocumentText;

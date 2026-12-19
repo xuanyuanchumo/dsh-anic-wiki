@@ -14,7 +14,7 @@ derived_from: []
 
 > 本目录是 `dsh-anic-wiki` 研究卷与开发文档集的唯一入口。阅读顺序：**研究（为什么这么设计）→ 需求（做什么/验收标准）→ 总体设计 → 详细设计（含数学模型）→ 开发指南 → 测试计划 → 发布流程 → 决策记录**。
 >
-> 当前状态（文档集 0.2.0 / 包版本 0.1.0）：研究卷（01–05 + 6 篇 ADR）与开发文档集（需求 2、总体设计 2、详细设计 3、开发 1、测试 1、发布 1，共 10 篇）已按 **TS + React + Vite + Vitest + Vite+** 技术栈与数学模型升级，并已按全量审计回写实现：默认测试 36 个测试文件 173 项通过 + 基准 1 项跳过（共 37 文件 / 174 项）、17 道门禁在 DSH 自带 Node 24.22.3 下全绿、`vp check` 173 文件 0 告警；Host/Client 构建（host.js 268,954 B / host.d.ts 29,641 B / client.js 46,738 B）、10 个 `awiki_*` 工具、宿主 LLM 复用（`ctx.llm` + `agentDefaultModel`）、`ctx.subprocess` 文档提取与纯 Node DOCX 回退、none/embedding 向量 lane、CJK 短查询回退、两阶段审批与 Error Book、双通道观测均落地。真实 DSH `0.3.0-rc.4` 契约已完成：`settings.configure({auto:true})`/volatile 实时生效、`output.render` 与受支持 Schema 子集、真实 `(session,event)` 折叠与无 session pre-step 归因、审批 `exec.agent` 透传、`sessionRecords` 实验接缝诚实降级；2026-12-19 客户端按官方 `slots.md`/`client-modules.md` 实现**双入口**（[ADR-006](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md)）：会话页签「Anic Wiki/知识库」（`conversation.view`，entry `inject` hooks 可观测配置源）+ 左侧栏入口 `sidebar.panellist` 与全局面板 `main`（同 id `dsh-anic-wiki`，`scope: root`，主面板无 composer 预留、`<h1>` 标题、可选 `layout` 返回会话；仅 main 注册成功才挂侧栏行，无 layout 不显示返回按钮，侧栏图标内联 SVG）；同时完成文件守卫符号链接/字节上限、Vault 旧布局读取、提案/队列配额、观测清理回放、证据混合融合、路由过滤、UI 配置 0 语义与 `routePrefix:"//"` 修复、Unicode 码点校验、参数解析单一实现与内存倒排同分容量修复等加固（新增 `hardening-stores.test.ts`/`hardening-engines.test.ts`/`sidebar-panel.test.tsx`）；真实隔离沙箱与无头 Chrome 已验证「Anic Wiki/知识库」页签四视图真实只读 API 200、0 console error，以及本轮左侧栏入口/全局面板/四页签/真实 `/search`/返回会话专项探针与修正选择器后的会话页签 `[role=tab]` 专项复验（均 `ERRORS=[]`、stderr 空），记录见 [宿主冒烟记录](05-测试/宿主冒烟记录.md) §2.4/§2.6；Issue #8 进一步修复 `[data-anic-wiki]` 作用域选择器与根 `<section>` 失配（`display:contents` 外层作用域节点，真实宿主计算样式确认根 flex/padding/max-width/overflow 生效）、`normalizeRoutePrefix` 拒绝 `//evil` 与点段、两端整数配置校验、`refreshIntervalMs=0` 禁用可见性自动刷新、`maxSearchResults` 热收缩重跑、超长检索清空 `lastQuery`、`ctx.effect` 清理绑定与 `layout` 延迟解析，新增 `workbench-hardening.test.tsx`（4 项）等回归（记录见宿主冒烟记录 §2.7）；2026-12-20 Issue #10 进一步完成客户端主题/并发/可访问性/安全边界加固：工作台 CSS 按 DSH 官方主题真实令牌重写（`tertiary` 状态色、`0.5px` `border-l2`、focus ring、clearance、hover/reduced-motion 媒体查询）并以插件自有 `[data-anic-wiki]{display:contents}` 规则取代内联样式；抽取 `use-workbench.ts` 合并后台状态刷新、拆分轮询 effect、`limit`/上限热更新重跑在途检索、卸载 abort 与迟到响应保护；`useId` 实例前缀、移除 `maxLength` 按码点校验与 `aria-invalid`/`aria-describedby`、复制反馈 `aria-live` 播报；`isCrossSite` 拒绝 `same-site`/未知 `Sec-Fetch-Site` 并归一 `Origin`/`Host`；配置 Proxy 自有属性探测与嵌套 `ui` 引用订阅；loader 复用更新单一样式节点；新增 5 个测试文件（共 16 项），隔离真实宿主双探针与 `HARDENING_STATE` 均通过（记录见宿主冒烟记录 §2.8）。实现状态、已知差异与剩余 S5 项见 [开发指南 §1](04-开发/01-开发指南.md)。
+> 当前状态（文档集 0.2.0 / 包版本 0.1.0）：研究卷（06 篇 + 7 篇 ADR）与开发文档集（需求 2、总体设计 2、详细设计 3、开发 1、测试 1、发布 1，共 10 篇）已按 **TS + React + Vite + Vitest + Vite+** 技术栈与数学模型升级，并完成多知识库分型与无表情现代化前端迭代（[ADR-007](07-决策/ADR-007-多知识库分型与无表情现代前端.md)、[06 号研究](01-研究/06-多知识库分型与宿主入口能力差异.md)）：内置 `general/experience/project` + 配置扩展 `knowledgeBases.custom[]`（≤16）贯穿配置、Vault/SQLite（v2 幂等迁移）、导入、编译、召回、五个工具、只读 `/search?kb=` 与 `StatusDto.knowledgeBases`；前端以内联 SVG `Icon` 替代所有 emoji/符号图标，拆分 `chrome.module.css`/`status-panel.module.css`/`workbench.module.css` 并新增知识库分型卡片、检索范围筛选、召回 `kbScope`、提案 `kbId` 徽标；明确 `conversation.view`/`main`/`sidebar.panellist` 三入口能力差异与旧宿主 fail-soft。真实 DSH `0.3.0-rc.4` 沙箱、隔离安装与双入口探针记录见 [宿主冒烟记录](05-测试/宿主冒烟记录.md) §2.4/§2.6/§2.7/§2.8/§2.9；实现状态、验证数字与剩余 S5 项见 [开发指南 §1](04-开发/01-开发指南.md)。**当前验证基线（2026-12-20）**：`pnpm run verify` 17 道门禁全绿；测试 40 文件 190 项通过 + 基准 1 项跳过（共 41 文件 / 191 项）；All files 覆盖 94.43/85.07/97.5/96.57；`vp check` 180 文件 0 告警；`dist/host.js` 286,002 B、`dist/host.d.ts` 31,597 B、`dist/client.js` 59,636 B（阈值 153,600 B）；真机双探针通过（`ERRORS=[]`、stderr 空）。
 
 ## 1. 文档链与导航
 
@@ -22,15 +22,15 @@ derived_from: []
 
 | 阶段 | 文档 | 状态 | 版本 |
 | ---- | ---- | ---- | ---- |
-| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-28、NFR、去糟粕清单） | current | 0.2.0 |
-| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-13、金标 fixture） | current | 0.2.0 |
+| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-30、NFR、去糟粕清单） | current | 0.2.0 |
+| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-15、金标 fixture） | current | 0.2.0 |
 | 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.2.0 |
 | 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.2.0 |
 | 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、只读 API） | current | 0.2.0 |
 | 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.2.0 |
 | 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.2.0 |
 | 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、17 道门禁、S5 沙箱） | current | 0.2.0 |
-| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api、45+10 验收 ID、UC-13/FR-28、S5-9） | current | 0.2.0 |
+| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api、45+10 验收 ID、UC-14/15、FR-29/30、S5-9） | current | 0.2.0 |
 | 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.2.0 |
 
 ### 1.2 研究卷与决策（设计依据）
@@ -43,12 +43,14 @@ derived_from: []
 | 研究 | [03 · 开发与发布工作流规范](01-研究/03-开发与发布工作流规范.md) | current | 0.2.0 |
 | 研究 | [04 · 追溯矩阵与路线图](01-研究/04-追溯矩阵与路线图.md) | current | 0.2.0 |
 | 研究 | [05 · 上游源码解剖与整合方案](01-研究/05-上游源码解剖与整合方案.md) | current | 0.2.0 |
+| 研究 | [06 · 多知识库分型与宿主入口能力差异](01-研究/06-多知识库分型与宿主入口能力差异.md) | current | 0.2.0 |
 | 决策 | [ADR-001 双平面分治与单裁决器](07-决策/ADR-001-双平面分治与单裁决器.md) | current | 0.2.0 |
 | 决策 | [ADR-002 证据存储可插拔与降级可见](07-决策/ADR-002-证据存储可插拔与降级可见.md) | current | 0.2.0 |
 | 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.2.0 |
 | 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.2.0 |
 | 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.2.0 |
 | 决策 | [ADR-006 客户端双入口：会话页签与左侧栏全局面板](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | current | 0.2.0 |
+| 决策 | [ADR-007 多知识库分型与无表情现代前端](07-决策/ADR-007-多知识库分型与无表情现代前端.md) | current | 0.2.0 |
 
 > 说明：文档链按阶段组织（`01-研究`、`01-需求`、`02-总体设计`、`03-详细设计`、`04-开发`、`05-测试`、`06-发布`、`07-决策`）。实现期产生的 `宿主冒烟记录.md`、`基准记录.md`、`发布记录.md` 在首次执行时创建并登记到本页与 manifest。研究卷保留不删；实现期设计变更以“新增 ADR + 更新详细设计”方式记录。
 
@@ -59,7 +61,7 @@ derived_from: []
 | 文档集版本（文档轨） | `docs/doc-manifest.json.docVersion` | 0.2.0 | 每篇 frontmatter 的 `version` 与根 `README.md` 文档集版本等于该值 |
 | 包版本（包轨） | `package.json.version`（当前 `0.1.0`） | `dsh-plugin.json`、`src/version.ts`、`CHANGELOG.md` 最新版本段与 git 标签 `vX.Y.Z` 一致；与文档轨独立，不要求相等 |
 | Vault 模式版本 | 设计常量 `VAULT_SCHEMA_VERSION` | 草案 v1 | 页面 frontmatter 与索引各自带版本，独立迁移 |
-| 证据库模式版本 | 代码常量 `EVIDENCE_SCHEMA_VERSION=1` | v1 | 当前用于索引哈希语义，SQLite 暂未写 `user_version`；未来迁移再启用 |
+| 证据库模式版本 | 代码常量 `EVIDENCE_SCHEMA_VERSION=2` | v2 | `documents.kb_id` 新列；`open()` 幂等检测缺列并 `ALTER TABLE ... DEFAULT 'general'` 后写 `PRAGMA user_version=2`；`indexHash` 纳入 `kb_id` |
 | 宿主已验证基线 | 隔离沙箱实测 | DSH Desktop `0.3.0-rc.4`（`engines.node >=24.22.3`） | 仅记录实测版本，不设 `engines.dsh` 上界 |
 | 工具链基线 | ADR-005 | TypeScript strict；Vite+ 1.11.x（`vp` / Vite 8 / Vitest 4 via `vite-plus/test`）；React 19.3；pnpm 11.25.0 | 单一 `vite.config.ts`；发布只含 `dist/` |
 | 上游参考基线 | 05 号文档 §2 取证表（四个 MIT 仓库的 commit） | 固定至所列 commit | 只作设计与归属参考，不作运行时依赖；UI 不照搬 |
@@ -70,7 +72,7 @@ derived_from: []
 2. **SSOT 优先**：设计文档的 `source_of_truth` 指向代码、清单或配置文件（配置真相源 `src/contracts/config.ts`（类型）+ `src/config.ts`（Schema/默认值）+ `src/config-normalize.ts`（规范化/实时读取），共享 DTO `src/shared/ui-api.ts`，数学公式见数学模型文档）。文档与代码冲突时以代码为准，并回写文档。
 3. **默认不新建文档**：优先扩展现有文档。确需新建时，先在 `doc-manifest.json` 登记，再更新本页导航表。
 4. **历史靠 Git**：不建归档目录。废弃文档标 `status: legacy` 并写 `superseded_by`，不删除。
-5. **确定性检查**：脚手架建立后，`scripts/check-docs.mjs` 校验 frontmatter、版本一致、文档链、相对链接与 `source_of_truth` 可达；`check-trace` 校验 45 条 QA ID、UP、FR 落点；`sync-version` 校验包轨/文档轨；代码检查统一 `vp check`（类型/Oxlint/Oxfmt）与 `vp test`（Vitest）；以上全部并入 `pnpm run verify`（17 道）。
+5. **确定性检查**：脚手架建立后，`scripts/check-docs.mjs` 校验 frontmatter、版本一致、文档链、相对链接与 `source_of_truth` 可达；`check-trace` 从 SRS 动态发现 `FR-\d{2}` 并校验追溯矩阵落点（当前 FR-01..FR-30）；`sync-version` 校验包轨/文档轨；代码检查统一 `vp check`（类型/Oxlint/Oxfmt）与 `vp test`（Vitest）；以上全部并入 `pnpm run verify`（17 道）。
 6. **中文优先**：正文用中文；术语首次出现给英文；代码、命令、API 名保持原文；公式用标准 LaTeX（行内 `\( ... \)`，独立 `\[ ... \]`），表格内竖线写 `\lvert...\rvert` 或转义 `\|`。
 7. **证据分级**：文中引用宿主行为时标证据等级——`A` 官方文档镜像、`B` 参考仓库代码或测试、`C` 本机探针、`D` 设计推断。
 
@@ -78,7 +80,7 @@ derived_from: []
 
 | 你要做的事 | 先读 |
 | ---- | ---- |
-| 明确要做什么、验收标准与优先级 | 需求规格说明 §3–§4（含 FR-28）+ 验收用例与场景（含 UC-13） |
+| 明确要做什么、验收标准与优先级 | 需求规格说明 §3–§4（含 FR-29/FR-30）+ 验收用例与场景（含 UC-14/UC-15） |
 | 判断方案是否成立、哪里要改 | 02 号文档 §2 方案逐条核对 + §3 宿主契约（含客户端模块） |
 | 看上游怎么取长补短、为什么重接线、UI 为何不照搬 | 05 号文档 §1 结论、§5 整合架构、需求规格说明 §7 去糟粕清单、ADR-005 |
 | 写算法 / 看公式 / 数据结构与不变量 | 数学模型与算法规格 + 核心算法与工具设计 + 数据与存储设计 §1.1 |
@@ -89,7 +91,8 @@ derived_from: []
 | 发布、回退、写发布记录 | 发布流程与检查清单（含 `dsh.client` 与 `dist/` 发布物） |
 | 设计或评审某个质量属性 | 01 号文档对应章节 + 04 号文档追溯矩阵（含风险 R-15/R-16） |
 | 查某个 DSH 接缝的准确语义 | 02 号文档 §3 宿主契约表 + `dsh-plugin-dev-kb` 官方镜像 |
-| 解释为什么这样决策 | 07-决策 下对应 ADR（001–006；客户端双入口与降级见 ADR-006） |
+| 解释为什么这样决策 | 07-决策 下对应 ADR（001–007；客户端双入口见 ADR-006，多知识库与无表情前端见 ADR-007） |
+| 看知识库分型与 DSH 入口能力差异 | 06 号研究文档（§3 全链路矩阵、§5 三入口差异、§6 残余风险）+ 宿主集成契约 §12 |
 
 ## 5. 文档变更流程
 

@@ -15,10 +15,11 @@ import {
 } from "../contracts/constants";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
 import { normalizeRoutePrefix, parseIntParam } from "../shared/ui-api";
+import { BUILTIN_KNOWLEDGE_BASES, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
 
 export interface UiDataServices {
   status(): Promise<StatusDto>;
-  search(query: string, limit: number): Promise<SearchResultDto>;
+  search(query: string, limit: number, kb?: string): Promise<SearchResultDto>;
   recall(limit: number): Promise<RecallTraceDto>;
   proposals(limit: number): Promise<ProposalDto>;
 }
@@ -75,6 +76,7 @@ export function createUiHandler(
   services: UiDataServices,
   enabled: () => boolean = () => true,
   routePrefix: string = ROUTE_PREFIX,
+  knownKbIds: () => readonly string[] = () => BUILTIN_KNOWLEDGE_BASES.map((kb) => kb.id),
 ): UiHandler {
   const prefix = normalizeRoutePrefix(routePrefix) ?? ROUTE_PREFIX;
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -120,7 +122,23 @@ export function createUiHandler(
           return;
         }
         const limit = parseIntParam(url.searchParams.get("limit"), 5, UI_MAX_SEARCH_RESULTS);
-        sendJson(res, 200, await services.search(rawQ, limit), headOnly);
+        const rawKb = (url.searchParams.get("kb") ?? "").trim();
+        let kb: string | undefined;
+        if (rawKb && rawKb.toLowerCase() !== "all") {
+          const normalized = normalizeKnowledgeBaseId(rawKb);
+          let known: readonly string[] = [];
+          try {
+            known = knownKbIds();
+          } catch {
+            known = BUILTIN_KNOWLEDGE_BASES.map((item) => item.id);
+          }
+          if (!normalized || !known.includes(normalized)) {
+            sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+            return;
+          }
+          kb = normalized;
+        }
+        sendJson(res, 200, await services.search(rawQ, limit, kb), headOnly);
         return;
       }
       if (sub === "/recall") {

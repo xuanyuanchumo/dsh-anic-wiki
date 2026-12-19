@@ -15,6 +15,7 @@ import {
   type ErrorInfo,
 } from "./views/panels";
 import { WorkbenchHeader, WorkbenchTabs } from "./views/WorkbenchChrome";
+import { defaultKnowledgeBaseSummaries } from "../shared/knowledge-bases";
 import { useWorkbench, type WorkbenchDataProps } from "./use-workbench";
 
 export type { WorkbenchSurface };
@@ -35,6 +36,10 @@ export function Workbench(props: WorkbenchProps = {}) {
   const rawId = useId();
   const idPrefix = `awiki-${rawId.replace(/[^a-zA-Z0-9_-]/g, "") || "x"}`;
   const wb = useWorkbench(props);
+  const kbOptions = (wb.status?.knowledgeBases ?? defaultKnowledgeBaseSummaries()).map((kb) => ({
+    id: kb.id,
+    label: kb.label,
+  }));
 
   return (
     <div
@@ -88,6 +93,9 @@ export function Workbench(props: WorkbenchProps = {}) {
             explainQuery={wb.lastQuery}
             err={wb.searchErr}
             onRetry={wb.retrySearch}
+            kbFilter={wb.kbFilter}
+            kbOptions={kbOptions}
+            onKbFilterChange={wb.changeKbFilter}
           />
         ) : null}
         {wb.tab === "recall" ? (

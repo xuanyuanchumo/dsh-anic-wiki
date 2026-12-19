@@ -9,6 +9,7 @@ import { objectSchema } from "../contracts/tools";
 import { DomainError, failEnvelope, okEnvelope } from "../contracts/errors";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optStr } from "./validate";
+import { optToolKb } from "./kb";
 
 const COMPILE_SCHEMA = objectSchema({
   docId: { type: "string", description: "证据文档 ID（≤128 字符，与 chunkIds 搭配）" },
@@ -23,6 +24,7 @@ const COMPILE_SCHEMA = objectSchema({
     description: "目标页面 ID（kebab-case，≤64 字符）；缺省按摘要生成",
   },
   useLlm: { type: "boolean", description: "是否请求宿主 LLM 增强（默认关闭，离线回退模板）" },
+  kb: { type: "string", description: "目标知识库 ID（缺省保留现有归属，新页取 defaultWrite）" },
 });
 
 export function createCompileTool(rt: ToolRuntime) {
@@ -52,6 +54,7 @@ export function createCompileTool(rt: ToolRuntime) {
         const summary = optStr(args, "summary", 4000);
         const targetPageId = optStr(args, "targetPageId", 64);
         const useLlm = optBool(args, "useLlm", false);
+        const kb = optToolKb(rt.config, optStr(args, "kb", 40));
         let degraded = false;
         if (useLlm && !rt.config.compilation.llm.enabled) degraded = true;
 
@@ -63,6 +66,7 @@ export function createCompileTool(rt: ToolRuntime) {
             ...(summary ? { summary } : {}),
             ...(targetPageId ? { targetPageId } : {}),
             ...(useLlm ? { useLlm: true } : {}),
+            ...(kb ? { kbId: kb } : {}),
             wikiIndex: { getChunk: (d, c) => rt.index.getChunk(d, c) },
           });
         } else {
@@ -70,6 +74,7 @@ export function createCompileTool(rt: ToolRuntime) {
             ...(summary ? { summary } : {}),
             ...(targetPageId ? { targetPageId } : {}),
             ...(useLlm ? { useLlm: true } : {}),
+            ...(kb ? { kbId: kb } : {}),
           });
         }
         if (result.degraded) degraded = true;
@@ -102,6 +107,7 @@ export function createCompileTool(rt: ToolRuntime) {
               committed: true,
               proposalId: proposal.proposalId,
               pageId: proposal.targetPageId,
+              kbId: proposal.kbId ?? proposal.patch.kbId,
               status: pub.status,
               sha256: pub.sha256,
               validation: result.validation,
@@ -122,6 +128,7 @@ export function createCompileTool(rt: ToolRuntime) {
             committed: false,
             proposalId: proposal.proposalId,
             pageId: proposal.targetPageId,
+            kbId: proposal.kbId ?? proposal.patch.kbId,
             status: pub.status,
             validation: result.validation,
             ...llmMeta,

@@ -7,6 +7,7 @@
  */
 import Schema from "@deepseek-ai/schemastery";
 import type { AnicWikiConfig } from "./contracts/config";
+import { DEFAULT_KB_ID } from "./shared/knowledge-bases";
 import {
   DEFAULT_BUDGET,
   DEFAULT_DEADLINE_MS,
@@ -24,6 +25,7 @@ export type { AnicWikiConfig } from "./contracts/config";
 
 export const DEFAULT_CONFIG: AnicWikiConfig = {
   evidence: { maxSourceBytes: MAX_SOURCE_BYTES, vector: { enabled: false } },
+  knowledgeBases: { defaultWrite: DEFAULT_KB_ID, recallScope: [], custom: [] },
   compilation: { autoCapture: { mode: "proposal" }, llm: { enabled: false } },
   recall: {
     enabled: true,
@@ -63,6 +65,28 @@ function buildSchema(): unknown {
         enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane"),
       }).default({}),
     }).default({}),
+    knowledgeBases: Schema.object({
+      defaultWrite: Schema.string()
+        .default(DEFAULT_KB_ID)
+        .description("默认写入知识库 ID（general/experience/project 或自定义）"),
+      recallScope: Schema.array(Schema.string())
+        .default([])
+        .description("逐轮召回知识库范围；空数组表示全部"),
+      custom: Schema.array(
+        Schema.object({
+          id: Schema.string().description("自定义知识库 ID（kebab-case）"),
+          label: Schema.string().description("展示名称"),
+          description: Schema.string().default("").description("用途说明"),
+          captureMode: Schema.union(["off", "proposal"])
+            .default("proposal")
+            .description("自动捕获模式"),
+        }),
+      )
+        .default([])
+        .description("可扩展知识库（最多 16 个）"),
+    })
+      .default({})
+      .volatile(),
     compilation: Schema.object({
       autoCapture: Schema.object({
         mode: Schema.union(["off", "proposal"])

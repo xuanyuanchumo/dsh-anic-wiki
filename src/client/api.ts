@@ -31,7 +31,7 @@ export type UiFetcher = (input: string, init?: RequestInit) => Promise<Response>
 
 export interface UiApi {
   status(signal?: AbortSignal): Promise<StatusDto>;
-  search(query: string, limit: number, signal?: AbortSignal): Promise<SearchResultDto>;
+  search(query: string, limit: number, signal?: AbortSignal, kb?: string): Promise<SearchResultDto>;
   recall(limit: number, signal?: AbortSignal): Promise<RecallTraceDto>;
   proposals(limit: number, signal?: AbortSignal): Promise<ProposalDto>;
   prefix: string;
@@ -128,9 +128,9 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
   return {
     prefix: safePrefix,
     status: (signal) => getJson(buildUiUrl(safePrefix, "status"), isStatusDto, doFetch, signal),
-    search: (query, limit, signal) =>
+    search: (query, limit, signal, kb) =>
       getJson(
-        buildUiUrl(safePrefix, "search", { q: query, limit }),
+        buildUiUrl(safePrefix, "search", { q: query, limit, ...(kb ? { kb } : {}) }),
         isSearchResultDto,
         doFetch,
         signal,

@@ -12,7 +12,13 @@ import {
   UI_MAX_SEARCH_RESULTS,
   UI_MIN_REFRESH_INTERVAL_MS,
 } from "../contracts/constants";
-import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "./dto";
+import type {
+  KnowledgeBaseSummaryDto,
+  ProposalDto,
+  RecallTraceDto,
+  SearchResultDto,
+  StatusDto,
+} from "./dto";
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -36,6 +42,24 @@ const PROPOSAL_KINDS = new Set(["chronicle", "page", "repair"]);
 const PROPOSAL_STATUSES = new Set(["pending", "committed", "denied", "expired"]);
 const EVIDENCE_BACKENDS = new Set(["sqlite-fts5", "memory", "unavailable"]);
 const VAULT_MODES = new Set(["fs", "memory", "unavailable"]);
+const KB_KINDS = new Set(["general", "experience", "project", "custom"]);
+const KB_CAPTURE_MODES = new Set(["off", "proposal"]);
+
+function isKbSummary(v: unknown): v is KnowledgeBaseSummaryDto {
+  if (!isObj(v)) return false;
+  return (
+    isStr(v.id) &&
+    isStr(v.kind) &&
+    KB_KINDS.has(v.kind) &&
+    isStr(v.label) &&
+    isStr(v.description) &&
+    typeof v.builtin === "boolean" &&
+    isStr(v.captureMode) &&
+    KB_CAPTURE_MODES.has(v.captureMode) &&
+    isNum(v.documents) &&
+    isNum(v.pages)
+  );
+}
 
 export function isSearchResultDto(v: unknown): v is SearchResultDto {
   if (!isObj(v) || !Array.isArray(v.items) || typeof v.truncated !== "boolean") return false;
@@ -72,7 +96,8 @@ function isRecallTraceItem(v: unknown): v is RecallTraceDto["items"][number] {
     isStrArray(v.droppedIds) &&
     (planes === undefined || planes === null || (isStr(planes) && DROPPED_PLANES.has(planes))) &&
     typeof v.degraded === "boolean" &&
-    isStr(v.createdAt)
+    isStr(v.createdAt) &&
+    (v.kbScope === undefined || isStrArray(v.kbScope))
   );
 }
 
@@ -116,6 +141,9 @@ export function isStatusDto(v: unknown): v is StatusDto {
   if (!isNum(tools.registered) || !isNum(tools.failed)) return false;
   const ui = v.ui;
   if (typeof ui.enabled !== "boolean" || !isStr(ui.reason)) return false;
+  if (v.knowledgeBases !== undefined) {
+    if (!Array.isArray(v.knowledgeBases) || !v.knowledgeBases.every(isKbSummary)) return false;
+  }
   if (v.lastRecall !== null && !isRecallTraceItem(v.lastRecall)) return false;
   return true;
 }
@@ -140,7 +168,8 @@ export function isProposalDto(v: unknown): v is ProposalDto {
       PROPOSAL_STATUSES.has(it.status) &&
       isStr(it.summary) &&
       isStr(it.createdAt) &&
-      isStrArray(it.sources)
+      isStrArray(it.sources) &&
+      (it.kbId === undefined || isStr(it.kbId))
     );
   });
 }

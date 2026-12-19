@@ -15,6 +15,11 @@ import type {
 import { DomainError } from "../contracts/errors";
 import { sha256Hex } from "../core/hash";
 import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
+import {
+  inferLegacyKnowledgeBaseId,
+  normalizeKnowledgeBaseId,
+  pageKnowledgeBaseId,
+} from "../shared/knowledge-bases";
 import type { ErrorBookStore } from "../stores/errorbook-store";
 import type { ProposalStore } from "../stores/proposal-store";
 import { applyLlmEnhancement, reviewCompiledDraft, slugTitle } from "./compiler-llm";
@@ -47,6 +52,8 @@ export interface CompileInput {
   relatedPageIds?: string[];
   /** 是否请求宿主 LLM 增强（默认 false；仅在 llmEnabled 且 llm 端口可用时生效）。 */
   useLlm?: boolean;
+  /** 目标知识库；缺省保留现有页面归属，新页面取 defaultKbId。 */
+  kbId?: string;
 }
 
 export interface CompileResult {
@@ -68,6 +75,8 @@ export interface CompilerDeps {
   llm?: LlmEnhancer;
   /** 配置门控 compilation.llm.enabled（默认 false）；函数形式用于 volatile 即时读取。 */
   llmEnabled?: boolean | (() => boolean);
+  /** 新建页面的默认知识库（函数形式实时读取配置；非法/缺省按页面类型推断）。 */
+  defaultKbId?: () => string;
 }
 
 export class CompilerEngine {
@@ -101,6 +110,12 @@ export class CompilerEngine {
       (id) => pages.some((p) => p.pageId === id) && id !== pageId,
     );
     const type = input.type ?? (evidence.length > 0 ? "concept" : "other");
+    const configuredDefault = normalizeKnowledgeBaseId(this.deps.defaultKbId?.());
+    const kbId =
+      normalizeKnowledgeBaseId(input.kbId) ??
+      (existing
+        ? pageKnowledgeBaseId(existing)
+        : (configuredDefault ?? inferLegacyKnowledgeBaseId(type)));
 
     const llmRequestedAllowed = this.llmEnabled();
     const enhanced = await applyLlmEnhancement({
@@ -137,6 +152,7 @@ export class CompilerEngine {
     ].join("\n");
     const draft: PageDraftInput = {
       pageId,
+      kbId,
       title,
       type,
       aliases: input.aliases ?? [],
@@ -197,6 +213,7 @@ export class CompilerEngine {
       baseSha256: existing?.sha256 ?? null,
       patch: {
         operation: existing ? "update" : "create",
+        kbId,
         title,
         type,
         aliases: draft.aliases ?? [],
@@ -205,6 +222,7 @@ export class CompilerEngine {
         body,
         sources: refs,
       },
+      kbId,
       sources: refs,
       summary: draft.summary || title,
       origin: "compile",
@@ -231,6 +249,7 @@ export class CompilerEngine {
     summary?: string;
     targetPageId?: string;
     useLlm?: boolean;
+    kbId?: string;
     wikiIndex: {
       getChunk: (
         docId: string,
@@ -261,6 +280,7 @@ export class CompilerEngine {
       ...(input.summary ? { summary: input.summary } : {}),
       ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
       ...(input.useLlm ? { useLlm: true } : {}),
+      ...(input.kbId ? { kbId: input.kbId } : {}),
       evidence,
     });
   }

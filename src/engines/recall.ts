@@ -8,6 +8,7 @@
 import type { AnicWikiConfig } from "../config";
 import type { LexicalIndex, PageRecord, VectorLane, WikiStore } from "../contracts/ports";
 import type { RecallTraceItem, SearchResultDto, SearchItemDto } from "../shared/dto";
+import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
 import type { IntentRoute } from "../core/intent-score";
 import { sha256Hex } from "../core/hash";
 import { queryTerms, normalizeQuery, escapeFts5Phrase } from "../core/tokenize";
@@ -24,6 +25,13 @@ import { searchWikiPages, type WikiSearchItem, type WikiSearchOptions } from "./
 export interface RecallTraceFull extends RecallTraceItem {
   candidates: Array<{ id: string; plane: "evidence" | "wiki"; score: number }>;
   budget: { max: number; evidence: number; wiki: number };
+  kbScope: string[];
+}
+
+function inKnowledgeBaseScope(pages: PageRecord[], kbIds: string[] | undefined): PageRecord[] {
+  if (kbIds === undefined || kbIds.length === 0) return pages;
+  const allowed = new Set(kbIds);
+  return pages.filter((p) => allowed.has(pageKnowledgeBaseId(p)));
 }
 
 export interface RecallResult {
@@ -114,9 +122,19 @@ export class RecallEngine {
     query: string;
     sessionHash?: string;
     turn?: number;
+    /** 单次召回显式覆盖知识库范围；缺省读取配置 recallScope（空数组=全部）。 */
+    kbIds?: string[];
   }): Promise<RecallResult> {
     const started = (this.deps.now?.() ?? new Date()).getTime();
     const cfg = this.deps.config;
+    const configuredScope = cfg.knowledgeBases.recallScope;
+    const kbScope =
+      input.kbIds !== undefined
+        ? input.kbIds.slice(0, 16)
+        : configuredScope.length > 0
+          ? configuredScope.slice(0, 16)
+          : [];
+    const kbIds: string[] | undefined = kbScope.length > 0 ? kbScope : undefined;
     const traceId = this.nextTraceId();
     const intent = this.router.route(input.query);
     let route: IntentRoute = intent.route;
@@ -135,6 +153,7 @@ export class RecallEngine {
       const ev = await this.searchEvidence(nq.normalized, {
         topK: cfg.recall.topK,
         mode: cfg.evidence.vector.enabled ? "hybrid" : "auto",
+        ...(kbIds ? { kbIds } : {}),
       });
       degradedReasons.push(...ev.dto.degradedReasons);
       for (const item of ev.dto.items) {
@@ -158,7 +177,7 @@ export class RecallEngine {
 
     const wikiItems: WikiSearchItem[] = [];
     if (route === "wiki" || route === "both") {
-      const pages = await this.deps.wiki.listPages();
+      const pages = inKnowledgeBaseScope(await this.deps.wiki.listPages(), kbIds);
       const wikiRes = searchWikiPages({
         query: input.query,
         pages,
@@ -192,6 +211,7 @@ export class RecallEngine {
       droppedPlanes: plan.droppedPlanes,
       degraded: degradedReasons.length > 0,
       createdAt: (this.deps.now?.() ?? new Date()).toISOString(),
+      kbScope,
       candidates: [
         ...evidenceCandidates.map((c) => ({
           id: c.id,
@@ -219,7 +239,12 @@ export class RecallEngine {
   /** 工具/UI 共用的只读证据检索（含 snippet 与降级原因）；按需启用注入的向量 lane。 */
   async searchEvidence(
     query: string,
-    options: { topK?: number; docId?: string; mode?: "auto" | "lexical" | "hybrid" } = {},
+    options: {
+      topK?: number;
+      docId?: string;
+      mode?: "auto" | "lexical" | "hybrid";
+      kbIds?: string[];
+    } = {},
   ): Promise<{ dto: SearchResultDto; degraded: boolean }> {
     return searchEvidenceHybrid(
       {
@@ -241,6 +266,7 @@ export class RecallEngine {
       evidenceMeta?: WikiSearchOptions["evidenceMeta"];
       nowMs?: number;
       pages?: PageRecord[];
+      kbIds?: string[];
     } = {},
   ): Promise<{
     items: WikiSearchItem[];
@@ -248,7 +274,8 @@ export class RecallEngine {
     degraded: boolean;
     degradedReasons: string[];
   }> {
-    const pages = options.pages ?? (await this.deps.wiki.listPages());
+    const kbIds = options.kbIds;
+    const pages = inKnowledgeBaseScope(options.pages ?? (await this.deps.wiki.listPages()), kbIds);
     const res = searchWikiPages({
       query,
       pages,
