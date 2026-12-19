@@ -1,7 +1,7 @@
 {
   "manifestVersion": "1",
   "docVersion": "0.2.0",
-  "updated": "2026-12-17",
+  "updated": "2026-12-19",
   "docs": [
     {
       "id": "root-readme",
@@ -168,6 +168,13 @@
       "id": "adr-005",
       "path": "docs/07-决策/ADR-005-TypeScript与React工具链.md",
       "title": "ADR-005 TypeScript、React 与 Vite+ 统一工具链",
+      "status": "current",
+      "version": "0.2.0"
+    },
+    {
+      "id": "adr-006",
+      "path": "docs/07-决策/ADR-006-客户端双入口与左侧栏全局面板.md",
+      "title": "ADR-006 客户端双入口：会话页签与左侧栏全局面板",
       "status": "current",
       "version": "0.2.0"
     }

@@ -17,9 +17,9 @@ derived_from: []
 - **证据平面（Evidence Plane）**：来源驱动的文档切块、词法检索与可选向量检索，回答“原文怎么说”。
 - **编译平面（Compilation Plane）**：会话驱动的 Wiki 编译、自动捕获与 RRF 召回，回答“关于这个主题积累了什么”。
 - **共享会话集成层与治理层**：统一意图路由、Token 预算裁决、写入审批、降级可见性、可观测双通道与解释面。
-- **只读 React 工作台（Client 视图层）**：按 DSH Cordis 客户端契约（`apply/inject` + `ctx.slots.inject("conversation.view", …)` 两参数注册）在会话视图提供「Anic Wiki/知识库」页签，含状态/检索/召回 trace/提案四视图；支持键盘 ARIA 页签、搜索结果上限与 500 字校验、引用复制与关键词高亮、召回/提案筛选与条数上限、降级/健康告警、错误重试与配置热更新；只调用同源只读 GET API，不提供写入/审批/删除按钮。
+- **只读 React 工作台（双入口，Client 视图层）**：按 DSH Cordis 客户端契约（`apply/inject=["slots"]` + `ctx.slots.inject` 声明感知）提供会话页签「Anic Wiki/知识库」（`conversation.view`）与左侧栏入口「Anic Wiki 知识库」+ 全局面板（`sidebar.panellist` + `main` keyed slot，id/key 同为 `dsh-anic-wiki`、`scope: root`；主面板无 composer 预留、最大宽度 1180px 居中、`<h1>` 标题，并在 `layout` 服务存在时提供「← 返回会话」）；仅 `main` 注册成功才挂侧栏行（支持任意声明顺序，无 main 不挂侧栏行避免死链）；状态/检索/召回 trace/提案四视图；支持键盘 ARIA 页签、按 Unicode 码点校验 1–500 字、搜索上限 3/5/10、引用复制与关键词高亮、召回/提案筛选与条数上限、降级/健康告警、错误重试与配置热更新（`refreshIntervalMs=0` 可禁用轮询）；只调用同源只读 GET API，不提供写入/审批/删除按钮；侧栏图标为内联 SVG，不依赖 `[data-anic-wiki]` 样式作用域。
 
-本仓库当前处于**实现落地与文档集 0.2.0 对齐**阶段（`main`）：研究卷（5 篇）+ 5 篇 ADR + 开发文档集（需求 2 + 总体设计 2 + 详细设计 3 + 开发 1 + 测试 1 + 发布 1，共 10 篇）齐备（`docVersion: 0.2.0`）；Host（`dist/host.js`，零运行时依赖）、只读 React 19 工作台（`dist/client.js`）、10 个 `awiki_*` 工具、3 个 `/awiki-*` 命令、只读 UI API、可观测双通道与 17 道门禁（DSH 自带 Node 24.22.3 下全绿；29 个测试文件 142 项通过 + 基准 1 项跳过，共 30 文件 / 143 项）均已落地；模型复用宿主能力（`ctx.llm` + `agentDefaultModel`），可选适配器经 `ctx.subprocess` 支持 docx/pdf 提取并提供 none/embedding 向量 lane 与纯 Node DOCX 内置回退。2026-12-19 全量审计补齐：客户端按官方规范重构为稳定模块级 `AnicWikiSlotView` + entry `inject: () => ({ hooks: { viewOptions: source } })` 可观测源（懒订阅、稳定 snapshot、值不变不通知），修复文件守卫符号链接/字节上限、Vault 旧 `chronicle/<date>.md` 读取、提案过期与配额、队列终态裁剪、观测清理排队回放、证据混合融合与路由过滤、内存倒排同分 TopK 容量等真实缺陷，并新增 `hardening-stores.test.ts`/`hardening-engines.test.ts`。2026-12-19 GitHub 安装修复：预构建 `dist/` 入库并由 `check-dist-sync` 与 CI 校验同步，不设置 `scripts.prepare`，`dsh plugin add github:xuanyuanchumo/dsh-anic-wiki` 无需在 profile `pnpm-workspace.yaml` 授权 `allowBuilds`。真实隔离沙箱已完成只读 API 与 S5-9 页面渲染验证（「Anic Wiki/知识库」页签、四视图真实 API 200、0 console error），最新代码的真机复验见 [宿主冒烟记录](docs/05-测试/宿主冒烟记录.md)；实现状态与已知差异见 [开发指南 §1](docs/04-开发/01-开发指南.md)。
+本仓库当前处于**实现落地与文档集 0.2.0 对齐**阶段（`main`）：研究卷（5 篇）+ 6 篇 ADR + 开发文档集（需求 2 + 总体设计 2 + 详细设计 3 + 开发 1 + 测试 1 + 发布 1，共 10 篇）齐备（`docVersion: 0.2.0`）；Host（`dist/host.js` 267,031 B，零运行时依赖）、只读 React 19 工作台（`dist/client.js` 43,615 B）、10 个 `awiki_*` 工具、3 个 `/awiki-*` 命令、只读 UI API、可观测双通道与 17 道门禁（DSH 自带 Node 24.22.3 下全绿；`vp check` 166 文件 0 告警；默认测试 30 个文件 151 项通过 + 基准 1 项跳过，共 31 文件 / 152 项；覆盖率 95.33/85.22/98.95/97.37）均已落地；模型复用宿主能力（`ctx.llm` + `agentDefaultModel`），可选适配器经 `ctx.subprocess` 支持 docx/pdf 提取并提供 none/embedding 向量 lane 与纯 Node DOCX 内置回退。2026-12-19 双入口与审计迭代（Issue #5，分支 `feature/ANIC-5-sidebar-main-panel-ui`，合并前）：新增左侧栏 `sidebar.panellist` 入口与 `main` 全局面板（与页签同 id `dsh-anic-wiki`；仅 main 注册成功才挂侧栏行，无 main 不挂侧栏行；无 `layout` 不显示返回按钮；侧栏图标内联 SVG；`dsh.client.inject` 增加 `@deepseek-ai/dsh-client-ui-layout`），并修复 `ui.refreshIntervalMs` 允许 `0` 禁用轮询、`routePrefix:"//"` 归一化漏洞、客户端/服务端校验同语义与冻结快照、Unicode 码点长度校验、`parseIntParam` 单一实现、空/超长查询提交中止在途搜索、不可用后端健康告警与 `WorkbenchChrome↔workbench` 类型循环；真实隔离沙箱已完成侧栏入口/全局面板/返回会话专项探针（`ERRORS=[]`、服务端 stderr 空），记录见 [宿主冒烟记录](docs/05-测试/宿主冒烟记录.md) §2.4/§2.6；实现状态与已知差异见 [开发指南 §1](docs/04-开发/01-开发指南.md)。
 
 ## 安装
 
@@ -73,15 +73,16 @@ dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki
 | [01 · 质量属性研究](docs/01-研究/01-质量属性研究.md) | 可观测性、扩展性、可维护性、可读性、可靠性、性能预算、安全隐私、兼容性八维设计与 45 条验收指标 | 关心“怎么做得好” |
 | [02 · 参考对标与宿主契约](docs/01-研究/02-参考对标与宿主契约.md) | 附件方案逐条核对、DSH 官方契约表（含客户端模块与 React 19）、参考包模式解剖与证据索引 | 关心“依据是什么” |
 | [03 · 开发与发布工作流规范](docs/01-研究/03-开发与发布工作流规范.md) | S0–S9 阶段、17 道门禁矩阵、CI/CD（pnpm + Node 24）、双轨版本纪律、红线与检查清单 | 关心“怎么交付” |
-| [04 · 追溯矩阵与路线图](docs/01-研究/04-追溯矩阵与路线图.md) | 质量场景/UP/FR → 机制 → 验证追溯、ADR 台账（001–005）、风险登记（R-01..R-16）、里程碑 M0–M8、开放问题 Q1–Q13 | 关心“先做什么” |
+| [04 · 追溯矩阵与路线图](docs/01-研究/04-追溯矩阵与路线图.md) | 质量场景/UP/FR → 机制 → 验证追溯、ADR 台账（001–006）、风险登记（R-01..R-17）、里程碑 M0–M8、开放问题 Q1–Q13 | 关心“先做什么” |
 | [05 · 上游源码解剖与整合方案](docs/01-研究/05-上游源码解剖与整合方案.md) | `chancelu/dsh-llmwiki`、`detpecca` llmwiki、`htcqp802/dsh-knowledge-base` 逐仓解剖、能力矩阵、取长补短与 DSH 原生 API 重接线 | 关心“上游怎么用” |
 | [ADR-001](docs/07-决策/ADR-001-双平面分治与单裁决器.md) | 双平面分治与 `agent/pre-step` 单裁决器 | 架构决策 |
 | [ADR-002](docs/07-决策/ADR-002-证据存储可插拔与降级可见.md) | 证据存储可插拔与降级可见 | 存储决策 |
 | [ADR-003](docs/07-决策/ADR-003-可观测性双通道与隐私边界.md) | 可观测性双通道与隐私边界 | 观测决策 |
 | [ADR-004](docs/07-决策/ADR-004-编译写入两阶段审批.md) | 编译写入两阶段审批 | 治理决策 |
 | [ADR-005](docs/07-决策/ADR-005-TypeScript与React工具链.md) | TypeScript、React 与 Vite+ 统一工具链；客户端只读工作台进 v0.1；发布只含 `dist/` | 技术栈/构建决策 |
+| [ADR-006](docs/07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | 客户端双入口：会话页签 + 左侧栏 `sidebar.panellist`/`main` 全局面板；稳定组件、降级矩阵、0 轮询语义与图标内联 SVG | 客户端入口决策 |
 
-## 基线口径（2026-12-17）
+## 基线口径（2026-12-19）
 
 | 对象 | 基线 | 说明 |
 | ---- | ---- | ---- |
@@ -95,8 +96,8 @@ dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki
 
 ## 当前阶段与后续
 
-1. 代码、测试与 17 道门禁已闭环（29 测试文件 142 通过 + 1 基准跳过）；文档集已按实现回写（数学/数据/宿主集成/核心算法/开发指南/测试计划/冒烟记录）。
-2. 分支 `feat/full-audit-closure` 按规范分主题提交；最新代码需在隔离 `DSH_HOME`/`ANIC_WIKI_HOME` 下重跑真机回归（真实 DSH `0.3.0-rc.4` 启停、`/status`、无头 Chrome 页签与 entry hooks 生效、0 console error），不触碰默认 `~/.dsh`。
+1. 代码、测试与 17 道门禁已闭环（默认 30 个测试文件 151 项通过 + 1 个基准文件跳过，共 31 文件 / 152 项；`vp check` 166 文件 0 告警）；文档集已按实现回写（数学/数据/宿主集成/核心算法/开发指南/测试计划/冒烟记录，新增 ADR-006）。
+2. 当前轮 Issue #5（分支 `feature/ANIC-5-sidebar-main-panel-ui`）已完成左侧栏入口与全局面板实现、审计修复、17 道门禁、隔离沙箱与无头 Chrome 双专项真机探针（侧栏入口/全局面板/返回会话 + 会话页签 `[role=tab]` 复验，均 `ERRORS=[]`、服务端 stderr 空；见宿主冒烟记录 §2.6）。后续按 GitHub Flow 提交 PR 并合并，不触碰默认 `~/.dsh`。
 3. 真实模型会话相关 S5-3/4/5/6/7 仍需用户配置模型 Key 后做端到端验证；向量 lane 仍为注入式可选实现（宿主无 embedding 端口，默认 none 并诚实标 `degraded:vector`）；`engines.dsh` 只设下界、不设上界，能力探测失败一律 fail-soft。
 
 ## 版权与来源声明

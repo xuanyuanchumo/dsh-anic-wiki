@@ -5,8 +5,9 @@
  */
 import { useRef, type KeyboardEvent } from "react";
 import styles from "../workbench.module.css";
-
 export type WorkbenchTabId = "status" | "search" | "recall" | "proposals";
+/** conversation：会话页签（预留 composer 空间）；main：左侧栏入口打开的全局面板。 */
+export type WorkbenchSurface = "conversation" | "main";
 
 export const WORKBENCH_TABS: ReadonlyArray<{ id: WorkbenchTabId; label: string }> = [
   { id: "status", label: "状态" },
@@ -20,20 +21,38 @@ export function WorkbenchHeader(props: {
   updatedAt: string | null;
   refreshing: boolean;
   onRefresh: () => void;
+  surface?: WorkbenchSurface | undefined;
+  onBack?: (() => void) | undefined;
 }) {
-  const { prefix, updatedAt, refreshing, onRefresh } = props;
+  const { prefix, updatedAt, refreshing, onRefresh, surface = "conversation", onBack } = props;
+  const isMain = surface === "main";
+  const TitleTag = isMain ? "h1" : "h2";
   return (
-    <header className={styles.header}>
-      <div>
-        <h2 className={styles.title}>Anic Wiki / 知识库</h2>
-        <div className={styles.subtle}>
-          只读工作台 · 同源接口 {prefix}
-          {updatedAt ? ` · 状态更新 ${updatedAt}` : ""}
+    <header className={isMain ? `${styles.header} ${styles.headerMain}` : styles.header}>
+      <div className={styles.titleRow}>
+        {isMain ? (
+          <span className={styles.titleMark} aria-hidden="true">
+            AW
+          </span>
+        ) : null}
+        <div>
+          <TitleTag className={styles.title}>Anic Wiki / 知识库</TitleTag>
+          <div className={styles.subtle}>
+            只读工作台 · 同源接口 {prefix}
+            {updatedAt ? ` · 状态更新 ${updatedAt}` : ""}
+          </div>
         </div>
       </div>
-      <button type="button" className={styles.button} onClick={onRefresh} disabled={refreshing}>
-        {refreshing ? "刷新中…" : "刷新"}
-      </button>
+      <div className={styles.headerActions}>
+        {isMain && onBack ? (
+          <button type="button" className={styles.buttonGhost} onClick={onBack}>
+            ← 返回会话
+          </button>
+        ) : null}
+        <button type="button" className={styles.button} onClick={onRefresh} disabled={refreshing}>
+          {refreshing ? "刷新中…" : "刷新"}
+        </button>
+      </div>
     </header>
   );
 }

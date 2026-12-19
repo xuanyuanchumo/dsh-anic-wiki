@@ -15,7 +15,9 @@ import {
   PROPOSAL_MAX,
   PROPOSAL_TTL_DAYS,
   ROUTE_PREFIX,
+  UI_MAX_REFRESH_INTERVAL_MS,
   UI_MAX_SEARCH_RESULTS,
+  UI_MIN_REFRESH_INTERVAL_MS,
   UI_REFRESH_INTERVAL_MS,
 } from "./contracts/constants";
 
@@ -97,13 +99,28 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
     degraded.push("config:compilation.autoCapture.mode");
   }
   const rawRoutePrefix = unwrap(ui.routePrefix);
-  let routePrefix =
-    typeof rawRoutePrefix === "string" && /^\/[a-z0-9/_-]+$/i.test(rawRoutePrefix)
-      ? rawRoutePrefix
-      : ROUTE_PREFIX;
-  if (rawRoutePrefix !== undefined && routePrefix !== rawRoutePrefix)
+  const trimmedRoutePrefix =
+    typeof rawRoutePrefix === "string" ? rawRoutePrefix.trim().replace(/\/+$/, "") : "";
+  const routePrefixValid = /^\/[a-z0-9/_-]+$/i.test(trimmedRoutePrefix);
+  if (
+    rawRoutePrefix !== undefined &&
+    (!routePrefixValid || trimmedRoutePrefix !== rawRoutePrefix)
+  ) {
     degraded.push("config:ui.routePrefix");
-  routePrefix = routePrefix.replace(/\/+$/, "");
+  }
+  const routePrefix = routePrefixValid ? trimmedRoutePrefix : ROUTE_PREFIX;
+  const rawRefreshInterval = unwrap(ui.refreshIntervalMs);
+  let refreshIntervalMs = UI_REFRESH_INTERVAL_MS;
+  if (rawRefreshInterval !== undefined) {
+    const validRefresh =
+      typeof rawRefreshInterval === "number" &&
+      Number.isFinite(rawRefreshInterval) &&
+      (rawRefreshInterval === 0 ||
+        (rawRefreshInterval >= UI_MIN_REFRESH_INTERVAL_MS &&
+          rawRefreshInterval <= UI_MAX_REFRESH_INTERVAL_MS));
+    if (validRefresh) refreshIntervalMs = Math.floor(rawRefreshInterval as number);
+    else degraded.push("config:ui.refreshIntervalMs");
+  }
   const cfg: AnicWikiConfig = {
     evidence: {
       maxSourceBytes: num(
@@ -221,14 +238,7 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
         degraded,
         "ui.maxSearchResults",
       ),
-      refreshIntervalMs: num(
-        ui.refreshIntervalMs,
-        UI_REFRESH_INTERVAL_MS,
-        500,
-        60000,
-        degraded,
-        "ui.refreshIntervalMs",
-      ),
+      refreshIntervalMs,
     },
     compat: {
       legacyToolNames: bool(compat.legacyToolNames, false, degraded, "compat.legacyToolNames"),

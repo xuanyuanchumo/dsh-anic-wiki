@@ -88,7 +88,7 @@ export function SearchPanel(props: SearchPanelProps) {
         </button>
       </form>
       <div className={styles.subtle}>
-        {query.length}/{MAX_QUERY_CHARS} 字符 · 同源只读检索，结果最多 {maxResults} 条
+        {Array.from(query).length}/{MAX_QUERY_CHARS} 字符 · 同源只读检索，结果最多 {maxResults} 条
       </div>
       {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}
       {loading ? <div className={styles.empty}>检索中…</div> : null}

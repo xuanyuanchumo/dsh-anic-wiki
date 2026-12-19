@@ -147,11 +147,12 @@ export function parseIntParam(raw: string | null, fallback: number, max: number)
   return Math.min(n, max);
 }
 
-/** 校验检索 q：trim 后 1..500 字符，失败返回 null。 */
+/** 校验检索 q：trim 后按 Unicode 码点数 1..500 字符，失败返回 null。 */
 export function parseQueryParam(raw: string | null): string | null {
   if (raw === null) return null;
   const q = raw.trim();
-  if (q.length < 1 || q.length > MAX_QUERY_CHARS) return null;
+  const len = Array.from(q).length;
+  if (len < 1 || len > MAX_QUERY_CHARS) return null;
   return q;
 }
 

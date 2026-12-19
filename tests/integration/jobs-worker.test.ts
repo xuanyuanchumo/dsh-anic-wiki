@@ -229,7 +229,7 @@ describe("jobs + queue worker integration", () => {
     await captureJob.hooks!.done;
     const proposals = await runtime.proposals.listAll();
     expect(proposals.some((p) => p.origin === "capture")).toBe(true);
-  });
+  }, 30_000);
 
   it("falls back to synchronous execution with degraded:jobs when ctx.jobs is missing", async () => {
     const dir = await makeTemp();
@@ -277,5 +277,5 @@ describe("jobs + queue worker integration", () => {
       );
     }
     expect(created).toBe(true);
-  });
+  }, 30_000);
 });

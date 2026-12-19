@@ -172,10 +172,17 @@ describe("client Cordis plugin contract", () => {
       ui: { routePrefix: "/api/custom-kb", refreshIntervalMs: 0, maxSearchResults: 3 },
     });
     expect(inject).toEqual(["slots"]);
-    expect(slotsInject).toHaveBeenCalledTimes(1);
-    expect(slotsInject.mock.calls[0]![0]).toBe("conversation.view");
-    expect(register).toHaveBeenCalledTimes(1);
-    const [entry, component] = register.mock.calls[0]!;
+    expect(slotsInject).toHaveBeenCalledTimes(3);
+    expect(slotsInject.mock.calls.map((c) => c[0])).toEqual([
+      "conversation.view",
+      "main",
+      "sidebar.panellist",
+    ]);
+    expect(register).toHaveBeenCalledTimes(3);
+    const viewCall = register.mock.calls.find(
+      (c) => (c[0] as Record<string, unknown>).name === "conversation.view",
+    )!;
+    const [entry, component] = viewCall;
     expect(entry).toMatchObject({ name: "conversation.view", id: VIEW_ID, order: VIEW_ORDER });
     expect(typeof entry.label).toBe("function");
     expect((entry.label as () => string)()).toBe(VIEW_TITLE);
@@ -190,7 +197,7 @@ describe("client Cordis plugin contract", () => {
     });
     expect(typeof returned).toBe("function");
     returned!();
-    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(dispose).toHaveBeenCalled();
     const afterDispose = injected.hooks.viewOptions.subscribe(() => undefined);
     expect(typeof afterDispose).toBe("function");
     expect(() => afterDispose()).not.toThrow();
@@ -210,8 +217,10 @@ describe("client Cordis plugin contract", () => {
           return dispose;
         },
         register: (def: Record<string, unknown>, component: ComponentType<never>) => {
-          entry = def;
-          registered = component;
+          if (def.name === "conversation.view") {
+            entry = def;
+            registered = component;
+          }
           return dispose;
         },
       },

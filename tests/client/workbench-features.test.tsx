@@ -220,8 +220,10 @@ describe("client view options", () => {
           return () => undefined;
         },
         register: (def: Record<string, unknown>, component: ComponentType<never>) => {
-          entry = def;
-          registered = component;
+          if (def.name === "conversation.view") {
+            entry = def;
+            registered = component;
+          }
           return () => undefined;
         },
       },
@@ -250,22 +252,33 @@ describe("client view options", () => {
     }
   });
 
-  it("reads nested/flat config and clamps unsafe values", () => {
+  it("validates synced config against server ranges and omits unsafe values", () => {
     expect(readClientViewOptions(undefined)).toEqual({});
     expect(readClientViewOptions({ ui: { routePrefix: "/api/custom-kb/" } })).toEqual({
       prefix: "/api/custom-kb",
     });
     expect(
       readClientViewOptions({ routePrefix: "/x", refreshIntervalMs: 999999, maxSearchResults: 99 }),
-    ).toEqual({ prefix: "/x", refreshIntervalMs: 60_000, maxSearchResults: 10 });
+    ).toEqual({ prefix: "/x" });
     expect(
       readClientViewOptions({
         ui: { routePrefix: "https://evil", refreshIntervalMs: -5, maxSearchResults: 0 },
       }),
-    ).toEqual({ refreshIntervalMs: 0, maxSearchResults: 1 });
+    ).toEqual({});
+    expect(readClientViewOptions({ routePrefix: "/x", refreshIntervalMs: 499 })).toEqual({
+      prefix: "/x",
+    });
+    expect(readClientViewOptions({ routePrefix: "/x", refreshIntervalMs: 60001 })).toEqual({
+      prefix: "/x",
+    });
+    expect(readClientViewOptions({ ui: { refreshIntervalMs: 0, maxSearchResults: 10 } })).toEqual({
+      refreshIntervalMs: 0,
+      maxSearchResults: 10,
+    });
     expect(validRoutePrefix("api/nope")).toBeUndefined();
     expect(validRoutePrefix("/api/../evil")).toBeUndefined();
     expect(defaultClientViewOptions().maxSearchResults).toBe(10);
+    expect(Object.isFrozen(createClientViewOptionsSource({}).getSnapshot())).toBe(true);
   });
 });
 
@@ -463,5 +476,55 @@ describe("Workbench features", () => {
     expect(screen.getByRole("button", { name: "刷新" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(calls).toBe(3));
+  });
+
+  it("warns when evidence index or wiki vault is unavailable", async () => {
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) {
+        return json({
+          ...statusDto,
+          evidence: { backend: "unavailable", documents: 0, chunks: 0 },
+          compilation: { vault: "unavailable", pages: 0, proposalsPending: 0 },
+        });
+      }
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    expect(await screen.findByText("证据索引不可用")).toBeTruthy();
+    expect(screen.getByText("Wiki Vault 不可用")).toBeTruthy();
+  });
+
+  it("aborts an in-flight search when the next submission fails validation", async () => {
+    let pendingSignal: AbortSignal | undefined;
+    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/status")) return json(statusDto);
+      if (url.includes("/search")) {
+        pendingSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          const abort = () => {
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          };
+          if (init?.signal?.aborted) abort();
+          else init?.signal?.addEventListener("abort", abort, { once: true });
+        });
+      }
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findByText("sqlite-fts5 · 1 文档 / 2 片段");
+    fireEvent.click(screen.getByRole("tab", { name: "检索" }));
+    const input = screen.getByLabelText("检索证据");
+    fireEvent.change(input, { target: { value: "知识" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    await waitFor(() => expect(pendingSignal).toBeTruthy());
+    expect(screen.getByRole("button", { name: "检索中…" })).toBeTruthy();
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByText(/请输入检索词/)).toBeTruthy();
+    expect(pendingSignal!.aborted).toBe(true);
+    expect(screen.queryByRole("button", { name: "检索中…" })).toBeNull();
+    expect(screen.getByRole("button", { name: "搜索" })).toBeTruthy();
   });
 });

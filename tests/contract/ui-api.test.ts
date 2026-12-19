@@ -24,9 +24,13 @@ describe("ui-api helpers", () => {
     );
     expect(parseIntParam("99", 5, 10)).toBe(10);
     expect(parseIntParam("abc", 5, 10)).toBe(5);
+    expect(parseIntParam("0", 5, 10)).toBe(5);
+    expect(parseIntParam("2.5", 5, 10)).toBe(5);
     expect(parseQueryParam("  hello  ")).toBe("hello");
     expect(parseQueryParam("   ")).toBeNull();
     expect(parseQueryParam("x".repeat(501))).toBeNull();
+    expect(parseQueryParam("😀".repeat(500))).toBe("😀".repeat(500));
+    expect(parseQueryParam("😀".repeat(501))).toBeNull();
     expect(clampSearchLimit(100, 10)).toBe(10);
     expect(clampSearchLimit(0, 10)).toBe(1);
     expect(resolveUiPrefix()).toBe("/api/anic-wiki");

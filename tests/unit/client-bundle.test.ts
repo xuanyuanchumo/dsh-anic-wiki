@@ -17,6 +17,8 @@ describe("dist/client.js", () => {
     expect(code).toContain("exports.apply");
     expect(code).toContain("exports.inject");
     expect(code).toContain("conversation.view");
+    expect(code).toContain("sidebar.panellist");
+    expect(code).toMatch(/([`"'])main\1/);
     expect(code).toContain("exports.activate");
     expect(code).toContain("exports.deactivate");
     expect(code).toContain("[data-anic-wiki]");
