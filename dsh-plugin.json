@@ -1,0 +1,96 @@
+{
+  "manifestVersion": "0.15",
+  "id": "dsh-anic-wiki",
+  "name": "dsh-anic-wiki",
+  "version": "0.1.0",
+  "license": "MIT",
+  "facets": {
+    "host": {
+      "entry": "dist/host.js",
+      "apiVersion": "v1alpha1"
+    },
+    "client": {
+      "entry": "dist/client.js",
+      "platforms": ["web"]
+    }
+  },
+  "requires": {
+    "contracts": [
+      {
+        "apiVersion": "tools.dsh/v1alpha1",
+        "kind": "Tool"
+      }
+    ]
+  },
+  "permissions": [
+    {
+      "name": "anic-wiki.fs.read",
+      "scope": "filesystem-read",
+      "reason": "anic-wiki 证据平面：只读读取工作区文档与 .dsh 配置以导入证据；所有读取受 FileGuard 根目录白名单约束，不写仓库。"
+    },
+    {
+      "name": "anic-wiki.data.write",
+      "scope": "plugin-data-write",
+      "reason": "仅写 $DSH_HOME/anic-wiki 下的证据库、Vault、队列与观测目录（可由 ANIC_WIKI_HOME 重定向）；关闭观测后零持久化，不写任意路径。"
+    }
+  ],
+  "contributes": {
+    "x-display": [
+      {
+        "title": "dsh-anic-wiki",
+        "description": "双平面知识底座：能引用原文的证据检索 + 会积累的编译 Wiki；本地、零运行时依赖、可降级、只读 React 工作台。"
+      }
+    ],
+    "x-prompt-sections": [
+      {
+        "name": "anic-wiki:snapshot",
+        "order": 100,
+        "summary": "注入 ≤300 token 的慢快照（能力/降级/最近召回摘要）；可在设置中关闭召回后不发布。"
+      }
+    ],
+    "x-tool-namespaces": [
+      {
+        "serverName": "dsh-anic-wiki",
+        "transport": "in-process",
+        "source": "零依赖本地证据检索、编译 Wiki 与治理核心",
+        "publicPrefix": "awiki_",
+        "tools": [
+          "search",
+          "read",
+          "status",
+          "import",
+          "memory_search",
+          "memory_save",
+          "explain",
+          "compile",
+          "lint",
+          "feedback"
+        ],
+        "shellPermission": "无子进程；读取受 FileGuard 约束，写入仅经审批后的 Vault 原子提交与插件数据目录。"
+      }
+    ],
+    "x-components": [
+      {
+        "id": "dsh-anic-wiki",
+        "entry": "dsh-anic-wiki",
+        "defaultEnabled": true,
+        "platforms": ["win32", "linux", "darwin"],
+        "presentation": "单行配置：证据/编译/召回/治理/观测/UI 各带开关；写入默认必须审批。",
+        "tools": [
+          "awiki_search",
+          "awiki_read",
+          "awiki_status",
+          "awiki_import",
+          "awiki_memory_search",
+          "awiki_memory_save",
+          "awiki_explain",
+          "awiki_compile",
+          "awiki_lint",
+          "awiki_feedback"
+        ],
+        "notes": "单包单组件；能力缺失逐面降级不抛错；清单描述可能的能力与权限，不真正注册工具。"
+      }
+    ]
+  },
+  "subscriptions": []
+}

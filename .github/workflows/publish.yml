@@ -1,0 +1,50 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (vX.Y.Z)"
+        required: true
+      dry_run:
+        description: "Dry run without npm publish"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: vars.NPM_PUBLISH_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@^11.5.1
+      - run: pnpm install --frozen-lockfile
+      - name: Verify tag matches version
+        run: node scripts/sync-version.mjs --check
+      - run: pnpm run verify
+      - name: Release checks
+        run: node scripts/check-release.mjs --tag "${{ github.event.inputs.tag || github.ref_name }}"
+      - run: pnpm pack --dry-run
+      - name: Publish
+        if: github.event_name == 'push' || inputs.dry_run == false
+        run: npm publish --access public --provenance --tag latest
+      - name: Verify published version
+        if: github.event_name == 'push' || inputs.dry_run == false
+        run: npm view dsh-anic-wiki version

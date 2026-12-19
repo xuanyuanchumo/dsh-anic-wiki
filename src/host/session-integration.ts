@@ -1,0 +1,280 @@
+/**
+ * 会话侧集成：逐轮自动召回（agent/pre-step）、慢快照（systemPrompt.context）、完成捕获（session/event）。
+ * 职责：pre-step 先 await next() 后注入符合 DSH 消息契约的 recall 用户消息；真实 (session,event) 事件由 TurnCaptureTracker 折叠；
+ *   40ms 级硬截止；每 (session,turn) 一次；捕获 O(1) 入队后微任务处理。
+ * 边界：文本提取/截止/快照纯函数在 session-text；事件折叠在 session-capture；失败一律返回原决策。
+ * 失败模式：召回超时/异常记录日志并透传；捕获只入队，不阻塞 turn/end。
+ * 质量属性：FR-01/02/03、PERF-03、REL-02、SEC-05。
+ */
+import { randomUUID } from "node:crypto";
+import type { AnicWikiConfig } from "../config";
+import type { ActivityEvent } from "../contracts/events";
+import { PLUGIN_RECORD_TYPES, makeRecallSource } from "../contracts/events";
+import type { CaptureQueue } from "../engines/capture-queue";
+import type { RecallEngine } from "../engines/recall";
+import { estimateTokens, sha256Hex } from "../core/hash";
+import type { HostLogger } from "./ctx-get";
+import type { HostProbeResult } from "./host-probe";
+import type { QueueWorker } from "./queue-worker";
+import type { QueueStore } from "../stores/queue-store";
+import {
+  buildSnapshotText,
+  extractLastUserText,
+  findLastUserMessage,
+  isRecallInjectMessage,
+  strVal,
+  withDeadline,
+} from "./session-text";
+import { TurnCaptureTracker, isRecord, sessionIdOf, type CapturedTurn } from "./session-capture";
+
+export interface SessionIntegrationDeps {
+  version: string;
+  config: AnicWikiConfig;
+  logger: HostLogger;
+  now: () => Date;
+  emit: (event: ActivityEvent) => void;
+  recall: RecallEngine;
+  queue: CaptureQueue;
+  queueStore?: QueueStore;
+  worker?: QueueWorker;
+  probe: HostProbeResult;
+  degraded: () => string[];
+  vaultAvailable: () => boolean;
+  proposalCount: () => Promise<number>;
+  saveSessionRecord?: (
+    session: unknown,
+    type: string,
+    data: Record<string, unknown>,
+  ) => Promise<boolean>;
+}
+
+export interface PreStepPayload {
+  messages?: unknown[];
+  turn?: number;
+  step?: number;
+  sessionId?: string;
+  session?: { id?: string };
+  agent?: { session?: { id?: string } };
+  signal?: AbortSignal;
+  [k: string]: unknown;
+}
+
+export interface PreStepDecision {
+  kind: "reject" | "enter";
+  messages?: unknown[];
+  startsRequestSeries?: boolean;
+  [k: string]: unknown;
+}
+
+export type { PreStepDecision as SessionPreStepDecision };
+export { extractLastUserText, isRecallInjectMessage, withDeadline, buildSnapshotText };
+
+export class SessionIntegration {
+  private readonly seenTurns = new Set<string>();
+  private readonly capture = new TurnCaptureTracker();
+  private enqueueChain: Promise<void> = Promise.resolve();
+
+  constructor(private readonly deps: SessionIntegrationDeps) {}
+
+  snapshotText(): string {
+    return buildSnapshotText({
+      version: this.deps.version,
+      config: this.deps.config,
+      probe: this.deps.probe,
+      degraded: this.deps.degraded(),
+      lastTraces: this.deps.recall.listTraces(2),
+    });
+  }
+
+  async statusSnapshot(): Promise<{ tokens: number }> {
+    const text = this.snapshotText();
+    return { tokens: estimateTokens(text) };
+  }
+
+  private markSeen(key: string): boolean {
+    if (this.seenTurns.has(key)) return false;
+    this.seenTurns.add(key);
+    if (this.seenTurns.size > 256) {
+      const first = this.seenTurns.values().next().value;
+      if (typeof first === "string") this.seenTurns.delete(first);
+    }
+    return true;
+  }
+
+  /** pre-step 瀑布回调：先 next()，失败/超时返回原决策。 */
+  async handlePreStep(
+    payload: PreStepPayload,
+    next: () => Promise<PreStepDecision>,
+  ): Promise<PreStepDecision> {
+    const decision = await next();
+    try {
+      const cfg = this.deps.config;
+      if (!cfg.recall.enabled) return decision;
+      if (!decision || decision.kind !== "enter" || !Array.isArray(decision.messages))
+        return decision;
+      if (payload?.signal?.aborted) return decision;
+      const messages = payload.messages;
+      if (!Array.isArray(messages) || messages.length === 0) return decision;
+      const last = findLastUserMessage(messages);
+      if (!last) return decision;
+      const query = last.text;
+      // 真实 DSH pre-step 载荷不含 session；用 agent/inbox/spliced 建立的 messageId→session 映射反查。
+      const explicitSession = payload.session ?? payload.agent?.session;
+      const resolved = this.capture.resolveSession(messages);
+      const sessionObj = explicitSession ?? resolved?.session;
+      const sessionId =
+        strVal(payload.sessionId) ||
+        sessionIdOf(explicitSession) ||
+        resolved?.sessionId ||
+        (last.id ? `msg:${last.id}` : "unknown");
+      const turn = typeof payload.turn === "number" ? payload.turn : 0;
+      const key = `${sessionId}:${turn}`;
+      if (!this.markSeen(key)) return decision;
+      const sessionHash = sha256Hex(sessionId).slice(0, 16);
+      const result = await withDeadline(
+        this.deps.recall.recall({ query, sessionHash, turn }),
+        cfg.recall.deadlineMs,
+      );
+      const { trace, plan } = result;
+      this.deps.emit({
+        ts: this.deps.now().toISOString(),
+        type: "recall",
+        traceId: trace.traceId,
+        route: trace.route,
+        reason: trace.reason,
+        tokens: trace.tokens.total,
+        latencyMs: trace.latencyMs,
+        dropped: trace.droppedIds.length,
+        sessionHash,
+        turn,
+      });
+      if (cfg.observability.sessionRecords && this.deps.saveSessionRecord) {
+        void this.deps
+          .saveSessionRecord(sessionObj, PLUGIN_RECORD_TYPES.recallDecision, {
+            traceId: trace.traceId,
+            route: trace.route,
+            tokens: trace.tokens.total,
+            dropped: trace.droppedIds.length,
+            latencyMs: trace.latencyMs,
+          })
+          .catch(() => undefined);
+      }
+      if (!plan.inject || !result.messageText) return decision;
+      if (decision.messages.some((m) => isRecallInjectMessage(m))) return decision;
+      const inject = {
+        id: randomUUID(),
+        role: "user",
+        source: makeRecallSource(trace.traceId, plan.tokens.total),
+        content: [{ type: "text", text: result.messageText }],
+      };
+      return { ...decision, messages: [...decision.messages, inject] };
+    } catch (err) {
+      this.deps.logger.warn?.(
+        `anic-wiki: 召回失败/超时，已透传原决策：${err instanceof Error ? err.message : String(err)}`,
+      );
+      return decision;
+    }
+  }
+
+  /** session/event 回调：兼容真实 (session, event) 与旧测试合成载荷；只折叠状态，turn/end 入队。 */
+  handleSessionEvent(payload: unknown, second?: unknown): void {
+    try {
+      const parsed = this.extractEvent(payload, second);
+      if (!parsed) return;
+      const action = this.capture.observe(parsed.session, parsed.event);
+      if (!action) return;
+      if (action.kind === "recover") {
+        this.scheduleRecover();
+        return;
+      }
+      const turn = action.payload;
+      queueMicrotask(() => {
+        this.enqueueChain = this.enqueueChain
+          .then(() => this.enqueueAndNotify(turn))
+          .catch((err) => {
+            this.deps.logger.warn?.(
+              `anic-wiki: 捕获入队链异常：${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+      });
+    } catch (err) {
+      this.deps.logger.warn?.(
+        `anic-wiki: session/event 处理失败（已忽略）：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private scheduleRecover(): void {
+    queueMicrotask(() => {
+      try {
+        void (
+          this.deps.worker
+            ? this.deps.worker.recover(this.deps.now().getTime())
+            : this.deps.queueStore?.recoverExpired(this.deps.now().getTime())
+        )?.catch(() => undefined);
+      } catch {
+        /* 忽略恢复异常，保持 O(1) 回调 */
+      }
+    });
+  }
+
+  /** 归一化事件回调参数：真实宿主是 (session, event)，兼容旧合成载荷 (eventWithSession)。 */
+  private extractEvent(
+    payload: unknown,
+    second: unknown,
+  ): { session: unknown; event: Record<string, unknown> } | null {
+    const first = isRecord(payload) ? payload : undefined;
+    const other = isRecord(second) ? second : undefined;
+    let event: Record<string, unknown> | undefined;
+    let session: unknown;
+    if (first && typeof first.type === "string") {
+      event = first;
+      session = other ?? first.session;
+    } else if (other && typeof other.type === "string") {
+      event = other;
+      session = first ?? other.session;
+    } else if (other && isRecord(other.event) && typeof other.event.type === "string") {
+      event = other.event;
+      session = first ?? other.session;
+    } else if (first && isRecord(first.event) && typeof first.event.type === "string") {
+      event = first.event;
+      session = other ?? first.session;
+    }
+    if (!event) return null;
+    return { session: session ?? event.session, event };
+  }
+
+  /** 串行执行：入队（原子写）后通知独立队列 worker；不在 session/event 回调内 drain。 */
+  private async enqueueAndNotify(input: CapturedTurn): Promise<void> {
+    try {
+      const enqueued = await this.deps.queue.enqueueTurn({
+        sessionId: input.sessionId,
+        sessionHash: sha256Hex(input.sessionId).slice(0, 16),
+        turn: input.turn,
+        seq: input.seq,
+        userText: input.userText,
+        assistantText: input.assistantText,
+        memorySaveCalled: input.memorySaveCalled,
+        vaultAvailable: this.deps.vaultAvailable(),
+        mode: this.deps.config.compilation.autoCapture.mode,
+      });
+      if (this.deps.config.observability.sessionRecords && this.deps.saveSessionRecord) {
+        void this.deps
+          .saveSessionRecord(input.session, PLUGIN_RECORD_TYPES.captureDecision, {
+            outcome: enqueued.outcome,
+            reason: enqueued.reason,
+            key: enqueued.key,
+          })
+          .catch(() => undefined);
+      }
+      if (enqueued.outcome === "queued") {
+        if (this.deps.worker) this.deps.worker.notify(input.sessionId);
+        else await this.deps.queue.drain(5);
+      }
+    } catch (err) {
+      this.deps.logger.warn?.(
+        `anic-wiki: 捕获入队失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+}

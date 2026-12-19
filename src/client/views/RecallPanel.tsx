@@ -1,0 +1,128 @@
+/**
+ * 召回视图：最近 trace 列表、路由筛选、条数选择、token/延迟/丢弃面详情。
+ * 边界：仅展示 RecallTraceDto（无正文、仅哈希与计数）；不发起请求。
+ * 质量属性：FR-28、OBS-05、SEC-06。
+ */
+import styles from "../workbench.module.css";
+import type { RecallTraceDto } from "../../shared/dto";
+import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { ROUTE_LABELS, labelOf } from "./format";
+
+export interface RecallPanelProps {
+  recall: RecallTraceDto | null;
+  err: ErrorInfo | null;
+  loading: boolean;
+  limit: number;
+  limitOptions: number[];
+  onLimitChange: (limit: number) => void;
+  routeFilter: string;
+  onRouteFilterChange: (route: string) => void;
+  onRetry: () => void;
+}
+
+export function RecallPanel(props: RecallPanelProps) {
+  const {
+    recall,
+    err,
+    loading,
+    limit,
+    limitOptions,
+    onLimitChange,
+    routeFilter,
+    onRouteFilterChange,
+    onRetry,
+  } = props;
+  const all = recall?.items ?? [];
+  const items = routeFilter === "all" ? all : all.filter((it) => it.route === routeFilter);
+  return (
+    <div
+      className={styles.panel}
+      id="awiki-panel-recall"
+      role="tabpanel"
+      aria-labelledby="awiki-tab-recall"
+      aria-busy={loading}
+    >
+      <div className={styles.toolbar}>
+        <label className={styles.field}>
+          <span className={styles.subtle}>条数</span>
+          <select
+            className={styles.select}
+            aria-label="召回记录条数"
+            value={limit}
+            onChange={(e) => onLimitChange(Number(e.target.value))}
+          >
+            {limitOptions.map((n) => (
+              <option key={n} value={n}>
+                {n} 条
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.field}>
+          <span className={styles.subtle}>路由</span>
+          <select
+            className={styles.select}
+            aria-label="按路由筛选"
+            value={routeFilter}
+            onChange={(e) => onRouteFilterChange(e.target.value)}
+          >
+            <option value="all">全部</option>
+            <option value="evidence">证据</option>
+            <option value="wiki">Wiki</option>
+            <option value="both">证据 + Wiki</option>
+            <option value="none">无召回</option>
+          </select>
+        </label>
+        <button type="button" className={styles.button} onClick={onRetry} disabled={loading}>
+          {loading ? "加载中…" : "刷新召回"}
+        </button>
+      </div>
+      {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}
+      {loading && all.length === 0 ? <div className={styles.empty}>加载召回记录…</div> : null}
+      {!loading && recall && all.length === 0 && !err ? (
+        <div className={styles.empty}>暂无召回记录。</div>
+      ) : null}
+      {recall && all.length > 0 && items.length === 0 ? (
+        <div className={styles.empty}>没有符合筛选条件的召回记录。</div>
+      ) : null}
+      {items.length > 0 ? (
+        <>
+          <div className={styles.subtle} aria-live="polite">
+            显示 {items.length} / {all.length} 条召回记录
+          </div>
+          <ul className={styles.list}>
+            {items.map((tr) => (
+              <li key={tr.traceId} className={styles.item}>
+                <div className={styles.itemHead}>
+                  <span className={styles.mono}>{tr.traceId}</span>
+                  <span className={styles.itemActions}>
+                    <span className={styles.badge}>{labelOf(ROUTE_LABELS, tr.route)}</span>
+                    {tr.degraded ? (
+                      <span className={`${styles.badge} ${styles.badgeWarn}`}>降级</span>
+                    ) : null}
+                  </span>
+                </div>
+                <div className={styles.subtle}>
+                  {tr.createdAt} · 第 {tr.turn} 轮 · 会话{" "}
+                  <span title={tr.sessionHash}>{tr.sessionHash.slice(0, 8)}…</span>
+                </div>
+                <div className={styles.subtle}>
+                  token {tr.tokens.total}（证据 {tr.tokens.evidence} / Wiki {tr.tokens.wiki}）·{" "}
+                  {tr.latencyMs}ms · 丢弃 {tr.droppedIds.length}
+                  {tr.droppedPlanes ? `（${tr.droppedPlanes}）` : ""}
+                </div>
+                <div className={styles.snippet}>原因：{tr.reason}</div>
+                {tr.droppedIds.length > 0 ? (
+                  <details className={styles.details}>
+                    <summary>查看丢弃 ID（{tr.droppedIds.length}）</summary>
+                    <div className={styles.mono}>{tr.droppedIds.join("、")}</div>
+                  </details>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  );
+}

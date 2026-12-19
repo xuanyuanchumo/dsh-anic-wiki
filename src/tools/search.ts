@@ -1,0 +1,56 @@
+/**
+ * awiki_search：证据平面只读检索。
+ * 职责：参数兜底 → RecallEngine.searchEvidence → 紧凑文本 + DTO。
+ * 边界：只读；不注入；向量不可用以 degraded=true 显式标注。
+ * 失败模式：非法参数 AW_BAD_REQUEST；索引不可用 AW_STORE_UNAVAILABLE。
+ * 质量属性：FR-09、REL-05、OBS-02。
+ */
+import { SEARCH_SCHEMA } from "../contracts/tools";
+import { DomainError, okEnvelope } from "../contracts/errors";
+import { truncateSafe } from "../core/sanitize";
+import { makeTool, type ToolRuntime } from "./types";
+import { asObject, guarded, optInt, optStr, reqStr } from "./validate";
+
+export function createSearchTool(rt: ToolRuntime) {
+  return makeTool(
+    "awiki_search",
+    "在已导入证据库中做关键词/混合检索；返回带 docId#chunkId 与偏移的片段，用于引用与后续 awiki_read/compile。",
+    SEARCH_SCHEMA,
+    (raw) =>
+      guarded(async () => {
+        const args = asObject(raw);
+        const query = reqStr(args, "query", 1, 500);
+        const modeRaw = optStr(args, "mode", 16) ?? "auto";
+        if (modeRaw !== "auto" && modeRaw !== "lexical" && modeRaw !== "hybrid") {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            "mode 只能为 auto/lexical/hybrid",
+            "改用合法 mode",
+          );
+        }
+        const topK = optInt(args, "topK", 1, 10, rt.config.recall.topK) ?? 5;
+        const docId = optStr(args, "docId", 128);
+        const res = await rt.recall.searchEvidence(query, {
+          topK,
+          mode: modeRaw,
+          ...(docId ? { docId } : {}),
+        });
+        const items = res.dto.items;
+        const lines = items.map((it, i) => {
+          const fact = truncateSafe(it.snippet.replace(/\s+/g, " ").trim(), 160, "…");
+          return `${i + 1}. [kb:${it.docId}#${it.chunkId}] ${truncateSafe(it.headingPath || "正文", 60, "…")} — ${fact}`;
+        });
+        const head = items.length
+          ? `找到 ${items.length} 条证据（${res.degraded ? "降级模式" : "正常"}）：`
+          : "未找到匹配的证据片段；可尝试更具体的关键词或先 awiki_import 导入资料。";
+        const text = lines.length ? `${head}\n${lines.join("\n")}` : head;
+        rt.emit({
+          ts: rt.now().toISOString(),
+          type: "degrade",
+          ...(res.degraded ? { reason: "vector" } : {}),
+          surface: "tool:search",
+        });
+        return okEnvelope(text, { ...res.dto, query }, res.degraded);
+      }),
+  );
+}

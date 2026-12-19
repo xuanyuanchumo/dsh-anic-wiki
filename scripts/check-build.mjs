@@ -1,0 +1,63 @@
+/** 校验构建产物：存在性、Host 导出无默认、Client loader/外部依赖/体积/无 sourcemap/CSS 作用域。 */
+import fs from "node:fs";
+import { abs, exists, fail, finish, ok, read } from "./lib.mjs";
+
+const MAX_CLIENT = 150 * 1024;
+const required = ["dist/host.js", "dist/host.d.ts", "dist/client.js"];
+for (const file of required) {
+  if (!exists(file)) fail(`missing ${file}`);
+}
+if (process.exitCode) finish("check-build");
+
+const host = read("dist/host.js");
+if (/\bexport\s+default\b/.test(host)) fail("dist/host.js contains export default");
+if (!/export\s*\{[^}]*\bname\b[^}]*\}/.test(host)) fail("dist/host.js missing named export name");
+for (const name of ["apply", "inject", "Config"]) {
+  if (!new RegExp(`export\\s*\\{[^}]*\\b${name}\\b`).test(host)) {
+    fail(`dist/host.js missing named export ${name}`);
+  }
+}
+if (!host.includes("dsh-anic-wiki")) fail("dist/host.js missing plugin name");
+for (const tool of ["awiki_search", "awiki_read", "awiki_compile", "awiki_status"]) {
+  if (!host.includes(tool)) fail(`dist/host.js missing tool ${tool}`);
+}
+ok("host exports & markers");
+
+const client = read("dist/client.js");
+if (!client.includes("__ModuleLoader__")) fail("dist/client.js missing __ModuleLoader__ wrapper");
+if (!client.includes("dsh-anic-wiki")) fail("dist/client.js missing plugin id");
+if (!/exports\.apply\b/.test(client) || !/exports\.inject\b/.test(client)) {
+  fail("dist/client.js missing Cordis exports apply/inject");
+}
+if (!client.includes("conversation.view"))
+  fail("dist/client.js missing conversation.view slot registration");
+if (!client.includes("activate") || !client.includes("deactivate")) {
+  fail("dist/client.js missing legacy activate/deactivate");
+}
+if (!/require\(["']react["']\)/.test(client))
+  fail("dist/client.js must require host react externally");
+if (!/require\(["']react\/jsx-runtime["']\)/.test(client)) {
+  fail("dist/client.js must require host react/jsx-runtime externally");
+}
+if (/require\(["']react-dom/.test(client)) fail("dist/client.js must not require react-dom");
+if (/require\(["']node:/.test(client)) fail("dist/client.js must not require node:*");
+if (/createElement|ReactDOM/.test(client) && !/require\(["']react/.test(client)) {
+  fail("dist/client.js appears to inline React");
+}
+if (!client.includes("data-anic-wiki-style")) fail("dist/client.js missing scoped style injection");
+if (!client.includes("[data-anic-wiki]")) fail("dist/client.js CSS not scoped to [data-anic-wiki]");
+if (client.includes("sourceMappingURL")) fail("dist/client.js contains inline sourcemap reference");
+const size = fs.statSync(abs("dist/client.js")).size;
+if (size > MAX_CLIENT) fail(`dist/client.js ${size} > ${MAX_CLIENT} bytes`);
+else ok(`client bundle ${size} bytes (limit ${MAX_CLIENT})`);
+
+for (const map of ["dist/host.js.map", "dist/host.d.ts.map", "dist/client.js.map"]) {
+  if (exists(map)) fail(`unexpected sourcemap ${map}`);
+}
+const distFiles = fs.readdirSync(abs("dist")).sort();
+const allowed = new Set(["host.js", "host.d.ts", "client.js"]);
+for (const f of distFiles) {
+  if (!allowed.has(f)) fail(`unexpected dist file ${f}`);
+}
+ok(`dist files: ${distFiles.join(", ")}`);
+finish("check-build");

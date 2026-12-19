@@ -1,0 +1,236 @@
+/**
+ * 端口接口（六边形边界）：证据索引、向量 lane、Wiki 存储、活动 sink。
+ * 职责：engines 只依赖端口，不依赖具体适配器或宿主。
+ * 边界：L0 纯类型；无 Node/DOM 导入。
+ * 失败模式：实现方以 throw 表达基础设施错误，由调用方映射到错误信封。
+ * 质量属性：EXT-01、EXT-02、MNT-02。
+ */
+import type { ActivityEvent } from "./events";
+
+export interface ChunkInput {
+  ordinal: number;
+  headingPath: string;
+  content: string;
+  contentHash: string;
+  start: number;
+  end: number;
+}
+
+export interface DocumentInput {
+  docId: string;
+  sourcePath: string;
+  sourceName: string;
+  sha256: string;
+  byteSize: number;
+  chunks: ChunkInput[];
+}
+
+export interface StoredDocument {
+  docId: string;
+  sourceName: string;
+  sourcePath: string;
+  sha256: string;
+  byteSize: number;
+  chunkCount: number;
+  importedAt: string;
+}
+
+export interface StoredChunk extends ChunkInput {
+  docId: string;
+  chunkId: number;
+}
+
+export interface SearchHit {
+  docId: string;
+  chunkId: number;
+  ordinal: number;
+  headingPath: string;
+  content: string;
+  start: number;
+  end: number;
+  score: number;
+  rawScore: number;
+}
+
+export interface SearchQuery {
+  query: string;
+  topK: number;
+  docId?: string;
+}
+
+export interface LexicalIndex {
+  readonly kind: "sqlite-fts5" | "memory";
+  open(): Promise<void>;
+  close(): void;
+  replaceDocument(doc: DocumentInput, importedAt: string): Promise<void>;
+  hasDocument(docId: string): Promise<boolean>;
+  getDocument(docId: string): Promise<StoredDocument | undefined>;
+  listDocuments(): Promise<StoredDocument[]>;
+  getChunk(docId: string, chunkId: number): Promise<StoredChunk | undefined>;
+  listChunks(docId: string): Promise<StoredChunk[]>;
+  search(query: SearchQuery): Promise<SearchHit[]>;
+  documentCount(): Promise<number>;
+  chunkCount(): Promise<number>;
+  indexHash(): Promise<string>;
+  clear(): Promise<void>;
+}
+
+export interface PageRecord {
+  pageId: string;
+  title: string;
+  type: "entity" | "concept" | "comparison" | "project" | "query" | "daily" | "other";
+  aliases: string[];
+  tags: string[];
+  summary: string;
+  body: string;
+  sources: string[];
+  updated: string;
+  contentHash: string;
+  sha256: string;
+}
+
+export interface PagePatch {
+  operation: "create" | "update" | "append";
+  title: string;
+  type: PageRecord["type"];
+  aliases: string[];
+  tags: string[];
+  summary: string;
+  body: string;
+  sources: string[];
+}
+
+export interface ProposalRecord {
+  proposalId: string;
+  kind: "chronicle" | "page" | "repair";
+  targetPageId: string;
+  baseSha256: string | null;
+  patch: PagePatch;
+  sources: string[];
+  summary: string;
+  origin: "capture" | "memory_save" | "compile" | "lint";
+  originRef: string;
+  status: "pending" | "committed" | "denied" | "expired";
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface WikiStore {
+  readonly kind: "fs" | "memory";
+  listPages(): Promise<PageRecord[]>;
+  getPage(pageId: string): Promise<PageRecord | undefined>;
+  readIndex(): Promise<string | undefined>;
+  writeIndex(content: string): Promise<void>;
+  commit(proposal: ProposalRecord, nowIso: string): Promise<{ pageId: string; sha256: string }>;
+}
+
+export interface VectorLane {
+  readonly kind: "none" | "embedding";
+  search(
+    query: string,
+    topK: number,
+  ): Promise<Array<{ docId: string; chunkId: number; score: number }>>;
+}
+
+export interface CompileLlmRequest {
+  title: string;
+  summary: string;
+  facts: string[];
+  sources: string[];
+  relatedPageIds: string[];
+}
+
+export interface CompileLlmEnhancement {
+  summary?: string;
+  facts?: string[];
+}
+
+export type CompileLlmEnhanceResult =
+  | {
+      ok: true;
+      value: CompileLlmEnhancement;
+      provider: string;
+      model: string;
+    }
+  | { ok: false; reason: string };
+
+export interface DraftLlmValidationRequest {
+  pageId: string;
+  title: string;
+  body: string;
+  sources: string[];
+  relatedPages: Array<{ pageId: string; summary: string }>;
+}
+
+export interface DraftLlmSuggestion {
+  errorType: "llm_content" | "llm_consistency";
+  detail: string;
+}
+
+export type DraftLlmValidateResult =
+  | {
+      ok: true;
+      suggestions: DraftLlmSuggestion[];
+      provider: string;
+      model: string;
+    }
+  | { ok: false; reason: string };
+
+/** 宿主 LLM 增强端口（引擎只依赖此接口，不直接访问宿主 ctx）。 */
+export interface LlmEnhancer {
+  readonly available: boolean;
+  enhanceCompile(request: CompileLlmRequest): Promise<CompileLlmEnhanceResult>;
+  validateDraft(request: DraftLlmValidationRequest): Promise<DraftLlmValidateResult>;
+}
+
+export interface DocumentExtractRequest {
+  format: "docx" | "pdf";
+  realPath: string;
+  sourceName: string;
+}
+
+export type DocumentExtractResult =
+  | { ok: true; text: string; tool: string }
+  | { ok: false; reason: string };
+
+/** 可选二进制文档提取端口（默认无适配器 → docx/pdf 返回 AW_IMPORT_UNSUPPORTED）。 */
+export interface DocumentExtractor {
+  readonly kind: "subprocess" | "none";
+  readonly available: boolean;
+  /** 可选按格式能力查询；缺省等价于 available，用于内置 DOCX 回退等部分能力。 */
+  canExtract?(format: "docx" | "pdf"): boolean;
+  extract(request: DocumentExtractRequest): Promise<DocumentExtractResult>;
+}
+
+export interface ActivitySink {
+  emit(event: ActivityEvent): void;
+  flush(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface Clock {
+  now(): Date;
+}
+
+export interface IdFactory {
+  next(prefix: string): string;
+}
+
+export interface QueueItem {
+  key: string;
+  sessionHash: string;
+  turn: number;
+  seq: number;
+  state: "pending" | "running" | "done" | "failed" | "dead";
+  attempts: number;
+  leaseUntil?: number;
+  reason: string;
+  enqueuedAt: string;
+  userText?: string;
+  assistantText?: string;
+}
+
+export interface GraphPage {
+  pageId: string;
+  body: string;
+}

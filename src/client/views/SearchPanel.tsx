@@ -1,0 +1,150 @@
+/**
+ * 检索视图：关键词表单、结果上限选择、降级/截断提示、关键词高亮与引用复制。
+ * 边界：仅只读 GET；复制只写系统剪贴板（不写插件/会话状态）。
+ * 质量属性：FR-28、SEC-06、RD-04。
+ */
+import { useState, type FormEvent } from "react";
+import styles from "../workbench.module.css";
+import type { SearchResultDto } from "../../shared/dto";
+import { MAX_QUERY_CHARS } from "../../contracts/constants";
+import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { copyToClipboard, highlightParts } from "./format";
+
+export interface SearchPanelProps {
+  query: string;
+  onQueryChange: (value: string) => void;
+  limit: number;
+  maxResults: number;
+  onLimitChange: (limit: number) => void;
+  onSubmit: (e?: FormEvent) => void;
+  loading: boolean;
+  result: SearchResultDto | null;
+  explainQuery: string;
+  err: ErrorInfo | null;
+  onRetry: () => void;
+}
+
+function limitOptions(maxResults: number, current: number): number[] {
+  const base = [3, 5, 10].filter((n) => n <= maxResults);
+  const all = base.includes(maxResults) ? base : [...base, maxResults];
+  const withCurrent = all.includes(current) ? all : [...all, current];
+  return Array.from(new Set(withCurrent)).sort((a, b) => a - b);
+}
+
+export function SearchPanel(props: SearchPanelProps) {
+  const {
+    query,
+    onQueryChange,
+    limit,
+    maxResults,
+    onLimitChange,
+    onSubmit,
+    loading,
+    result,
+    explainQuery,
+    err,
+    onRetry,
+  } = props;
+  const [copyState, setCopyState] = useState<{ key: string; ok: boolean } | null>(null);
+  const options = limitOptions(maxResults, limit);
+
+  const copyRef = async (key: string, ref: string) => {
+    const ok = await copyToClipboard(ref);
+    setCopyState({ key, ok });
+  };
+
+  return (
+    <div
+      className={styles.panel}
+      id="awiki-panel-search"
+      role="tabpanel"
+      aria-labelledby="awiki-tab-search"
+      aria-busy={loading}
+    >
+      <form className={styles.form} onSubmit={onSubmit}>
+        <input
+          className={styles.input}
+          type="search"
+          aria-label="检索证据"
+          placeholder="输入关键词，例如：预算 延迟"
+          maxLength={MAX_QUERY_CHARS}
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+        />
+        <select
+          className={styles.select}
+          aria-label="结果上限"
+          value={limit}
+          onChange={(e) => onLimitChange(Number(e.target.value))}
+        >
+          {options.map((n) => (
+            <option key={n} value={n}>
+              {n} 条
+            </option>
+          ))}
+        </select>
+        <button type="submit" className={styles.button} disabled={loading}>
+          {loading ? "检索中…" : "搜索"}
+        </button>
+      </form>
+      <div className={styles.subtle}>
+        {query.length}/{MAX_QUERY_CHARS} 字符 · 同源只读检索，结果最多 {maxResults} 条
+      </div>
+      {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}
+      {loading ? <div className={styles.empty}>检索中…</div> : null}
+      {!loading && result && result.degradedReasons.length > 0 ? (
+        <div className={styles.banner}>降级原因：{result.degradedReasons.join("、")}</div>
+      ) : null}
+      {!loading && result && result.items.length === 0 ? (
+        <div className={styles.empty}>没有匹配的证据片段。</div>
+      ) : null}
+      {!loading && result && result.items.length > 0 ? (
+        <>
+          <div className={styles.subtle} aria-live="polite">
+            返回 {result.items.length} 条结果
+          </div>
+          <ul className={styles.list}>
+            {result.items.map((it) => {
+              const key = `${it.docId}#${it.chunkId}`;
+              const ref = `[kb:${it.docId}#${it.chunkId}]`;
+              const parts = highlightParts(it.snippet, explainQuery);
+              return (
+                <li key={key} className={styles.item}>
+                  <div className={styles.itemHead}>
+                    <span className={styles.mono}>{ref}</span>
+                    <span className={styles.itemActions}>
+                      <span className={styles.badge}>score {it.score.toFixed(3)}</span>
+                      <button
+                        type="button"
+                        className={styles.smallButton}
+                        aria-label={`复制引用 ${ref}`}
+                        onClick={() => void copyRef(key, ref)}
+                      >
+                        {copyState?.key === key
+                          ? copyState.ok
+                            ? "已复制"
+                            : "复制失败"
+                          : "复制引用"}
+                      </button>
+                    </span>
+                  </div>
+                  <div className={styles.subtle}>
+                    {it.headingPath || "正文"} · 偏移 {it.offsets.start}–{it.offsets.end}
+                  </div>
+                  <div className={styles.snippet}>
+                    {parts.map((p, i) =>
+                      p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>,
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : null}
+      {!loading && result?.truncated ? (
+        <div className={styles.subtle}>仅显示前 {result.items.length} 条结果。</div>
+      ) : null}
+    </div>
+  );
+}

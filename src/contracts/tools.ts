@@ -1,0 +1,61 @@
+/**
+ * 工具 schema 单类型快照与公共参数定义。
+ * 职责：保证 JSON Schema type 恒为单字符串，并可被 measure-schemas 静态分析。
+ * 边界：L0 无条件逻辑；只导出纯对象。
+ * 失败模式：N/A。
+ * 质量属性：COMPAT-04、MNT-02、FR-27。
+ */
+export const TOOL_NAMES = [
+  "awiki_search",
+  "awiki_read",
+  "awiki_status",
+  "awiki_import",
+  "awiki_memory_search",
+  "awiki_memory_save",
+  "awiki_explain",
+  "awiki_compile",
+  "awiki_lint",
+  "awiki_feedback",
+] as const;
+
+export type ToolName = (typeof TOOL_NAMES)[number];
+
+export type JsonSchema = Record<string, unknown>;
+
+export function objectSchema(
+  properties: Record<string, JsonSchema>,
+  required: string[] = [],
+): JsonSchema {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties,
+    ...(required.length ? { required } : {}),
+  };
+}
+
+export const SEARCH_SCHEMA = objectSchema(
+  {
+    query: { type: "string", description: "检索词或问题（1-500 字符）" },
+    mode: {
+      type: "string",
+      enum: ["auto", "lexical", "hybrid"],
+      description: "检索模式，默认 auto",
+    },
+    topK: { type: "integer", description: "返回条数 1-10，默认 5" },
+    docId: { type: "string", description: "限定文档 ID" },
+  },
+  ["query"],
+);
+
+export const READ_SCHEMA = objectSchema(
+  {
+    docId: { type: "string", description: "文档 ID" },
+    chunkId: { type: "integer", description: "块序号（0-based）" },
+    offset: { type: "integer", description: "块内或文档字符偏移（≥0）" },
+    length: { type: "integer", description: "读取长度（1-2400，默认 1200）" },
+  },
+  ["docId"],
+);
+
+export const STATUS_SCHEMA = objectSchema({});

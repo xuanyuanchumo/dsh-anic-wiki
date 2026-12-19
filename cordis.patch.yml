@@ -1,0 +1,46 @@
+# 单包 bundle 挂载层。行 id 与包名一致，DSH Desktop 插件管理页据此渲染配置。
+# 后层按相同 id 整行覆盖 config（不做深合并）；未知键告警但不阻塞。
+- insert:
+    - id: dsh-anic-wiki
+      name: dsh-anic-wiki
+      config:
+        # 证据平面：来源驱动，默认开启；可选向量 lane 默认关闭。
+        evidence:
+          maxSourceBytes: 8388608
+          vector:
+            enabled: false
+        # 编译平面：会话结束自动捕获为提案，默认不启用 LLM。
+        compilation:
+          autoCapture:
+            mode: proposal
+          llm:
+            enabled: false
+        # 召回：pre-step 注入，硬截止 40ms，Token 预算 1200。
+        recall:
+          enabled: true
+          route: auto
+          deadlineMs: 40
+          maxTokens: 1200
+          evidenceMaxTokens: 720
+          wikiMaxTokens: 480
+          topK: 5
+          wikiTopK: 3
+          snapshotMaxTokens: 300
+        # 治理：Vault 写入必须审批。
+        governance:
+          approvalRequired: true
+        # 观测：本地 JSONL + 日统计；关闭后清理且零本地持久化。
+        observability:
+          enabled: true
+          retentionDays: 30
+          sessionRecords: true
+        audit:
+          enabled: false
+        # 只读 React 工作台：只注册 GET /api/anic-wiki/* 路由。
+        ui:
+          enabled: true
+          routePrefix: /api/anic-wiki
+          maxSearchResults: 10
+          refreshIntervalMs: 5000
+        compat:
+          legacyToolNames: false

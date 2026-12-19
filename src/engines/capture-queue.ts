@@ -1,0 +1,239 @@
+/**
+ * 捕获队列与 worker（数学模型 §8）。
+ * 职责：跳过策略、捕获截断（首尾 50/50、UTF-8 预算）、入队幂等、提案生成、租约处理。
+ * 边界：只生成提案，不直接提交 Vault；审批由 host 审批适配器/工具执行。
+ * 失败模式：队列满返回 skipped:queue_full；worker 异常 fail+重试（≤3 次→dead）。
+ * 质量属性：FR-09/10、REL-02、UP-06、SEC-03。
+ */
+import type { AnicWikiConfig } from "../config";
+import type { ActivityEvent } from "../contracts/events";
+import type { ProposalRecord, QueueItem, WikiStore } from "../contracts/ports";
+import {
+  CAPTURE_ASSISTANT_MAX,
+  CAPTURE_TOTAL_BYTES,
+  CAPTURE_USER_MAX,
+  PROPOSAL_TTL_DAYS,
+} from "../contracts/constants";
+import { sha256Hex, utf8ByteLength } from "../core/hash";
+import { truncateHeadTail } from "../core/sanitize";
+import { localDateKey } from "../core/temporal";
+import type { QueueStore } from "../stores/queue-store";
+import type { ProposalStore } from "../stores/proposal-store";
+
+function trimByCodePoints(text: string, maxCodePoints: number): string {
+  const arr = Array.from(text);
+  return arr.length <= maxCodePoints ? text : arr.slice(0, maxCodePoints).join("");
+}
+
+function truncateBytesHeadTail(text: string, maxBytes: number): string {
+  if (utf8ByteLength(text) <= maxBytes) return text;
+  const chars = Array.from(text);
+  const headBudget = Math.ceil((maxBytes - 3) / 2);
+  const tailBudget = Math.floor((maxBytes - 3) / 2);
+  let head = "";
+  for (const ch of chars) {
+    if (utf8ByteLength(head + ch) > headBudget) break;
+    head += ch;
+  }
+  let tail = "";
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    const next = `${chars[i]}${tail}`;
+    if (utf8ByteLength(next) > tailBudget) break;
+    tail = next;
+  }
+  return `${head}…${tail}`;
+}
+
+/** 用户/助手文本截断：user≤800、assistant≤2400 码点，合计≤4096 UTF-8 字节。 */
+export function truncateCapture(
+  user: string,
+  assistant: string,
+): { userText: string; assistantText: string; truncated: boolean } {
+  const u1 = truncateHeadTail(
+    trimByCodePoints(user.trim(), CAPTURE_USER_MAX + 1),
+    CAPTURE_USER_MAX,
+  );
+  const a1 = truncateHeadTail(
+    trimByCodePoints(assistant.trim(), CAPTURE_ASSISTANT_MAX + 1),
+    CAPTURE_ASSISTANT_MAX,
+  );
+  let truncated =
+    Array.from(user.trim()).length > CAPTURE_USER_MAX ||
+    Array.from(assistant.trim()).length > CAPTURE_ASSISTANT_MAX;
+  let u = u1;
+  let a = a1;
+  if (utf8ByteLength(u) + utf8ByteLength(a) > CAPTURE_TOTAL_BYTES) {
+    truncated = true;
+    const total = utf8ByteLength(u) + utf8ByteLength(a);
+    const uBudget = Math.floor((CAPTURE_TOTAL_BYTES * utf8ByteLength(u)) / total);
+    const aBudget = CAPTURE_TOTAL_BYTES - uBudget;
+    u = truncateBytesHeadTail(u, Math.max(16, uBudget));
+    a = truncateBytesHeadTail(a, Math.max(16, aBudget));
+  }
+  return { userText: u, assistantText: a, truncated };
+}
+
+const META_KEYWORDS = /决定|方案|结论|设计|偏好|记住/;
+
+export function skipReason(input: {
+  mode: AnicWikiConfig["compilation"]["autoCapture"]["mode"];
+  memorySaveCalled?: boolean;
+  userText: string;
+  vaultAvailable?: boolean;
+}): string | null {
+  if (input.mode === "off") return "skipped:disabled";
+  if (input.memorySaveCalled) return "skipped:memory_save_called";
+  const text = input.userText.trim();
+  if (text.length <= 40 && !META_KEYWORDS.test(text)) return "skipped:meta_instruction";
+  if (input.vaultAvailable === false) return "skipped:no_vault";
+  return null;
+}
+
+export function originRefOf(sessionId: string, turn: number, seq: number): string {
+  return sha256Hex(`${sessionId}:${turn}:${seq}`).slice(0, 16);
+}
+
+export function buildDailyProposal(
+  item: QueueItem,
+  now: Date,
+  existingSha: string | null,
+): ProposalRecord {
+  const date = localDateKey(now);
+  const userLine = item.userText ?? "";
+  const assistantLine = item.assistantText ?? "";
+  const body = [`## Turn ${item.turn}`, "", `- 用户：${userLine}`, `- 助手：${assistantLine}`].join(
+    "\n",
+  );
+  const summary = `Turn ${item.turn} 会话记录（${date}）`;
+  const created = now.toISOString();
+  return {
+    proposalId: `p-${sha256Hex(`${item.key}:${created.slice(0, 10)}`).slice(0, 16)}`,
+    kind: "chronicle",
+    targetPageId: `daily-${date}`,
+    baseSha256: existingSha,
+    patch: {
+      operation: existingSha ? "append" : "create",
+      title: `Daily ${date}`,
+      type: "daily",
+      aliases: [],
+      tags: ["daily", "capture"],
+      summary,
+      body,
+      sources: [],
+    },
+    sources: [],
+    summary,
+    origin: "capture",
+    originRef: item.key,
+    status: "pending",
+    createdAt: created,
+    expiresAt: new Date(now.getTime() + PROPOSAL_TTL_DAYS * 86_400_000).toISOString(),
+  };
+}
+
+export interface CaptureQueueDeps {
+  queue: QueueStore;
+  proposals: ProposalStore;
+  wiki: WikiStore;
+  now: () => Date;
+  emit?: (event: ActivityEvent) => void;
+  onProposal?: (proposal: ProposalRecord) => Promise<void>;
+}
+
+export class CaptureQueue {
+  constructor(private readonly deps: CaptureQueueDeps) {}
+
+  async enqueueTurn(input: {
+    sessionId: string;
+    sessionHash: string;
+    turn: number;
+    seq: number;
+    userText: string;
+    assistantText: string;
+    memorySaveCalled?: boolean;
+    vaultAvailable?: boolean;
+    mode?: AnicWikiConfig["compilation"]["autoCapture"]["mode"];
+  }): Promise<{ outcome: "queued" | "skipped" | "duplicate"; reason: string; key: string }> {
+    const key = originRefOf(input.sessionId, input.turn, input.seq);
+    const reason = skipReason({
+      mode: input.mode ?? "proposal",
+      ...(input.memorySaveCalled !== undefined ? { memorySaveCalled: input.memorySaveCalled } : {}),
+      userText: input.userText,
+      ...(input.vaultAvailable !== undefined ? { vaultAvailable: input.vaultAvailable } : {}),
+    });
+    if (reason) {
+      this.emit({ type: "capture", outcome: "skipped", reason });
+      return { outcome: "skipped", reason, key };
+    }
+    const { userText, assistantText, truncated } = truncateCapture(
+      input.userText,
+      input.assistantText,
+    );
+    const now = this.deps.now();
+    const item: QueueItem = {
+      key,
+      sessionHash: input.sessionHash,
+      turn: input.turn,
+      seq: input.seq,
+      state: "pending",
+      attempts: 0,
+      reason: truncated ? "truncated" : "eligible",
+      enqueuedAt: now.toISOString(),
+      userText,
+      assistantText,
+    };
+    const res = await this.deps.queue.add(item);
+    if (!res.ok) {
+      this.emit({
+        type: "capture",
+        outcome: "skipped",
+        reason: `skipped:${res.reason ?? "queue_full"}`,
+        degraded: true,
+      });
+      return { outcome: "skipped", reason: `skipped:${res.reason ?? "queue_full"}`, key };
+    }
+    this.emit({
+      type: "capture",
+      outcome: res.duplicate ? "duplicate" : "queued",
+      reason: truncated ? "truncated" : "eligible",
+    });
+    return { outcome: res.duplicate ? "duplicate" : "queued", reason: item.reason, key };
+  }
+
+  async processNext(): Promise<boolean> {
+    const now = this.deps.now();
+    const item = await this.deps.queue.claim(now.getTime());
+    if (!item) return false;
+    try {
+      const existingProposal = await this.deps.proposals.findByOriginRef(item.key);
+      if (existingProposal) {
+        await this.deps.queue.complete(item.key);
+        this.emit({ type: "capture", outcome: "duplicate", reason: "proposal_exists" });
+        return true;
+      }
+      const date = localDateKey(now);
+      const page = await this.deps.wiki.getPage(`daily-${date}`);
+      const proposal = buildDailyProposal(item, now, page?.sha256 ?? null);
+      await this.deps.proposals.save(proposal);
+      if (this.deps.onProposal) await this.deps.onProposal(proposal);
+      await this.deps.queue.complete(item.key);
+      this.emit({ type: "capture", outcome: "proposal_created", proposalId: proposal.proposalId });
+      return true;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message.slice(0, 120) : "unknown";
+      const state = await this.deps.queue.fail(item.key, reason);
+      this.emit({ type: "capture", outcome: state === "dead" ? "dead" : "retry", reason });
+      return true;
+    }
+  }
+
+  async drain(maxSteps = 20): Promise<number> {
+    let processed = 0;
+    while (processed < maxSteps && (await this.processNext())) processed += 1;
+    return processed;
+  }
+
+  private emit(event: Record<string, unknown> & { type: "capture" }): void {
+    this.deps.emit?.({ ts: this.deps.now().toISOString(), ...event });
+  }
+}

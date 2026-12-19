@@ -1,0 +1,12 @@
+# NOTICE
+
+`dsh-anic-wiki` 是独立实现的 DSH 插件，采用 MIT 许可证。
+
+本项目在研究阶段参考并借鉴了以下 MIT 许可上游项目的架构思想、接口语义与工作流实践；未复制其源代码，若后续移植任何代码片段，必须在对应文件头与 `PROVENANCE.md` 保留原版权与许可声明：
+
+- `chancelu/dsh-llmwiki` — DSH 知识编译 Wiki 插件（概念与工作流参考）
+- `detpecca/LLM-Wiki` 与 `@detpecca/dsh-llm-wiki` — LLM Wiki 知识编译模型（概念参考）
+- `htcqp802/dsh-knowledge-base` — 精确证据检索与引用知识库（概念与接口语义参考）
+- `dsh-plugin-git-dev-kb` / `dsh-plugin-dev-kb`（宿主自带参考插件与文档镜像）— DSH 插件架构、工具/命令/权限清单、发布工作流与质量门禁实践参考
+
+DSH 宿主与 `@deepseek-ai/*` 包版权归其各自作者所有，本项目仅通过公开宿主契约进行集成。

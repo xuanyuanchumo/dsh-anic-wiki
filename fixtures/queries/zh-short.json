@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "description": "Q6 CJK 短查询双索引金标：20 条 1–2 字查询及期望 Top1 命中；用于验证 SQLite LIKE 回退与内存索引 Top5 排名一致。",
+  "documents": [
+    {
+      "docId": "zh-budget",
+      "sourceName": "zh-budget.md",
+      "sourcePath": "fixtures/queries/zh-budget.md",
+      "chunks": [
+        {
+          "ordinal": 0,
+          "headingPath": "# 预算 / 延迟",
+          "content": "预算 控制 延迟 召回 注入 的 总开销"
+        },
+        {
+          "ordinal": 1,
+          "headingPath": "# 预算 / 裁决",
+          "content": "证据 预算 与 维基 预算 由 裁决 器 分配"
+        }
+      ]
+    },
+    {
+      "docId": "zh-retrieval",
+      "sourceName": "zh-retrieval.md",
+      "sourcePath": "fixtures/queries/zh-retrieval.md",
+      "chunks": [
+        {
+          "ordinal": 0,
+          "headingPath": "# 检索 / 召回",
+          "content": "词法 检索 与 向量 召回 共同 融合"
+        },
+        {
+          "ordinal": 1,
+          "headingPath": "# 摘要 / 引用",
+          "content": "片段 摘要 展示 并 保留 来源 引用"
+        }
+      ]
+    },
+    {
+      "docId": "zh-compile",
+      "sourceName": "zh-compile.md",
+      "sourcePath": "fixtures/queries/zh-compile.md",
+      "chunks": [
+        {
+          "ordinal": 0,
+          "headingPath": "# 编译 / 校验",
+          "content": "知识 编译 输出 页面 后 执行 校验"
+        },
+        {
+          "ordinal": 1,
+          "headingPath": "# 审批 / 提案",
+          "content": "写入 提案 需要 审批 并 记录 锁 与 签名"
+        }
+      ]
+    },
+    {
+      "docId": "zh-index",
+      "sourceName": "zh-index.md",
+      "sourcePath": "fixtures/queries/zh-index.md",
+      "chunks": [
+        {
+          "ordinal": 0,
+          "headingPath": "# 索引 / 分块 / 链",
+          "content": "文档 分块 后 写入 索引 并 维护 链 表"
+        },
+        {
+          "ordinal": 1,
+          "headingPath": "# 图 / 证据",
+          "content": "证据 图 描述 页面 链接 与 引用 关系"
+        }
+      ]
+    }
+  ],
+  "queries": [
+    { "id": "q01", "query": "预", "expectedTop": "zh-budget#1" },
+    { "id": "q02", "query": "延迟", "expectedTop": "zh-budget#0" },
+    { "id": "q03", "query": "预算", "expectedTop": "zh-budget#1" },
+    { "id": "q04", "query": "召回", "expectedTop": "zh-retrieval#0" },
+    { "id": "q05", "query": "检索", "expectedTop": "zh-retrieval#0" },
+    { "id": "q06", "query": "索", "expectedTop": "zh-index#0" },
+    { "id": "q07", "query": "检", "expectedTop": "zh-retrieval#0" },
+    { "id": "q08", "query": "摘要", "expectedTop": "zh-retrieval#1" },
+    { "id": "q09", "query": "引用", "expectedTop": "zh-retrieval#1" },
+    { "id": "q10", "query": "校验", "expectedTop": "zh-compile#0" },
+    { "id": "q11", "query": "审批", "expectedTop": "zh-compile#1" },
+    { "id": "q12", "query": "提案", "expectedTop": "zh-compile#1" },
+    { "id": "q13", "query": "锁", "expectedTop": "zh-compile#1" },
+    { "id": "q14", "query": "索引", "expectedTop": "zh-index#0" },
+    { "id": "q15", "query": "分块", "expectedTop": "zh-index#0" },
+    { "id": "q16", "query": "链", "expectedTop": "zh-index#0" },
+    { "id": "q17", "query": "证据", "expectedTop": "zh-index#1" },
+    { "id": "q18", "query": "图", "expectedTop": "zh-index#1" },
+    { "id": "q19", "query": "链接", "expectedTop": "zh-index#1" },
+    { "id": "q20", "query": "页面", "expectedTop": "zh-compile#0" }
+  ]
+}

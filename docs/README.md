@@ -1,0 +1,98 @@
+---
+title: 文档中心
+doc_id: docs-index
+status: current
+version: 0.2.0
+updated: 2026-12-18
+owner: research
+source_of_truth:
+  - docs/doc-manifest.json
+derived_from: []
+---
+
+# 文档中心
+
+> 本目录是 `dsh-anic-wiki` 研究卷与开发文档集的唯一入口。阅读顺序：**研究（为什么这么设计）→ 需求（做什么/验收标准）→ 总体设计 → 详细设计（含数学模型）→ 开发指南 → 测试计划 → 发布流程 → 决策记录**。
+>
+> 当前状态（文档集 0.2.0 / 包版本 0.1.0）：研究卷（01–05 + 5 篇 ADR）与开发文档集（需求 2、总体设计 2、详细设计 3、开发 1、测试 1、发布 1，共 10 篇）已按 **TS + React + Vite + Vitest + Vite+** 技术栈与数学模型升级；实现已按 WP-01..WP-10 落地（Host/Client 构建、27 个测试文件 127 项通过 + 基准 1 项默认跳过（共 28 文件/128 项）、17 道门禁在 DSH 自带 Node 24.22.3 下全绿、发布元数据与只读工作台），并包含宿主 LLM 复用适配（`ctx.llm` + `agentDefaultModel`，双门控编译增强/审稿与失败回退确定性）、WP-09 可选适配器（`ctx.subprocess` docx/pdf 提取、none/embedding 向量 lane、CJK 短查询 LIKE 回退与 20 条金标/10k 基准复核），以及真实 DSH `0.3.0-rc.4` 契约适配（`settings.configure({auto:true})`/volatile 实时生效、`tools` 的 `output.render` 与受支持 Schema 子集、真实 `(session,event)` 折叠与无 session pre-step 归因、审批 `exec.agent` 透传、`sessionRecords` 实验接缝诚实降级、`ui.routePrefix` 接线）；真实 DSH Desktop 运行时隔离沙箱已完成 S5-1/S5-2，并在隔离 `web` profile 通过 token 会话验证只读 API（`caps=11/12` 缺 `sessionRecords`、`tools={registered:10,failed:0}`、`degraded=[]`、`sqlite-fts5`）；2026-12-19 进一步按真实 DSH `app.asar` 修复客户端 Cordis 契约（`apply/inject` + `ctx.slots.inject('conversation.view', …)` 两参数注册、顶层 `ui` volatile 配置同步与 routePrefix 热迁移），重写工作台四视图（键盘 ARIA 页签、搜索/召回/提案筛选与上限、复制引用、错误重试、只读），并新增纯 Node DOCX 内置回退提取；无头 Chrome 真实打开会话已验证「Anic Wiki/知识库」页签出现、四视图渲染与真实只读 API 200、0 console error；实现状态、已知差异与剩余 S5 项见 [开发指南 §1](04-开发/01-开发指南.md) 与 [宿主冒烟记录](05-测试/宿主冒烟记录.md)。
+
+## 1. 文档链与导航
+
+### 1.1 开发文档集（实现依据）
+
+| 阶段 | 文档 | 状态 | 版本 |
+| ---- | ---- | ---- | ---- |
+| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-28、NFR、去糟粕清单） | current | 0.2.0 |
+| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-13、金标 fixture） | current | 0.2.0 |
+| 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.2.0 |
+| 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.2.0 |
+| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、18 步激活、pre-step、context、session、审批、工具、错误码、客户端 Loader 与只读 API） | current | 0.2.0 |
+| 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.2.0 |
+| 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.2.0 |
+| 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、17 道门禁、S5 沙箱） | current | 0.2.0 |
+| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api、45+10 验收 ID、UC-13/FR-28、S5-9） | current | 0.2.0 |
+| 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.2.0 |
+
+### 1.2 研究卷与决策（设计依据）
+
+| 阶段 | 文档 | 状态 | 版本 |
+| ---- | ---- | ---- | ---- |
+| 入口 | [README.md](../README.md)、[文档中心](README.md) | current | 0.2.0 |
+| 研究 | [01 · 质量属性研究](01-研究/01-质量属性研究.md) | current | 0.2.0 |
+| 研究 | [02 · 参考对标与宿主契约](01-研究/02-参考对标与宿主契约.md) | current | 0.2.0 |
+| 研究 | [03 · 开发与发布工作流规范](01-研究/03-开发与发布工作流规范.md) | current | 0.2.0 |
+| 研究 | [04 · 追溯矩阵与路线图](01-研究/04-追溯矩阵与路线图.md) | current | 0.2.0 |
+| 研究 | [05 · 上游源码解剖与整合方案](01-研究/05-上游源码解剖与整合方案.md) | current | 0.2.0 |
+| 决策 | [ADR-001 双平面分治与单裁决器](07-决策/ADR-001-双平面分治与单裁决器.md) | current | 0.2.0 |
+| 决策 | [ADR-002 证据存储可插拔与降级可见](07-决策/ADR-002-证据存储可插拔与降级可见.md) | current | 0.2.0 |
+| 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.2.0 |
+| 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.2.0 |
+| 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.2.0 |
+
+> 说明：文档链按阶段组织（`01-研究`、`01-需求`、`02-总体设计`、`03-详细设计`、`04-开发`、`05-测试`、`06-发布`、`07-决策`）。实现期产生的 `宿主冒烟记录.md`、`基准记录.md`、`发布记录.md` 在首次执行时创建并登记到本页与 manifest。研究卷保留不删；实现期设计变更以“新增 ADR + 更新详细设计”方式记录。
+
+## 2. 版本口径（双轨）
+
+| 对象 | 来源 | 当前值 | 约束 |
+| ---- | ---- | ---- | ---- |
+| 文档集版本（文档轨） | `docs/doc-manifest.json.docVersion` | 0.2.0 | 每篇 frontmatter 的 `version` 与根 `README.md` 文档集版本等于该值 |
+| 包版本（包轨） | `package.json.version`（当前 `0.1.0`） | `dsh-plugin.json`、`src/version.ts`、`CHANGELOG.md` 最新版本段与 git 标签 `vX.Y.Z` 一致；与文档轨独立，不要求相等 |
+| Vault 模式版本 | 设计常量 `VAULT_SCHEMA_VERSION` | 草案 v1 | 页面 frontmatter 与索引各自带版本，独立迁移 |
+| 证据库模式版本 | 设计常量 `EVIDENCE_SCHEMA_VERSION` | 草案 v1 | SQLite `user_version` 或元数据表记录 |
+| 宿主已验证基线 | `kb/meta/source.json`（未来） | DSH 0.3.0-rc.3（`engines.node >=24.22.3`） | 仅记录实测版本，不设兼容上界 |
+| 工具链基线 | ADR-005 | TypeScript strict；Vite+ 1.11.x（`vp` / Vite 8 / Vitest 4 via `vite-plus/test`）；React 19.3；pnpm 11.25.0 | 单一 `vite.config.ts`；发布只含 `dist/` |
+| 上游参考基线 | 05 号文档 §2 取证表（四个 MIT 仓库的 commit） | 固定至所列 commit | 只作设计与归属参考，不作运行时依赖；UI 不照搬 |
+
+## 3. 治理规则
+
+1. **frontmatter 必填**：`title`、`doc_id`、`status`、`version`、`updated`、`owner`、`source_of_truth`、`derived_from`。
+2. **SSOT 优先**：设计文档的 `source_of_truth` 指向代码、清单或配置文件（配置真相源 `src/config.ts`、共享 DTO `src/shared/ui-api.ts`、数学公式见数学模型文档）。文档与代码冲突时以代码为准，并回写文档。
+3. **默认不新建文档**：优先扩展现有文档。确需新建时，先在 `doc-manifest.json` 登记，再更新本页导航表。
+4. **历史靠 Git**：不建归档目录。废弃文档标 `status: legacy` 并写 `superseded_by`，不删除。
+5. **确定性检查**：脚手架建立后，`scripts/check-docs.mjs` 校验 frontmatter、版本一致、文档链、相对链接与 `source_of_truth` 可达；`check-trace` 校验 45 条 QA ID、UP、FR 落点；`sync-version` 校验包轨/文档轨；代码检查统一 `vp check`（类型/Oxlint/Oxfmt）与 `vp test`（Vitest）；以上全部并入 `pnpm run verify`（17 道）。
+6. **中文优先**：正文用中文；术语首次出现给英文；代码、命令、API 名保持原文；公式用标准 LaTeX（行内 `\( ... \)`，独立 `\[ ... \]`），表格内竖线写 `\lvert...\rvert` 或转义 `\|`。
+7. **证据分级**：文中引用宿主行为时标证据等级——`A` 官方文档镜像、`B` 参考仓库代码或测试、`C` 本机探针、`D` 设计推断。
+
+## 4. 按任务找文档
+
+| 你要做的事 | 先读 |
+| ---- | ---- |
+| 明确要做什么、验收标准与优先级 | 需求规格说明 §3–§4（含 FR-28）+ 验收用例与场景（含 UC-13） |
+| 判断方案是否成立、哪里要改 | 02 号文档 §2 方案逐条核对 + §3 宿主契约（含客户端模块） |
+| 看上游怎么取长补短、为什么重接线、UI 为何不照搬 | 05 号文档 §1 结论、§5 整合架构、需求规格说明 §7 去糟粕清单、ADR-005 |
+| 写算法 / 看公式 / 数据结构与不变量 | 数学模型与算法规格 + 核心算法与工具设计 + 数据与存储设计 §1.1 |
+| 改架构、加模块或端口 | 总体架构设计 + 数据与存储设计 |
+| 写宿主接缝、工具、错误码、客户端 Loader、只读 API | 宿主集成与契约设计（§1–§11、§12 客户端契约）+ 核心算法与工具设计 |
+| 开始编码、配 Vite+/门禁、做沙箱验证 | 开发指南 §2–§4 工程约定与配置、§5 工作包、§6 门禁、§7 沙箱 |
+| 写测试、核对验收覆盖 | 测试计划与用例矩阵 §3–§10、验收用例与场景 |
+| 发布、回退、写发布记录 | 发布流程与检查清单（含 `dsh.client` 与 `dist/` 发布物） |
+| 设计或评审某个质量属性 | 01 号文档对应章节 + 04 号文档追溯矩阵（含风险 R-15/R-16） |
+| 查某个 DSH 接缝的准确语义 | 02 号文档 §3 宿主契约表 + `dsh-plugin-dev-kb` 官方镜像 |
+| 解释为什么这样决策 | 07-决策 下对应 ADR（001–005） |
+
+## 5. 文档变更流程
+
+1. 方案或范围变化：先改 01 号文档的假设与验收指标，再改 04 号追溯矩阵与测试计划。
+2. 宿主契约变化：在 02 号文档记录新证据等级与来源；受影响 ADR 新增而非改写。
+3. 实现落地：代码合入时同步对应设计条目与 `source_of_truth`；公式/常量变化同步数学模型、核心算法与测试。
+4. 提交前：`pnpm run verify` 通过，版本双轨一致，链接可达，`vp check`/`vp test` 全绿。

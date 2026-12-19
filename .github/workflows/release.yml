@@ -1,0 +1,37 @@
+name: Release Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to check (vX.Y.Z)"
+        required: true
+      dry_run:
+        description: "Validate only"
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - "CHANGELOG.md"
+      - "dsh-plugin.json"
+      - "package.json"
+      - "scripts/check-release.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: node scripts/check-release.mjs --tag "${{ github.event.inputs.tag || format('v{0}', '0.1.0') }}"

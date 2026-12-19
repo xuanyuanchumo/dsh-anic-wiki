@@ -1,0 +1,112 @@
+{
+  "name": "dsh-anic-wiki",
+  "version": "0.1.0",
+  "description": "DSH 插件：能引用原文的证据检索 + 会积累的编译 Wiki（本地、零运行时依赖、可降级、只读 React 工作台）",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "evidence",
+    "fts5",
+    "knowledge-base",
+    "wiki"
+  ],
+  "license": "MIT",
+  "files": [
+    "dist/",
+    "skills/",
+    "cordis.patch.yml",
+    "dsh-plugin.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE",
+    "PROVENANCE.md"
+  ],
+  "type": "module",
+  "main": "./dist/host.js",
+  "types": "./dist/host.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
+    },
+    "./client": {
+      "default": "./dist/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:host": "vp pack",
+    "build:client": "vp build",
+    "check": "vp check",
+    "typecheck": "vp check",
+    "check:build": "node scripts/check-build.mjs",
+    "check:release": "node scripts/check-release.mjs",
+    "test": "vp test",
+    "test:unit": "vp test tests/unit",
+    "test:client": "vp test tests/client",
+    "selfcheck": "node scripts/selfcheck.mjs",
+    "validate:manifest": "node scripts/validate-manifest.mjs",
+    "version:check": "node scripts/sync-version.mjs --check",
+    "verify": "node scripts/verify.mjs",
+    "verify:fast": "node scripts/verify.mjs --fast",
+    "coverage": "node scripts/coverage.mjs",
+    "bench": "node scripts/bench-recall.mjs",
+    "host:smoke": "node scripts/host-smoke.mjs",
+    "obs-report": "node scripts/obs-report.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "rebuild-index": "node scripts/rebuild-index.mjs",
+    "lint-kb": "node scripts/lint-kb.mjs",
+    "measure:schemas": "node scripts/measure-schemas.mjs",
+    "prepack": "node scripts/prepack.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "3.20.1",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.10.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite-plus": "1.11.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": ">=3.20.1",
+    "react": ">=19.3.0",
+    "react-dom": ">=19.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.3",
+    "node": ">=24.22.3"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-renderer"
+      ]
+    }
+  }
+}
