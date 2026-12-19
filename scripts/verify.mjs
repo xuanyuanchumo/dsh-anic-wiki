@@ -3,7 +3,11 @@ import { run } from "./lib.mjs";
 
 const fast = process.argv.includes("--fast");
 const gates = [
-  { id: "build", cmd: ["scripts/build.mjs"], also: ["scripts/check-build.mjs"] },
+  {
+    id: "build",
+    cmd: ["scripts/build.mjs"],
+    also: ["scripts/check-build.mjs", "scripts/check-dist-sync.mjs"],
+  },
   { id: "check", bin: true, args: ["exec", "vp", "check"] },
   { id: "rebuild-index", cmd: ["scripts/rebuild-index.mjs"] },
   { id: "coverage", cmd: ["scripts/coverage.mjs"], skipFast: true },
