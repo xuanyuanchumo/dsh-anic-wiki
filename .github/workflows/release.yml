@@ -34,4 +34,5 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+      - run: node scripts/check-dist-sync.mjs
       - run: node scripts/check-release.mjs --tag "${{ github.event.inputs.tag || format('v{0}', '0.1.0') }}"

@@ -72,6 +72,11 @@ for (const script of [
 ]) {
   if (!pkg.scripts?.[script]) fail(`package.json scripts missing ${script}`);
 }
+if (typeof pkg.scripts?.prepare === "string" && pkg.scripts.prepare.trim() !== "") {
+  fail(
+    "scripts.prepare must stay unset: pnpm always requires allowBuilds for git-hosted packages with prepare; ship committed dist/ instead",
+  );
+}
 for (const name of Object.keys(peers)) {
   const dir = `node_modules/${name}/package.json`;
   if (exists(dir)) {

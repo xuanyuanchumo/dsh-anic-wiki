@@ -65,6 +65,7 @@
     "host:smoke": "node scripts/host-smoke.mjs",
     "obs-report": "node scripts/obs-report.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:git-install": "node scripts/smoke-git-install.mjs",
     "rebuild-index": "node scripts/rebuild-index.mjs",
     "lint-kb": "node scripts/lint-kb.mjs",
     "measure:schemas": "node scripts/measure-schemas.mjs",

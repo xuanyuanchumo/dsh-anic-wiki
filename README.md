@@ -19,7 +19,23 @@ derived_from: []
 - **共享会话集成层与治理层**：统一意图路由、Token 预算裁决、写入审批、降级可见性、可观测双通道与解释面。
 - **只读 React 工作台（Client 视图层）**：按 DSH Cordis 客户端契约（`apply/inject` + `ctx.slots.inject("conversation.view", …)` 两参数注册）在会话视图提供「Anic Wiki/知识库」页签，含状态/检索/召回 trace/提案四视图；支持键盘 ARIA 页签、搜索结果上限与 500 字校验、引用复制与关键词高亮、召回/提案筛选与条数上限、降级/健康告警、错误重试与配置热更新；只调用同源只读 GET API，不提供写入/审批/删除按钮。
 
-本仓库当前处于**实现落地与文档集 0.2.0 对齐**阶段（分支 `feat/full-audit-closure`）：研究卷（5 篇）+ 5 篇 ADR + 开发文档集（需求 2 + 总体设计 2 + 详细设计 3 + 开发 1 + 测试 1 + 发布 1，共 10 篇）齐备（`docVersion: 0.2.0`）；Host（`dist/host.js`，零运行时依赖）、只读 React 19 工作台（`dist/client.js`）、10 个 `awiki_*` 工具、3 个 `/awiki-*` 命令、只读 UI API、可观测双通道与 17 道门禁（DSH 自带 Node 24.22.3 下全绿；29 个测试文件 142 项通过 + 基准 1 项跳过，共 30 文件 / 143 项）均已落地；模型复用宿主能力（`ctx.llm` + `agentDefaultModel`），可选适配器经 `ctx.subprocess` 支持 docx/pdf 提取并提供 none/embedding 向量 lane 与纯 Node DOCX 内置回退。2026-12-19 全量审计补齐：客户端按官方规范重构为稳定模块级 `AnicWikiSlotView` + entry `inject: () => ({ hooks: { viewOptions: source } })` 可观测源（懒订阅、稳定 snapshot、值不变不通知），修复文件守卫符号链接/字节上限、Vault 旧 `chronicle/<date>.md` 读取、提案过期与配额、队列终态裁剪、观测清理排队回放、证据混合融合与路由过滤、内存倒排同分 TopK 容量等真实缺陷，并新增 `hardening-stores.test.ts`/`hardening-engines.test.ts`。真实隔离沙箱已完成只读 API 与 S5-9 页面渲染验证（「Anic Wiki/知识库」页签、四视图真实 API 200、0 console error），最新代码的真机复验见 [宿主冒烟记录](docs/05-测试/宿主冒烟记录.md)；实现状态与已知差异见 [开发指南 §1](docs/04-开发/01-开发指南.md)。
+本仓库当前处于**实现落地与文档集 0.2.0 对齐**阶段（`main`）：研究卷（5 篇）+ 5 篇 ADR + 开发文档集（需求 2 + 总体设计 2 + 详细设计 3 + 开发 1 + 测试 1 + 发布 1，共 10 篇）齐备（`docVersion: 0.2.0`）；Host（`dist/host.js`，零运行时依赖）、只读 React 19 工作台（`dist/client.js`）、10 个 `awiki_*` 工具、3 个 `/awiki-*` 命令、只读 UI API、可观测双通道与 17 道门禁（DSH 自带 Node 24.22.3 下全绿；29 个测试文件 142 项通过 + 基准 1 项跳过，共 30 文件 / 143 项）均已落地；模型复用宿主能力（`ctx.llm` + `agentDefaultModel`），可选适配器经 `ctx.subprocess` 支持 docx/pdf 提取并提供 none/embedding 向量 lane 与纯 Node DOCX 内置回退。2026-12-19 全量审计补齐：客户端按官方规范重构为稳定模块级 `AnicWikiSlotView` + entry `inject: () => ({ hooks: { viewOptions: source } })` 可观测源（懒订阅、稳定 snapshot、值不变不通知），修复文件守卫符号链接/字节上限、Vault 旧 `chronicle/<date>.md` 读取、提案过期与配额、队列终态裁剪、观测清理排队回放、证据混合融合与路由过滤、内存倒排同分 TopK 容量等真实缺陷，并新增 `hardening-stores.test.ts`/`hardening-engines.test.ts`。2026-12-19 GitHub 安装修复：预构建 `dist/` 入库并由 `check-dist-sync` 与 CI 校验同步，不设置 `scripts.prepare`，`dsh plugin add github:xuanyuanchumo/dsh-anic-wiki` 无需在 profile `pnpm-workspace.yaml` 授权 `allowBuilds`。真实隔离沙箱已完成只读 API 与 S5-9 页面渲染验证（「Anic Wiki/知识库」页签、四视图真实 API 200、0 console error），最新代码的真机复验见 [宿主冒烟记录](docs/05-测试/宿主冒烟记录.md)；实现状态与已知差异见 [开发指南 §1](docs/04-开发/01-开发指南.md)。
+
+## 安装
+
+**从 GitHub 安装（无需 `allowBuilds`）**：仓库已提交可复现的预构建 `dist/`（`host.js` / `host.d.ts` / `client.js`）。pnpm 11 仅在 git 包缺少 `package.json#main` 指向的入口时需要执行 `prepack`/`prepublish` 构建；入口随仓库提供后直接跳过构建授权，且本包不设置 `scripts.prepare`。
+
+```powershell
+# 从 GitHub 安装（建议锁定 commit）
+dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki#<commit>
+# 或安装默认分支最新提交
+dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki
+```
+
+- 若使用早期提交（`e057604` 及更早，不含 `dist/`），会触发 `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`；更新到包含本修复的提交即可，不需要给 profile 的 `pnpm-workspace.yaml` 添加 `allowBuilds`。`pnpm` 自动写入的 `set this to true or false` 占位行可删除（不影响安装）。
+- **本地开发**：`pnpm run build` 后执行 `dsh plugin --profile <profile> add link:<仓库路径>`（`link:` 读取工作区 `dist/`，源码改动后需重新构建并重启）。
+- **离线 tarball**：`pnpm pack` 生成 `dsh-anic-wiki-0.1.0.tgz`，再执行 `dsh plugin --profile <profile> add file:<tgz 路径>`。
+- **维护门禁**：`pnpm run verify` 的 `build` 门禁追加 `check-dist-sync`（校验 `dist/` 已跟踪且与构建结果一致）；`pnpm run smoke:git-install` 在临时消费者中以 `git+file://<repo>#HEAD` 无 `allowBuilds` 回归安装路径。
 
 ## 结论摘要
 
