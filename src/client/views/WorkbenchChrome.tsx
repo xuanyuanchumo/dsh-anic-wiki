@@ -60,8 +60,9 @@ export function WorkbenchHeader(props: {
 export function WorkbenchTabs(props: {
   tab: WorkbenchTabId;
   onTabChange: (tab: WorkbenchTabId) => void;
+  idPrefix?: string;
 }) {
-  const { tab, onTabChange } = props;
+  const { tab, onTabChange, idPrefix = "awiki" } = props;
   const refs = useRef<Partial<Record<WorkbenchTabId, HTMLButtonElement | null>>>({});
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -87,11 +88,11 @@ export function WorkbenchTabs(props: {
           ref={(el) => {
             refs.current[t.id] = el;
           }}
-          id={`awiki-tab-${t.id}`}
+          id={`${idPrefix}-tab-${t.id}`}
           type="button"
           role="tab"
           aria-selected={tab === t.id}
-          aria-controls={`awiki-panel-${t.id}`}
+          aria-controls={`${idPrefix}-panel-${t.id}`}
           tabIndex={tab === t.id ? 0 : -1}
           className={tab === t.id ? `${styles.tab} ${styles.tabActive}` : styles.tab}
           onClick={() => onTabChange(t.id)}

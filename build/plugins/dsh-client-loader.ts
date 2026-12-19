@@ -110,11 +110,14 @@ export function wrapClientBundle(code: string, css: string): string {
 ${indented}
       })(module, exports, require);
       var api = module.exports;
-      if (typeof document !== 'undefined' && !document.querySelector('style[data-anic-wiki-style]')) {
-        var style = document.createElement('style');
-        style.setAttribute('data-anic-wiki-style', '1');
+      if (typeof document !== 'undefined') {
+        var style = document.querySelector('style[data-anic-wiki-style]');
+        if (!style) {
+          style = document.createElement('style');
+          style.setAttribute('data-anic-wiki-style', '1');
+          document.head.appendChild(style);
+        }
         style.textContent = ${safeCss};
-        document.head.appendChild(style);
       }
       return api;
     }

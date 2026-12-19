@@ -49,6 +49,9 @@ if (/createElement|ReactDOM/.test(client) && !/require\(["']react/.test(client))
 }
 if (!client.includes("data-anic-wiki-style")) fail("dist/client.js missing scoped style injection");
 if (!client.includes("[data-anic-wiki]")) fail("dist/client.js CSS not scoped to [data-anic-wiki]");
+if (!/\[data-anic-wiki\]\s*\{\s*display\s*:\s*contents\s*;?\s*\}/.test(client)) {
+  fail("dist/client.js missing [data-anic-wiki]{display:contents} scope root rule");
+}
 if (client.includes("sourceMappingURL")) fail("dist/client.js contains inline sourcemap reference");
 const size = fs.statSync(abs("dist/client.js")).size;
 if (size > MAX_CLIENT) fail(`dist/client.js ${size} > ${MAX_CLIENT} bytes`);

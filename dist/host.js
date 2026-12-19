@@ -5193,14 +5193,19 @@ function header(req, name) {
 	return typeof v === "string" ? v : "";
 }
 function isCrossSite(req) {
-	if (header(req, "sec-fetch-site").toLowerCase() === "cross-site") return true;
-	const origin = header(req, "origin");
+	const site = header(req, "sec-fetch-site").trim().toLowerCase();
+	if (site && site !== "same-origin" && site !== "none") return true;
+	const origin = header(req, "origin").trim();
 	if (origin) {
-		if (origin === "null") return true;
-		const host = header(req, "host");
-		if (!host) return true;
+		if (origin === "null" || origin.endsWith("/")) return true;
+		const host = header(req, "host").trim();
+		if (!host || /[@/\s]/.test(host)) return true;
 		try {
-			if (new URL(origin).host !== host) return true;
+			const originUrl = new URL(origin);
+			if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") return true;
+			if (originUrl.username || originUrl.password) return true;
+			if (originUrl.pathname !== "/" || originUrl.search || originUrl.hash) return true;
+			if (new URL(`${originUrl.protocol}//${host}`).host.toLowerCase() !== originUrl.host.toLowerCase()) return true;
 		} catch {
 			return true;
 		}

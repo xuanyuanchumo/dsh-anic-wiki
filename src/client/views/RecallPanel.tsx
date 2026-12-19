@@ -9,6 +9,7 @@ import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { ROUTE_LABELS, labelOf } from "./format";
 
 export interface RecallPanelProps {
+  idPrefix?: string;
   recall: RecallTraceDto | null;
   err: ErrorInfo | null;
   loading: boolean;
@@ -22,6 +23,7 @@ export interface RecallPanelProps {
 
 export function RecallPanel(props: RecallPanelProps) {
   const {
+    idPrefix = "awiki",
     recall,
     err,
     loading,
@@ -37,9 +39,9 @@ export function RecallPanel(props: RecallPanelProps) {
   return (
     <div
       className={styles.panel}
-      id="awiki-panel-recall"
+      id={`${idPrefix}-panel-recall`}
       role="tabpanel"
-      aria-labelledby="awiki-tab-recall"
+      aria-labelledby={`${idPrefix}-tab-recall`}
       aria-busy={loading}
     >
       <div className={styles.toolbar}>

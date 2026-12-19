@@ -36,4 +36,11 @@ describe("scopeCss", () => {
     expect(scopeCss("@layer base;\n.a{b:c}")).toContain("@layer base;");
     expect(scopeCss("@layer base;\n.a{b:c}")).toContain("[data-anic-wiki] .a{b:c}");
   });
+
+  it("keeps the plugin-owned scope root rule intact and never prefixes it twice", () => {
+    const out = scopeCss("[data-anic-wiki]{display:contents}\n.a:hover{color:red}");
+    expect(out).toContain("[data-anic-wiki]{display:contents}");
+    expect(out).toContain("[data-anic-wiki] .a:hover{color:red}");
+    expect(out).not.toContain("[data-anic-wiki] [data-anic-wiki]");
+  });
 });

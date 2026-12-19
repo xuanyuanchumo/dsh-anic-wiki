@@ -71,7 +71,6 @@ export function AnicWikiSidebarIcon({
       aria-hidden="true"
       focusable="false"
       data-anic-wiki-icon={active ? "active" : "idle"}
-      style={{ display: "block", flexShrink: 0 }}
     >
       <path d="M4 5.5c2.7-.8 5.3-.6 8 .9 2.7-1.5 5.3-1.7 8-.9V19c-2.7-.8-5.3-.6-8 .9-2.7-1.5-5.3-1.7-8-.9V5.5Z" />
       <path d="M12 6.4V19.9" />

@@ -8,6 +8,7 @@ import type { StatusDto } from "../../shared/dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 
 export interface StatusPanelProps {
+  idPrefix?: string;
   status: StatusDto | null;
   err: ErrorInfo | null;
   loading: boolean;
@@ -29,14 +30,14 @@ function healthWarnings(status: StatusDto): string[] {
 }
 
 export function StatusPanel(props: StatusPanelProps) {
-  const { status, err, loading, updatedAt, onRetry } = props;
+  const { idPrefix = "awiki", status, err, loading, updatedAt, onRetry } = props;
   const warnings = status ? healthWarnings(status) : [];
   return (
     <div
       className={styles.panel}
-      id="awiki-panel-status"
+      id={`${idPrefix}-panel-status`}
       role="tabpanel"
-      aria-labelledby="awiki-tab-status"
+      aria-labelledby={`${idPrefix}-tab-status`}
       aria-busy={loading}
     >
       {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}

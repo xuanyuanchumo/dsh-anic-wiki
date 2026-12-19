@@ -70,6 +70,10 @@ function mapHttpError(status: number, serverError: unknown): UiApiError {
   return new UiApiError("AW_INTERNAL", `请求失败（HTTP ${status}）`, "查看宿主日志或重试");
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 async function getJson<T>(
   url: string,
   guard: (v: unknown) => v is T,
@@ -83,10 +87,11 @@ async function getJson<T>(
       headers: { Accept: "application/json" },
       credentials: "same-origin",
       cache: "no-store",
+      referrerPolicy: "no-referrer",
       ...(signal ? { signal } : {}),
     });
   } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") throw err;
+    if (isAbortError(err) || signal?.aborted) throw err;
     throw new UiApiError(
       "AW_STORE_UNAVAILABLE",
       "无法连接宿主只读接口",
@@ -97,12 +102,9 @@ async function getJson<T>(
   try {
     body = await res.json();
   } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") throw err;
-    throw new UiApiError(
-      res.ok ? "AW_INTERNAL" : "AW_STORE_UNAVAILABLE",
-      "响应不是合法 JSON",
-      "查看宿主日志后重试",
-    );
+    if (isAbortError(err) || signal?.aborted) throw err;
+    if (!res.ok) throw mapHttpError(res.status, "");
+    throw new UiApiError("AW_INTERNAL", "响应不是合法 JSON", "查看宿主日志后重试");
   }
   if (!res.ok) {
     const errorKey =
