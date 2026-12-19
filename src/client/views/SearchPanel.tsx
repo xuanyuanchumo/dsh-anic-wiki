@@ -3,7 +3,7 @@
  * 边界：仅只读 GET；复制只写系统剪贴板（不写插件/会话状态）。
  * 质量属性：FR-28、SEC-06、RD-04。
  */
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import styles from "../workbench.module.css";
 import type { SearchResultDto } from "../../shared/dto";
 import { MAX_QUERY_CHARS } from "../../contracts/constants";
@@ -11,6 +11,7 @@ import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { copyToClipboard, highlightParts } from "./format";
 
 export interface SearchPanelProps {
+  idPrefix?: string;
   query: string;
   onQueryChange: (value: string) => void;
   limit: number;
@@ -33,6 +34,7 @@ function limitOptions(maxResults: number, current: number): number[] {
 
 export function SearchPanel(props: SearchPanelProps) {
   const {
+    idPrefix = "awiki",
     query,
     onQueryChange,
     limit,
@@ -46,7 +48,14 @@ export function SearchPanel(props: SearchPanelProps) {
     onRetry,
   } = props;
   const [copyState, setCopyState] = useState<{ key: string; ok: boolean } | null>(null);
+  const panelId = `${idPrefix}-panel-search`;
+  const hintId = `${panelId}-hint`;
   const options = limitOptions(maxResults, limit);
+  const chars = Array.from(query).length;
+  const overLimit = chars > MAX_QUERY_CHARS;
+
+  // 新结果或新查询词到达时重置复制反馈，避免相同 docId#chunkId 残留“已复制/复制失败”
+  useEffect(() => setCopyState(null), [result, explainQuery]);
 
   const copyRef = async (key: string, ref: string) => {
     const ok = await copyToClipboard(ref);
@@ -56,9 +65,9 @@ export function SearchPanel(props: SearchPanelProps) {
   return (
     <div
       className={styles.panel}
-      id="awiki-panel-search"
+      id={panelId}
       role="tabpanel"
-      aria-labelledby="awiki-tab-search"
+      aria-labelledby={`${idPrefix}-tab-search`}
       aria-busy={loading}
     >
       <form className={styles.form} onSubmit={onSubmit}>
@@ -67,7 +76,11 @@ export function SearchPanel(props: SearchPanelProps) {
           type="search"
           aria-label="检索证据"
           placeholder="输入关键词，例如：预算 延迟"
-          maxLength={MAX_QUERY_CHARS}
+          aria-describedby={hintId}
+          aria-invalid={overLimit || undefined}
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="search"
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
         />
@@ -87,9 +100,16 @@ export function SearchPanel(props: SearchPanelProps) {
           {loading ? "检索中…" : "搜索"}
         </button>
       </form>
-      <div className={styles.subtle}>
-        {Array.from(query).length}/{MAX_QUERY_CHARS} 字符 · 同源只读检索，结果最多 {maxResults} 条
+      <div
+        id={hintId}
+        className={overLimit ? `${styles.subtle} ${styles.counterOver}` : styles.subtle}
+      >
+        {chars}/{MAX_QUERY_CHARS} 字符{overLimit ? "（超出上限）" : ""} · 同源只读检索，结果最多{" "}
+        {maxResults} 条
       </div>
+      <span className={styles.srOnly} role="status" aria-live="polite">
+        {copyState ? (copyState.ok ? `已复制 ${copyState.key}` : `复制失败 ${copyState.key}`) : ""}
+      </span>
       {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}
       {loading ? <div className={styles.empty}>检索中…</div> : null}
       {!loading && result && result.degradedReasons.length > 0 ? (

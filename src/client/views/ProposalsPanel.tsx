@@ -9,6 +9,7 @@ import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { PROPOSAL_KIND_LABELS, PROPOSAL_STATUS_LABELS, labelOf } from "./format";
 
 export interface ProposalsPanelProps {
+  idPrefix?: string;
   proposals: ProposalDto | null;
   err: ErrorInfo | null;
   loading: boolean;
@@ -24,6 +25,7 @@ export interface ProposalsPanelProps {
 
 export function ProposalsPanel(props: ProposalsPanelProps) {
   const {
+    idPrefix = "awiki",
     proposals,
     err,
     loading,
@@ -45,9 +47,9 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
   return (
     <div
       className={styles.panel}
-      id="awiki-panel-proposals"
+      id={`${idPrefix}-panel-proposals`}
       role="tabpanel"
-      aria-labelledby="awiki-tab-proposals"
+      aria-labelledby={`${idPrefix}-tab-proposals`}
       aria-busy={loading}
     >
       <div className={styles.toolbar}>

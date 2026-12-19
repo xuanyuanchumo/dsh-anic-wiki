@@ -281,7 +281,7 @@ describe("left sidebar panel slot contract", () => {
     expect(svg.getAttribute("aria-hidden")).toBe("true");
     expect(svg.getAttribute("data-anic-wiki-icon")).toBe("active");
     expect(container.querySelector("button")).toBeNull();
-    expect(svg.getAttribute("style")).toContain("display: block");
+    expect(svg.hasAttribute("style")).toBe(false);
   });
 
   it("resolves layout lazily at main entry inject time", () => {

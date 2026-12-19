@@ -167,7 +167,23 @@ describe("ui-api helpers", () => {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
+      referrerPolicy: "no-referrer",
       headers: { Accept: "application/json" },
+    });
+
+    const nonJson = (status: number, body = "<html>proxy error</html>") =>
+      createUiApi(
+        "/api/anic-wiki",
+        async () => new Response(body, { status, headers: { "content-type": "text/html" } }),
+      );
+    await expect(nonJson(404).status()).rejects.toMatchObject({ code: "AW_NOT_FOUND" });
+    await expect(nonJson(403).status()).rejects.toMatchObject({ code: "AW_FORBIDDEN" });
+    await expect(nonJson(405).status()).rejects.toMatchObject({ code: "AW_BAD_REQUEST" });
+    await expect(nonJson(503).status()).rejects.toMatchObject({ code: "AW_STORE_UNAVAILABLE" });
+    await expect(nonJson(500).status()).rejects.toMatchObject({ code: "AW_INTERNAL" });
+    await expect(nonJson(200).status()).rejects.toMatchObject({
+      code: "AW_INTERNAL",
+      message: "响应不是合法 JSON",
     });
   });
 });

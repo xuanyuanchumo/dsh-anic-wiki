@@ -23,15 +23,29 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** 解包 DSH 同步配置的 volatile 引用（.get()），兼容普通对象与代理。 */
+function ownMethod(
+  candidate: object,
+  key: "get" | "subscribe",
+): ((...args: unknown[]) => unknown) | undefined {
+  if (!Object.hasOwn(candidate, key)) return undefined;
+  const value = (candidate as Record<string, unknown>)[key];
+  return typeof value === "function" ? (value as (...args: unknown[]) => unknown) : undefined;
+}
+
+/**
+ * 解包 DSH 同步配置的 volatile 引用（.get()），兼容普通对象与 DSH 配置 Proxy。
+ * 仅在自有属性上查找 get/subscribe，避免在 DSH Proxy 上读取任意属性时创建无用的字段引用。
+ */
 export function unwrapConfigValue(value: unknown): unknown {
   let cur = value;
   for (let i = 0; i < 4; i++) {
-    if (cur === null || (typeof cur !== "object" && typeof cur !== "function")) break;
-    const get = (cur as { get?: unknown }).get;
-    if (typeof get !== "function") break;
+    if (cur === null || typeof cur !== "object") break;
+    const get = ownMethod(cur, "get");
+    if (!get) break;
     try {
-      cur = (get as () => unknown).call(cur);
+      const next = get.call(cur);
+      if (next === cur) break;
+      cur = next;
     } catch {
       return undefined;
     }
@@ -66,20 +80,25 @@ export function readClientViewOptions(config: unknown): ClientViewOptions {
  */
 export function watchClientViewOptions(config: unknown, listener: () => void): () => void {
   const disposers: Array<() => void> = [];
+  const seen = new Set<object>();
   const add = (candidate: unknown): void => {
-    if (candidate === null || typeof candidate !== "object") return;
-    const subscribe = (candidate as { subscribe?: unknown }).subscribe;
-    if (typeof subscribe !== "function") return;
+    if (candidate === null || typeof candidate !== "object" || seen.has(candidate)) return;
+    seen.add(candidate);
+    const subscribe = ownMethod(candidate, "subscribe");
+    if (!subscribe) return;
     try {
-      const d = (subscribe as (fn: () => void) => unknown).call(candidate, listener);
+      const d = subscribe.call(candidate, listener);
       if (typeof d === "function") disposers.push(d as () => void);
     } catch {
       /* 订阅失败时保持当前快照 */
     }
   };
   add(config);
-  const root = asRecord(config);
-  if (root) add(root.ui);
+  const root = asRecord(unwrapConfigValue(config));
+  if (root) {
+    add(root.ui);
+    add(unwrapConfigValue(root.ui));
+  }
   return () => {
     for (const d of disposers.splice(0)) {
       try {

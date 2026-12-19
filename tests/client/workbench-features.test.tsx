@@ -302,7 +302,11 @@ describe("Workbench features", () => {
     const tabs = screen.getAllByRole("tab");
     const tablist = screen.getByRole("tablist");
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
-    expect(tabs[0]!.getAttribute("aria-controls")).toBe("awiki-panel-status");
+    const panelId = tabs[0]!.getAttribute("aria-controls");
+    expect(panelId).toMatch(/^awiki-.+-panel-status$/);
+    const panel = document.getElementById(panelId!);
+    expect(panel?.getAttribute("role")).toBe("tabpanel");
+    expect(panel?.getAttribute("aria-labelledby")).toBe(tabs[0]!.id);
     expect(tabs[0]!.tabIndex).toBe(0);
     expect(tabs[1]!.tabIndex).toBe(-1);
     tabs[0]!.focus();

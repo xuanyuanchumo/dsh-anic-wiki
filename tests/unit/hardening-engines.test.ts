@@ -443,6 +443,23 @@ describe("capture byte budget & web origin guard", () => {
       false,
     );
     expect(isCrossSite(req({ "sec-fetch-site": "cross-site" }))).toBe(true);
+    expect(isCrossSite(req({ "sec-fetch-site": "same-site" }))).toBe(true);
+    expect(isCrossSite(req({ "sec-fetch-site": "same-origin" }))).toBe(false);
+    expect(isCrossSite(req({ "sec-fetch-site": "none" }))).toBe(false);
+    expect(isCrossSite(req({ "sec-fetch-site": "weird" }))).toBe(true);
+    expect(isCrossSite(req({ origin: "http://LOCALHOST:1234", host: "LOCALHOST:1234" }))).toBe(
+      false,
+    );
+    expect(isCrossSite(req({ origin: "http://localhost:80", host: "localhost" }))).toBe(false);
+    expect(isCrossSite(req({ origin: "http://localhost:1234/", host: "localhost:1234" }))).toBe(
+      true,
+    );
+    expect(isCrossSite(req({ origin: "http://localhost:1234/x", host: "localhost:1234" }))).toBe(
+      true,
+    );
+    expect(isCrossSite(req({ origin: "http://user@localhost:1234", host: "localhost:1234" }))).toBe(
+      true,
+    );
     expect(isCrossSite(req({}))).toBe(false);
   });
 });

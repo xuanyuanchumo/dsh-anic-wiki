@@ -46,7 +46,7 @@ describe("Workbench hardening", () => {
     const { container, rerender } = render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
     await screen.findByText("sqlite-fts5 · 1 文档 / 2 片段");
     const scope = container.querySelector('[data-anic-wiki="1"]') as HTMLElement;
-    expect(scope.style.display).toBe("contents");
+    expect(scope.hasAttribute("style")).toBe(false);
     expect(scope.getAttribute("data-anic-wiki-surface")).toBe("conversation");
     expect(scope.hasAttribute("data-conversation-composer-overlay")).toBe(true);
     const root = scope.querySelector("section")!;

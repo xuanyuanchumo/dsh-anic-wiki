@@ -50,16 +50,20 @@ function header(req: IncomingMessage, name: string): string {
 }
 
 export function isCrossSite(req: IncomingMessage): boolean {
-  const site = header(req, "sec-fetch-site").toLowerCase();
-  if (site === "cross-site") return true;
-  const origin = header(req, "origin");
+  const site = header(req, "sec-fetch-site").trim().toLowerCase();
+  if (site && site !== "same-origin" && site !== "none") return true;
+  const origin = header(req, "origin").trim();
   if (origin) {
-    if (origin === "null") return true;
-    const host = header(req, "host");
-    if (!host) return true;
+    if (origin === "null" || origin.endsWith("/")) return true;
+    const host = header(req, "host").trim();
+    if (!host || /[@/\s]/.test(host)) return true;
     try {
-      const originHost = new URL(origin).host;
-      if (originHost !== host) return true;
+      const originUrl = new URL(origin);
+      if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") return true;
+      if (originUrl.username || originUrl.password) return true;
+      if (originUrl.pathname !== "/" || originUrl.search || originUrl.hash) return true;
+      const hostUrl = new URL(`${originUrl.protocol}//${host}`);
+      if (hostUrl.host.toLowerCase() !== originUrl.host.toLowerCase()) return true;
     } catch {
       return true;
     }
