@@ -10,6 +10,7 @@ import { DomainError, okEnvelope } from "../contracts/errors";
 import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optInt, optStr, reqStr } from "./validate";
+import { optToolKb } from "./kb";
 
 export function createSearchTool(rt: ToolRuntime) {
   return makeTool(
@@ -30,10 +31,12 @@ export function createSearchTool(rt: ToolRuntime) {
         }
         const topK = optInt(args, "topK", 1, 10, rt.config.recall.topK) ?? 5;
         const docId = optStr(args, "docId", 128);
+        const kb = optToolKb(rt.config, optStr(args, "kb", 40));
         const res = await rt.recall.searchEvidence(query, {
           topK,
           mode: modeRaw,
           ...(docId ? { docId } : {}),
+          ...(kb ? { kbIds: [kb] } : {}),
         });
         const items = res.dto.items;
         const lines = items.map((it, i) => {
@@ -57,7 +60,7 @@ export function createSearchTool(rt: ToolRuntime) {
             surface: "tool:search",
           });
         }
-        return okEnvelope(text, { ...res.dto, query }, res.degraded);
+        return okEnvelope(text, { ...res.dto, query, ...(kb ? { kb } : {}) }, res.degraded);
       }),
   );
 }

@@ -11,6 +11,7 @@ import { sha256Hex } from "../core/hash";
 import { extractWikilinks } from "../core/graph";
 import { serializeFrontmatter } from "../core/frontmatter";
 import { errorIdOf } from "../stores/errorbook-store";
+import { inferLegacyKnowledgeBaseId } from "../shared/knowledge-bases";
 
 export const PAGE_TYPES = [
   "entity",
@@ -47,6 +48,7 @@ export interface PageDraftInput {
   summary?: string;
   body: string;
   sources: string[];
+  kbId?: string;
 }
 
 export interface ValidateOptions {
@@ -73,6 +75,7 @@ function issue(
 export function renderPageMarkdown(draft: PageDraftInput, nowIso: string): string {
   const data: Record<string, unknown> = {
     pageId: draft.pageId,
+    kb: draft.kbId ?? inferLegacyKnowledgeBaseId(draft.type),
     type: draft.type,
     title: draft.title,
     aliases: draft.aliases ?? [],
@@ -85,6 +88,7 @@ export function renderPageMarkdown(draft: PageDraftInput, nowIso: string): strin
   };
   return serializeFrontmatter(data, draft.body, [
     "pageId",
+    "kb",
     "type",
     "title",
     "aliases",

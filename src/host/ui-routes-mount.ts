@@ -16,6 +16,8 @@ export interface MountReadonlyUiRoutesOptions {
   services: UiDataServices;
   prefix: () => string;
   enabled: () => boolean;
+  /** 当前可用知识库 ID；缺省仅允许内置三类。 */
+  knownKbIds?: () => readonly string[];
 }
 
 export function mountReadonlyUiRoutes(opts: MountReadonlyUiRoutesOptions): () => void {
@@ -37,7 +39,7 @@ export function mountReadonlyUiRoutes(opts: MountReadonlyUiRoutesOptions): () =>
   const mount = (): void => {
     disposeRoute = registerWebRoutes(
       webServer,
-      createUiHandler(services, enabled, currentPrefix),
+      createUiHandler(services, enabled, currentPrefix, opts.knownKbIds),
       logger,
       currentPrefix,
     );

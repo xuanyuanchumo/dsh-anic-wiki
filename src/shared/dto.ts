@@ -5,6 +5,10 @@
  * 失败模式：N/A。
  * 质量属性：FR-28、MNT-01。
  */
+import type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
+
+export type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
+
 export interface SearchItemDto {
   docId: string;
   chunkId: number;
@@ -32,6 +36,8 @@ export interface RecallTraceItem {
   droppedPlanes?: "wiki" | "evidence" | "both" | null;
   degraded: boolean;
   createdAt: string;
+  /** 本次召回生效的知识库范围；缺省/空数组表示全部知识库。 */
+  kbScope?: string[];
 }
 
 export interface RecallTraceDto {
@@ -47,6 +53,8 @@ export interface ProposalItemDto {
   summary: string;
   createdAt: string;
   sources: string[];
+  /** 提案目标知识库（旧提案缺省时由页面/类型推断）。 */
+  kbId?: string;
 }
 
 export interface ProposalDto {
@@ -86,6 +94,8 @@ export interface StatusDto {
     enabled: boolean;
     reason: string;
   };
+  /** 多知识库注册表与计数摘要；旧 Host 可缺省，客户端回退内置三类。 */
+  knowledgeBases?: KnowledgeBaseSummaryDto[];
 }
 
 export const UI_ROUTES = {

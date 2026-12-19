@@ -189,7 +189,7 @@ describe("left sidebar panel slot contract", () => {
       const section = container.querySelector('[data-anic-wiki-surface="main"]');
       expect(section).toBeTruthy();
       expect(section!.hasAttribute("data-conversation-composer-overlay")).toBe(false);
-      fireEvent.click(screen.getByRole("button", { name: "← 返回会话" }));
+      fireEvent.click(screen.getByRole("button", { name: "返回会话" }));
       expect(selectPanel).toHaveBeenCalledWith(null);
     } finally {
       vi.unstubAllGlobals();

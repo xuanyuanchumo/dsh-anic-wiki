@@ -1,0 +1,89 @@
+/* 状态视图知识库分型卡片：仅使用宿主 DSH 语义 token，无表情图标。 */
+.kbSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sectionTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.kbGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.kbCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #ffffff) 92%, transparent);
+  min-width: 0;
+}
+.kbCardHead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.kbIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--dsw-alias-state-business-primary, #0969da);
+  background: var(--dsw-alias-state-business-tertiary, #e4edfd);
+  border: 0.5px solid
+    color-mix(in srgb, var(--dsw-alias-state-business-primary, #0969da) 24%, transparent);
+}
+.kbTitleBlock {
+  min-width: 0;
+}
+.kbTitle {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  overflow-wrap: anywhere;
+}
+.kbMeta {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  overflow-wrap: anywhere;
+}
+.kbDesc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  min-height: 36px;
+}
+.kbCounts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 7px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+.kbCounts strong {
+  color: var(--dsw-alias-label-primary, #1f2328);
+  font-size: 12px;
+}

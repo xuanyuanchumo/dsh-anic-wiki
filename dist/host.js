@@ -5,6 +5,207 @@ import { promises } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { inflateRawSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
+// src/shared/knowledge-bases.ts
+/**
+* 多知识库分型领域模型（L0 纯函数）：内置通用/经验/项目知识库 + 配置化自定义扩展。
+* 职责：注册表校验、默认回退、遗留页面/文档归属推断、检索范围归一化与摘要工厂。
+* 边界：零 Node/DOM/React 依赖；不访问文件/宿主；所有输入按不可信数据校验。
+* 失败模式：非法输入返回空/undefined 并显式 degraded；不抛异常。
+* 质量属性：FR-29、EXT-01、SEC-02、COMPAT-02、MNT-01。
+*/
+const DEFAULT_KB_ID = "general";
+/** kebab-case 安全标识：小写字母开头，2–32 字符，禁止路径分隔符与点段。 */
+const KB_ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
+Object.freeze({
+	general: "通用知识库",
+	experience: "经验知识库",
+	project: "项目知识库",
+	custom: "自定义知识库"
+});
+/** 内置三类知识库：顺序即 UI 展示顺序；id 不可被自定义配置覆盖。 */
+const BUILTIN_KNOWLEDGE_BASES = Object.freeze([
+	Object.freeze({
+		id: "general",
+		kind: "general",
+		label: "通用知识库",
+		description: "跨项目可复用的稳定事实、概念、对比与参考资料。",
+		builtin: true,
+		captureMode: "proposal"
+	}),
+	Object.freeze({
+		id: "experience",
+		kind: "experience",
+		label: "经验知识库",
+		description: "方法、踩坑、决策依据与可复用的实践沉淀。",
+		builtin: true,
+		captureMode: "proposal"
+	}),
+	Object.freeze({
+		id: "project",
+		kind: "project",
+		label: "项目知识库",
+		description: "与具体项目相关的架构、进度、约束与交付记录。",
+		builtin: true,
+		captureMode: "proposal"
+	})
+]);
+function isObj$1(v) {
+	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+/** 归一化知识库 ID：trim + 小写，仅接受 kebab-case 安全段；非法返回 undefined。 */
+function normalizeKnowledgeBaseId(value) {
+	if (typeof value !== "string") return void 0;
+	const id = value.trim().toLowerCase();
+	return KB_ID_PATTERN.test(id) ? id : void 0;
+}
+/** 校验自定义知识库条目；失败返回 { ok:false, reason }，不抛异常。 */
+function normalizeCustomKnowledgeBase(raw) {
+	if (!isObj$1(raw)) return {
+		ok: false,
+		reason: "entry_not_object"
+	};
+	const id = normalizeKnowledgeBaseId(raw.id);
+	if (!id) return {
+		ok: false,
+		reason: "invalid_id"
+	};
+	if (BUILTIN_KNOWLEDGE_BASES.some((kb) => kb.id === id)) return {
+		ok: false,
+		reason: "builtin_id"
+	};
+	if (typeof raw.label !== "string" || raw.label.trim() === "") return {
+		ok: false,
+		reason: "invalid_label"
+	};
+	const label = raw.label.trim().slice(0, 40);
+	const description = typeof raw.description === "string" ? raw.description.trim().slice(0, 200) : "";
+	const mode = raw.captureMode;
+	const captureMode = mode === void 0 || mode === "proposal" ? "proposal" : mode === "off" ? "off" : "proposal";
+	if (!(mode === void 0 || mode === "proposal" || mode === "off")) return {
+		ok: false,
+		reason: "invalid_capture_mode"
+	};
+	return {
+		ok: true,
+		value: {
+			id,
+			label,
+			description,
+			captureMode
+		}
+	};
+}
+/**
+* 校验并规范化自定义知识库列表：数量上限、重复 id、内置 id 均拒绝并计入 degraded。
+* 返回规范化配置条目，供配置层持久化与注册表重建共用。
+*/
+function normalizeCustomKnowledgeBaseList(raw) {
+	if (raw === void 0) return {
+		items: [],
+		degraded: false
+	};
+	if (!Array.isArray(raw)) return {
+		items: [],
+		degraded: true
+	};
+	const items = [];
+	const seen = /* @__PURE__ */ new Set();
+	let degraded = false;
+	for (const entry of raw.slice(0, 17)) {
+		if (items.length >= 16) {
+			degraded = true;
+			break;
+		}
+		const parsed = normalizeCustomKnowledgeBase(entry);
+		if (!parsed.ok) {
+			degraded = true;
+			continue;
+		}
+		if (seen.has(parsed.value.id)) {
+			degraded = true;
+			continue;
+		}
+		seen.add(parsed.value.id);
+		items.push(parsed.value);
+	}
+	return {
+		items,
+		degraded
+	};
+}
+/** 由（已规范化的）自定义配置构建完整注册表：内置 3 个在前，自定义条目按配置顺序追加。 */
+function buildKnowledgeBaseDescriptors(custom = []) {
+	const out = BUILTIN_KNOWLEDGE_BASES.map((kb) => ({ ...kb }));
+	const seen = new Set(out.map((kb) => kb.id));
+	for (const entry of custom) {
+		if (out.length >= BUILTIN_KNOWLEDGE_BASES.length + 16) break;
+		if (seen.has(entry.id)) continue;
+		seen.add(entry.id);
+		out.push({
+			id: entry.id,
+			kind: "custom",
+			label: entry.label,
+			description: entry.description,
+			builtin: false,
+			captureMode: entry.captureMode
+		});
+	}
+	return out;
+}
+function isKnownKnowledgeBaseId(descriptors, id) {
+	return descriptors.some((kb) => kb.id === id);
+}
+/** 归一化检索范围：空数组/未配置表示全部知识库；未知/非法项剔除并标 degraded。 */
+function normalizeKnowledgeBaseScope(raw, descriptors) {
+	if (raw === void 0) return {
+		kbIds: [],
+		degraded: false
+	};
+	if (!Array.isArray(raw)) return {
+		kbIds: [],
+		degraded: true
+	};
+	const known = new Set(descriptors.map((kb) => kb.id));
+	const out = [];
+	let degraded = false;
+	for (const item of raw) {
+		const id = normalizeKnowledgeBaseId(item);
+		if (!id || !known.has(id)) {
+			degraded = true;
+			continue;
+		}
+		if (!out.includes(id)) out.push(id);
+	}
+	return {
+		kbIds: out,
+		degraded
+	};
+}
+/** 遗留页面归属推断：project 页面归项目知识库，其余归通用知识库；schema 升级不要求迁移。 */
+function inferLegacyKnowledgeBaseId(pageType) {
+	return pageType === "project" ? "project" : DEFAULT_KB_ID;
+}
+/** 解析页面归属：frontmatter 的 kb 合法即保留（允许已下线自定义库，避免静默迁移），否则按类型推断。 */
+function pageKnowledgeBaseId(page) {
+	return normalizeKnowledgeBaseId(page.kbId) ?? inferLegacyKnowledgeBaseId(page.type);
+}
+/** 文档归属解析：缺省/非法回退 general，保证旧索引升级后立即可检索。 */
+function documentKnowledgeBaseId(doc) {
+	return normalizeKnowledgeBaseId(doc.kbId) ?? "general";
+}
+/** 状态摘要工厂：按注册表顺序输出，缺失计数按 0。 */
+function buildKnowledgeBaseSummaries(descriptors, documentCounts, pageCounts) {
+	return descriptors.map((kb) => ({
+		id: kb.id,
+		kind: kb.kind,
+		label: kb.label,
+		description: kb.description,
+		builtin: kb.builtin,
+		captureMode: kb.captureMode,
+		documents: Math.max(0, Math.floor(documentCounts[kb.id] ?? 0)),
+		pages: Math.max(0, Math.floor(pageCounts[kb.id] ?? 0))
+	}));
+}
 // src/contracts/constants.ts
 const ROUTE_PREFIX = "/api/anic-wiki";
 const HOME_ENV = "ANIC_WIKI_HOME";
@@ -120,6 +321,7 @@ function normalizeConfig(input) {
 	const raw = obj(input);
 	const evidence = obj(raw.evidence);
 	const vector = obj(evidence.vector);
+	const knowledgeBases = obj(raw.knowledgeBases);
 	const compilation = obj(raw.compilation);
 	const autoCapture = obj(compilation.autoCapture);
 	const llm = obj(compilation.llm);
@@ -145,11 +347,25 @@ function normalizeConfig(input) {
 	const rawMaxSearchResults = unwrap(ui.maxSearchResults);
 	const maxSearchResults = isValidMaxSearchResults(rawMaxSearchResults) ? rawMaxSearchResults : 10;
 	if (rawMaxSearchResults !== void 0 && !isValidMaxSearchResults(rawMaxSearchResults)) degraded.push("config:ui.maxSearchResults");
+	const customParsed = normalizeCustomKnowledgeBaseList(unwrap(knowledgeBases.custom));
+	if (customParsed.degraded) degraded.push("config:knowledgeBases.custom");
+	const kbDescriptors = buildKnowledgeBaseDescriptors(customParsed.items);
+	const rawDefaultWrite = unwrap(knowledgeBases.defaultWrite);
+	const defaultWriteId = normalizeKnowledgeBaseId(rawDefaultWrite);
+	const defaultWrite = defaultWriteId && isKnownKnowledgeBaseId(kbDescriptors, defaultWriteId) ? defaultWriteId : DEFAULT_KB_ID;
+	if (rawDefaultWrite !== void 0 && (!defaultWriteId || !isKnownKnowledgeBaseId(kbDescriptors, defaultWriteId))) degraded.push("config:knowledgeBases.defaultWrite");
+	const recallScopeParsed = normalizeKnowledgeBaseScope(unwrap(knowledgeBases.recallScope), kbDescriptors);
+	if (recallScopeParsed.degraded) degraded.push("config:knowledgeBases.recallScope");
 	return {
 		cfg: {
 			evidence: {
 				maxSourceBytes: num$1(evidence.maxSourceBytes, MAX_SOURCE_BYTES, 1024, 67108864, degraded, "evidence.maxSourceBytes"),
 				vector: { enabled: bool(vector.enabled, false, degraded, "evidence.vector.enabled") }
+			},
+			knowledgeBases: {
+				defaultWrite,
+				recallScope: recallScopeParsed.kbIds,
+				custom: customParsed.items
 			},
 			compilation: {
 				autoCapture: { mode: captureMode },
@@ -215,6 +431,16 @@ function buildSchema() {
 			maxSourceBytes: Schema.number().default(MAX_SOURCE_BYTES).volatile().description("单文档导入上限（字节）"),
 			vector: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane") }).default({})
 		}).default({}),
+		knowledgeBases: Schema.object({
+			defaultWrite: Schema.string().default(DEFAULT_KB_ID).description("默认写入知识库 ID（general/experience/project 或自定义）"),
+			recallScope: Schema.array(Schema.string()).default([]).description("逐轮召回知识库范围；空数组表示全部"),
+			custom: Schema.array(Schema.object({
+				id: Schema.string().description("自定义知识库 ID（kebab-case）"),
+				label: Schema.string().description("展示名称"),
+				description: Schema.string().default("").description("用途说明"),
+				captureMode: Schema.union(["off", "proposal"]).default("proposal").description("自动捕获模式")
+			})).default([]).description("可扩展知识库（最多 16 个）")
+		}).default({}).volatile(),
 		compilation: Schema.object({
 			autoCapture: Schema.object({ mode: Schema.union(["off", "proposal"]).default("proposal").volatile().description("自动捕获模式") }).default({}),
 			llm: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用宿主 LLM 增强编译") }).default({})
@@ -977,16 +1203,20 @@ var ProposalStore = class {
 		});
 	}
 	async metadataForUi(limit, preloaded) {
-		return (preloaded ?? await this.listAll()).slice(0, Math.max(1, limit)).map((p) => ({
-			proposalId: p.proposalId,
-			kind: p.kind,
-			targetPageId: p.targetPageId,
-			origin: p.origin,
-			status: p.status,
-			summary: p.summary,
-			createdAt: p.createdAt,
-			sources: p.sources
-		}));
+		return (preloaded ?? await this.listAll()).slice(0, Math.max(1, limit)).map((p) => {
+			const kbId = p.kbId ?? p.patch?.kbId;
+			return {
+				proposalId: p.proposalId,
+				kind: p.kind,
+				targetPageId: p.targetPageId,
+				origin: p.origin,
+				status: p.status,
+				summary: p.summary,
+				createdAt: p.createdAt,
+				sources: p.sources,
+				...kbId ? { kbId } : {}
+			};
+		});
 	}
 	async pendingCount() {
 		return (await this.listAll()).filter((p) => p.status === "pending").length;
@@ -1339,14 +1569,6 @@ function escapeLike(term) {
 function shouldUseFts5(codePointLen) {
 	return codePointLen >= 3;
 }
-// src/adapters/sqlite-fts5-index.ts
-/**
-* SQLite FTS5（external-content + trigram）主词法索引（数学模型 §5.2/5.3）。
-* 职责：单事务整文档替换、FTS5 BM25 主路径、短词/异常 LIKE 回退、同契约输出。
-* 边界：仅在 open() 动态加载 node:sqlite；不读写其他文件；不执行原始查询拼接。
-* 失败模式：sqlite/fts5 不可用由调用方降级 MemoryLexicalIndex；SQL 错误转 LIKE。
-* 质量属性：UP-02、PERF-02、SEC-06、COMPAT-02。
-*/
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS documents (
   doc_id TEXT PRIMARY KEY,
@@ -1355,7 +1577,8 @@ CREATE TABLE IF NOT EXISTS documents (
   sha256 TEXT NOT NULL,
   byte_size INTEGER NOT NULL,
   chunk_count INTEGER NOT NULL,
-  imported_at TEXT NOT NULL
+  imported_at TEXT NOT NULL,
+  kb_id TEXT NOT NULL DEFAULT 'general'
 );
 CREATE TABLE IF NOT EXISTS chunks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1408,11 +1631,17 @@ var SqliteFts5Index = class {
 		try {
 			db.exec("PRAGMA journal_mode = WAL;");
 			db.exec(SCHEMA);
+			this.migrate(db);
 			this.db = db;
 		} catch (err) {
 			db.close();
 			throw err;
 		}
+	}
+	/** 幂等迁移：v1 → v2 为 documents 增加 kb_id（默认 general），并写入 user_version。 */
+	migrate(db) {
+		if (!db.prepare("PRAGMA table_info(documents)").all().map((row) => str(row.name)).includes("kb_id")) db.exec("ALTER TABLE documents ADD COLUMN kb_id TEXT NOT NULL DEFAULT 'general';");
+		db.exec(`PRAGMA user_version = 2;`);
 	}
 	close() {
 		if (this.db) {
@@ -1426,7 +1655,7 @@ var SqliteFts5Index = class {
 		try {
 			db.prepare("DELETE FROM chunks WHERE doc_id = ?").run(doc.docId);
 			db.prepare("DELETE FROM documents WHERE doc_id = ?").run(doc.docId);
-			db.prepare("INSERT INTO documents(doc_id, source_name, source_path, sha256, byte_size, chunk_count, imported_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(doc.docId, doc.sourceName, doc.sourcePath, doc.sha256, doc.byteSize, doc.chunks.length, importedAt);
+			db.prepare("INSERT INTO documents(doc_id, source_name, source_path, sha256, byte_size, chunk_count, imported_at, kb_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(doc.docId, doc.sourceName, doc.sourcePath, doc.sha256, doc.byteSize, doc.chunks.length, importedAt, documentKnowledgeBaseId(doc));
 			const insert = db.prepare("INSERT INTO chunks(doc_id, ordinal, heading_path, content, content_hash, start_offset, end_offset) VALUES (?, ?, ?, ?, ?, ?, ?)");
 			for (const ch of doc.chunks) insert.run(doc.docId, ch.ordinal, ch.headingPath, ch.content, ch.contentHash, ch.start, ch.end);
 			db.exec("COMMIT;");
@@ -1440,9 +1669,7 @@ var SqliteFts5Index = class {
 	async hasDocument(docId) {
 		return this.requireDb().prepare("SELECT 1 AS ok FROM documents WHERE doc_id = ?").get(docId) !== void 0;
 	}
-	async getDocument(docId) {
-		const row = this.requireDb().prepare("SELECT * FROM documents WHERE doc_id = ?").get(docId);
-		if (!row) return void 0;
+	mapDocument(row) {
 		return {
 			docId: str(row.doc_id),
 			sourceName: str(row.source_name),
@@ -1450,19 +1677,16 @@ var SqliteFts5Index = class {
 			sha256: str(row.sha256),
 			byteSize: num(row.byte_size),
 			chunkCount: num(row.chunk_count),
-			importedAt: str(row.imported_at)
+			importedAt: str(row.imported_at),
+			kbId: str(row.kb_id) || "general"
 		};
 	}
+	async getDocument(docId) {
+		const row = this.requireDb().prepare("SELECT * FROM documents WHERE doc_id = ?").get(docId);
+		return row ? this.mapDocument(row) : void 0;
+	}
 	async listDocuments() {
-		return this.requireDb().prepare("SELECT * FROM documents ORDER BY doc_id ASC").all().map((row) => ({
-			docId: str(row.doc_id),
-			sourceName: str(row.source_name),
-			sourcePath: str(row.source_path),
-			sha256: str(row.sha256),
-			byteSize: num(row.byte_size),
-			chunkCount: num(row.chunk_count),
-			importedAt: str(row.imported_at)
-		}));
+		return this.requireDb().prepare("SELECT * FROM documents ORDER BY doc_id ASC").all().map((row) => this.mapDocument(row));
 	}
 	async getChunk(docId, chunkId) {
 		const row = this.requireDb().prepare("SELECT * FROM chunks WHERE doc_id = ? AND ordinal = ?").get(docId, chunkId);
@@ -1488,6 +1712,7 @@ var SqliteFts5Index = class {
 		const nq = normalizeQuery(query.query);
 		const terms = queryTerms(nq.normalized);
 		if (terms.length === 0) return [];
+		if (query.kbIds !== void 0 && query.kbIds.length === 0) return [];
 		if (shouldUseFts5(nq.codePointLen)) try {
 			const hits = this.searchFts(db, terms, query);
 			if (hits.length > 0) return hits;
@@ -1496,13 +1721,23 @@ var SqliteFts5Index = class {
 	}
 	searchFts(db, terms, query) {
 		const match = terms.map(escapeFts5Phrase).join(" OR ");
-		const filter = query.docId ? "AND c.doc_id = ?" : "";
-		const params = query.docId ? [match, query.docId] : [match];
+		const clauses = ["chunks_fts MATCH ?"];
+		const params = [match];
+		if (query.docId) {
+			clauses.push("c.doc_id = ?");
+			params.push(query.docId);
+		}
+		if (query.kbIds !== void 0) {
+			clauses.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
+			params.push(...query.kbIds);
+		}
 		return db.prepare(`SELECT c.id AS row_id, c.doc_id AS doc_id, c.ordinal AS ordinal, c.heading_path AS heading_path,
                 c.content AS content, c.start_offset AS start_offset, c.end_offset AS end_offset,
                 -bm25(chunks_fts, 3.0, 1.0) AS m
-         FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
-         WHERE chunks_fts MATCH ? ${filter}
+         FROM chunks_fts
+         JOIN chunks c ON c.id = chunks_fts.rowid
+         JOIN documents d ON d.doc_id = c.doc_id
+         WHERE ${clauses.join(" AND ")}
          ORDER BY m DESC, c.id ASC LIMIT 100`).all(...params).slice(0, query.topK).map((r) => {
 			const raw = Math.max(0, num(r.m));
 			return {
@@ -1519,15 +1754,25 @@ var SqliteFts5Index = class {
 		});
 	}
 	searchLike(db, terms, query) {
-		const clauses = terms.map(() => "(heading_path LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')");
+		const clauses = terms.map(() => "(c.heading_path LIKE ? ESCAPE '\\' OR c.content LIKE ? ESCAPE '\\')");
+		const filters = [];
 		const params = [];
-		if (query.docId) params.push(query.docId);
+		if (query.docId) {
+			filters.push("c.doc_id = ?");
+			params.push(query.docId);
+		}
+		if (query.kbIds !== void 0) {
+			filters.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
+			params.push(...query.kbIds);
+		}
 		for (const t of terms) {
 			const pattern = `%${escapeLike(t)}%`;
 			params.push(pattern, pattern);
 		}
-		const rows = db.prepare(`SELECT doc_id, ordinal, heading_path, content, start_offset, end_offset FROM chunks
-         WHERE 1=1 ${query.docId ? "AND doc_id = ?" : ""} AND ${clauses.join(" OR ")}`).all(...params);
+		const rows = db.prepare(`SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.heading_path AS heading_path,
+                c.content AS content, c.start_offset AS start_offset, c.end_offset AS end_offset
+         FROM chunks c JOIN documents d ON d.doc_id = c.doc_id
+         WHERE 1=1 ${filters.map((f) => `AND ${f}`).join(" ")} AND (${clauses.join(" OR ")})`).all(...params);
 		const lowered = terms.map((t) => t.toLowerCase());
 		return rows.map((r) => {
 			const heading = str(r.heading_path);
@@ -1553,8 +1798,9 @@ var SqliteFts5Index = class {
 		return num(this.requireDb().prepare("SELECT COUNT(*) AS n FROM chunks").get()?.n);
 	}
 	async indexHash() {
-		return sha256Hex(canonicalJson(this.requireDb().prepare("SELECT doc_id, ordinal, content_hash FROM chunks ORDER BY doc_id ASC, ordinal ASC").all().map((r) => [
+		return sha256Hex(canonicalJson(this.requireDb().prepare("SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.content_hash AS content_hash, d.kb_id AS kb_id FROM chunks c LEFT JOIN documents d ON d.doc_id = c.doc_id ORDER BY c.doc_id ASC, c.ordinal ASC").all().map((r) => [
 			str(r.doc_id),
+			str(r.kb_id) || "general",
 			num(r.ordinal),
 			str(r.content_hash)
 		])));
@@ -1625,8 +1871,15 @@ var MemoryLexicalIndex = class {
 			sha256: doc.sha256,
 			byteSize: doc.byteSize,
 			chunkCount: doc.chunks.length,
-			importedAt
+			importedAt,
+			kbId: documentKnowledgeBaseId(doc)
 		});
+	}
+	matchesScope(docId, kbIds) {
+		if (kbIds === void 0) return true;
+		if (kbIds.length === 0) return false;
+		const kb = this.docs.get(docId)?.kbId ?? "general";
+		return kbIds.includes(kb);
 	}
 	async deleteDocument(docId) {
 		const ids = this.docChunkIds.get(docId);
@@ -1721,6 +1974,7 @@ var MemoryLexicalIndex = class {
 			const length = this.rowLength.get(rowId);
 			if (!ch || length === void 0) continue;
 			if (query.docId && ch.docId !== query.docId) continue;
+			if (!this.matchesScope(ch.docId, query.kbIds)) continue;
 			let scoreRaw = 0;
 			for (const td of termData) {
 				let tfH = 64;
@@ -1779,6 +2033,7 @@ var MemoryLexicalIndex = class {
 		const hits = [];
 		for (const ch of this.chunks.values()) {
 			if (query.docId && ch.docId !== query.docId) continue;
+			if (!this.matchesScope(ch.docId, query.kbIds)) continue;
 			const raw = likeScore(ch.headingPath.toLowerCase(), ch.content.toLowerCase(), lowered);
 			if (raw <= 0) continue;
 			hits.push({
@@ -1806,7 +2061,11 @@ var MemoryLexicalIndex = class {
 		const parts = [];
 		for (const d of docs) {
 			const chunks = await this.listChunks(d.docId);
-			parts.push([d.docId, chunks.map((c) => [c.ordinal, c.contentHash])]);
+			parts.push([
+				d.docId,
+				d.kbId ?? "general",
+				chunks.map((c) => [c.ordinal, c.contentHash])
+			]);
 		}
 		return sha256Hex(canonicalJson(parts));
 	}
@@ -1921,6 +2180,7 @@ const PAGE_TYPES$1 = [
 ];
 const FM_ORDER = [
 	"pageId",
+	"kb",
 	"type",
 	"title",
 	"aliases",
@@ -1964,6 +2224,7 @@ function pageToMarkdown(page, body, extras = {}) {
 	return serializeFrontmatter({
 		...extras,
 		pageId: page.pageId,
+		kb: page.kbId ?? inferLegacyKnowledgeBaseId(page.type),
 		type: page.type,
 		title: page.title,
 		aliases: page.aliases,
@@ -1977,10 +2238,13 @@ function pageToMarkdown(page, body, extras = {}) {
 }
 function buildPageFromFiles(pageId, raw) {
 	const { data, body } = parseFrontmatter(raw);
+	const title = typeof data.title === "string" && data.title.trim() !== "" ? data.title : pageId;
+	const type = asType(data.type);
 	return {
 		pageId,
-		title: typeof data.title === "string" && data.title.trim() !== "" ? data.title : pageId,
-		type: asType(data.type),
+		kbId: normalizeKnowledgeBaseId(data.kb) ?? inferLegacyKnowledgeBaseId(type),
+		title,
+		type,
 		aliases: asStringArray(data.aliases),
 		tags: asStringArray(data.tags),
 		summary: typeof data.summary === "string" && data.summary !== "" ? data.summary : firstSummary(body),
@@ -2166,6 +2430,7 @@ var VaultFsStore = class {
 		const body = patch.operation === "append" && current ? `${current.body.replace(/\n*$/, "")}\n\n${patch.body.trim()}\n` : `${patch.body.trim()}\n`;
 		const page = {
 			pageId: target,
+			kbId: normalizeKnowledgeBaseId(patch.kbId) ?? (current ? pageKnowledgeBaseId(current) : inferLegacyKnowledgeBaseId(patch.type)),
 			title: patch.title || current?.title || target,
 			type: patch.type || current?.type || "other",
 			aliases: patch.aliases.length ? patch.aliases : current?.aliases ?? [],
@@ -2997,6 +3262,20 @@ function toDto(raw, terms, score) {
 		}
 	};
 }
+async function buildKbFilter(sources, options, hits) {
+	const kbIds = options.kbIds;
+	if (kbIds === void 0) return () => true;
+	if (kbIds.length === 0) return () => false;
+	const allowed = new Set(kbIds);
+	const docKb = /* @__PURE__ */ new Map();
+	for (const docId of new Set(hits.map((h) => h.docId))) try {
+		const doc = await sources.index.getDocument(docId);
+		docKb.set(docId, doc?.kbId ?? "general");
+	} catch {
+		docKb.set(docId, "general");
+	}
+	return (docId) => allowed.has(docKb.get(docId) ?? "general");
+}
 async function searchEvidenceHybrid(sources, query, options = {}) {
 	const topK = Math.max(1, Math.min(options.topK ?? 5, 10));
 	const mode = options.mode ?? "auto";
@@ -3010,7 +3289,8 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 	const hits = terms.length === 0 ? [] : await sources.index.search({
 		query: nq.normalized,
 		topK: lexicalLimit,
-		...options.docId ? { docId: options.docId } : {}
+		...options.docId ? { docId: options.docId } : {},
+		...options.kbIds !== void 0 ? { kbIds: options.kbIds } : {}
 	});
 	let vectorHits = [];
 	let vectorFailed = false;
@@ -3025,7 +3305,9 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 		};
 	}
 	if (vectorRequested && lane && laneUsable) try {
-		vectorHits = (await lane.search(nq.normalized, hybridLimit)).filter((h) => h && typeof h.docId === "string" && Number.isFinite(h.chunkId) && typeof h.score === "number" && Number.isFinite(h.score)).filter((h) => !options.docId || h.docId === options.docId).slice(0, hybridLimit);
+		const raw = await lane.search(nq.normalized, hybridLimit);
+		const kbAllowed = await buildKbFilter(sources, options, raw);
+		vectorHits = raw.filter((h) => h && typeof h.docId === "string" && Number.isFinite(h.chunkId) && typeof h.score === "number" && Number.isFinite(h.score)).filter((h) => !options.docId || h.docId === options.docId).filter((h) => kbAllowed(h.docId)).slice(0, hybridLimit);
 	} catch {
 		vectorHits = [];
 		vectorFailed = true;
@@ -3356,6 +3638,11 @@ function searchWikiPages(options) {
 	};
 }
 // src/engines/recall.ts
+function inKnowledgeBaseScope(pages, kbIds) {
+	if (kbIds === void 0 || kbIds.length === 0) return pages;
+	const allowed = new Set(kbIds);
+	return pages.filter((p) => allowed.has(pageKnowledgeBaseId(p)));
+}
 function renderRecallMessage(plan, linesById, traceId) {
 	const head = [
 		`<anic-wiki-recall form="recall" trace="${sanitizeUntrusted(traceId)}" tokens="${plan.tokens.total}">`,
@@ -3411,6 +3698,9 @@ var RecallEngine = class {
 	async recall(input) {
 		const started = (this.deps.now?.() ?? /* @__PURE__ */ new Date()).getTime();
 		const cfg = this.deps.config;
+		const configuredScope = cfg.knowledgeBases.recallScope;
+		const kbScope = input.kbIds !== void 0 ? input.kbIds.slice(0, 16) : configuredScope.length > 0 ? configuredScope.slice(0, 16) : [];
+		const kbIds = kbScope.length > 0 ? kbScope : void 0;
 		const traceId = this.nextTraceId();
 		let route = this.router.route(input.query).route;
 		if (cfg.recall.route !== "auto" && route !== "none") route = cfg.recall.route;
@@ -3425,7 +3715,8 @@ var RecallEngine = class {
 		if ((route === "evidence" || route === "both") && terms.length > 0) {
 			const ev = await this.searchEvidence(nq.normalized, {
 				topK: cfg.recall.topK,
-				mode: cfg.evidence.vector.enabled ? "hybrid" : "auto"
+				mode: cfg.evidence.vector.enabled ? "hybrid" : "auto",
+				...kbIds ? { kbIds } : {}
 			});
 			degradedReasons.push(...ev.dto.degradedReasons);
 			for (const item of ev.dto.items) {
@@ -3451,7 +3742,7 @@ var RecallEngine = class {
 		}
 		const wikiItems = [];
 		if (route === "wiki" || route === "both") {
-			const pages = await this.deps.wiki.listPages();
+			const pages = inKnowledgeBaseScope(await this.deps.wiki.listPages(), kbIds);
 			const wikiRes = searchWikiPages({
 				query: input.query,
 				pages,
@@ -3484,6 +3775,7 @@ var RecallEngine = class {
 			droppedPlanes: plan.droppedPlanes,
 			degraded: degradedReasons.length > 0,
 			createdAt: (this.deps.now?.() ?? /* @__PURE__ */ new Date()).toISOString(),
+			kbScope,
 			candidates: [...evidenceCandidates.map((c) => ({
 				id: c.id,
 				plane: "evidence",
@@ -3524,9 +3816,10 @@ var RecallEngine = class {
 	}
 	/** FR-13 Wiki 检索：结构化权重 + 图扩散 + 时间衰减 + 证据关联 RRF；供 memory_search 复用。 */
 	async searchWiki(query, options = {}) {
+		const kbIds = options.kbIds;
 		const res = searchWikiPages({
 			query,
-			pages: options.pages ?? await this.deps.wiki.listPages(),
+			pages: inKnowledgeBaseScope(options.pages ?? await this.deps.wiki.listPages(), kbIds),
 			topK: Math.max(1, Math.min(options.topK ?? this.deps.config.recall.wikiTopK, 10)),
 			...options.temporalOn !== void 0 ? { temporalOn: options.temporalOn } : {},
 			...options.evidenceMeta ? { evidenceMeta: options.evidenceMeta } : {},
@@ -3766,6 +4059,8 @@ var ImportService = class {
 	}
 	/** 阶段一：格式/路径/大小/哈希幂等与冲突检查；返回 unchanged 或可执行计划（不写索引）。 */
 	async planImport(input) {
+		const descriptors = buildKnowledgeBaseDescriptors(this.deps.config.knowledgeBases.custom);
+		const kbId = this.resolveKbId(input.kbId, descriptors);
 		const format = detectFormat(input.format ?? "auto", input.path);
 		if (format === "docx" || format === "pdf") {
 			if (!(this.deps.extractor?.canExtract?.(format) ?? this.deps.extractor?.available ?? false)) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${format} 需要可选 DocumentExtractor 适配器（宿主 subprocess 不可用）`, "转成 md/txt 后导入，或在 DSH 宿主启用 subprocess 并安装 pandoc/pdftotext");
@@ -3777,7 +4072,9 @@ var ImportService = class {
 		const sourceName = path.basename(realPath);
 		const existing = await this.deps.index.getDocument(docId);
 		if (existing && existing.sourcePath !== realPath) throw new DomainError("AW_STORE_CORRUPT", "docId 与已有文档路径冲突", "检查证据索引或使用独立数据目录重新导入");
-		if (existing && existing.sha256 === sha256) {
+		const existingKbId = existing?.kbId ?? "general";
+		const kbChanged = existing !== void 0 && existingKbId !== kbId;
+		if (existing && existing.sha256 === sha256 && !kbChanged) {
 			const res = {
 				docId,
 				sourceName,
@@ -3785,7 +4082,8 @@ var ImportService = class {
 				indexed: true,
 				sha256,
 				outcome: "unchanged",
-				degraded: false
+				degraded: false,
+				kbId
 			};
 			this.emit({
 				type: "ingest",
@@ -3793,14 +4091,15 @@ var ImportService = class {
 				chunks: existing.chunkCount,
 				outcome: "unchanged",
 				reason: "same_sha",
-				contentHash: sha256.slice(0, 16)
+				contentHash: sha256.slice(0, 16),
+				kbId
 			});
 			return {
 				kind: "unchanged",
 				result: res
 			};
 		}
-		if (existing && input.replace === false) throw new DomainError("AW_BAD_REQUEST", "文档已存在且 replace=false", "启用 replace 或删除旧文档后重试");
+		if (existing && input.replace === false && !kbChanged) throw new DomainError("AW_BAD_REQUEST", "文档已存在且 replace=false", "启用 replace 或删除旧文档后重试");
 		return {
 			kind: "ready",
 			format,
@@ -3811,8 +4110,17 @@ var ImportService = class {
 			docId,
 			byteSize: bytes.byteLength,
 			existing: Boolean(existing),
-			replace: input.replace !== false
+			replace: input.replace !== false,
+			kbId
 		};
+	}
+	resolveKbId(requested, descriptors) {
+		const fallback = normalizeKnowledgeBaseId(this.deps.config.knowledgeBases.defaultWrite) ?? "general";
+		const safeFallback = isKnownKnowledgeBaseId(descriptors, fallback) ? fallback : DEFAULT_KB_ID;
+		if (requested === void 0 || requested.trim() === "") return safeFallback;
+		const normalized = normalizeKnowledgeBaseId(requested);
+		if (!normalized || !isKnownKnowledgeBaseId(descriptors, normalized)) throw new DomainError("AW_BAD_REQUEST", `未知知识库：${requested.slice(0, 40)}`, "使用 general/experience/project 或配置中声明的自定义知识库 ID");
+		return normalized;
 	}
 	/** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
 	async executeImport(plan) {
@@ -3826,7 +4134,8 @@ var ImportService = class {
 			sourceName: plan.sourceName,
 			sha256: plan.sha256,
 			byteSize: plan.byteSize,
-			chunks: drafts
+			chunks: drafts,
+			kbId: plan.kbId
 		};
 		const importedAt = this.deps.now().toISOString();
 		await this.deps.index.replaceDocument(doc, importedAt);
@@ -3839,7 +4148,8 @@ var ImportService = class {
 			indexed: true,
 			sha256: plan.sha256,
 			outcome,
-			degraded: false
+			degraded: false,
+			kbId: plan.kbId
 		};
 		if (this.deps.onImported) await this.deps.onImported(result, plan.realPath);
 		this.emit({
@@ -3848,7 +4158,8 @@ var ImportService = class {
 			chunks: drafts.length,
 			outcome,
 			reason: plan.existing ? "content_changed" : "new",
-			contentHash: plan.sha256.slice(0, 16)
+			contentHash: plan.sha256.slice(0, 16),
+			kbId: plan.kbId
 		});
 		return result;
 	}
@@ -4277,6 +4588,8 @@ var CompilerEngine = class {
 		if (factTexts.length === 0 && summary) factTexts.push(truncateSafe(summary.replace(/\s+/g, " "), 240, "…"));
 		const related = (input.relatedPageIds ?? []).filter((id) => pages.some((p) => p.pageId === id) && id !== pageId);
 		const type = input.type ?? (evidence.length > 0 ? "concept" : "other");
+		const configuredDefault = normalizeKnowledgeBaseId(this.deps.defaultKbId?.());
+		const kbId = normalizeKnowledgeBaseId(input.kbId) ?? (existing ? pageKnowledgeBaseId(existing) : configuredDefault ?? inferLegacyKnowledgeBaseId(type));
 		const llmRequestedAllowed = this.llmEnabled();
 		const enhanced = await applyLlmEnhancement({
 			llm: this.deps.llm,
@@ -4311,6 +4624,7 @@ var CompilerEngine = class {
 		].join("\n");
 		const draft = {
 			pageId,
+			kbId,
 			title,
 			type,
 			aliases: input.aliases ?? [],
@@ -4369,6 +4683,7 @@ var CompilerEngine = class {
 			baseSha256: existing?.sha256 ?? null,
 			patch: {
 				operation: existing ? "update" : "create",
+				kbId,
 				title,
 				type,
 				aliases: draft.aliases ?? [],
@@ -4377,6 +4692,7 @@ var CompilerEngine = class {
 				body,
 				sources: refs
 			},
+			kbId,
 			sources: refs,
 			summary: draft.summary || title,
 			origin: "compile",
@@ -4416,6 +4732,7 @@ var CompilerEngine = class {
 			...input.summary ? { summary: input.summary } : {},
 			...input.targetPageId ? { targetPageId: input.targetPageId } : {},
 			...input.useLlm ? { useLlm: true } : {},
+			...input.kbId ? { kbId: input.kbId } : {},
 			evidence
 		});
 	}
@@ -5212,7 +5529,7 @@ function isCrossSite(req) {
 	}
 	return false;
 }
-function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PREFIX) {
+function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PREFIX, knownKbIds = () => BUILTIN_KNOWLEDGE_BASES.map((kb) => kb.id)) {
 	const prefix = normalizeRoutePrefix(routePrefix) ?? "/api/anic-wiki";
 	return async (req, res) => {
 		const method = (req.method ?? "GET").toUpperCase();
@@ -5257,7 +5574,23 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 					return;
 				}
 				const limit = parseIntParam(url.searchParams.get("limit"), 5, 10);
-				sendJson(res, 200, await services.search(rawQ, limit), headOnly);
+				const rawKb = (url.searchParams.get("kb") ?? "").trim();
+				let kb;
+				if (rawKb && rawKb.toLowerCase() !== "all") {
+					const normalized = normalizeKnowledgeBaseId(rawKb);
+					let known = [];
+					try {
+						known = knownKbIds();
+					} catch {
+						known = BUILTIN_KNOWLEDGE_BASES.map((item) => item.id);
+					}
+					if (!normalized || !known.includes(normalized)) {
+						sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+						return;
+					}
+					kb = normalized;
+				}
+				sendJson(res, 200, await services.search(rawQ, limit, kb), headOnly);
 				return;
 			}
 			if (sub === "/recall") {
@@ -5315,7 +5648,7 @@ function mountReadonlyUiRoutes(opts) {
 		} catch {}
 	};
 	const mount = () => {
-		disposeRoute = registerWebRoutes(webServer, createUiHandler(services, enabled, currentPrefix), logger, currentPrefix);
+		disposeRoute = registerWebRoutes(webServer, createUiHandler(services, enabled, currentPrefix, opts.knownKbIds), logger, currentPrefix);
 	};
 	mount();
 	const off = safeOn(ctx, "loader/volatile-update", () => {
@@ -6224,12 +6557,34 @@ const PLUGIN_NAME = "dsh-anic-wiki";
 function createStatusProvider(deps) {
 	const { probe, config, degraded, index, wiki, proposals, recall } = deps;
 	return async () => {
-		const [documents, chunks, pages, pending] = await Promise.all([
-			index.documentCount().catch(() => 0),
+		const [docList, chunks, pageList, pending] = await Promise.all([
+			index.listDocuments().catch(() => []),
 			index.chunkCount().catch(() => 0),
-			wiki.listPages().then((p) => p.length).catch(() => 0),
+			wiki.listPages().catch(() => []),
 			proposals.pendingCount().catch(() => 0)
 		]);
+		const documentCounts = {};
+		for (const doc of docList) {
+			const kb = documentKnowledgeBaseId(doc);
+			documentCounts[kb] = (documentCounts[kb] ?? 0) + 1;
+		}
+		const pageCounts = {};
+		for (const page of pageList) {
+			const record = page;
+			const kb = pageKnowledgeBaseId({
+				type: typeof record.type === "string" ? record.type : "other",
+				...typeof record.kbId === "string" ? { kbId: record.kbId } : {}
+			});
+			pageCounts[kb] = (pageCounts[kb] ?? 0) + 1;
+		}
+		const documents = docList.length;
+		const pages = pageList.length;
+		let kbDescriptors = BUILTIN_KNOWLEDGE_BASES;
+		try {
+			const fromDeps = deps.knowledgeBases?.();
+			if (fromDeps && fromDeps.length > 0) kbDescriptors = fromDeps;
+		} catch {}
+		const knowledgeBases = buildKnowledgeBaseSummaries(kbDescriptors, documentCounts, pageCounts);
 		const lastRecall = recall.listTraces(1)[0] ?? null;
 		const deg = Array.from(new Set(degraded()));
 		const ui = deps.ui();
@@ -6267,7 +6622,8 @@ function createStatusProvider(deps) {
 			ui: {
 				enabled: ui.enabled,
 				reason: ui.reason
-			}
+			},
+			knowledgeBases
 		};
 	};
 }
@@ -6377,6 +6733,10 @@ const SEARCH_SCHEMA = objectSchema({
 	docId: {
 		type: "string",
 		description: "限定文档 ID"
+	},
+	kb: {
+		type: "string",
+		description: "限定知识库 ID（general/experience/project 或自定义）"
 	}
 }, ["query"]);
 const READ_SCHEMA = objectSchema({
@@ -6499,6 +6859,31 @@ async function guarded(fn) {
 		return toErrorEnvelope(err);
 	}
 }
+// src/tools/kb.ts
+/**
+* 工具层知识库参数解析：把不可信模型参数映射到当前配置注册表内的知识库 ID。
+* 职责：校验与拒绝未知知识库；提供默认写入知识库。
+* 边界：只读工具运行期配置；不写配置、不访问存储。
+* 失败模式：非法/未知 ID 抛 AW_BAD_REQUEST（含修复建议）。
+* 质量属性：SEC-02、FR-29、MNT-01。
+*/
+function resolveToolKbIds(config) {
+	return buildKnowledgeBaseDescriptors(config.knowledgeBases.custom).map((kb) => kb.id);
+}
+/** 解析显式 kb 参数：未提供返回 undefined；非法或不在注册表抛 AW_BAD_REQUEST。 */
+function optToolKb(config, raw) {
+	if (raw === void 0 || raw.trim() === "") return void 0;
+	const id = normalizeKnowledgeBaseId(raw);
+	const known = resolveToolKbIds(config);
+	if (!id || !known.includes(id)) throw new DomainError("AW_BAD_REQUEST", `未知知识库：${raw.slice(0, 40)}`, `使用 ${known.slice(0, 8).join("/")} 之一`);
+	return id;
+}
+/** 默认写入知识库：配置值需在当前注册表内，否则回退 general。 */
+function defaultWriteKb(config) {
+	const id = normalizeKnowledgeBaseId(config.knowledgeBases.defaultWrite);
+	if (!id) return DEFAULT_KB_ID;
+	return isKnownKnowledgeBaseId(buildKnowledgeBaseDescriptors(config.knowledgeBases.custom), id) ? id : DEFAULT_KB_ID;
+}
 // src/tools/search.ts
 /**
 * awiki_search：证据平面只读检索。
@@ -6515,10 +6900,12 @@ function createSearchTool(rt) {
 		if (modeRaw !== "auto" && modeRaw !== "lexical" && modeRaw !== "hybrid") throw new DomainError("AW_BAD_REQUEST", "mode 只能为 auto/lexical/hybrid", "改用合法 mode");
 		const topK = optInt(args, "topK", 1, 10, rt.config.recall.topK) ?? 5;
 		const docId = optStr(args, "docId", 128);
+		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		const res = await rt.recall.searchEvidence(query, {
 			topK,
 			mode: modeRaw,
-			...docId ? { docId } : {}
+			...docId ? { docId } : {},
+			...kb ? { kbIds: [kb] } : {}
 		});
 		const items = res.dto.items;
 		const lines = items.map((it, i) => {
@@ -6536,7 +6923,8 @@ function createSearchTool(rt) {
 		});
 		return okEnvelope(text, {
 			...res.dto,
-			query
+			query,
+			...kb ? { kb } : {}
 		}, res.degraded);
 	}));
 }
@@ -6642,6 +7030,10 @@ const IMPORT_SCHEMA = objectSchema({
 	replace: {
 		type: "boolean",
 		description: "内容变化时是否覆盖旧版本，默认 false"
+	},
+	kb: {
+		type: "string",
+		description: "目标知识库 ID（缺省取配置 defaultWrite）"
 	}
 }, ["path"]);
 function createImportTool(rt) {
@@ -6652,14 +7044,16 @@ function createImportTool(rt) {
 		const format = fmtRaw === void 0 || fmtRaw === "auto" ? "auto" : fmtRaw;
 		if (format !== "auto" && format !== "md" && format !== "txt" && format !== "yaml" && format !== "json" && format !== "docx" && format !== "pdf") throw new DomainError("AW_BAD_REQUEST", "format 仅支持 auto/md/txt/yaml/json/docx/pdf", "改用支持的格式");
 		const replace = optBool(args, "replace", false);
+		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		const plan = await rt.importer.planImport({
 			path: filePath,
 			...format !== "auto" ? { format } : {},
-			replace
+			replace,
+			...kb ? { kbId: kb } : {}
 		});
 		if (plan.kind === "unchanged") {
 			const res = plan.result;
-			return okEnvelope(`文档未变化，已跳过：${res.sourceName}（docId=${res.docId}，${res.chunks} 片段，sha256=${res.sha256.slice(0, 12)}，索引版本 ${rt.importer.indexVersion}）。`, {
+			return okEnvelope(`文档未变化，已跳过：${res.sourceName}（docId=${res.docId}，知识库=${res.kbId}，${res.chunks} 片段，sha256=${res.sha256.slice(0, 12)}，索引版本 ${rt.importer.indexVersion}）。`, {
 				...res,
 				indexVersion: rt.importer.indexVersion
 			}, false);
@@ -6680,9 +7074,10 @@ function createImportTool(rt) {
 			});
 			if (started.ok) {
 				const queuedOutcome = plan.existing ? "replaced" : "imported";
-				return okEnvelope(`已提交后台导入任务：${plan.sourceName}（docId=${plan.docId}，jobId=${started.jobId}）。使用 job_output 查看进度与结果。`, {
+				return okEnvelope(`已提交后台导入任务：${plan.sourceName}（docId=${plan.docId}，知识库=${plan.kbId}，jobId=${started.jobId}）。使用 job_output 查看进度与结果。`, {
 					docId: plan.docId,
 					sourceName: plan.sourceName,
+					kbId: plan.kbId,
 					chunks: 0,
 					indexed: false,
 					sha256: plan.sha256,
@@ -6697,7 +7092,7 @@ function createImportTool(rt) {
 		const degraded = jobsDegraded || res.degraded;
 		const verb = res.outcome === "unchanged" ? "未变化，已跳过" : res.outcome === "replaced" ? "已覆盖导入" : "已导入";
 		const suffix = jobsDegraded ? "（后台任务不可用，已同步执行；degraded:jobs）" : "";
-		const text = `文档${verb}：${res.sourceName}（docId=${res.docId}，${res.chunks} 片段，sha256=${res.sha256.slice(0, 12)}，索引版本 ${rt.importer.indexVersion}）${suffix}。`;
+		const text = `文档${verb}：${res.sourceName}（docId=${res.docId}，知识库=${res.kbId}，${res.chunks} 片段，sha256=${res.sha256.slice(0, 12)}，索引版本 ${rt.importer.indexVersion}）${suffix}。`;
 		const reasons = /* @__PURE__ */ new Set();
 		if (jobsDegraded) reasons.add("jobs");
 		if (res.degraded) reasons.add("import-fallback");
@@ -6728,6 +7123,10 @@ const MEMORY_SEARCH_SCHEMA = objectSchema({
 	includeEvidence: {
 		type: "boolean",
 		description: "是否附带证据片段并参与证据 RRF 融合，默认 true"
+	},
+	kb: {
+		type: "string",
+		description: "限定知识库 ID（缺省检索全部）"
 	}
 }, ["query"]);
 function createMemorySearchTool(rt) {
@@ -6736,13 +7135,18 @@ function createMemorySearchTool(rt) {
 		const query = reqStr(args, "query", 1, 500);
 		const topK = optInt(args, "topK", 1, 10, 3) ?? 3;
 		const includeEvidence = optBool(args, "includeEvidence", true);
+		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
+		const kbIds = kb ? [kb] : void 0;
 		const pages = await rt.wiki.listPages();
 		const pageById = new Map(pages.map((p) => [p.pageId, p]));
 		const degradedReasons = [];
 		let evidence = [];
 		const evidenceMeta = [];
 		if (includeEvidence) {
-			const ev = await rt.recall.searchEvidence(query, { topK: Math.min(3, topK) });
+			const ev = await rt.recall.searchEvidence(query, {
+				topK: Math.min(3, topK),
+				...kbIds ? { kbIds } : {}
+			});
 			evidence = ev.dto.items;
 			degradedReasons.push(...ev.dto.degradedReasons);
 			for (const item of ev.dto.items) evidenceMeta.push({
@@ -6755,6 +7159,7 @@ function createMemorySearchTool(rt) {
 			temporalOn: true,
 			evidenceMeta,
 			pages,
+			...kbIds ? { kbIds } : {},
 			nowMs: rt.now().getTime()
 		});
 		const items = wikiRes.items.map((it) => {
@@ -6763,6 +7168,7 @@ function createMemorySearchTool(rt) {
 				pageId: it.pageId,
 				title: it.title,
 				type: it.type,
+				kbId: page ? pageKnowledgeBaseId(page) : void 0,
 				summary: truncateSafe(it.summary || page?.body.slice(0, 200) || "", 240, "…"),
 				score: it.score,
 				links: page ? extractWikilinks(page.body).slice(0, 12) : [],
@@ -6770,7 +7176,7 @@ function createMemorySearchTool(rt) {
 			};
 		});
 		const truncated = wikiRes.total > topK;
-		const lines = items.length ? items.map((it, i) => `${i + 1}. [[${it.pageId}]] ${it.title}（${it.type}，score=${it.score.toFixed(3)}）— ${it.summary}`) : ["未找到匹配的 Wiki 页面。"];
+		const lines = items.length ? items.map((it, i) => `${i + 1}. [[${it.pageId}]] ${it.title}（${it.type}${it.kbId ? `·${it.kbId}` : ""}，score=${it.score.toFixed(3)}）— ${it.summary}`) : ["未找到匹配的 Wiki 页面。"];
 		return okEnvelope(`Wiki 命中 ${items.length} 个页面：\n${lines.join("\n")}`, {
 			items,
 			evidence,
@@ -6804,6 +7210,10 @@ const MEMORY_SAVE_SCHEMA = objectSchema({
 	title: {
 		type: "string",
 		description: "可选展示标题（≤120 字符）"
+	},
+	kb: {
+		type: "string",
+		description: "目标知识库 ID（缺省取现有页面归属或 defaultWrite）"
 	}
 }, ["content"]);
 const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
@@ -6814,6 +7224,7 @@ function createMemorySaveTool(rt) {
 		const targetRaw = optStr(args, "target", 16) ?? "chronicle";
 		if (targetRaw !== "chronicle" && targetRaw !== "page") throw new DomainError("AW_BAD_REQUEST", "target 只能为 chronicle 或 page", "改用默认 chronicle 或指定 page");
 		const target = targetRaw;
+		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		const now = rt.now();
 		const nowIso = now.toISOString();
 		const expiresIso = new Date(now.getTime() + 6048e5).toISOString();
@@ -6821,13 +7232,16 @@ function createMemorySaveTool(rt) {
 		let existingRecord;
 		let patch;
 		let kind;
+		let targetKb;
 		if (target === "chronicle") {
 			const date = localDateKey(now);
 			targetPageId = `daily-${date}`;
 			existingRecord = await rt.wiki.getPage(targetPageId);
+			targetKb = kb ?? (existingRecord ? pageKnowledgeBaseId(existingRecord) : defaultWriteKb(rt.config));
 			const summary = truncateSafe(content.replace(/\s+/g, " "), 160, "…");
 			patch = {
 				operation: existingRecord ? "append" : "create",
+				...kb || !existingRecord ? { kbId: targetKb } : {},
 				title: existingRecord?.title ?? `Daily ${date}`,
 				type: "daily",
 				aliases: existingRecord?.aliases ?? [],
@@ -6844,8 +7258,10 @@ function createMemorySaveTool(rt) {
 			targetPageId = pageId;
 			existingRecord = await rt.wiki.getPage(pageId);
 			if (!existingRecord) throw new DomainError("AW_BAD_REQUEST", `页面不存在：${pageId}`, "先用 awiki_compile 创建页面，或改用 target=chronicle");
+			targetKb = kb ?? pageKnowledgeBaseId(existingRecord);
 			patch = {
 				operation: "update",
+				...kb ? { kbId: kb } : {},
 				title: optStr(args, "title", 120) ?? existingRecord.title,
 				type: existingRecord.type,
 				aliases: existingRecord.aliases,
@@ -6856,17 +7272,18 @@ function createMemorySaveTool(rt) {
 			};
 			kind = "page";
 		}
-		const proposalId = `p-${sha256Hex(`${targetPageId}|${content}|${nowIso}`).slice(0, 16)}`;
+		const proposalId = `p-${sha256Hex(`${targetPageId}|${targetKb}|${content}|${nowIso}`).slice(0, 16)}`;
 		const proposal = {
 			proposalId,
 			kind,
 			targetPageId,
+			kbId: targetKb,
 			baseSha256: existingRecord?.sha256 ?? null,
 			patch,
 			sources: existingRecord?.sources ?? [],
 			summary: truncateSafe(content.replace(/\s+/g, " "), 120, "…"),
 			origin: "memory_save",
-			originRef: `memory_save:${sha256Hex(`${targetPageId}|${content}`).slice(0, 16)}`,
+			originRef: `memory_save:${sha256Hex(`${targetPageId}|${targetKb}|${content}`).slice(0, 16)}`,
 			status: "pending",
 			createdAt: nowIso,
 			expiresAt: expiresIso
@@ -6877,12 +7294,14 @@ function createMemorySaveTool(rt) {
 				committed: true,
 				proposalId: prior.proposalId,
 				pageId: prior.targetPageId,
+				kbId: prior.kbId ?? prior.patch.kbId,
 				status: prior.status,
 				deduplicated: true
 			});
 			return failEnvelope("NOT_APPROVED", `相同内容已有待审提案 ${prior.proposalId}，未重复创建。`, "在宿主审批界面通过该提案，或修改内容后重试", {
 				proposalId: prior.proposalId,
 				pageId: prior.targetPageId,
+				kbId: prior.kbId ?? prior.patch.kbId,
 				status: prior.status,
 				deduplicated: true
 			});
@@ -6893,12 +7312,14 @@ function createMemorySaveTool(rt) {
 			committed: true,
 			proposalId,
 			pageId: targetPageId,
+			kbId: targetKb,
 			status: pub.status,
 			sha256: pub.sha256
 		});
 		return failEnvelope("NOT_APPROVED", pub.status === "denied" ? `提案 ${proposalId} 已被审批拒绝，未写入 ${targetPageId}。` : `提案 ${proposalId} 已保存为待审（${pub.status}），尚未写入 ${targetPageId}。`, pub.status === "denied" ? "修改内容后重新提交或与审批人确认" : "在宿主审批界面通过该提案，或稍后重试提交", {
 			proposalId,
 			pageId: targetPageId,
+			kbId: targetKb,
 			status: pub.status
 		});
 	}));
@@ -6977,6 +7398,10 @@ const COMPILE_SCHEMA = objectSchema({
 	useLlm: {
 		type: "boolean",
 		description: "是否请求宿主 LLM 增强（默认关闭，离线回退模板）"
+	},
+	kb: {
+		type: "string",
+		description: "目标知识库 ID（缺省保留现有归属，新页取 defaultWrite）"
 	}
 });
 function createCompileTool(rt) {
@@ -6992,6 +7417,7 @@ function createCompileTool(rt) {
 		const summary = optStr(args, "summary", 4e3);
 		const targetPageId = optStr(args, "targetPageId", 64);
 		const useLlm = optBool(args, "useLlm", false);
+		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		let degraded = false;
 		if (useLlm && !rt.config.compilation.llm.enabled) degraded = true;
 		let result;
@@ -7001,12 +7427,14 @@ function createCompileTool(rt) {
 			...summary ? { summary } : {},
 			...targetPageId ? { targetPageId } : {},
 			...useLlm ? { useLlm: true } : {},
+			...kb ? { kbId: kb } : {},
 			wikiIndex: { getChunk: (d, c) => rt.index.getChunk(d, c) }
 		});
 		else result = await rt.compiler.compile({
 			...summary ? { summary } : {},
 			...targetPageId ? { targetPageId } : {},
-			...useLlm ? { useLlm: true } : {}
+			...useLlm ? { useLlm: true } : {},
+			...kb ? { kbId: kb } : {}
 		});
 		if (result.degraded) degraded = true;
 		const llmMeta = {
@@ -7026,6 +7454,7 @@ function createCompileTool(rt) {
 			committed: true,
 			proposalId: proposal.proposalId,
 			pageId: proposal.targetPageId,
+			kbId: proposal.kbId ?? proposal.patch.kbId,
 			status: pub.status,
 			sha256: pub.sha256,
 			validation: result.validation,
@@ -7035,6 +7464,7 @@ function createCompileTool(rt) {
 			committed: false,
 			proposalId: proposal.proposalId,
 			pageId: proposal.targetPageId,
+			kbId: proposal.kbId ?? proposal.patch.kbId,
 			status: pub.status,
 			validation: result.validation,
 			...llmMeta
@@ -7456,6 +7886,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 	const logger = resolveLogger(ctx);
 	const live = createLiveConfig(rawConfig);
 	const cfg = live.config;
+	const kbDescriptors = () => buildKnowledgeBaseDescriptors(cfg.knowledgeBases.custom);
 	const paths = resolvePaths(env, cwd);
 	const vectorLane = options.vectorLane ?? new NoneVectorLane();
 	const degraded = [];
@@ -7528,7 +7959,8 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		now,
 		idFactory,
 		llm: createLlmAdapter(ctx, logger),
-		llmEnabled: () => cfg.compilation.llm.enabled
+		llmEnabled: () => cfg.compilation.llm.enabled,
+		defaultKbId: () => cfg.knowledgeBases.defaultWrite
 	});
 	const governance = new GovernanceEngine(now, emit);
 	const approval = new ApprovalAdapter(ctx, logger);
@@ -7555,7 +7987,8 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 					sourceName: info.sourceName,
 					sha256: info.sha256,
 					chunks: info.chunks,
-					importedAt: now().toISOString()
+					importedAt: now().toISOString(),
+					kbId: info.kbId
 				});
 			} catch {}
 		}
@@ -7601,7 +8034,8 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		recall,
 		ui: uiState,
 		hostVersion: () => hostVersion(ctx),
-		tools: () => ({ ...toolStats })
+		tools: () => ({ ...toolStats }),
+		knowledgeBases: kbDescriptors
 	});
 	const runtime = {
 		version: PLUGIN_VERSION,
@@ -7676,12 +8110,14 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			logger,
 			prefix: () => cfg.ui.routePrefix,
 			enabled: () => cfg.ui.enabled,
+			knownKbIds: () => kbDescriptors().map((kb) => kb.id),
 			services: {
 				status,
-				search: async (query, limit) => {
+				search: async (query, limit, kb) => {
 					return (await recall.searchEvidence(query, {
 						topK: Math.min(limit, cfg.ui.maxSearchResults),
-						mode: "auto"
+						mode: "auto",
+						...kb ? { kbIds: [kb] } : {}
 					})).dto;
 				},
 				recall: async (limit) => ({ items: recall.listTraces(Math.max(1, Math.min(limit, 10))) }),

@@ -12,6 +12,7 @@ import { ERRORBOOK_DIR, UI_MAX_RECALL_TRACES } from "../contracts/constants";
 import type { ActivityEvent } from "../contracts/events";
 import type { VectorLane } from "../contracts/ports";
 import type { ProposalDto } from "../shared/dto";
+import { buildKnowledgeBaseDescriptors } from "../shared/knowledge-bases";
 import { sha256Hex } from "../core/hash";
 import { FileGuard } from "../stores/file-guard";
 import { QueueStore } from "../stores/queue-store";
@@ -86,6 +87,7 @@ export async function createRuntime(
   const logger: HostLogger = resolveLogger(ctx);
   const live = createLiveConfig(rawConfig);
   const cfg = live.config;
+  const kbDescriptors = () => buildKnowledgeBaseDescriptors(cfg.knowledgeBases.custom);
   const paths = resolvePaths(env, cwd);
   const vectorLane: VectorLane = options.vectorLane ?? new NoneVectorLane();
   const degraded: string[] = [];
@@ -162,6 +164,7 @@ export async function createRuntime(
     idFactory,
     llm,
     llmEnabled: () => cfg.compilation.llm.enabled,
+    defaultKbId: () => cfg.knowledgeBases.defaultWrite,
   });
   const governance = new GovernanceEngine(now, emit);
   const approval = new ApprovalAdapter(ctx, logger);
@@ -184,6 +187,7 @@ export async function createRuntime(
           sha256: info.sha256,
           chunks: info.chunks,
           importedAt: now().toISOString(),
+          kbId: info.kbId,
         });
       } catch {
         /* 原始指针写入失败不阻断导入 */
@@ -237,6 +241,7 @@ export async function createRuntime(
     ui: uiState,
     hostVersion: () => hostVersion(ctx),
     tools: () => ({ ...toolStats }),
+    knowledgeBases: kbDescriptors,
   });
 
   const runtime: ToolRuntime = {
@@ -339,12 +344,14 @@ export async function createRuntime(
           logger,
           prefix: () => cfg.ui.routePrefix,
           enabled: () => cfg.ui.enabled,
+          knownKbIds: () => kbDescriptors().map((kb) => kb.id),
           services: {
             status,
-            search: async (query, limit) => {
+            search: async (query, limit, kb) => {
               const res = await recall.searchEvidence(query, {
                 topK: Math.min(limit, cfg.ui.maxSearchResults),
                 mode: "auto",
+                ...(kb ? { kbIds: [kb] } : {}),
               });
               return res.dto;
             },

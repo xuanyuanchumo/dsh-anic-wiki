@@ -177,20 +177,25 @@ export class ProposalStore {
         | "summary"
         | "createdAt"
         | "sources"
+        | "kbId"
       >
     >
   > {
     const all = preloaded ?? (await this.listAll());
-    return all.slice(0, Math.max(1, limit)).map((p) => ({
-      proposalId: p.proposalId,
-      kind: p.kind,
-      targetPageId: p.targetPageId,
-      origin: p.origin,
-      status: p.status,
-      summary: p.summary,
-      createdAt: p.createdAt,
-      sources: p.sources,
-    }));
+    return all.slice(0, Math.max(1, limit)).map((p) => {
+      const kbId = p.kbId ?? p.patch?.kbId;
+      return {
+        proposalId: p.proposalId,
+        kind: p.kind,
+        targetPageId: p.targetPageId,
+        origin: p.origin,
+        status: p.status,
+        summary: p.summary,
+        createdAt: p.createdAt,
+        sources: p.sources,
+        ...(kbId ? { kbId } : {}),
+      };
+    });
   }
 
   async pendingCount(): Promise<number> {

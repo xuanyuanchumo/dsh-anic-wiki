@@ -1,0 +1,207 @@
+/* 工作台外框与控件样式：仅使用宿主 DSH 语义 token，无表情图标。 */
+@keyframes aw-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #ffffff) 88%, transparent);
+  backdrop-filter: blur(8px);
+}
+.headerMain {
+  border-radius: 14px;
+}
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.titleBlock {
+  min-width: 0;
+}
+.titleLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.titleMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--dsw-alias-state-business-primary, #0969da);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #0969da) 12%, transparent);
+  border: 0.5px solid
+    color-mix(in srgb, var(--dsw-alias-state-business-primary, #0969da) 26%, transparent);
+}
+.surfaceBadge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-2, #f6f8fa);
+  color: var(--dsw-alias-label-secondary, #57606a);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+.headerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.tabs {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  padding: 4px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 11px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  align-self: flex-start;
+}
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0.5px solid transparent;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.tabActive {
+  background: var(--dsw-alias-bg-base, #ffffff);
+  border-color: var(--dsw-alias-border-l2, #d0d7de);
+  color: var(--dsw-alias-state-business-primary, #0969da);
+  font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary, #1f2328) 8%, transparent);
+}
+.tabIcon,
+.buttonIcon {
+  flex: 0 0 auto;
+}
+.iconSpin {
+  animation: aw-spin 0.9s linear infinite;
+}
+.button,
+.buttonPrimary,
+.buttonGhost,
+.smallButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    opacity 0.15s ease;
+}
+.button {
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-2, #f6f8fa);
+  color: var(--dsw-alias-label-primary, #1f2328);
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+.buttonPrimary {
+  border-color: color-mix(
+    in srgb,
+    var(--dsw-alias-state-business-primary, #0969da) 35%,
+    transparent
+  );
+  background: var(--dsw-alias-state-business-tertiary, #e4edfd);
+  color: var(--dsw-alias-state-business-primary, #0969da);
+}
+.buttonGhost {
+  border: 0.5px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+.button:disabled,
+.smallButton:disabled {
+  cursor: default;
+  opacity: 0.62;
+}
+.smallButton {
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.tab:focus-visible,
+.button:focus-visible,
+.buttonPrimary:focus-visible,
+.buttonGhost:focus-visible,
+.smallButton:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #0969da));
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .tab:hover {
+    background: var(--dsw-alias-interactive-bg-hover, #f3f4f6);
+    color: var(--dsw-alias-label-primary, #1f2328);
+  }
+  .button:hover:not(:disabled),
+  .buttonPrimary:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover, #eaeef2);
+  }
+  .buttonGhost:hover {
+    color: var(--dsw-alias-label-primary, #1f2328);
+    background: var(--dsw-alias-interactive-bg-hover, #f3f4f6);
+  }
+  .smallButton:hover:not(:disabled) {
+    color: var(--dsw-alias-label-primary, #1f2328);
+    background: var(--dsw-alias-interactive-bg-hover, #f3f4f6);
+  }
+}
+@media (max-width: 640px) {
+  .headerMain {
+    align-items: flex-start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab,
+  .button,
+  .buttonPrimary,
+  .buttonGhost,
+  .smallButton,
+  .iconSpin {
+    transition: none !important;
+    animation: none !important;
+  }
+}

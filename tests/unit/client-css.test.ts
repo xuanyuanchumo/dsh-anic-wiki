@@ -3,10 +3,15 @@
  * hover 媒体查询、keyed reduced-motion、0.5px 中性边框与主面板顶部安全避让。
  */
 import { describe, expect, it } from "vite-plus/test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-const css = readFileSync(path.resolve(process.cwd(), "src/client/workbench.module.css"), "utf8");
+const cssFiles = [
+  "src/client/views/status-panel.module.css",
+  "src/client/views/chrome.module.css",
+  "src/client/workbench.module.css",
+].map((rel) => readFileSync(path.resolve(process.cwd(), rel), "utf8"));
+const css = cssFiles.join("\n");
 
 const KNOWN_TOKENS = new Set([
   "--ds-font-family-code",
@@ -48,15 +53,46 @@ describe("workbench.module.css DSH theme and web UI contract", () => {
     expect(mainRule?.[1]).toContain("var(--dsh-frame-top-clearance, 0px)");
   });
 
-  it("wraps hover rules in hover media and keeps reduced-motion selectors keyed", () => {
-    const hoverMedia = css.indexOf("@media (hover: hover)");
-    expect(hoverMedia).toBeGreaterThan(-1);
-    expect(css.indexOf(":hover")).toBeGreaterThan(hoverMedia);
+  it("keeps hover inside hover media in every CSS module and reduced-motion keyed", () => {
+    for (const source of cssFiles) {
+      const hoverMedia = source.indexOf("@media (hover: hover)");
+      const firstHover = source.indexOf(":hover");
+      if (firstHover >= 0) expect(hoverMedia).toBeGreaterThan(-1);
+      if (firstHover >= 0) expect(firstHover).toBeGreaterThan(hoverMedia);
+    }
+    const reducedBlocks = cssFiles
+      .map((source) =>
+        source.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/),
+      )
+      .filter((m): m is RegExpMatchArray => m !== null);
+    expect(reducedBlocks.length).toBeGreaterThanOrEqual(2);
+    for (const reduced of reducedBlocks) expect(reduced[1]).not.toContain("*");
+    const workbenchReduced = cssFiles[2]!.match(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/,
+    );
+    expect(workbenchReduced?.[1]).toContain(".root button");
+  });
 
-    const reduced = css.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/);
-    expect(reduced).toBeTruthy();
-    expect(reduced![1]).not.toContain("*");
-    expect(reduced![1]).toContain(".root button");
+  it("forbids emoji glyphs and symbol-font icons in client source files", () => {
+    const clientDir = path.resolve(process.cwd(), "src/client");
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(tsx?|css)$/.test(entry.name) && !entry.name.endsWith(".d.ts"))
+          files.push(full);
+      }
+    };
+    walk(clientDir);
+    const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+    const variationSelector = String.fromCodePoint(0xfe0f);
+    const offenders = files.filter((file) => {
+      const text = readFileSync(file, "utf8");
+      return emoji.test(text) || text.includes(variationSelector);
+    });
+    expect(offenders).toEqual([]);
+    expect(files.some((file) => file.endsWith("Icon.tsx"))).toBe(true);
   });
 
   it("uses 0.5px hairline borders for neutral surfaces", () => {

@@ -9,6 +9,13 @@ import type { AnicWikiConfig } from "../config";
 import type { LexicalIndex, ProposalStoreLike, WikiStoreLike } from "./status-types";
 import type { RecallEngine } from "../engines/recall";
 import type { StatusDto } from "../shared/dto";
+import {
+  BUILTIN_KNOWLEDGE_BASES,
+  buildKnowledgeBaseSummaries,
+  documentKnowledgeBaseId,
+  pageKnowledgeBaseId,
+  type KnowledgeBaseDescriptor,
+} from "../shared/knowledge-bases";
 import { PLUGIN_VERSION } from "../version";
 import type { HostProbeResult } from "./host-probe";
 
@@ -23,20 +30,43 @@ export interface StatusDeps {
   ui: () => { enabled: boolean; reason: string };
   hostVersion: () => string;
   tools?: () => { registered: number; failed: number };
+  /** 当前知识库注册表（来自 volatile 配置）；缺省回退内置三类。 */
+  knowledgeBases?: () => readonly KnowledgeBaseDescriptor[];
 }
 
 export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto> {
   const { probe, config, degraded, index, wiki, proposals, recall } = deps;
   return async () => {
-    const [documents, chunks, pages, pending] = await Promise.all([
-      index.documentCount().catch(() => 0),
+    const [docList, chunks, pageList, pending] = await Promise.all([
+      index.listDocuments().catch(() => []),
       index.chunkCount().catch(() => 0),
-      wiki
-        .listPages()
-        .then((p) => p.length)
-        .catch(() => 0),
+      wiki.listPages().catch(() => [] as unknown[]),
       proposals.pendingCount().catch(() => 0),
     ]);
+    const documentCounts: Record<string, number> = {};
+    for (const doc of docList) {
+      const kb = documentKnowledgeBaseId(doc);
+      documentCounts[kb] = (documentCounts[kb] ?? 0) + 1;
+    }
+    const pageCounts: Record<string, number> = {};
+    for (const page of pageList) {
+      const record = page as { type?: unknown; kbId?: unknown };
+      const kb = pageKnowledgeBaseId({
+        type: typeof record.type === "string" ? record.type : "other",
+        ...(typeof record.kbId === "string" ? { kbId: record.kbId } : {}),
+      });
+      pageCounts[kb] = (pageCounts[kb] ?? 0) + 1;
+    }
+    const documents = docList.length;
+    const pages = pageList.length;
+    let kbDescriptors: readonly KnowledgeBaseDescriptor[] = BUILTIN_KNOWLEDGE_BASES;
+    try {
+      const fromDeps = deps.knowledgeBases?.();
+      if (fromDeps && fromDeps.length > 0) kbDescriptors = fromDeps;
+    } catch {
+      /* 注册表异常回退内置三类 */
+    }
+    const knowledgeBases = buildKnowledgeBaseSummaries(kbDescriptors, documentCounts, pageCounts);
     const lastRecall = recall.listTraces(1)[0] ?? null;
     const deg = Array.from(new Set(degraded()));
     const ui = deps.ui();
@@ -65,6 +95,7 @@ export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto>
       lastRecall,
       degraded: deg,
       ui: { enabled: ui.enabled, reason: ui.reason },
+      knowledgeBases,
     };
   };
 }

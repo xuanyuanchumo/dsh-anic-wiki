@@ -9,8 +9,10 @@ import { objectSchema } from "../contracts/tools";
 import { okEnvelope } from "../contracts/errors";
 import { extractWikilinks } from "../core/graph";
 import { truncateSafe } from "../core/sanitize";
+import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
 import { makeTool, type ToolRuntime } from "./types";
-import { asObject, guarded, optBool, optInt, reqStr } from "./validate";
+import { asObject, guarded, optBool, optInt, optStr, reqStr } from "./validate";
+import { optToolKb } from "./kb";
 
 const MEMORY_SEARCH_SCHEMA = objectSchema(
   {
@@ -20,6 +22,7 @@ const MEMORY_SEARCH_SCHEMA = objectSchema(
       type: "boolean",
       description: "是否附带证据片段并参与证据 RRF 融合，默认 true",
     },
+    kb: { type: "string", description: "限定知识库 ID（缺省检索全部）" },
   },
   ["query"],
 );
@@ -35,13 +38,18 @@ export function createMemorySearchTool(rt: ToolRuntime) {
         const query = reqStr(args, "query", 1, 500);
         const topK = optInt(args, "topK", 1, 10, 3) ?? 3;
         const includeEvidence = optBool(args, "includeEvidence", true);
+        const kb = optToolKb(rt.config, optStr(args, "kb", 40));
+        const kbIds = kb ? [kb] : undefined;
         const pages = await rt.wiki.listPages();
         const pageById = new Map(pages.map((p) => [p.pageId, p]));
         const degradedReasons: string[] = [];
         let evidence: unknown[] = [];
         const evidenceMeta: Array<{ id: string; score: number }> = [];
         if (includeEvidence) {
-          const ev = await rt.recall.searchEvidence(query, { topK: Math.min(3, topK) });
+          const ev = await rt.recall.searchEvidence(query, {
+            topK: Math.min(3, topK),
+            ...(kbIds ? { kbIds } : {}),
+          });
           evidence = ev.dto.items;
           degradedReasons.push(...ev.dto.degradedReasons);
           for (const item of ev.dto.items) {
@@ -53,6 +61,7 @@ export function createMemorySearchTool(rt: ToolRuntime) {
           temporalOn: true,
           evidenceMeta,
           pages,
+          ...(kbIds ? { kbIds } : {}),
           nowMs: rt.now().getTime(),
         });
         const items = wikiRes.items.map((it) => {
@@ -61,6 +70,7 @@ export function createMemorySearchTool(rt: ToolRuntime) {
             pageId: it.pageId,
             title: it.title,
             type: it.type,
+            kbId: page ? pageKnowledgeBaseId(page) : undefined,
             summary: truncateSafe(it.summary || page?.body.slice(0, 200) || "", 240, "…"),
             score: it.score,
             links: page ? extractWikilinks(page.body).slice(0, 12) : [],
@@ -71,7 +81,7 @@ export function createMemorySearchTool(rt: ToolRuntime) {
         const lines = items.length
           ? items.map(
               (it, i) =>
-                `${i + 1}. [[${it.pageId}]] ${it.title}（${it.type}，score=${it.score.toFixed(3)}）— ${it.summary}`,
+                `${i + 1}. [[${it.pageId}]] ${it.title}（${it.type}${it.kbId ? `·${it.kbId}` : ""}，score=${it.score.toFixed(3)}）— ${it.summary}`,
             )
           : ["未找到匹配的 Wiki 页面。"];
         const text = `Wiki 命中 ${items.length} 个页面：\n${lines.join("\n")}`;

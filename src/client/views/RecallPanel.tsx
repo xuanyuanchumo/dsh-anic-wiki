@@ -4,6 +4,7 @@
  * 质量属性：FR-28、OBS-05、SEC-06。
  */
 import styles from "../workbench.module.css";
+import chrome from "./chrome.module.css";
 import type { RecallTraceDto } from "../../shared/dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { ROUTE_LABELS, labelOf } from "./format";
@@ -75,7 +76,7 @@ export function RecallPanel(props: RecallPanelProps) {
             <option value="none">无召回</option>
           </select>
         </label>
-        <button type="button" className={styles.button} onClick={onRetry} disabled={loading}>
+        <button type="button" className={chrome.button} onClick={onRetry} disabled={loading}>
           {loading ? "加载中…" : "刷新召回"}
         </button>
       </div>
@@ -108,6 +109,9 @@ export function RecallPanel(props: RecallPanelProps) {
                   {tr.createdAt} · 第 {tr.turn} 轮 · 会话{" "}
                   <span title={tr.sessionHash}>{tr.sessionHash.slice(0, 8)}…</span>
                 </div>
+                {tr.kbScope && tr.kbScope.length > 0 ? (
+                  <div className={styles.subtle}>知识库范围：{tr.kbScope.join("、")}</div>
+                ) : null}
                 <div className={styles.subtle}>
                   token {tr.tokens.total}（证据 {tr.tokens.evidence} / Wiki {tr.tokens.wiki}）·{" "}
                   {tr.latencyMs}ms · 丢弃 {tr.droppedIds.length}

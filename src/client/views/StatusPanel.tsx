@@ -4,8 +4,21 @@
  * 质量属性：FR-28、REL-05、MNT-01。
  */
 import styles from "../workbench.module.css";
+import kbStyles from "./status-panel.module.css";
 import type { StatusDto } from "../../shared/dto";
+import {
+  KNOWLEDGE_BASE_KIND_LABELS,
+  defaultKnowledgeBaseSummaries,
+} from "../../shared/knowledge-bases";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { Icon, type IconName } from "./Icon";
+
+const KB_ICONS: Record<string, IconName> = {
+  general: "general",
+  experience: "experience",
+  project: "project",
+  custom: "custom",
+};
 
 export interface StatusPanelProps {
   idPrefix?: string;
@@ -32,6 +45,7 @@ function healthWarnings(status: StatusDto): string[] {
 export function StatusPanel(props: StatusPanelProps) {
   const { idPrefix = "awiki", status, err, loading, updatedAt, onRetry } = props;
   const warnings = status ? healthWarnings(status) : [];
+  const knowledgeBases = status?.knowledgeBases ?? defaultKnowledgeBaseSummaries();
   return (
     <div
       className={styles.panel}
@@ -46,6 +60,40 @@ export function StatusPanel(props: StatusPanelProps) {
       ) : null}
       {!status && loading ? <div className={styles.empty}>加载状态中…</div> : null}
       {!status && !loading && !err ? <div className={styles.empty}>暂无状态数据。</div> : null}
+      <section className={kbStyles.kbSection} aria-label="知识库分型">
+        <div className={kbStyles.sectionHead}>
+          <h3 className={kbStyles.sectionTitle}>知识库分型</h3>
+          <span className={styles.subtle}>共 {knowledgeBases.length} 个知识库 · 支持配置扩展</span>
+        </div>
+        <div className={kbStyles.kbGrid}>
+          {knowledgeBases.map((kb) => (
+            <article key={kb.id} className={kbStyles.kbCard} data-kb-id={kb.id}>
+              <div className={kbStyles.kbCardHead}>
+                <span className={kbStyles.kbIcon} aria-hidden="true">
+                  <Icon name={KB_ICONS[kb.kind] ?? "kb"} size={16} />
+                </span>
+                <div className={kbStyles.kbTitleBlock}>
+                  <div className={kbStyles.kbTitle}>{kb.label}</div>
+                  <div className={kbStyles.kbMeta}>
+                    {KNOWLEDGE_BASE_KIND_LABELS[kb.kind]} · {kb.id}
+                    {kb.builtin ? "" : " · 扩展"}
+                  </div>
+                </div>
+              </div>
+              <p className={kbStyles.kbDesc}>{kb.description}</p>
+              <div className={kbStyles.kbCounts}>
+                <span>
+                  <strong>{kb.documents}</strong> 文档
+                </span>
+                <span>
+                  <strong>{kb.pages}</strong> 页面
+                </span>
+                <span>{kb.captureMode === "proposal" ? "提案式捕获" : "仅手动"}</span>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
       {status ? (
         <>
           {warnings.map((w) => (

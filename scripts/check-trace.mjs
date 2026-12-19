@@ -1,4 +1,4 @@
-/** 追溯校验：FR-01..FR-28 落点存在；研究/测试计划的质量属性 ID 引用对齐。 */
+/** 追溯校验：SRS 中所有 FR 编号在追溯矩阵落点存在；研究/测试计划的质量属性 ID 引用对齐。 */
 import { fail, finish, ok, read } from "./lib.mjs";
 
 const srs = read("docs/01-需求/01-需求规格说明.md");
@@ -7,14 +7,16 @@ const plan = read("docs/05-测试/01-测试计划与用例矩阵.md");
 const accepted = read("docs/01-需求/02-验收用例与场景.md");
 const sources = { SRS: srs, 验收用例: accepted, 测试计划: plan, 追溯矩阵: trace };
 
-for (let i = 1; i <= 28; i += 1) {
-  const id = `FR-${String(i).padStart(2, "0")}`;
-  if (!srs.includes(id)) fail(`SRS missing ${id}`);
+const frIds = [...new Set(srs.match(/\bFR-\d{2}\b/g) ?? [])].sort();
+if (frIds.length === 0) fail("SRS has no FR IDs");
+for (const id of frIds) {
   if (!trace.includes(id)) fail(`trace matrix missing ${id}`);
   const landed = accepted.includes(id) || plan.includes(id) || trace.includes(id);
   if (!landed) fail(`${id} has no acceptance/test/trace landing`);
 }
-ok("FR-01..FR-28 present in SRS and trace matrix");
+ok(
+  `FR IDs present in SRS and trace matrix: ${frIds[0]}..${frIds[frIds.length - 1]} (${frIds.length})`,
+);
 
 const prefixes = ["OBS", "EXT", "MNT", "RD", "REL", "PERF", "SEC", "COMPAT", "UP"];
 const idRe = new RegExp(`\\b(?:${prefixes.join("|")})-\\d{2}\\b`, "g");
