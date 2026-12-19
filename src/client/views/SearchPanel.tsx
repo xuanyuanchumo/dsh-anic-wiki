@@ -3,7 +3,7 @@
  * 边界：仅只读 GET；复制只写系统剪贴板（不写插件/会话状态）。
  * 质量属性：FR-28、SEC-06、RD-04。
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import type { SearchResultDto } from "../../shared/dto";
@@ -55,20 +55,34 @@ export function SearchPanel(props: SearchPanelProps) {
     kbOptions = [],
     onKbFilterChange,
   } = props;
-  const [copyState, setCopyState] = useState<{ key: string; ok: boolean } | null>(null);
+  const [copyState, setCopyState] = useState<{
+    key: string;
+    ok: boolean;
+    result: SearchResultDto;
+    explainQuery: string;
+  } | null>(null);
   const panelId = `${idPrefix}-panel-search`;
   const hintId = `${panelId}-hint`;
   const options = limitOptions(maxResults, limit);
   const chars = Array.from(query).length;
   const overLimit = chars > MAX_QUERY_CHARS;
   const activeKbLabel = kbOptions.find((kb) => kb.id === kbFilter)?.label ?? "全部知识库";
+  const currentResult = !loading && result && result.items.length > 0 ? result : null;
+  // 按当前结果对象与查询词派生反馈，不再用 effect 重置：避免异步剪贴板写入与结果到达后的
+  // 被动 effect 竞态把刚出现的「已复制」清空，同时迟到解决的旧复制不会污染新结果。
+  const activeCopy =
+    copyState && copyState.result === result && copyState.explainQuery === explainQuery
+      ? copyState
+      : null;
 
-  // 新结果或新查询词到达时重置复制反馈，避免相同 docId#chunkId 残留“已复制/复制失败”
-  useEffect(() => setCopyState(null), [result, explainQuery]);
-
-  const copyRef = async (key: string, ref: string) => {
+  const copyRef = async (
+    key: string,
+    ref: string,
+    targetResult: SearchResultDto,
+    targetQuery: string,
+  ) => {
     const ok = await copyToClipboard(ref);
-    setCopyState({ key, ok });
+    setCopyState({ key, ok, result: targetResult, explainQuery: targetQuery });
   };
 
   return (
@@ -139,7 +153,11 @@ export function SearchPanel(props: SearchPanelProps) {
         {maxResults} 条
       </div>
       <span className={styles.srOnly} role="status" aria-live="polite">
-        {copyState ? (copyState.ok ? `已复制 ${copyState.key}` : `复制失败 ${copyState.key}`) : ""}
+        {activeCopy
+          ? activeCopy.ok
+            ? `已复制 ${activeCopy.key}`
+            : `复制失败 ${activeCopy.key}`
+          : ""}
       </span>
       {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}
       {loading ? <div className={styles.empty}>检索中…</div> : null}
@@ -149,14 +167,14 @@ export function SearchPanel(props: SearchPanelProps) {
       {!loading && result && result.items.length === 0 ? (
         <div className={styles.empty}>没有匹配的证据片段。</div>
       ) : null}
-      {!loading && result && result.items.length > 0 ? (
+      {currentResult ? (
         <>
           <div className={styles.resultSummary} aria-live="polite">
-            <span>返回 {result.items.length} 条结果</span>
+            <span>返回 {currentResult.items.length} 条结果</span>
             <span>知识库范围：{activeKbLabel}</span>
           </div>
           <ul className={styles.list}>
-            {result.items.map((it) => {
+            {currentResult.items.map((it) => {
               const key = `${it.docId}#${it.chunkId}`;
               const ref = `[kb:${it.docId}#${it.chunkId}]`;
               const parts = highlightParts(it.snippet, explainQuery);
@@ -170,10 +188,10 @@ export function SearchPanel(props: SearchPanelProps) {
                         type="button"
                         className={chrome.smallButton}
                         aria-label={`复制引用 ${ref}`}
-                        onClick={() => void copyRef(key, ref)}
+                        onClick={() => void copyRef(key, ref, currentResult, explainQuery)}
                       >
-                        {copyState?.key === key
-                          ? copyState.ok
+                        {activeCopy?.key === key
+                          ? activeCopy.ok
                             ? "已复制"
                             : "复制失败"
                           : "复制引用"}
@@ -195,7 +213,7 @@ export function SearchPanel(props: SearchPanelProps) {
         </>
       ) : null}
       {!loading && result?.truncated ? (
-        <div className={styles.subtle}>仅显示前 {result.items.length} 条结果。</div>
+        <div className={styles.subtle}>仅显示前 {currentResult?.items.length ?? 0} 条结果。</div>
       ) : null}
     </div>
   );
