@@ -7,7 +7,7 @@
  */
 import { SEARCH_SCHEMA } from "../contracts/tools";
 import { DomainError, okEnvelope } from "../contracts/errors";
-import { truncateSafe } from "../core/sanitize";
+import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optInt, optStr, reqStr } from "./validate";
 
@@ -37,19 +37,26 @@ export function createSearchTool(rt: ToolRuntime) {
         });
         const items = res.dto.items;
         const lines = items.map((it, i) => {
-          const fact = truncateSafe(it.snippet.replace(/\s+/g, " ").trim(), 160, "…");
-          return `${i + 1}. [kb:${it.docId}#${it.chunkId}] ${truncateSafe(it.headingPath || "正文", 60, "…")} — ${fact}`;
+          const fact = truncateSafe(
+            sanitizeUntrusted(it.snippet).replace(/\s+/g, " ").trim(),
+            160,
+            "…",
+          );
+          const heading = truncateSafe(sanitizeUntrusted(it.headingPath || "正文"), 60, "…");
+          return `${i + 1}. [kb:${it.docId}#${it.chunkId}] ${heading} — ${fact}`;
         });
         const head = items.length
           ? `找到 ${items.length} 条证据（${res.degraded ? "降级模式" : "正常"}）：`
           : "未找到匹配的证据片段；可尝试更具体的关键词或先 awiki_import 导入资料。";
         const text = lines.length ? `${head}\n${lines.join("\n")}` : head;
-        rt.emit({
-          ts: rt.now().toISOString(),
-          type: "degrade",
-          ...(res.degraded ? { reason: "vector" } : {}),
-          surface: "tool:search",
-        });
+        if (res.dto.degradedReasons.length > 0) {
+          rt.emit({
+            ts: rt.now().toISOString(),
+            type: "degrade",
+            reason: res.dto.degradedReasons.join(","),
+            surface: "tool:search",
+          });
+        }
         return okEnvelope(text, { ...res.dto, query }, res.degraded);
       }),
   );

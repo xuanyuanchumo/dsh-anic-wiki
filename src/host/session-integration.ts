@@ -73,8 +73,34 @@ export class SessionIntegration {
   private readonly seenTurns = new Set<string>();
   private readonly capture = new TurnCaptureTracker();
   private enqueueChain: Promise<void> = Promise.resolve();
+  private recoverChain: Promise<void> = Promise.resolve();
+  private pendingRecords = new Set<Promise<unknown>>();
+  private disposed = false;
 
   constructor(private readonly deps: SessionIntegrationDeps) {}
+
+  private trackRecord(promise: Promise<unknown>): void {
+    this.pendingRecords.add(promise);
+    void promise.finally(() => this.pendingRecords.delete(promise)).catch(() => undefined);
+  }
+
+  /** 等待已接收事件入队、租约恢复与会话记录写入完成（用于卸载/测试收尾）。 */
+  async flush(): Promise<void> {
+    await Promise.resolve();
+    await this.enqueueChain.catch(() => undefined);
+    await this.recoverChain.catch(() => undefined);
+    await Promise.allSettled(Array.from(this.pendingRecords));
+  }
+
+  /** 卸载：停止接收新事件，并等待已排队微任务/写入完成。 */
+  async dispose(): Promise<void> {
+    if (this.disposed) {
+      await this.flush();
+      return;
+    }
+    this.disposed = true;
+    await this.flush();
+  }
 
   snapshotText(): string {
     return buildSnapshotText({
@@ -148,8 +174,8 @@ export class SessionIntegration {
         sessionHash,
         turn,
       });
-      if (cfg.observability.sessionRecords && this.deps.saveSessionRecord) {
-        void this.deps
+      if (this.deps.config.audit.sessionRecords && this.deps.saveSessionRecord) {
+        const record = this.deps
           .saveSessionRecord(sessionObj, PLUGIN_RECORD_TYPES.recallDecision, {
             traceId: trace.traceId,
             route: trace.route,
@@ -157,7 +183,8 @@ export class SessionIntegration {
             dropped: trace.droppedIds.length,
             latencyMs: trace.latencyMs,
           })
-          .catch(() => undefined);
+          .catch(() => false);
+        this.trackRecord(record);
       }
       if (!plan.inject || !result.messageText) return decision;
       if (decision.messages.some((m) => isRecallInjectMessage(m))) return decision;
@@ -178,6 +205,7 @@ export class SessionIntegration {
 
   /** session/event 回调：兼容真实 (session, event) 与旧测试合成载荷；只折叠状态，turn/end 入队。 */
   handleSessionEvent(payload: unknown, second?: unknown): void {
+    if (this.disposed) return;
     try {
       const parsed = this.extractEvent(payload, second);
       if (!parsed) return;
@@ -205,16 +233,21 @@ export class SessionIntegration {
   }
 
   private scheduleRecover(): void {
+    if (this.disposed) return;
     queueMicrotask(() => {
-      try {
-        void (
-          this.deps.worker
-            ? this.deps.worker.recover(this.deps.now().getTime())
-            : this.deps.queueStore?.recoverExpired(this.deps.now().getTime())
-        )?.catch(() => undefined);
-      } catch {
-        /* 忽略恢复异常，保持 O(1) 回调 */
-      }
+      this.recoverChain = this.recoverChain
+        .then(async () => {
+          try {
+            await (
+              this.deps.worker
+                ? this.deps.worker.recover(this.deps.now().getTime())
+                : this.deps.queueStore?.recoverExpired(this.deps.now().getTime())
+            )?.catch(() => undefined);
+          } catch {
+            /* 忽略恢复异常，保持 O(1) 回调 */
+          }
+        })
+        .catch(() => undefined);
     });
   }
 
@@ -258,14 +291,15 @@ export class SessionIntegration {
         vaultAvailable: this.deps.vaultAvailable(),
         mode: this.deps.config.compilation.autoCapture.mode,
       });
-      if (this.deps.config.observability.sessionRecords && this.deps.saveSessionRecord) {
-        void this.deps
+      if (this.deps.config.audit.sessionRecords && this.deps.saveSessionRecord) {
+        const record = this.deps
           .saveSessionRecord(input.session, PLUGIN_RECORD_TYPES.captureDecision, {
             outcome: enqueued.outcome,
             reason: enqueued.reason,
             key: enqueued.key,
           })
-          .catch(() => undefined);
+          .catch(() => false);
+        this.trackRecord(record);
       }
       if (enqueued.outcome === "queued") {
         if (this.deps.worker) this.deps.worker.notify(input.sessionId);

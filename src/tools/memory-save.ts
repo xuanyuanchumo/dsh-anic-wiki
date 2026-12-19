@@ -32,7 +32,7 @@ const MEMORY_SAVE_SCHEMA = objectSchema(
   ["content"],
 );
 
-const PAGE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 
 export function createMemorySaveTool(rt: ToolRuntime) {
   return makeTool(
@@ -128,6 +128,32 @@ export function createMemorySaveTool(rt: ToolRuntime) {
           createdAt: nowIso,
           expiresAt: expiresIso,
         };
+        const prior = await rt.proposals.findByOriginRef(proposal.originRef);
+        if (prior && (prior.status === "pending" || prior.status === "committed")) {
+          if (prior.status === "committed") {
+            return okEnvelope(
+              `相同内容已提交并写入 ${prior.targetPageId}（提案 ${prior.proposalId}）。`,
+              {
+                committed: true,
+                proposalId: prior.proposalId,
+                pageId: prior.targetPageId,
+                status: prior.status,
+                deduplicated: true,
+              },
+            );
+          }
+          return failEnvelope(
+            "NOT_APPROVED",
+            `相同内容已有待审提案 ${prior.proposalId}，未重复创建。`,
+            "在宿主审批界面通过该提案，或修改内容后重试",
+            {
+              proposalId: prior.proposalId,
+              pageId: prior.targetPageId,
+              status: prior.status,
+              deduplicated: true,
+            },
+          );
+        }
         await rt.proposals.save(proposal);
         const pub = await rt.publishProposal(proposal, exec);
         if (pub.status === "committed") {

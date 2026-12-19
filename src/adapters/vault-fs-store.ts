@@ -1,8 +1,8 @@
 /**
- * Vault 文件存储（Markdown + frontmatter，原子写 + 乐观锁）。
- * 职责：页面枚举/读取、提案提交、index.md 重建。
+ * Vault 文件存储（Markdown + frontmatter，原子写 + 乐观锁 + 进程内串行）。
+ * 职责：页面枚举/读取（兼容根目录与 chancelu 四层子目录）、提案提交、受管 index 区块重建。
  * 边界：只操作 vault 目录内 .md 与 index.md；不读写 .proposals；不改页面历史。
- * 失败模式：baseSha256 不匹配抛 AW_WRITE_CONFLICT；超限抛 AW_WRITE_TOO_LARGE。
+ * 失败模式：baseSha256 不匹配抛 AW_WRITE_CONFLICT；超限抛 AW_WRITE_TOO_LARGE；索引重建失败不回滚已落盘页面。
  * 质量属性：UP-06、UP-07、REL-03、REL-06、SEC-04。
  */
 import path from "node:path";
@@ -34,6 +34,17 @@ const FM_ORDER = [
   "contentHash",
   "schemaVersion",
 ];
+const TYPE_DIRS: Partial<Record<PageRecord["type"], string>> = {
+  entity: "entities",
+  concept: "concepts",
+  comparison: "comparisons",
+  project: "projects",
+  query: "queries",
+};
+const INDEX_START = "<!-- anic-wiki:index:start -->";
+const INDEX_END = "<!-- anic-wiki:index:end -->";
+/** chancelu 四层布局的日记目录为 chronicle/daily，旧布局为 chronicle/<date>.md。 */
+const CHRONICLE_ROOT_DIR = path.posix.dirname(CHRONICLE_DIR);
 
 function asStringArray(v: unknown): string[] {
   if (Array.isArray(v)) return v.map((x) => String(x));
@@ -71,8 +82,13 @@ function firstSummary(body: string): string {
   return text.slice(0, 180);
 }
 
-export function pageToMarkdown(page: Omit<PageRecord, "sha256">, body: string): string {
+export function pageToMarkdown(
+  page: Omit<PageRecord, "sha256">,
+  body: string,
+  extras: Record<string, unknown> = {},
+): string {
   const data: Record<string, unknown> = {
+    ...extras,
     pageId: page.pageId,
     type: page.type,
     title: page.title,
@@ -84,7 +100,8 @@ export function pageToMarkdown(page: Omit<PageRecord, "sha256">, body: string): 
     contentHash: sha256Hex(body),
     schemaVersion: 1,
   };
-  return serializeFrontmatter(data, body, FM_ORDER);
+  const order = [...FM_ORDER, ...Object.keys(extras).filter((k) => !FM_ORDER.includes(k))];
+  return serializeFrontmatter(data, body, order);
 }
 
 export function buildPageFromFiles(pageId: string, raw: string): PageRecord {
@@ -106,85 +123,198 @@ export function buildPageFromFiles(pageId: string, raw: string): PageRecord {
   };
 }
 
+function unknownFrontmatter(raw: string): Record<string, unknown> {
+  const data = parseFrontmatter(raw).data;
+  const extras: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (!FM_ORDER.includes(key)) extras[key] = value;
+  }
+  return extras;
+}
+
+function isGeneratedLegacyIndex(text: string): boolean {
+  const lines = text.split("\n").map((l) => l.trim());
+  if (lines[0] !== "# Anic Wiki Index") return false;
+  return lines.every((line, idx) => {
+    if (line === "") return true;
+    if (idx === 0) return true;
+    return /^- \[\[[^\]]+\]\].*$/.test(line);
+  });
+}
+
 export class VaultFsStore implements WikiStore {
   readonly kind = "fs" as const;
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(
     readonly vaultDir: string,
     private readonly guard: FileGuard,
   ) {}
 
-  private pageFile(pageId: string): string {
-    if (pageId.startsWith("daily-") && /^daily-\d{4}-\d{2}-\d{2}$/.test(pageId)) {
-      return path.join(this.vaultDir, CHRONICLE_DIR, `${pageId.slice(6)}.md`);
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeChain.then(task, task);
+    this.writeChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private dailyPattern(documentId: string): boolean {
+    return /^daily-\d{4}-\d{2}-\d{2}$/.test(documentId);
+  }
+
+  /** 返回 pageId 可能所在的路径（按类型目录→其他类型目录→根目录），用于兼容上游四层布局。 */
+  private pageFileCandidates(pageId: string, type?: PageRecord["type"]): string[] {
+    if (this.dailyPattern(pageId)) {
+      const date = pageId.slice(6);
+      return [
+        this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), date),
+        this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_ROOT_DIR), date),
+      ];
     }
-    return this.guard.resolvePagePath(this.vaultDir, pageId);
+    const dirs: string[] = [];
+    const typed = type ? TYPE_DIRS[type] : undefined;
+    if (typed) dirs.push(typed);
+    for (const dir of Object.values(TYPE_DIRS)) {
+      if (dir && !dirs.includes(dir)) dirs.push(dir);
+    }
+    const out = dirs.map((dir) =>
+      this.guard.resolvePagePath(path.join(this.vaultDir, dir), pageId),
+    );
+    out.push(this.guard.resolvePagePath(this.vaultDir, pageId));
+    return Array.from(new Set(out));
+  }
+
+  private async findExistingFile(
+    pageId: string,
+    type?: PageRecord["type"],
+  ): Promise<{ file?: string; raw?: string }> {
+    for (const file of this.pageFileCandidates(pageId, type)) {
+      const raw = await this.guard.readTextIfExists(file, { maxBytes: MAX_PAGE_BYTES * 4 });
+      if (raw !== undefined) return { file, raw };
+    }
+    return {};
   }
 
   private async pageFiles(): Promise<string[]> {
     const out: string[] = [];
+    const dirs = Array.from(
+      new Set([
+        ...Object.values(TYPE_DIRS).filter((d): d is string => d !== undefined),
+        CHRONICLE_DIR,
+        CHRONICLE_ROOT_DIR,
+      ]),
+    );
+    for (const dir of dirs) {
+      const abs = path.join(this.vaultDir, dir);
+      for (const name of await this.guard.listDir(abs)) {
+        const lower = name.toLowerCase();
+        if (!name.endsWith(".md") || name.startsWith(".") || lower === "index.md") continue;
+        out.push(path.join(abs, name));
+      }
+    }
     for (const name of await this.guard.listDir(this.vaultDir)) {
-      if (name.endsWith(".md") && name !== "index.md" && !name.startsWith("."))
-        out.push(path.join(this.vaultDir, name));
+      const lower = name.toLowerCase();
+      if (!name.endsWith(".md") || name.startsWith(".")) continue;
+      if (lower === "index.md" || lower === "schema.md") continue;
+      out.push(path.join(this.vaultDir, name));
     }
-    const dailyDir = path.join(this.vaultDir, CHRONICLE_DIR);
-    for (const name of await this.guard.listDir(dailyDir)) {
-      if (name.endsWith(".md") && !name.startsWith(".")) out.push(path.join(dailyDir, name));
-    }
-    return out.sort();
+    return Array.from(new Set(out));
   }
 
   async listPages(): Promise<PageRecord[]> {
-    const pages: PageRecord[] = [];
+    const pages = new Map<string, PageRecord>();
     for (const file of await this.pageFiles()) {
-      const raw = await this.guard.readTextIfExists(file);
+      let raw: string | undefined;
+      try {
+        raw = await this.guard.readTextIfExists(file, { maxBytes: MAX_PAGE_BYTES * 4 });
+      } catch {
+        continue;
+      }
       if (raw === undefined) continue;
       const pageId = pageIdFromFile(file, parseFrontmatter(raw).data);
-      if (pageId === "index") continue;
-      pages.push(buildPageFromFiles(pageId, raw));
+      if (pageId === "index" || pages.has(pageId)) continue;
+      pages.set(pageId, buildPageFromFiles(pageId, raw));
     }
-    return pages.sort((a, b) => (a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0));
+    return Array.from(pages.values()).sort((a, b) =>
+      a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0,
+    );
   }
 
   async getPage(pageId: string): Promise<PageRecord | undefined> {
-    let file: string;
+    let found: { file?: string; raw?: string };
     try {
-      file = this.pageFile(pageId);
+      found = await this.findExistingFile(pageId);
     } catch {
       return undefined;
     }
-    const raw = await this.guard.readTextIfExists(file);
-    return raw === undefined ? undefined : buildPageFromFiles(pageId, raw);
+    return found.raw === undefined ? undefined : buildPageFromFiles(pageId, found.raw);
   }
 
   async readIndex(): Promise<string | undefined> {
-    return this.guard.readTextIfExists(path.join(this.vaultDir, "index.md"));
-  }
-
-  async writeIndex(content: string): Promise<void> {
-    await this.guard.atomicWrite(path.join(this.vaultDir, "index.md"), content, {
-      maxBytes: MAX_PAGE_BYTES,
+    return this.guard.readTextIfExists(path.join(this.vaultDir, "index.md"), {
+      maxBytes: MAX_PAGE_BYTES * 4,
     });
   }
 
-  async rebuildIndex(): Promise<void> {
+  private async writeIndexUnlocked(content: string): Promise<void> {
+    await this.guard.atomicWrite(path.join(this.vaultDir, "index.md"), content, {
+      maxBytes: MAX_PAGE_BYTES * 4,
+    });
+  }
+
+  async writeIndex(content: string): Promise<void> {
+    return this.enqueue(() => this.writeIndexUnlocked(content));
+  }
+
+  private renderIndexLines(pages: PageRecord[]): string[] {
+    return pages.map((p) => `- [[${p.pageId}]] ${p.title} (${p.type})`);
+  }
+
+  private async rebuildIndexUnlocked(): Promise<void> {
     const pages = await this.listPages();
-    const lines = [
-      "# Anic Wiki Index",
-      "",
-      ...pages.map((p) => `- [[${p.pageId}]] ${p.title} (${p.type})`),
-      "",
-    ];
-    await this.writeIndex(lines.join("\n"));
+    const lines = this.renderIndexLines(pages);
+    const managed = [INDEX_START, "## Anic Wiki Index", "", ...lines, "", INDEX_END].join("\n");
+    const existing = await this.readIndex();
+    if (existing === undefined || existing.trim() === "") {
+      await this.writeIndexUnlocked(["# Anic Wiki Index", "", ...lines, ""].join("\n"));
+      return;
+    }
+    const start = existing.indexOf(INDEX_START);
+    const end = existing.indexOf(INDEX_END);
+    if (start !== -1 && end > start) {
+      const next = `${existing.slice(0, start)}${managed}${existing.slice(end + INDEX_END.length)}`;
+      await this.writeIndexUnlocked(next);
+      return;
+    }
+    if (isGeneratedLegacyIndex(existing)) {
+      await this.writeIndexUnlocked(["# Anic Wiki Index", "", ...lines, ""].join("\n"));
+      return;
+    }
+    const sep = existing.endsWith("\n") ? "\n" : "\n\n";
+    await this.writeIndexUnlocked(`${existing}${sep}${managed}\n`);
+  }
+
+  /** 重建 index.md：已有上游手工内容保留，仅追加/替换受管标记区块；索引失败不回滚页面。 */
+  async rebuildIndex(): Promise<void> {
+    return this.enqueue(() => this.rebuildIndexUnlocked());
   }
 
   async commit(
     proposal: ProposalRecord,
     nowIso: string,
   ): Promise<{ pageId: string; sha256: string }> {
+    return this.enqueue(() => this.commitUnlocked(proposal, nowIso));
+  }
+
+  private async commitUnlocked(
+    proposal: ProposalRecord,
+    nowIso: string,
+  ): Promise<{ pageId: string; sha256: string }> {
     const target = proposal.targetPageId;
-    const file = this.pageFile(target);
-    const current = await this.getPage(target);
+    const found = await this.findExistingFile(target);
+    const current = found.raw === undefined ? undefined : buildPageFromFiles(target, found.raw);
     if (proposal.baseSha256 === null) {
       if (current)
         throw new DomainError(
@@ -217,20 +347,40 @@ export class VaultFsStore implements WikiStore {
       updated: nowIso,
       contentHash: sha256Hex(body),
     };
-    const markdown = pageToMarkdown(page, body);
+    const extras = found.raw === undefined ? {} : unknownFrontmatter(found.raw);
+    const markdown = pageToMarkdown(page, body, extras);
     if (Buffer.byteLength(markdown, "utf8") > MAX_PAGE_BYTES) {
       throw new DomainError("AW_WRITE_TOO_LARGE", "页面超过 256 KiB 上限", "拆分页面或片段");
     }
+    const file = found.file ?? this.targetFileForNew(target, page.type);
     await this.guard.atomicWrite(file, markdown, { maxBytes: MAX_PAGE_BYTES });
-    await this.rebuildIndex();
+    try {
+      await this.rebuildIndexUnlocked();
+    } catch {
+      /* 索引重建失败不回滚已提交页面；由 awiki_lint / awiki_reindex 修复 */
+    }
     return { pageId: target, sha256: sha256Hex(markdown) };
+  }
+
+  private targetFileForNew(pageId: string, type: PageRecord["type"]): string {
+    if (this.dailyPattern(pageId)) {
+      return this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), pageId.slice(6));
+    }
+    const dir = TYPE_DIRS[type];
+    if (dir) return this.guard.resolvePagePath(path.join(this.vaultDir, dir), pageId);
+    return this.guard.resolvePagePath(this.vaultDir, pageId);
   }
 
   /** 记录导入原文指针（raw/<docId>.json），供可追溯重建。 */
   async writeRawPointer(docId: string, meta: Record<string, unknown>): Promise<void> {
-    await this.guard.atomicWrite(
-      path.join(this.vaultDir, "raw", `${docId}.json`),
-      `${canonicalJson(meta)}\n`,
+    if (!/^[a-f0-9]{16}$/.test(docId)) {
+      throw new DomainError("AW_PATH_DENIED", "文档 ID 非法", "使用导入返回的 16 位十六进制 docId");
+    }
+    return this.enqueue(() =>
+      this.guard.atomicWrite(
+        path.join(this.vaultDir, "raw", `${docId}.json`),
+        `${canonicalJson(meta)}\n`,
+      ),
     );
   }
 }

@@ -74,7 +74,15 @@ export async function lintVault(input: {
     }
   }
   const indexSet = new Set(indexContent ? extractWikilinks(indexContent) : []);
-  if (indexContent !== undefined) {
+  if (indexContent === undefined && pageIds.length > 0) {
+    const detail = "index.md 缺失";
+    issues.push({
+      errorType: "index_inconsistent",
+      pageId: "index",
+      detail,
+      errorId: sha256Hex(`index|${detail}`).slice(0, 12),
+    });
+  } else if (indexContent !== undefined) {
     for (const pageId of pageIds) {
       if (!indexSet.has(pageId)) {
         const detail = `index.md 缺少页面 ${pageId}`;

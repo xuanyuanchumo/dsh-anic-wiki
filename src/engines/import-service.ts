@@ -140,6 +140,13 @@ export class ImportService {
     const docId = sha256Hex(realPath).slice(0, 16);
     const sourceName = path.basename(realPath);
     const existing = await this.deps.index.getDocument(docId);
+    if (existing && existing.sourcePath !== realPath) {
+      throw new DomainError(
+        "AW_STORE_CORRUPT",
+        "docId 与已有文档路径冲突",
+        "检查证据索引或使用独立数据目录重新导入",
+      );
+    }
     if (existing && existing.sha256 === sha256) {
       const res: ImportResult = {
         docId,

@@ -43,15 +43,17 @@ export class LocalJsonlSink implements SinkPort {
       this.dropped += 1;
       return;
     }
-    let lines = existing.split("\n").filter(Boolean);
-    let total = existing.length;
+    const lines = existing.split("\n").filter(Boolean);
+    let total = lines.reduce((sum, line) => sum + Buffer.byteLength(line, "utf8") + 1, 0);
     while (lines.length > 0 && total + lineBytes > OBS_DAILY_MAX_BYTES) {
       const removed = lines.shift();
       total -= Buffer.byteLength(removed ?? "", "utf8") + 1;
       this.dropped += 1;
     }
     lines.push(line);
-    await this.guard.atomicWrite(file, `${lines.join("\n")}\n`);
+    await this.guard.atomicWrite(file, `${lines.join("\n")}\n`, {
+      maxBytes: OBS_DAILY_MAX_BYTES,
+    });
   }
 
   flush(): Promise<void> {

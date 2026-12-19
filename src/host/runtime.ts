@@ -7,10 +7,10 @@
  */
 import os from "node:os";
 import path from "node:path";
-import { promises as fs } from "node:fs";
 import { createLiveConfig, schemaState, type AnicWikiConfig } from "../config";
 import { ERRORBOOK_DIR, UI_MAX_RECALL_TRACES } from "../contracts/constants";
 import type { ActivityEvent } from "../contracts/events";
+import type { VectorLane } from "../contracts/ports";
 import type { ProposalDto } from "../shared/dto";
 import { sha256Hex } from "../core/hash";
 import { FileGuard } from "../stores/file-guard";
@@ -20,6 +20,7 @@ import { ErrorBookStore } from "../stores/errorbook-store";
 import { SqliteFts5Index } from "../adapters/sqlite-fts5-index";
 import { MemoryLexicalIndex } from "../adapters/memory-lexical-index";
 import { VaultFsStore } from "../adapters/vault-fs-store";
+import { NoneVectorLane } from "../adapters/none-vector-lane";
 import { createSubprocessExtractor } from "../adapters/extract-subprocess";
 import { RecallEngine } from "../engines/recall";
 import { ImportService } from "../engines/import-service";
@@ -55,6 +56,8 @@ export interface RuntimeOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   idSeed?: string;
+  /** 可选向量 lane 注入（测试或未来宿主 embedding 端口）；默认 NoneVectorLane。 */
+  vectorLane?: VectorLane;
   saveSessionRecord?: (
     session: unknown,
     type: string,
@@ -84,11 +87,12 @@ export async function createRuntime(
   const live = createLiveConfig(rawConfig);
   const cfg = live.config;
   const paths = resolvePaths(env, cwd);
+  const vectorLane: VectorLane = options.vectorLane ?? new NoneVectorLane();
   const degraded: string[] = [];
   if (schemaState().degraded) degraded.push("schema");
   const degradedNow = (): string[] => {
     const list = [...live.degraded(), ...degraded];
-    if (cfg.evidence.vector.enabled) list.push("vector");
+    if (cfg.evidence.vector.enabled && vectorLane.kind !== "embedding") list.push("vector");
     return Array.from(new Set(list));
   };
 
@@ -97,7 +101,7 @@ export async function createRuntime(
       ? path.resolve(env.DSH_HOME)
       : path.join(os.homedir(), ".dsh");
   const guard = new FileGuard(Array.from(new Set([paths.home, cwd, os.homedir(), dshHome])));
-  await fs.mkdir(paths.home, { recursive: true });
+  await guard.ensureDir(paths.home);
 
   // 证据索引：优先 SQLite FTS5，失败回退内存并显式标记 degraded
   let index: SqliteFts5Index | MemoryLexicalIndex;
@@ -117,8 +121,12 @@ export async function createRuntime(
   const wiki = new VaultFsStore(paths.vaultDir, guard);
   const queueStore = new QueueStore(paths.queueFile, guard);
   await queueStore.load(now().toISOString()).catch(() => undefined);
-  const proposals = new ProposalStore(paths.vaultDir, guard);
-  await proposals.expire(now().getTime()).catch(() => undefined);
+  const proposals = new ProposalStore(paths.vaultDir, guard, {
+    retentionDays: () => cfg.governance.proposalRetentionDays,
+    maxCount: () => cfg.governance.proposalMaxCount,
+    now: () => now().getTime(),
+  });
+  await proposals.maintenance(now().getTime()).catch(() => undefined);
   const errorBook = new ErrorBookStore({
     guard,
     filePath: path.join(paths.vaultDir, ERRORBOOK_DIR, "errorbook.json"),
@@ -144,7 +152,7 @@ export async function createRuntime(
   };
 
   const idFactory = options.idSeed ? deterministicIdFactory(options.idSeed) : makeIdFactory(now);
-  const recall = new RecallEngine({ index, wiki, config: cfg, now, idFactory });
+  const recall = new RecallEngine({ index, wiki, config: cfg, vectorLane, now, idFactory });
   const llm = createLlmAdapter(ctx, logger);
   const compiler = new CompilerEngine({
     wiki,
@@ -345,7 +353,7 @@ export async function createRuntime(
             }),
             proposals: async (limit): Promise<ProposalDto> => {
               const all = await proposals.listAll();
-              const items = await proposals.metadataForUi(limit);
+              const items = await proposals.metadataForUi(limit, all);
               return { items, truncated: all.length > limit, degraded: [] };
             },
           },
@@ -356,6 +364,7 @@ export async function createRuntime(
 
   // 宿主卸载释放由 index.apply 返回的清理函数（Cordis effect）负责；直接调用 createRuntime 的调用方使用 handle.dispose。
   const cleanup = async (): Promise<void> => {
+    await session.dispose().catch(() => undefined);
     await worker.stop().catch(() => undefined);
     for (const d of disposers.splice(0).reverse()) {
       try {

@@ -64,11 +64,20 @@ export function truncateCapture(
   let a = a1;
   if (utf8ByteLength(u) + utf8ByteLength(a) > CAPTURE_TOTAL_BYTES) {
     truncated = true;
-    const total = utf8ByteLength(u) + utf8ByteLength(a);
-    const uBudget = Math.floor((CAPTURE_TOTAL_BYTES * utf8ByteLength(u)) / total);
-    const aBudget = CAPTURE_TOTAL_BYTES - uBudget;
-    u = truncateBytesHeadTail(u, Math.max(16, uBudget));
-    a = truncateBytesHeadTail(a, Math.max(16, aBudget));
+    const uBytes = utf8ByteLength(u);
+    const aBytes = utf8ByteLength(a);
+    let uBudget: number;
+    if (uBytes <= 16) {
+      uBudget = uBytes;
+    } else if (aBytes <= 16) {
+      uBudget = CAPTURE_TOTAL_BYTES - aBytes;
+    } else {
+      const weighted = Math.floor((CAPTURE_TOTAL_BYTES * uBytes) / (uBytes + aBytes));
+      uBudget = Math.max(16, Math.min(CAPTURE_TOTAL_BYTES - 16, weighted));
+    }
+    const aBudget = Math.max(0, CAPTURE_TOTAL_BYTES - uBudget);
+    if (uBytes > uBudget) u = truncateBytesHeadTail(u, uBudget);
+    if (aBytes > aBudget) a = truncateBytesHeadTail(a, aBudget);
   }
   return { userText: u, assistantText: a, truncated };
 }
