@@ -11,7 +11,15 @@
     "knowledge-base",
     "wiki"
   ],
+  "homepage": "https://github.com/xuanyuanchumo/dsh-anic-wiki#readme",
+  "bugs": {
+    "url": "https://github.com/xuanyuanchumo/dsh-anic-wiki/issues"
+  },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xuanyuanchumo/dsh-anic-wiki.git"
+  },
   "files": [
     "dist/",
     "skills/",
