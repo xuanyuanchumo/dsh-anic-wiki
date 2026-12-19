@@ -101,7 +101,7 @@ dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki
 ## 当前阶段与后续
 
 1. 代码、测试与 17 道门禁已闭环（默认 40 个测试文件 190 项通过 + 1 个基准文件跳过，共 41 文件 / 191 项；`vp check` 180 文件 0 告警；覆盖率 94.43/85.07/97.5/96.57；`dist/host.js` 286,002 B、`dist/host.d.ts` 31,597 B、`dist/client.js` 59,636 B）；文档集已按实现回写（数学/数据/宿主集成/核心算法/开发指南/测试计划/冒烟记录，ADR-006 更新并新增 ADR-007）。
-2. 当前轮 Issue #12（分支 `feat/ANIC-12-kb-scopes-modern-ui`）完成多知识库分型（通用/经验/项目 + 配置扩展）、全链路归属与范围过滤、无表情现代化只读前端与 DSH 三入口能力差异闭环；新增知识库/配置/存储迁移/端到端/UI 专项测试，更新文档集与门禁（`check-trace` 动态发现 FR），并完成 17 道门禁、隔离真实 DSH 侧栏主面板探针（三知识库卡片、`maxWidth=1120px`、无 emoji SVG 图标、`/search?kb=experience`、未知 `kb=ghost` 400、返回会话关闭）与会话页签探针（「会话页签」徽标与三卡片）回归（`ERRORS=[]`、服务端 stderr 空；证据见宿主冒烟记录 §2.9 与开发指南 §1）。
+2. 当前轮 Issue #12（分支 `feat/ANIC-12-kb-scopes-modern-ui`）完成多知识库分型（通用/经验/项目 + 配置扩展）、全链路归属与范围过滤、无表情现代化只读前端与 DSH 三入口能力差异闭环；新增知识库/配置/存储迁移/端到端/UI 专项测试，更新文档集与门禁（`check-trace` 动态发现 FR），并完成 17 道门禁、提交 `478a05f` 上 `smoke:git-install` 通过、隔离真实 DSH 侧栏主面板探针（三知识库卡片、`maxWidth=1120px`、无 emoji SVG 图标、`/search?kb=experience`、未知 `kb=ghost` 400、返回会话关闭）与会话页签探针（「会话页签」徽标与三卡片）回归（`ERRORS=[]`、服务端 stderr 空；证据见宿主冒烟记录 §2.9 与开发指南 §1）。
 3. 上一轮 Issue #10（分支 `bugfix/ANIC-10-client-theme-polling-a11y-hardening`）完成客户端主题令牌、轮询并发、ARIA/输入可访问性、API 错误映射与跨站判定、配置 Proxy 引用探测、客户端 loader 样式复用加固；17 道门禁、`smoke:git-install`、隔离真实 DSH 侧栏主面板探针（`HARDENING_STATE` 验证无内联样式、单 style 节点、真实 token 解析与唯一 tab/panel id）与会话页签探针均通过（`ERRORS=[]`、服务端 stderr 空；见宿主冒烟记录 §2.8）。
 4. 上一轮 Issue #8（PR #9 合入 `main` @ `610b511`）的工作台样式作用域、配置/前缀校验、轮询/检索热更新边界与生命周期清理，以及 Issue #5（PR #6 合入 `main` @ `9c2b819`）的侧栏入口/全局面板继续有效；不触碰默认 `~/.dsh`。
 5. 真实模型会话相关 S5-3/4/5/6/7 仍需用户配置模型 Key 后做端到端验证；向量 lane 仍为注入式可选实现（宿主无 embedding 端口，默认 none 并诚实标 `degraded:vector`）；`engines.dsh` 只设下界、不设上界，能力探测失败一律 fail-soft。
