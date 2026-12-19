@@ -3,11 +3,12 @@
  * React 只读工作台测试：加载/状态/降级/错误/检索/空态/只读按钮约束，以及 Cordis apply 注册契约。
  */
 import { describe, expect, it, vi } from "vite-plus/test";
-import { createElement, type ComponentType } from "react";
+import { createElement, useSyncExternalStore, type ComponentType } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { Workbench } from "../../src/client/workbench";
 import {
   activate,
+  AnicWikiSlotView,
   apply,
   deactivate,
   inject,
@@ -17,7 +18,38 @@ import {
   VIEW_ORDER,
   VIEW_TITLE,
 } from "../../src/client/index";
+import type { ClientViewOptions } from "../../src/client/options";
 import type { StatusDto } from "../../src/shared/dto";
+
+interface ViewOptionsSourceLike {
+  getSnapshot: () => ClientViewOptions;
+  subscribe: (listener: () => void) => () => void;
+}
+
+interface ViewInjectLike {
+  hooks: { viewOptions: ViewOptionsSourceLike };
+}
+
+function injectedOf(entry: Record<string, unknown>): ViewInjectLike {
+  expect(typeof entry.inject).toBe("function");
+  return (entry.inject as () => ViewInjectLike)();
+}
+
+function SlotHost({
+  component,
+  source,
+}: {
+  component: ComponentType<never>;
+  source: ViewOptionsSourceLike;
+}) {
+  const useViewOptions = <T,>(selector: (snapshot: ClientViewOptions) => T): T =>
+    useSyncExternalStore(
+      (onChange) => source.subscribe(onChange),
+      () => selector(source.getSnapshot()),
+      () => selector(source.getSnapshot()),
+    );
+  return createElement(component, { useViewOptions } as never);
+}
 
 const statusDto: StatusDto = {
   version: "0.1.0",
@@ -128,7 +160,7 @@ describe("Workbench", () => {
 });
 
 describe("client Cordis plugin contract", () => {
-  it("exports inject=['slots'] and registers conversation.view via slots.inject + register", () => {
+  it("exports inject=['slots'] and registers stable view with entry inject hooks", () => {
     const dispose = vi.fn();
     const register = vi.fn((_entry: Record<string, unknown>, _component: unknown) => dispose);
     const slotsInject = vi.fn((_slot: string, factory: () => unknown) => {
@@ -147,23 +179,38 @@ describe("client Cordis plugin contract", () => {
     expect(entry).toMatchObject({ name: "conversation.view", id: VIEW_ID, order: VIEW_ORDER });
     expect(typeof entry.label).toBe("function");
     expect((entry.label as () => string)()).toBe(VIEW_TITLE);
-    expect(typeof component).toBe("function");
-    expect(returned).toBe(dispose);
+    expect(component).toBe(AnicWikiSlotView);
+    const injected = injectedOf(entry as Record<string, unknown>);
+    const second = injectedOf(entry as Record<string, unknown>);
+    expect(second.hooks.viewOptions).toBe(injected.hooks.viewOptions);
+    expect(injected.hooks.viewOptions.getSnapshot()).toEqual({
+      prefix: "/api/custom-kb",
+      refreshIntervalMs: 0,
+      maxSearchResults: 3,
+    });
+    expect(typeof returned).toBe("function");
+    returned!();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    const afterDispose = injected.hooks.viewOptions.subscribe(() => undefined);
+    expect(typeof afterDispose).toBe("function");
+    expect(() => afterDispose()).not.toThrow();
     expect(readClientViewOptions({ ui: { routePrefix: "/api/custom-kb" } })).toEqual({
       prefix: "/api/custom-kb",
     });
   });
 
-  it("renders the registered view with config-driven prefix", async () => {
+  it("renders the registered view with config-driven prefix through injected selector hook", async () => {
     const dispose = vi.fn();
     let registered: ComponentType<never> | undefined;
+    let entry: Record<string, unknown> | undefined;
     const ctx = {
       slots: {
         inject: (_slot: string, factory: () => unknown) => {
           factory();
           return dispose;
         },
-        register: (_entry: Record<string, unknown>, component: ComponentType<never>) => {
+        register: (def: Record<string, unknown>, component: ComponentType<never>) => {
+          entry = def;
           registered = component;
           return dispose;
         },
@@ -179,8 +226,8 @@ describe("client Cordis plugin contract", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const View = registered!;
-      render(createElement(View as ComponentType));
+      const source = injectedOf(entry!).hooks.viewOptions;
+      render(createElement(SlotHost, { component: registered!, source }));
       expect(await screen.findByText(/同源接口 \/api\/custom-kb/)).toBeTruthy();
       expect(fetchMock.mock.calls[0]![0]).toContain("/api/custom-kb/status");
     } finally {
