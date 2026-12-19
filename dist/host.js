@@ -38,6 +38,41 @@ const UI_REFRESH_INTERVAL_MS = 5e3;
 const CHRONICLE_DIR = "chronicle/daily";
 const PROPOSALS_DIR = ".proposals";
 const ERRORBOOK_DIR = ".errorbook";
+// src/shared/ui-api.ts
+/**
+* 只读 UI API 运行时守卫与查询参数解析。
+* 职责：无 Zod 的手写 type guard；校验参数边界并拼装安全相对 URL。
+* 边界：Host 与 Client 共用；不访问 Node/DOM 全局（仅 URLSearchParams 标准 API）。
+* 失败模式：非法输入返回 null，不抛异常。
+* 质量属性：SEC-06、FR-28。
+*/
+/**
+* 归一化同源相对路由前缀：仅接受以单个 / 开头的非空段路径（禁止 // 协议相对、查询/片段与点段）。
+* 合法返回去掉首尾空白和尾斜杠后的值；非法返回 undefined。
+*/
+function normalizeRoutePrefix(value) {
+	if (typeof value !== "string") return void 0;
+	const trimmed = value.trim().replace(/\/+$/, "");
+	if (!/^\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/i.test(trimmed)) return void 0;
+	return trimmed;
+}
+/** UI 刷新间隔合法值：0（禁用轮询）或 [UI_MIN_REFRESH_INTERVAL_MS, UI_MAX_REFRESH_INTERVAL_MS] 内整数。 */
+function isValidRefreshIntervalMs(value) {
+	return typeof value === "number" && Number.isInteger(value) && (value === 0 || value >= 500 && value <= 6e4);
+}
+/** UI 检索引擎上限合法值：1..UI_MAX_SEARCH_RESULTS 内整数。 */
+function isValidMaxSearchResults(value) {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10;
+}
+/** 解析正整数查询参数（仅十进制数字）并夹取到 [1, max]，非法返回 fallback。 */
+function parseIntParam(raw, fallback, max) {
+	if (raw === null) return fallback;
+	const trimmed = raw.trim();
+	if (!/^\d+$/.test(trimmed)) return fallback;
+	const n = Number(trimmed);
+	if (!Number.isFinite(n) || n < 1) return fallback;
+	return Math.min(n, Math.max(1, Math.floor(max)));
+}
 // src/config-normalize.ts
 function isObj(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -101,16 +136,15 @@ function normalizeConfig(input) {
 	const captureMode = rawCaptureMode === "off" || rawCaptureMode === "proposal" ? rawCaptureMode : "proposal";
 	if (rawCaptureMode !== void 0 && rawCaptureMode !== "off" && rawCaptureMode !== "proposal") degraded.push("config:compilation.autoCapture.mode");
 	const rawRoutePrefix = unwrap(ui.routePrefix);
-	const trimmedRoutePrefix = typeof rawRoutePrefix === "string" ? rawRoutePrefix.trim().replace(/\/+$/, "") : "";
-	const routePrefixValid = /^\/[a-z0-9/_-]+$/i.test(trimmedRoutePrefix);
-	if (rawRoutePrefix !== void 0 && (!routePrefixValid || trimmedRoutePrefix !== rawRoutePrefix)) degraded.push("config:ui.routePrefix");
-	const routePrefix = routePrefixValid ? trimmedRoutePrefix : ROUTE_PREFIX;
+	const normalizedRoutePrefix = normalizeRoutePrefix(rawRoutePrefix);
+	if (rawRoutePrefix !== void 0 && (normalizedRoutePrefix === void 0 || normalizedRoutePrefix !== rawRoutePrefix)) degraded.push("config:ui.routePrefix");
+	const routePrefix = normalizedRoutePrefix ?? "/api/anic-wiki";
 	const rawRefreshInterval = unwrap(ui.refreshIntervalMs);
-	let refreshIntervalMs = UI_REFRESH_INTERVAL_MS;
-	if (rawRefreshInterval !== void 0) {
-		if (typeof rawRefreshInterval === "number" && Number.isFinite(rawRefreshInterval) && (rawRefreshInterval === 0 || rawRefreshInterval >= 500 && rawRefreshInterval <= 6e4)) refreshIntervalMs = Math.floor(rawRefreshInterval);
-		else degraded.push("config:ui.refreshIntervalMs");
-	}
+	const refreshIntervalMs = isValidRefreshIntervalMs(rawRefreshInterval) ? rawRefreshInterval : UI_REFRESH_INTERVAL_MS;
+	if (rawRefreshInterval !== void 0 && !isValidRefreshIntervalMs(rawRefreshInterval)) degraded.push("config:ui.refreshIntervalMs");
+	const rawMaxSearchResults = unwrap(ui.maxSearchResults);
+	const maxSearchResults = isValidMaxSearchResults(rawMaxSearchResults) ? rawMaxSearchResults : 10;
+	if (rawMaxSearchResults !== void 0 && !isValidMaxSearchResults(rawMaxSearchResults)) degraded.push("config:ui.maxSearchResults");
 	return {
 		cfg: {
 			evidence: {
@@ -152,7 +186,7 @@ function normalizeConfig(input) {
 			ui: {
 				enabled: bool(ui.enabled, true, degraded, "ui.enabled"),
 				routePrefix,
-				maxSearchResults: num$1(ui.maxSearchResults, 10, 1, 10, degraded, "ui.maxSearchResults"),
+				maxSearchResults,
 				refreshIntervalMs
 			},
 			compat: { legacyToolNames: bool(compat.legacyToolNames, false, degraded, "compat.legacyToolNames") }
@@ -214,8 +248,8 @@ function buildSchema() {
 		ui: Schema.object({
 			enabled: Schema.boolean().default(true).description("注册只读工作台路由"),
 			routePrefix: Schema.string().default(ROUTE_PREFIX).description("只读 API 前缀"),
-			maxSearchResults: Schema.number().default(10).description("UI 检索上限（1–10）"),
-			refreshIntervalMs: Schema.number().default(UI_REFRESH_INTERVAL_MS).description("UI 刷新间隔（0 禁用，或 500–60000 ms）")
+			maxSearchResults: Schema.number().default(10).step(1).description("UI 检索上限（1–10）"),
+			refreshIntervalMs: Schema.number().default(UI_REFRESH_INTERVAL_MS).step(1).description("UI 刷新间隔（0 禁用，或 500–60000 ms）")
 		}).default({}).volatile(),
 		compat: Schema.object({ legacyToolNames: Schema.boolean().default(false).description("注册旧工具名别名（重载生效）") }).default({})
 	});
@@ -5140,14 +5174,6 @@ var SessionIntegration = class {
 		}
 	}
 };
-// src/shared/ui-api.ts
-/** 解析正整数查询参数并夹取到 [1, max]，非法返回 fallback。 */
-function parseIntParam(raw, fallback, max) {
-	if (raw === null || raw.trim() === "") return fallback;
-	const n = Number(raw);
-	if (!Number.isInteger(n) || n < 1) return fallback;
-	return Math.min(n, max);
-}
 // src/host/web-routes.ts
 const SECURITY_HEADERS = {
 	"Cache-Control": "no-store",
@@ -5182,7 +5208,7 @@ function isCrossSite(req) {
 	return false;
 }
 function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PREFIX) {
-	const prefix = routePrefix.length > 0 ? routePrefix : ROUTE_PREFIX;
+	const prefix = normalizeRoutePrefix(routePrefix) ?? "/api/anic-wiki";
 	return async (req, res) => {
 		const method = (req.method ?? "GET").toUpperCase();
 		const headOnly = method === "HEAD";
@@ -5257,10 +5283,11 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 function registerWebRoutes(webServer, handler, logger, routePrefix = ROUTE_PREFIX) {
 	const svc = webServer;
 	if (!svc || typeof svc.register !== "function") return () => void 0;
+	const path = normalizeRoutePrefix(routePrefix) ?? "/api/anic-wiki";
 	try {
 		const d = svc.register({
 			kind: "prefix",
-			path: routePrefix,
+			path,
 			handler
 		});
 		return typeof d === "function" ? d : () => void 0;

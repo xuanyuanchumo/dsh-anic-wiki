@@ -6,6 +6,7 @@
 import { UiApiError } from "./api";
 import type { ErrorInfo } from "./views/ErrorBox";
 import { UI_MAX_SEARCH_RESULTS } from "../contracts/constants";
+import { isValidMaxSearchResults } from "../shared/ui-api";
 
 export function toErrorInfo(err: unknown): ErrorInfo {
   if (err instanceof UiApiError) return { code: err.code, text: err.message, fix: err.fix };
@@ -23,8 +24,7 @@ export function isAbort(err: unknown): boolean {
 }
 
 export function clampMaxResults(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value)) return UI_MAX_SEARCH_RESULTS;
-  return Math.max(1, Math.min(UI_MAX_SEARCH_RESULTS, Math.floor(value)));
+  return isValidMaxSearchResults(value) ? value : UI_MAX_SEARCH_RESULTS;
 }
 
 export function clockNow(): string {

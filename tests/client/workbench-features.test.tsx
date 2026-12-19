@@ -271,6 +271,13 @@ describe("client view options", () => {
     expect(readClientViewOptions({ routePrefix: "/x", refreshIntervalMs: 60001 })).toEqual({
       prefix: "/x",
     });
+    expect(
+      readClientViewOptions({
+        ui: { routePrefix: "//evil/api", refreshIntervalMs: 1500.5, maxSearchResults: 3.5 },
+      }),
+    ).toEqual({});
+    expect(validRoutePrefix("//evil")).toBeUndefined();
+    expect(validRoutePrefix("/api//kb")).toBeUndefined();
     expect(readClientViewOptions({ ui: { refreshIntervalMs: 0, maxSearchResults: 10 } })).toEqual({
       refreshIntervalMs: 0,
       maxSearchResults: 10,
