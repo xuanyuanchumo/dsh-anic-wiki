@@ -165,7 +165,9 @@ export function SearchPanel(props: SearchPanelProps) {
         <div className={styles.banner}>降级原因：{result.degradedReasons.join("、")}</div>
       ) : null}
       {!loading && result && result.items.length === 0 ? (
-        <div className={styles.empty}>没有匹配的证据片段。</div>
+        <div className={styles.empty}>
+          <span>没有匹配的证据片段。</span> <span>当前知识库范围：{activeKbLabel}。</span>
+        </div>
       ) : null}
       {currentResult ? (
         <>

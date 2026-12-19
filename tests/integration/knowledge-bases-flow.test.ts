@@ -28,6 +28,7 @@ type Route = {
 function makeFakeCtx() {
   const tools = new Map<string, ToolDefinition>();
   const routes: Route[] = [];
+  const handlers = new Map<string, (...args: unknown[]) => void>();
   const services: Record<string, unknown> = {
     tools: {
       register: (tool: ToolDefinition) => {
@@ -50,10 +51,13 @@ function makeFakeCtx() {
   const ctx = {
     logger: () => ({ info: () => undefined, warn: () => undefined, error: () => undefined }),
     get: (name: string) => services[name],
-    on: () => () => undefined,
+    on: (name: string, handler: (...args: unknown[]) => void) => {
+      handlers.set(name, handler);
+      return () => handlers.delete(name);
+    },
     effect: (fn: () => unknown) => fn(),
   };
-  return { ctx, tools, routes };
+  return { ctx, tools, routes, handlers };
 }
 
 async function callRoute(
@@ -311,5 +315,80 @@ describe("knowledge-base end-to-end flow", () => {
     });
     expect(rBadKb.status).toBe(400);
     expect(JSON.parse(rBadKb.body)).toEqual({ error: "unknown_kb" });
+  }, 30000);
+
+  it("routes session auto-capture to live defaultWrite KB and enforces target captureMode", async () => {
+    const dir = await makeTemp();
+    const env = {
+      ...process.env,
+      ANIC_WIKI_HOME: path.join(dir, "home"),
+      DSH_HOME: path.join(dir, "dsh"),
+    };
+    let kbValue = {
+      defaultWrite: "ops",
+      custom: [{ id: "ops", label: "运维库", description: "值班与发布", captureMode: "off" }],
+    };
+    const rawConfig = {
+      get knowledgeBases() {
+        return { get: () => kbValue };
+      },
+    };
+    const { ctx, handlers } = makeFakeCtx();
+    const records: Array<Record<string, unknown>> = [];
+    const handle = await createRuntime(ctx, rawConfig, {
+      now: () => new Date("2026-12-20T08:00:00.000Z"),
+      env,
+      cwd: dir,
+      idSeed: "capture-kb",
+      saveSessionRecord: async (_session, type, data) => {
+        if (type.includes("capture-decision")) records.push(data);
+        return true;
+      },
+    });
+    handles.push(handle);
+    const { runtime } = handle;
+    const onEvent = handlers.get("session/event");
+    expect(onEvent).toBeDefined();
+    const fireTurn = (sessionId: string, turn: number, userText: string): void => {
+      onEvent!(
+        {
+          type: "turn/end",
+          data: { reason: "completed", userText, assistantText: "已记录该结论。" },
+          session: { id: sessionId },
+          seq: turn,
+          turn,
+        },
+        undefined,
+      );
+    };
+
+    // captureMode=off：目标库不参与自动捕获队列，记录跳过原因与归属库
+    fireTurn("sess-off", 1, "我们决定记住这个设计结论：运维知识库只允许手动写入。");
+    await handle.session.flush();
+    expect(records.some((r) => r.reason === "skipped:kb_capture_off" && r.kbId === "ops")).toBe(
+      true,
+    );
+    expect((await runtime.proposals.listAll()).filter((p) => p.origin === "capture")).toHaveLength(
+      0,
+    );
+
+    // 热更新捕获模式后：自动捕获生成归属 ops 的提案，审批提交后页面落在 ops
+    kbValue = {
+      defaultWrite: "ops",
+      custom: [{ id: "ops", label: "运维库", description: "值班与发布", captureMode: "proposal" }],
+    };
+    fireTurn("sess-on", 1, "我们决定把双平面架构的运维发布流程记录为长期方案。");
+    let captureProposal: Awaited<ReturnType<typeof runtime.proposals.listAll>>[number] | undefined;
+    for (let i = 0; i < 80 && captureProposal?.status !== "committed"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      captureProposal = (await runtime.proposals.listAll()).find((p) => p.origin === "capture");
+    }
+    expect(captureProposal?.status).toBe("committed");
+    expect(captureProposal?.kbId).toBe("ops");
+    expect(captureProposal?.patch.kbId).toBe("ops");
+    const daily = await runtime.wiki.getPage(captureProposal!.targetPageId);
+    expect(daily?.kbId).toBe("ops");
+    expect(daily?.body).toContain("双平面架构");
+    expect(records.some((r) => r.outcome === "queued" && r.kbId === "ops")).toBe(true);
   }, 30000);
 });

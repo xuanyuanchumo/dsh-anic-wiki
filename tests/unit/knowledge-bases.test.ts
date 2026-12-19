@@ -17,6 +17,7 @@ import {
   normalizeKnowledgeBaseId,
   normalizeKnowledgeBaseScope,
   pageKnowledgeBaseId,
+  resolveCaptureTarget,
 } from "../../src/shared/knowledge-bases";
 import { createLiveConfig, normalizeConfig } from "../../src/config-normalize";
 
@@ -137,6 +138,33 @@ describe("knowledge-base domain model", () => {
       "experience",
       "project",
     ]);
+  });
+
+  it("resolves auto-capture target and capture mode from defaultWrite", () => {
+    const descriptors = buildKnowledgeBaseDescriptors([
+      { id: "ops", label: "运维", description: "", captureMode: "off" },
+      { id: "team", label: "团队", description: "", captureMode: "proposal" },
+    ]);
+    expect(resolveCaptureTarget(descriptors, "ops")).toEqual({
+      kbId: "ops",
+      captureMode: "off",
+    });
+    expect(resolveCaptureTarget(descriptors, "team")).toEqual({
+      kbId: "team",
+      captureMode: "proposal",
+    });
+    expect(resolveCaptureTarget(descriptors, "experience")).toEqual({
+      kbId: "experience",
+      captureMode: "proposal",
+    });
+    expect(resolveCaptureTarget(descriptors, "missing")).toEqual({
+      kbId: "general",
+      captureMode: "proposal",
+    });
+    expect(resolveCaptureTarget(descriptors, "../bad")).toEqual({
+      kbId: "general",
+      captureMode: "proposal",
+    });
   });
 });
 

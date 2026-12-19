@@ -283,6 +283,12 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     }
   };
 
+  /** 从状态页知识库卡片直达检索页并带入该知识库范围。 */
+  const searchInKb = (kbId: string): void => {
+    setTab("search");
+    changeKbFilter(kbId);
+  };
+
   // 状态刷新发现当前所选自定义知识库已被移除时，自动回退到“全部”并重跑检索
   useEffect(() => {
     if (kbFilter === "all" || !status?.knowledgeBases) return;
@@ -337,6 +343,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     maxResults,
     kbFilter,
     changeKbFilter,
+    searchInKb,
     runSearch,
     changeSearchLimit,
     retryStatus: () => void loadStatus(true),

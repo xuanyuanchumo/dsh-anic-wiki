@@ -104,6 +104,12 @@ describe("capture queue", () => {
 
   it("evaluates skip policies and daily proposals", () => {
     expect(skipReason({ mode: "off", userText: "决定方案" })).toBe("skipped:disabled");
+    expect(skipReason({ mode: "proposal", kbCaptureMode: "off", userText: "决定方案" })).toBe(
+      "skipped:kb_capture_off",
+    );
+    expect(skipReason({ mode: "off", kbCaptureMode: "off", userText: "决定方案" })).toBe(
+      "skipped:disabled",
+    );
     expect(skipReason({ mode: "proposal", memorySaveCalled: true, userText: "x" })).toBe(
       "skipped:memory_save_called",
     );
@@ -130,6 +136,11 @@ describe("capture queue", () => {
     expect(create.patch.operation).toBe("create");
     expect(create.targetPageId).toBe("daily-2026-12-17");
     expect(create.patch.body).toContain("## Turn 2");
+    expect(create.kbId).toBe("general");
+    expect(create.patch.kbId).toBe("general");
+    const scoped = buildDailyProposal({ ...item, kbId: "ops" }, NOW, null);
+    expect(scoped.kbId).toBe("ops");
+    expect(scoped.patch.kbId).toBe("ops");
     const append = buildDailyProposal(item, NOW, "sha-old");
     expect(append.patch.operation).toBe("append");
     expect(append.baseSha256).toBe("sha-old");
@@ -168,21 +179,31 @@ describe("capture queue", () => {
       seq: 1,
       userText: "我们决定采用双平面架构方案并记录关键结论",
       assistantText: "好的",
+      kbId: "ops",
     };
     expect((await cq.enqueueTurn({ ...base, mode: "off" })).outcome).toBe("skipped");
+    expect((await cq.enqueueTurn({ ...base, kbCaptureMode: "off" })).reason).toBe(
+      "skipped:kb_capture_off",
+    );
     expect((await cq.enqueueTurn({ ...base, memorySaveCalled: true })).reason).toBe(
       "skipped:memory_save_called",
     );
     const first = await cq.enqueueTurn(base);
     expect(first.outcome).toBe("queued");
+    expect(queue.list().find((it) => it.key === first.key)?.kbId).toBe("ops");
     const dup = await cq.enqueueTurn(base);
     expect(dup.outcome).toBe("duplicate");
     page = makePage("daily-2026-12-17");
     expect(await cq.drain(5)).toBe(1);
     expect(saved).toHaveLength(1);
     expect(saved[0]?.patch.operation).toBe("append");
+    expect(saved[0]?.kbId).toBe("ops");
+    expect(saved[0]?.patch.kbId).toBe("ops");
     expect(await cq.processNext()).toBe(false);
-    expect(events.some((e) => e.outcome === "proposal_created")).toBe(true);
+    expect(events.some((e) => e.outcome === "proposal_created" && e.kbId === "ops")).toBe(true);
+    const reloaded = new QueueStore(path.join(dir, "queue.json"), guard);
+    await reloaded.load(NOW.toISOString());
+    expect(reloaded.list().find((it) => it.key === first.key)?.kbId).toBe("ops");
 
     // 已存在同 originRef 提案：直接 complete 并记录 duplicate
     const secondKey = originRefOf("sess", 2, 2);

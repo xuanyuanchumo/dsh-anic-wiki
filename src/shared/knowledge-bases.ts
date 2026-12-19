@@ -237,3 +237,22 @@ export function buildKnowledgeBaseSummaries(
 export function defaultKnowledgeBaseSummaries(): KnowledgeBaseSummaryDto[] {
   return buildKnowledgeBaseSummaries(BUILTIN_KNOWLEDGE_BASES, {}, {});
 }
+
+export interface CaptureTarget {
+  kbId: string;
+  captureMode: KnowledgeBaseCaptureMode;
+}
+
+/**
+ * 自动捕获目标解析：取 defaultWrite 指向的已注册知识库（非法/未知回退内置 general），
+ * 并返回该库的捕获模式供会话自动捕获链路执行。
+ */
+export function resolveCaptureTarget(
+  descriptors: readonly KnowledgeBaseDescriptor[],
+  defaultWrite: unknown,
+): CaptureTarget {
+  const id = normalizeKnowledgeBaseId(defaultWrite) ?? DEFAULT_KB_ID;
+  const kb = descriptors.find((item) => item.id === id);
+  if (kb) return { kbId: kb.id, captureMode: kb.captureMode };
+  return { kbId: DEFAULT_KB_ID, captureMode: "proposal" };
+}

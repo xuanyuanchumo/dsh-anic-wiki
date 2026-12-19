@@ -90,7 +90,7 @@ describe("Workbench", () => {
     expect(screen.getByText("宿主 0.3.0")).toBeTruthy();
     expect(screen.getByText("宿主降级：sqlite")).toBeTruthy();
     const buttonLabels = screen.getAllByRole("button").map((b) => b.textContent ?? "");
-    expect(buttonLabels).toEqual(["刷新"]);
+    expect(buttonLabels).toEqual(["刷新", "在检索中筛选", "在检索中筛选", "在检索中筛选"]);
     const tabLabels = screen.getAllByRole("tab").map((b) => b.textContent ?? "");
     expect(tabLabels).toEqual(["状态", "检索", "召回", "提案"]);
   });
