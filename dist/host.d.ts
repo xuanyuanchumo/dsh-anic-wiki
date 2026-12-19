@@ -312,6 +312,8 @@ interface QueueItem {
   leaseUntil?: number;
   reason: string;
   enqueuedAt: string;
+  /** 目标知识库；旧队列条目缺省时由提案构建回退 general。 */
+  kbId?: string;
   userText?: string;
   assistantText?: string;
 }
@@ -466,6 +468,10 @@ declare class CaptureQueue {
     memorySaveCalled?: boolean;
     vaultAvailable?: boolean;
     mode?: AnicWikiConfig["compilation"]["autoCapture"]["mode"];
+    /** 目标知识库（缺省 general）。 */
+    kbId?: string;
+    /** 目标知识库捕获模式（缺省按 proposal 处理）。 */
+    kbCaptureMode?: KnowledgeBaseCaptureMode;
   }): Promise<{
     outcome: "queued" | "skipped" | "duplicate";
     reason: string;

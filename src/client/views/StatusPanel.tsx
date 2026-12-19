@@ -27,6 +27,8 @@ export interface StatusPanelProps {
   loading: boolean;
   updatedAt?: string | null;
   onRetry: () => void;
+  /** 从知识库卡片直达检索页并带入该知识库范围。 */
+  onSearchKb?: (kbId: string) => void;
 }
 
 function healthWarnings(status: StatusDto): string[] {
@@ -43,7 +45,7 @@ function healthWarnings(status: StatusDto): string[] {
 }
 
 export function StatusPanel(props: StatusPanelProps) {
-  const { idPrefix = "awiki", status, err, loading, updatedAt, onRetry } = props;
+  const { idPrefix = "awiki", status, err, loading, updatedAt, onRetry, onSearchKb } = props;
   const warnings = status ? healthWarnings(status) : [];
   const knowledgeBases = status?.knowledgeBases ?? defaultKnowledgeBaseSummaries();
   return (
@@ -90,6 +92,17 @@ export function StatusPanel(props: StatusPanelProps) {
                 </span>
                 <span>{kb.captureMode === "proposal" ? "提案式捕获" : "仅手动"}</span>
               </div>
+              {onSearchKb ? (
+                <button
+                  type="button"
+                  className={kbStyles.kbAction}
+                  onClick={() => onSearchKb(kb.id)}
+                  aria-label={`在${kb.label}中检索`}
+                >
+                  <Icon name="search" size={12} />
+                  <span>在检索中筛选</span>
+                </button>
+              ) : null}
             </article>
           ))}
         </div>

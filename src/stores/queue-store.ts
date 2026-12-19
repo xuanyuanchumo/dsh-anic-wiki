@@ -8,6 +8,7 @@
 import path from "node:path";
 import type { QueueItem } from "../contracts/ports";
 import { QUEUE_MAX, QUEUE_MAX_ATTEMPTS } from "../contracts/constants";
+import { normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
 import type { FileGuard } from "./file-guard";
 
 const QUEUE_TERMINAL_KEEP = 50;
@@ -51,6 +52,8 @@ function normalizeItem(value: unknown): QueueItem | null {
   };
   if (typeof v.leaseUntil === "number" && Number.isFinite(v.leaseUntil))
     item.leaseUntil = v.leaseUntil;
+  const kbId = normalizeKnowledgeBaseId(v.kbId);
+  if (kbId) item.kbId = kbId;
   if (typeof v.userText === "string") item.userText = v.userText;
   if (typeof v.assistantText === "string") item.assistantText = v.assistantText;
   return item;

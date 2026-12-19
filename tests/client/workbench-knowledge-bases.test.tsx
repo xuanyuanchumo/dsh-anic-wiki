@@ -115,6 +115,7 @@ describe("workbench knowledge-base UI", () => {
     expect(cards[3]!.textContent).toContain("仅手动");
     expect(cards[3]!.textContent).toContain("1 文档");
     expect(cards[3]!.textContent).toContain("2 页面");
+    expect(screen.getAllByRole("button", { name: /^在.+中检索$/ })).toHaveLength(4);
     // 入口徽标与 SVG 图标，不使用文本符号
     expect(screen.getByText("会话页签")).toBeTruthy();
     expect(container.querySelectorAll("svg[aria-hidden='true']").length).toBeGreaterThan(0);
@@ -207,7 +208,9 @@ describe("workbench knowledge-base UI", () => {
     render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
     await screen.findByText("知识库分型");
 
-    fireEvent.click(screen.getByRole("tab", { name: "检索" }));
+    // 从知识库卡片直达检索页并带入范围
+    fireEvent.click(screen.getByRole("button", { name: "在经验知识库中检索" }));
+    expect(screen.getByRole("tab", { name: "检索" }).getAttribute("aria-selected")).toBe("true");
     const select = screen.getByLabelText("知识库范围") as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
       "全部知识库",
@@ -216,6 +219,8 @@ describe("workbench knowledge-base UI", () => {
       "项目知识库",
       "运维库",
     ]);
+    expect(select.value).toBe("experience");
+    fireEvent.change(select, { target: { value: "all" } });
     fireEvent.change(screen.getByLabelText("检索证据"), { target: { value: "共享词" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
     await screen.findByText("返回 1 条结果");
@@ -233,5 +238,22 @@ describe("workbench knowledge-base UI", () => {
     fireEvent.click(screen.getByRole("tab", { name: "提案" }));
     expect(await screen.findByText("prop-kb")).toBeTruthy();
     expect(screen.getByText("ops")).toBeTruthy();
+  });
+
+  it("shows active knowledge-base scope when a filtered search returns no matches", async () => {
+    const urls: string[] = [];
+    const fetcher = vi.fn((url: string) => {
+      urls.push(url);
+      if (url.includes("/status")) return json(statusDto);
+      return json({ items: [], truncated: false, degradedReasons: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findByText("知识库分型");
+    fireEvent.click(screen.getByRole("button", { name: "在经验知识库中检索" }));
+    fireEvent.change(screen.getByLabelText("检索证据"), { target: { value: "无命中词" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    expect(await screen.findByText("没有匹配的证据片段。")).toBeTruthy();
+    expect(screen.getByText("当前知识库范围：经验知识库。")).toBeTruthy();
+    expect(urls.some((u) => u.includes("/search") && u.includes("kb=experience"))).toBe(true);
   });
 });

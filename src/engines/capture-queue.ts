@@ -17,6 +17,11 @@ import {
 import { sha256Hex, utf8ByteLength } from "../core/hash";
 import { truncateHeadTail } from "../core/sanitize";
 import { localDateKey } from "../core/temporal";
+import {
+  DEFAULT_KB_ID,
+  normalizeKnowledgeBaseId,
+  type KnowledgeBaseCaptureMode,
+} from "../shared/knowledge-bases";
 import type { QueueStore } from "../stores/queue-store";
 import type { ProposalStore } from "../stores/proposal-store";
 
@@ -89,8 +94,11 @@ export function skipReason(input: {
   memorySaveCalled?: boolean;
   userText: string;
   vaultAvailable?: boolean;
+  /** 目标知识库的捕获模式；off 表示该库不参与自动捕获队列。 */
+  kbCaptureMode?: KnowledgeBaseCaptureMode;
 }): string | null {
   if (input.mode === "off") return "skipped:disabled";
+  if (input.kbCaptureMode === "off") return "skipped:kb_capture_off";
   if (input.memorySaveCalled) return "skipped:memory_save_called";
   const text = input.userText.trim();
   if (text.length <= 40 && !META_KEYWORDS.test(text)) return "skipped:meta_instruction";
@@ -115,11 +123,13 @@ export function buildDailyProposal(
   );
   const summary = `Turn ${item.turn} 会话记录（${date}）`;
   const created = now.toISOString();
+  const kbId = normalizeKnowledgeBaseId(item.kbId) ?? DEFAULT_KB_ID;
   return {
     proposalId: `p-${sha256Hex(`${item.key}:${created.slice(0, 10)}`).slice(0, 16)}`,
     kind: "chronicle",
     targetPageId: `daily-${date}`,
     baseSha256: existingSha,
+    kbId,
     patch: {
       operation: existingSha ? "append" : "create",
       title: `Daily ${date}`,
@@ -129,6 +139,7 @@ export function buildDailyProposal(
       summary,
       body,
       sources: [],
+      kbId,
     },
     sources: [],
     summary,
@@ -162,16 +173,22 @@ export class CaptureQueue {
     memorySaveCalled?: boolean;
     vaultAvailable?: boolean;
     mode?: AnicWikiConfig["compilation"]["autoCapture"]["mode"];
+    /** 目标知识库（缺省 general）。 */
+    kbId?: string;
+    /** 目标知识库捕获模式（缺省按 proposal 处理）。 */
+    kbCaptureMode?: KnowledgeBaseCaptureMode;
   }): Promise<{ outcome: "queued" | "skipped" | "duplicate"; reason: string; key: string }> {
     const key = originRefOf(input.sessionId, input.turn, input.seq);
+    const kbId = normalizeKnowledgeBaseId(input.kbId) ?? DEFAULT_KB_ID;
     const reason = skipReason({
       mode: input.mode ?? "proposal",
       ...(input.memorySaveCalled !== undefined ? { memorySaveCalled: input.memorySaveCalled } : {}),
       userText: input.userText,
       ...(input.vaultAvailable !== undefined ? { vaultAvailable: input.vaultAvailable } : {}),
+      ...(input.kbCaptureMode !== undefined ? { kbCaptureMode: input.kbCaptureMode } : {}),
     });
     if (reason) {
-      this.emit({ type: "capture", outcome: "skipped", reason });
+      this.emit({ type: "capture", outcome: "skipped", reason, kbId });
       return { outcome: "skipped", reason, key };
     }
     const { userText, assistantText, truncated } = truncateCapture(
@@ -188,6 +205,7 @@ export class CaptureQueue {
       attempts: 0,
       reason: truncated ? "truncated" : "eligible",
       enqueuedAt: now.toISOString(),
+      kbId,
       userText,
       assistantText,
     };
@@ -197,6 +215,7 @@ export class CaptureQueue {
         type: "capture",
         outcome: "skipped",
         reason: `skipped:${res.reason ?? "queue_full"}`,
+        kbId,
         degraded: true,
       });
       return { outcome: "skipped", reason: `skipped:${res.reason ?? "queue_full"}`, key };
@@ -205,6 +224,7 @@ export class CaptureQueue {
       type: "capture",
       outcome: res.duplicate ? "duplicate" : "queued",
       reason: truncated ? "truncated" : "eligible",
+      kbId,
     });
     return { outcome: res.duplicate ? "duplicate" : "queued", reason: item.reason, key };
   }
@@ -226,7 +246,12 @@ export class CaptureQueue {
       await this.deps.proposals.save(proposal);
       if (this.deps.onProposal) await this.deps.onProposal(proposal);
       await this.deps.queue.complete(item.key);
-      this.emit({ type: "capture", outcome: "proposal_created", proposalId: proposal.proposalId });
+      this.emit({
+        type: "capture",
+        outcome: "proposal_created",
+        proposalId: proposal.proposalId,
+        kbId: proposal.kbId,
+      });
       return true;
     } catch (err) {
       const reason = err instanceof Error ? err.message.slice(0, 120) : "unknown";

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
+### Fixed
+
+- 2026-12-20 自动捕获知识库路由与捕获模式闭环及知识库卡片检索联动（Issue #16，分支 `feature/ANIC-16-capture-kb-routing`）：
+  - 自动捕获：`src/shared/knowledge-bases.ts` 新增 `resolveCaptureTarget(descriptors, defaultWrite)`（非法/未知回退 `{general, proposal}`）；`SessionIntegration.enqueueAndNotify` 每次 `turn/end` 读取 live `knowledgeBases.defaultWrite` 并向 `CaptureQueue.enqueueTurn` 传入 `{kbId, kbCaptureMode}`；`skipReason` 顺序调整为全局 `mode=off` → 目标库 `captureMode=off`（`skipped:kb_capture_off`）→ `memory_save_called` → 其他；`QueueItem.kbId` 持久化并由 `QueueStore.normalizeItem` 校验归一化（旧条目缺省回落 `general`）；`buildDailyProposal` 同时写入提案根 `kbId` 与 `patch.kbId`，审批提交后的每日页面归属同一库；`capture` 事件与 `capture-decision` 记录携带 `kbId`。
+  - 前端体验：状态页知识库卡片新增「在检索中筛选」按钮（`useWorkbench.searchInKb(kbId)` 切到检索页并带入 `kbFilter`，已有检索按新范围重跑），`StatusPanel` 新增 `onSearchKb` 可选 prop；`SearchPanel` 空结果同时展示「当前知识库范围：…」。
+  - 测试：`tests/unit/knowledge-bases.test.ts`（10 项，新增目标解析/非法回退）、`tests/unit/engines-capture-import.test.ts`（跳过优先级、队列持久化/重载、提案 `kbId`）、`tests/integration/knowledge-bases-flow.test.ts`（2 项，新增 live 捕获模式热切换端到端）、`tests/client/workbench-knowledge-bases.test.tsx`（3 项，新增空结果范围提示与卡片直达检索）、`tests/client/workbench.test.tsx` 只读按钮断言纳入 3 个卡片动作。
+  - 文档：同步研究 06、ADR-007、数据设计、总体架构、宿主契约、核心算法/数学模型、FR-29/FR-30、UC-14/UC-15、追溯矩阵、测试计划、开发指南、发布清单、README/CHANGELOG 与宿主冒烟记录 §2.11。
+  - 验证基线（2026-12-20）：`pnpm run verify` 17 道门禁全绿；测试 40 个文件 194 项通过 + 基准 1 项跳过（共 41 文件 / 195 项）；覆盖率 94.44/85.18/97.5/96.58；`vp check` 180 文件 0 错误 0 告警；`dist/host.js` 287,196 B、`dist/host.d.ts` 31,886 B、`dist/client.js` 60,821 B（阈值 153,600 B）；隔离真实 DSH `0.3.0-rc.4` 侧栏探针通过（`CARD_ACTION={found:true,label:"在检索中筛选",selected:"experience",tabSelected:"true"}`、三卡片、13 个 SVG 图标、无 emoji、`/search?q=probe&limit=5&kb=experience`、空结果「当前知识库范围：经验知识库。」、未知 `kb=ghost` 400、返回会话关闭，`ERRORS=[]`、`NODE_EXIT=0`、服务存活、stderr 空，见 `docs/05-测试/宿主冒烟记录.md` §2.11）。
+
 ### Added
 
 - 2026-12-20 多知识库分型、现代化无表情前端与 DSH 宿主入口差异闭环（Issue #12，分支 `feat/ANIC-12-kb-scopes-modern-ui`）：

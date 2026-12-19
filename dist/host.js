@@ -206,6 +206,22 @@ function buildKnowledgeBaseSummaries(descriptors, documentCounts, pageCounts) {
 		pages: Math.max(0, Math.floor(pageCounts[kb.id] ?? 0))
 	}));
 }
+/**
+* 自动捕获目标解析：取 defaultWrite 指向的已注册知识库（非法/未知回退内置 general），
+* 并返回该库的捕获模式供会话自动捕获链路执行。
+*/
+function resolveCaptureTarget(descriptors, defaultWrite) {
+	const id = normalizeKnowledgeBaseId(defaultWrite) ?? "general";
+	const kb = descriptors.find((item) => item.id === id);
+	if (kb) return {
+		kbId: kb.id,
+		captureMode: kb.captureMode
+	};
+	return {
+		kbId: DEFAULT_KB_ID,
+		captureMode: "proposal"
+	};
+}
 // src/contracts/constants.ts
 const ROUTE_PREFIX = "/api/anic-wiki";
 const HOME_ENV = "ANIC_WIKI_HOME";
@@ -928,6 +944,8 @@ function normalizeItem(value) {
 		enqueuedAt: typeof v.enqueuedAt === "string" ? v.enqueuedAt : (/* @__PURE__ */ new Date(0)).toISOString()
 	};
 	if (typeof v.leaseUntil === "number" && Number.isFinite(v.leaseUntil)) item.leaseUntil = v.leaseUntil;
+	const kbId = normalizeKnowledgeBaseId(v.kbId);
+	if (kbId) item.kbId = kbId;
 	if (typeof v.userText === "string") item.userText = v.userText;
 	if (typeof v.assistantText === "string") item.assistantText = v.assistantText;
 	return item;
@@ -4252,6 +4270,7 @@ function truncateCapture(user, assistant) {
 const META_KEYWORDS = /决定|方案|结论|设计|偏好|记住/;
 function skipReason(input) {
 	if (input.mode === "off") return "skipped:disabled";
+	if (input.kbCaptureMode === "off") return "skipped:kb_capture_off";
 	if (input.memorySaveCalled) return "skipped:memory_save_called";
 	const text = input.userText.trim();
 	if (text.length <= 40 && !META_KEYWORDS.test(text)) return "skipped:meta_instruction";
@@ -4273,11 +4292,13 @@ function buildDailyProposal(item, now, existingSha) {
 	].join("\n");
 	const summary = `Turn ${item.turn} 会话记录（${date}）`;
 	const created = now.toISOString();
+	const kbId = normalizeKnowledgeBaseId(item.kbId) ?? "general";
 	return {
 		proposalId: `p-${sha256Hex(`${item.key}:${created.slice(0, 10)}`).slice(0, 16)}`,
 		kind: "chronicle",
 		targetPageId: `daily-${date}`,
 		baseSha256: existingSha,
+		kbId,
 		patch: {
 			operation: existingSha ? "append" : "create",
 			title: `Daily ${date}`,
@@ -4286,7 +4307,8 @@ function buildDailyProposal(item, now, existingSha) {
 			tags: ["daily", "capture"],
 			summary,
 			body,
-			sources: []
+			sources: [],
+			kbId
 		},
 		sources: [],
 		summary,
@@ -4304,17 +4326,20 @@ var CaptureQueue = class {
 	}
 	async enqueueTurn(input) {
 		const key = originRefOf(input.sessionId, input.turn, input.seq);
+		const kbId = normalizeKnowledgeBaseId(input.kbId) ?? "general";
 		const reason = skipReason({
 			mode: input.mode ?? "proposal",
 			...input.memorySaveCalled !== void 0 ? { memorySaveCalled: input.memorySaveCalled } : {},
 			userText: input.userText,
-			...input.vaultAvailable !== void 0 ? { vaultAvailable: input.vaultAvailable } : {}
+			...input.vaultAvailable !== void 0 ? { vaultAvailable: input.vaultAvailable } : {},
+			...input.kbCaptureMode !== void 0 ? { kbCaptureMode: input.kbCaptureMode } : {}
 		});
 		if (reason) {
 			this.emit({
 				type: "capture",
 				outcome: "skipped",
-				reason
+				reason,
+				kbId
 			});
 			return {
 				outcome: "skipped",
@@ -4333,6 +4358,7 @@ var CaptureQueue = class {
 			attempts: 0,
 			reason: truncated ? "truncated" : "eligible",
 			enqueuedAt: now.toISOString(),
+			kbId,
 			userText,
 			assistantText
 		};
@@ -4342,6 +4368,7 @@ var CaptureQueue = class {
 				type: "capture",
 				outcome: "skipped",
 				reason: `skipped:${res.reason ?? "queue_full"}`,
+				kbId,
 				degraded: true
 			});
 			return {
@@ -4353,7 +4380,8 @@ var CaptureQueue = class {
 		this.emit({
 			type: "capture",
 			outcome: res.duplicate ? "duplicate" : "queued",
-			reason: truncated ? "truncated" : "eligible"
+			reason: truncated ? "truncated" : "eligible",
+			kbId
 		});
 		return {
 			outcome: res.duplicate ? "duplicate" : "queued",
@@ -4383,7 +4411,8 @@ var CaptureQueue = class {
 			this.emit({
 				type: "capture",
 				outcome: "proposal_created",
-				proposalId: proposal.proposalId
+				proposalId: proposal.proposalId,
+				kbId: proposal.kbId
 			});
 			return true;
 		} catch (err) {
@@ -5463,6 +5492,8 @@ var SessionIntegration = class {
 	/** 串行执行：入队（原子写）后通知独立队列 worker；不在 session/event 回调内 drain。 */
 	async enqueueAndNotify(input) {
 		try {
+			const kbConfig = this.deps.config.knowledgeBases;
+			const target = resolveCaptureTarget(buildKnowledgeBaseDescriptors(kbConfig.custom), kbConfig.defaultWrite);
 			const enqueued = await this.deps.queue.enqueueTurn({
 				sessionId: input.sessionId,
 				sessionHash: sha256Hex(input.sessionId).slice(0, 16),
@@ -5472,13 +5503,16 @@ var SessionIntegration = class {
 				assistantText: input.assistantText,
 				memorySaveCalled: input.memorySaveCalled,
 				vaultAvailable: this.deps.vaultAvailable(),
-				mode: this.deps.config.compilation.autoCapture.mode
+				mode: this.deps.config.compilation.autoCapture.mode,
+				kbId: target.kbId,
+				kbCaptureMode: target.captureMode
 			});
 			if (this.deps.config.audit.sessionRecords && this.deps.saveSessionRecord) {
 				const record = this.deps.saveSessionRecord(input.session, PLUGIN_RECORD_TYPES.captureDecision, {
 					outcome: enqueued.outcome,
 					reason: enqueued.reason,
-					key: enqueued.key
+					key: enqueued.key,
+					kbId: target.kbId
 				}).catch(() => false);
 				this.trackRecord(record);
 			}

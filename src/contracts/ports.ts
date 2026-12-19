@@ -238,6 +238,8 @@ export interface QueueItem {
   leaseUntil?: number;
   reason: string;
   enqueuedAt: string;
+  /** 目标知识库；旧队列条目缺省时由提案构建回退 general。 */
+  kbId?: string;
   userText?: string;
   assistantText?: string;
 }

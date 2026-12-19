@@ -77,6 +77,7 @@ export function Workbench(props: WorkbenchProps = {}) {
             loading={wb.statusLoading}
             updatedAt={wb.statusUpdatedAt}
             onRetry={wb.retryStatus}
+            onSearchKb={wb.searchInKb}
           />
         ) : null}
         {wb.tab === "search" ? (

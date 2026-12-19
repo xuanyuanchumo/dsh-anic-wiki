@@ -87,3 +87,32 @@
   color: var(--dsw-alias-label-primary, #1f2328);
   font-size: 12px;
 }
+.kbAction {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .kbAction:hover {
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #ffffff) 80%, #0969da 12%);
+    border-color: color-mix(
+      in srgb,
+      var(--dsw-alias-state-business-primary, #0969da) 32%,
+      transparent
+    );
+  }
+}
+.kbAction:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #0969da);
+  outline-offset: 1px;
+}

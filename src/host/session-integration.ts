@@ -13,6 +13,7 @@ import { PLUGIN_RECORD_TYPES, makeRecallSource } from "../contracts/events";
 import type { CaptureQueue } from "../engines/capture-queue";
 import type { RecallEngine } from "../engines/recall";
 import { estimateTokens, sha256Hex } from "../core/hash";
+import { buildKnowledgeBaseDescriptors, resolveCaptureTarget } from "../shared/knowledge-bases";
 import type { HostLogger } from "./ctx-get";
 import type { HostProbeResult } from "./host-probe";
 import type { QueueWorker } from "./queue-worker";
@@ -280,6 +281,11 @@ export class SessionIntegration {
   /** 串行执行：入队（原子写）后通知独立队列 worker；不在 session/event 回调内 drain。 */
   private async enqueueAndNotify(input: CapturedTurn): Promise<void> {
     try {
+      const kbConfig = this.deps.config.knowledgeBases;
+      const target = resolveCaptureTarget(
+        buildKnowledgeBaseDescriptors(kbConfig.custom),
+        kbConfig.defaultWrite,
+      );
       const enqueued = await this.deps.queue.enqueueTurn({
         sessionId: input.sessionId,
         sessionHash: sha256Hex(input.sessionId).slice(0, 16),
@@ -290,6 +296,8 @@ export class SessionIntegration {
         memorySaveCalled: input.memorySaveCalled,
         vaultAvailable: this.deps.vaultAvailable(),
         mode: this.deps.config.compilation.autoCapture.mode,
+        kbId: target.kbId,
+        kbCaptureMode: target.captureMode,
       });
       if (this.deps.config.audit.sessionRecords && this.deps.saveSessionRecord) {
         const record = this.deps
@@ -297,6 +305,7 @@ export class SessionIntegration {
             outcome: enqueued.outcome,
             reason: enqueued.reason,
             key: enqueued.key,
+            kbId: target.kbId,
           })
           .catch(() => false);
         this.trackRecord(record);
