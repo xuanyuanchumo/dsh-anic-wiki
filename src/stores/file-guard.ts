@@ -1,8 +1,8 @@
 /**
  * 文件系统守卫：路径越界/符号链接/大小/原子写。
  * 职责：所有文件读写统一经此进入；保证只在允许根内操作普通文件。
- * 边界：不解析文档内容；不写日志。
- * 失败模式：越界/符号链接抛 AW_PATH_DENIED；超限抛 AW_IMPORT_TOO_LARGE；冲突抛 AW_WRITE_CONFLICT。
+ * 边界：不解析文档内容；不写日志；默认安全读取上限 16 MiB。
+ * 失败模式：越界/符号链接/非普通文件抛 AW_PATH_DENIED；冲突抛 AW_WRITE_CONFLICT。
  * 质量属性：SEC-04、REL-03、REL-06、MNT-02。
  */
 import { promises as fs } from "node:fs";
@@ -10,9 +10,15 @@ import path from "node:path";
 import { DomainError } from "../contracts/errors";
 import { MAX_PAGE_BYTES } from "../contracts/constants";
 
+const DEFAULT_READ_MAX_BYTES = 16 * 1024 * 1024;
+
 export interface ReadableInfo {
   realPath: string;
   size: number;
+}
+
+function denied(message: string): DomainError {
+  return new DomainError("AW_PATH_DENIED", message, "改用允许目录内的普通文件");
 }
 
 export class FileGuard {
@@ -39,8 +45,7 @@ export class FileGuard {
     } catch {
       throw new DomainError("AW_NOT_FOUND", "文件不存在或不可读", "检查路径后重试");
     }
-    if (lst.isSymbolicLink())
-      throw new DomainError("AW_PATH_DENIED", "拒绝读取符号链接", "改用允许目录内的普通文件");
+    if (lst.isSymbolicLink()) throw denied("拒绝读取符号链接");
     let realPath: string;
     try {
       realPath = await fs.realpath(candidate);
@@ -48,11 +53,10 @@ export class FileGuard {
       throw new DomainError("AW_NOT_FOUND", "文件不存在或不可读", "检查路径后重试");
     }
     if (!this.roots.some((root) => this.isInside(realPath, root))) {
-      throw new DomainError("AW_PATH_DENIED", "路径超出允许目录", "改用允许目录内的普通文件");
+      throw denied("路径超出允许目录");
     }
     const stat = await fs.stat(realPath);
-    if (!stat.isFile())
-      throw new DomainError("AW_PATH_DENIED", "不是普通文件", "改用允许目录内的普通文件");
+    if (!stat.isFile()) throw denied("不是普通文件");
     if (stat.size > options.maxBytes) {
       throw new DomainError(
         "AW_IMPORT_TOO_LARGE",
@@ -66,34 +70,110 @@ export class FileGuard {
   /** 校验 pageId 仅允许 kebab-case 且禁止路径穿越。 */
   resolvePagePath(vaultDir: string, pageId: string): string {
     if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) {
-      throw new DomainError("AW_PATH_DENIED", "页面 ID 非法", "使用小写 kebab-case 的 pageId");
+      throw denied("页面 ID 非法");
     }
     const target = path.resolve(vaultDir, `${pageId}.md`);
     if (!this.isInside(target, path.resolve(vaultDir))) {
-      throw new DomainError("AW_PATH_DENIED", "页面路径越界", "使用合法的 pageId");
+      throw denied("页面路径越界");
     }
     return target;
   }
 
-  async ensureDir(dir: string): Promise<void> {
-    await fs.mkdir(dir, { recursive: true });
+  /** 逐段 lstat 校验根内路径：拒绝符号链接、非目录中间段与类型不符；缺失可按需放行。 */
+  private async assertSafePath(
+    target: string,
+    kind: "file" | "dir",
+    allowMissing: boolean,
+  ): Promise<"missing" | "exists"> {
+    const abs = path.resolve(target);
+    const root = this.roots.find((r) => this.isInside(abs, r));
+    if (!root) throw denied("路径超出允许目录");
+    const rel = path.relative(root, abs);
+    const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
+    if (segs.length === 0) {
+      if (kind === "file") throw denied("不是普通文件");
+      return "exists";
+    }
+    let cur = root;
+    for (let i = 0; i < segs.length; i += 1) {
+      cur = path.join(cur, segs[i]!);
+      let st: Awaited<ReturnType<typeof fs.lstat>>;
+      try {
+        st = await fs.lstat(cur);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+          if (allowMissing) return "missing";
+          throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
+        }
+        throw err;
+      }
+      if (st.isSymbolicLink()) throw denied("拒绝符号链接");
+      const last = i === segs.length - 1;
+      if (!last) {
+        if (!st.isDirectory()) throw denied("路径包含非目录组件");
+      } else if (kind === "file" && !st.isFile()) {
+        throw denied("不是普通文件");
+      } else if (kind === "dir" && !st.isDirectory()) {
+        throw denied("不是目录");
+      }
+    }
+    let real: string;
+    try {
+      real = await fs.realpath(abs);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT" && allowMissing) return "missing";
+      throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
+    }
+    if (!this.roots.some((r) => this.isInside(real, r))) throw denied("路径超出允许目录");
+    return "exists";
   }
 
-  async readTextIfExists(file: string): Promise<string | undefined> {
+  async ensureDir(dir: string): Promise<void> {
+    const abs = path.resolve(dir);
+    const state = await this.assertSafePath(abs, "dir", true);
+    if (state === "exists") return;
+    await fs.mkdir(abs, { recursive: true });
+    await this.assertSafePath(abs, "dir", false);
+  }
+
+  async readTextIfExists(
+    file: string,
+    options: { maxBytes?: number } = {},
+  ): Promise<string | undefined> {
+    const abs = path.resolve(file);
+    const state = await this.assertSafePath(abs, "file", true);
+    if (state === "missing") return undefined;
+    const maxBytes = options.maxBytes ?? DEFAULT_READ_MAX_BYTES;
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+    let handle: Awaited<ReturnType<typeof fs.open>>;
     try {
-      return await fs.readFile(file, "utf8");
+      handle = await fs.open(abs, flags);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ELOOP" || code === "EISDIR") throw denied("拒绝符号链接或目录");
       throw err;
+    }
+    try {
+      const st = await handle.stat();
+      if (!st.isFile()) throw denied("不是普通文件");
+      if (st.size > maxBytes) throw denied(`文件超过 ${maxBytes} 字节安全读取上限`);
+      const text = await handle.readFile({ encoding: "utf8" });
+      // 防御并发追加使打开时的大小检查失效
+      if (Buffer.byteLength(text, "utf8") > maxBytes) throw denied("文件超过安全读取上限");
+      return text;
+    } finally {
+      await handle.close().catch(() => undefined);
     }
   }
 
-  /** 原子写：临时文件 + fsync + rename；失败清理临时文件。 */
+  /** 原子写：临时文件（独占创建）+ fsync + rename；失败清理临时文件。 */
   async atomicWrite(
     file: string,
     content: string | Uint8Array,
     options: { maxBytes?: number } = {},
   ): Promise<void> {
+    const abs = path.resolve(file);
     const bytes =
       typeof content === "string" ? Buffer.byteLength(content, "utf8") : content.byteLength;
     if (options.maxBytes !== undefined && bytes > options.maxBytes) {
@@ -103,18 +183,21 @@ export class FileGuard {
         "拆分页面或片段",
       );
     }
-    const dir = path.dirname(file);
+    const dir = path.dirname(abs);
     await this.ensureDir(dir);
+    await this.assertSafePath(abs, "file", true);
     this.tmpCounter += 1;
-    const tmp = `${file}.tmp-${process.pid}-${this.tmpCounter}`;
+    const tmp = `${abs}.tmp-${process.pid}-${this.tmpCounter}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
     let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
     try {
-      handle = await fs.open(tmp, "w");
+      handle = await fs.open(tmp, "wx", 0o600);
       await handle.writeFile(content);
       await handle.sync();
       await handle.close();
       handle = undefined;
-      await fs.rename(tmp, file);
+      await fs.rename(tmp, abs);
       try {
         const dirHandle = await fs.open(dir, "r");
         await dirHandle.sync().catch(() => undefined);
@@ -129,18 +212,27 @@ export class FileGuard {
     }
   }
 
-  /** 删除目录内旧文件（仅用于临时/缓存清理）。 */
+  /** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
   async remove(file: string): Promise<void> {
-    await fs.rm(file, { force: true });
+    const abs = path.resolve(file);
+    const state = await this.assertSafePath(abs, "file", true);
+    if (state === "missing") return;
+    await fs.rm(abs, { force: true });
+  }
+
+  /** 递归删除受管目录（仅观测目录等内部清理）；拒绝符号链接目录。 */
+  async removeDir(dir: string): Promise<void> {
+    const abs = path.resolve(dir);
+    const state = await this.assertSafePath(abs, "dir", true);
+    if (state === "missing") return;
+    await fs.rm(abs, { recursive: true, force: true });
   }
 
   async listDir(dir: string): Promise<string[]> {
-    try {
-      return await fs.readdir(dir);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw err;
-    }
+    const abs = path.resolve(dir);
+    const state = await this.assertSafePath(abs, "dir", true);
+    if (state === "missing") return [];
+    return fs.readdir(abs);
   }
 }
 

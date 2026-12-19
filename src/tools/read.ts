@@ -32,6 +32,7 @@ export function createReadTool(rt: ToolRuntime) {
         let base: number;
         let content: string;
         let headingPath: string;
+        let totalLength: number;
         if (chunkId !== undefined) {
           const chunk = await rt.index.getChunk(docId, chunkId);
           if (!chunk)
@@ -50,6 +51,7 @@ export function createReadTool(rt: ToolRuntime) {
           base = chunk.start + offset;
           content = chunk.content.slice(offset, offset + length);
           headingPath = chunk.headingPath;
+          totalLength = chunk.content.length;
         } else {
           const chunks = await rt.index.listChunks(docId);
           if (chunks.length === 0)
@@ -65,14 +67,10 @@ export function createReadTool(rt: ToolRuntime) {
           base = (chunks[0]?.start ?? 0) + offset;
           content = joined.slice(offset, offset + length);
           headingPath = chunks[0]?.headingPath ?? "";
+          totalLength = joined.length;
         }
         const end = base + content.length;
-        const truncated =
-          content.length === length &&
-          offset + length <
-            (chunkId !== undefined
-              ? ((await rt.index.getChunk(docId, chunkId))?.content.length ?? 0)
-              : (await rt.index.listChunks(docId)).map((c) => c.content).join("\n").length);
+        const truncated = content.length === length && offset + length < totalLength;
         const data = {
           docId,
           chunkId: chunkId ?? 0,

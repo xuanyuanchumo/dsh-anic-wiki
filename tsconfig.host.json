@@ -20,6 +20,7 @@
     "src/index.ts",
     "src/version.ts",
     "src/config.ts",
+    "src/config-normalize.ts",
     "src/shared/**/*.ts",
     "src/contracts/**/*.ts",
     "src/core/**/*.ts",

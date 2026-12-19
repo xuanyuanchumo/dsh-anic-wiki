@@ -5,6 +5,7 @@
  * 质量属性：FR-02、EXT-03、REL-05。
  */
 import type { VectorLane } from "../contracts/ports";
+import { sha256Hex } from "../core/hash";
 
 export type EmbedText = (text: string) => Promise<number[] | null | undefined>;
 
@@ -22,6 +23,7 @@ export interface EmbeddingVectorLaneOptions {
   embed: EmbedText;
   source: EmbeddingChunkSource;
   maxChunks?: number;
+  maxCacheEntries?: number;
   minScore?: number;
 }
 
@@ -54,10 +56,12 @@ export class EmbeddingVectorLane implements VectorLane {
   readonly kind = "embedding" as const;
   private readonly cache = new Map<string, number[]>();
   private readonly maxChunks: number;
+  private readonly maxCacheEntries: number;
   private readonly minScore: number;
 
   constructor(private readonly options: EmbeddingVectorLaneOptions) {
     this.maxChunks = options.maxChunks ?? 5000;
+    this.maxCacheEntries = Math.max(1, Math.floor(options.maxCacheEntries ?? 5000));
     this.minScore = options.minScore ?? 0;
   }
 
@@ -90,11 +94,19 @@ export class EmbeddingVectorLane implements VectorLane {
     }
     const hits: Array<{ docId: string; chunkId: number; score: number }> = [];
     for (const chunk of chunks.slice(0, this.maxChunks)) {
-      const key = `${chunk.docId}#${chunk.chunkId}#${chunk.content.length}#${chunk.content.slice(0, 64)}`;
+      const key = `${chunk.docId}#${chunk.chunkId}#${sha256Hex(chunk.content)}`;
       let vector = this.cache.get(key);
-      if (!vector) {
+      if (vector) {
+        this.cache.delete(key);
+        this.cache.set(key, vector);
+      } else {
         vector = await this.embedSafe(chunk.content);
         if (!vector) continue;
+        while (this.cache.size >= this.maxCacheEntries) {
+          const oldest = this.cache.keys().next().value;
+          if (typeof oldest !== "string") break;
+          this.cache.delete(oldest);
+        }
         this.cache.set(key, vector);
       }
       const score = cosineSimilarity(queryVector, vector);

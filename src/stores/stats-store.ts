@@ -1,7 +1,7 @@
 /**
  * 观测统计存储：按日桶聚合事件计数、召回 token/latency、错误与丢弃（stats.json，≤256 KiB）。
- * 职责：与 events-*.jsonl 双通道；仅存计数/哈希/枚举，无正文；保留 retentionDays。
- * 边界：只写 observability/stats.json；失败静默，不影响主流程。
+ * 职责：与 events-*.jsonl 双通道；仅存计数/哈希/枚举，无正文；保留 retentionDays（本地日期）。
+ * 边界：只写 observability/stats.json；失败静默，不影响主流程；加载时逐桶校验/规范化。
  * 失败模式：损坏文件重建；超限裁剪最旧日桶；IO 失败吞掉。
  * 质量属性：OBS-01/03/04/05/06、SEC-03。
  */
@@ -40,6 +40,47 @@ function emptyBucket(): DayBucket {
   };
 }
 
+function finiteNonNeg(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : fallback;
+}
+
+function normalizeBucket(value: unknown): DayBucket | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const bucket = emptyBucket();
+  if (raw.counts && typeof raw.counts === "object" && !Array.isArray(raw.counts)) {
+    for (const [type, count] of Object.entries(raw.counts as Record<string, unknown>)) {
+      if (typeof count === "number" && Number.isFinite(count) && count >= 0) {
+        bucket.counts[type] = Math.floor(count);
+      }
+    }
+  }
+  bucket.recallCount = finiteNonNeg(raw.recallCount);
+  bucket.injectCount = finiteNonNeg(raw.injectCount);
+  bucket.tokensTotal = finiteNonNeg(raw.tokensTotal);
+  bucket.latencyMsTotal = finiteNonNeg(raw.latencyMsTotal);
+  bucket.droppedTotal = finiteNonNeg(raw.droppedTotal);
+  bucket.errorCount = finiteNonNeg(raw.errorCount);
+  return bucket;
+}
+
+function normalizeStats(parsed: unknown): StatsData | null {
+  if (!parsed || typeof parsed !== "object") return null;
+  const raw = parsed as Record<string, unknown>;
+  if (raw.version !== 1 || !raw.days || typeof raw.days !== "object" || Array.isArray(raw.days)) {
+    return null;
+  }
+  const days: Record<string, DayBucket> = {};
+  for (const [key, value] of Object.entries(raw.days as Record<string, unknown>)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue;
+    const bucket = normalizeBucket(value);
+    if (bucket) days[key] = bucket;
+  }
+  return { version: 1, days };
+}
+
 export class StatsStore {
   private data: StatsData | null = null;
   private chain: Promise<void> = Promise.resolve();
@@ -61,10 +102,10 @@ export class StatsStore {
     const text = await this.guard.readTextIfExists(this.filePath);
     if (text !== undefined) {
       try {
-        const parsed = JSON.parse(text) as StatsData;
-        if (parsed && parsed.version === 1 && parsed.days && typeof parsed.days === "object") {
-          this.data = parsed;
-          return parsed;
+        const normalized = normalizeStats(JSON.parse(text));
+        if (normalized) {
+          this.data = normalized;
+          return normalized;
         }
       } catch {
         /* 损坏重建 */
@@ -76,9 +117,7 @@ export class StatsStore {
 
   private prune(data: StatsData, now: Date): void {
     const keys = Object.keys(data.days).sort();
-    const cutoff = new Date(now.getTime() - this.retention() * 86_400_000)
-      .toISOString()
-      .slice(0, 10);
+    const cutoff = localDateKey(new Date(now.getTime() - this.retention() * 86_400_000));
     for (const key of keys) {
       if (key < cutoff) delete data.days[key];
     }

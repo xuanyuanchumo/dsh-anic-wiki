@@ -52,11 +52,13 @@ export function isCrossSite(req: IncomingMessage): boolean {
   const site = header(req, "sec-fetch-site").toLowerCase();
   if (site === "cross-site") return true;
   const origin = header(req, "origin");
-  if (origin && origin !== "null") {
+  if (origin) {
+    if (origin === "null") return true;
     const host = header(req, "host");
+    if (!host) return true;
     try {
       const originHost = new URL(origin).host;
-      if (host && originHost !== host) return true;
+      if (originHost !== host) return true;
     } catch {
       return true;
     }
@@ -115,7 +117,7 @@ export function createUiHandler(
           sendJson(res, 400, { error: "missing_q" }, headOnly);
           return;
         }
-        if (rawQ.length > MAX_QUERY_CHARS) {
+        if (Array.from(rawQ).length > MAX_QUERY_CHARS) {
           sendJson(res, 400, { error: "q_too_long" }, headOnly);
           return;
         }

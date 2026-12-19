@@ -1,7 +1,7 @@
 /**
  * 提案存储（.proposals/*.json）。
- * 职责：原子保存提案、按 originRef 幂等查询、状态更新、过期清理、只读列表。
- * 边界：只写 vault 下 .proposals；不执行 Vault 正式提交；不读页面正文。
+ * 职责：原子保存提案、按 originRef 幂等查询、状态更新、配额/留存维护（过期、最旧清理、committed 留 20）、只读列表。
+ * 边界：只写 vault 下 .proposals；不执行 Vault 正式提交；不读页面正文；写操作进程内串行。
  * 失败模式：配额满抛 AW_QUOTA_EXCEEDED；损坏 JSON 跳过并计数。
  * 质量属性：UP-06、REL-02、SEC-02。
  */
@@ -11,14 +11,70 @@ import { DomainError } from "../contracts/errors";
 import { PROPOSALS_DIR, PROPOSAL_MAX } from "../contracts/constants";
 import type { FileGuard } from "./file-guard";
 
+export interface ProposalStoreOptions {
+  retentionDays?: number | (() => number);
+  maxCount?: number | (() => number);
+  committedKeep?: number;
+  now?: () => number;
+}
+
+export interface ProposalMaintenanceResult {
+  expired: number;
+  removed: number;
+}
+
+function positiveInt(raw: number, fallback: number, min = 1, max = 365): number {
+  return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.floor(raw))) : fallback;
+}
+
+function byCreatedDesc(a: ProposalRecord, b: ProposalRecord): number {
+  const at = Date.parse(a.createdAt);
+  const bt = Date.parse(b.createdAt);
+  const ta = Number.isFinite(at) ? at : 0;
+  const tb = Number.isFinite(bt) ? bt : 0;
+  if (tb !== ta) return tb - ta;
+  return a.proposalId < b.proposalId ? -1 : a.proposalId > b.proposalId ? 1 : 0;
+}
+
 export class ProposalStore {
   readonly dir: string;
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(
     vaultDir: string,
     private readonly guard: FileGuard,
+    private readonly options: ProposalStoreOptions = {},
   ) {
     this.dir = path.join(vaultDir, PROPOSALS_DIR);
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeChain.then(task, task);
+    this.writeChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private retentionDays(): number {
+    const raw = this.options.retentionDays;
+    const value = typeof raw === "function" ? raw() : (raw ?? 7);
+    return positiveInt(value, 7, 1, 365);
+  }
+
+  private maxCount(): number {
+    const raw = this.options.maxCount;
+    const value = typeof raw === "function" ? raw() : (raw ?? PROPOSAL_MAX);
+    return positiveInt(value, PROPOSAL_MAX, 1, 500);
+  }
+
+  private committedKeep(): number {
+    return positiveInt(this.options.committedKeep ?? 20, 20, 0, 500);
+  }
+
+  private nowMs(): number {
+    return this.options.now ? this.options.now() : Date.now();
   }
 
   private fileOf(proposalId: string): string {
@@ -28,23 +84,48 @@ export class ProposalStore {
     return path.join(this.dir, `${proposalId}.json`);
   }
 
-  async save(proposal: ProposalRecord): Promise<void> {
-    await this.guard.ensureDir(this.dir);
-    const existing = await this.listAll();
-    if (
-      !existing.some((p) => p.proposalId === proposal.proposalId) &&
-      existing.length >= PROPOSAL_MAX
-    ) {
-      throw new DomainError(
-        "AW_QUOTA_EXCEEDED",
-        `提案数量达到上限 ${PROPOSAL_MAX}`,
-        "清理过期提案后重试",
-      );
+  private async listAllUnlocked(): Promise<ProposalRecord[]> {
+    const files = (await this.guard.listDir(this.dir)).filter((f) => f.endsWith(".json"));
+    const out: ProposalRecord[] = [];
+    for (const file of files) {
+      const text = await this.guard.readTextIfExists(path.join(this.dir, file));
+      if (!text) continue;
+      try {
+        const parsed = JSON.parse(text) as ProposalRecord;
+        if (parsed && typeof parsed.proposalId === "string") out.push(parsed);
+      } catch {
+        // 损坏提案跳过；由 lint 报告
+      }
     }
-    await this.guard.atomicWrite(
-      this.fileOf(proposal.proposalId),
-      `${JSON.stringify(proposal, null, 2)}\n`,
-    );
+    return out.sort(byCreatedDesc);
+  }
+
+  async save(proposal: ProposalRecord): Promise<void> {
+    return this.enqueue(async () => {
+      await this.guard.ensureDir(this.dir);
+      let existing = await this.listAllUnlocked();
+      if (
+        !existing.some((p) => p.proposalId === proposal.proposalId) &&
+        existing.length >= this.maxCount()
+      ) {
+        await this.maintenanceUnlocked(this.nowMs());
+        existing = await this.listAllUnlocked();
+      }
+      if (
+        !existing.some((p) => p.proposalId === proposal.proposalId) &&
+        existing.length >= this.maxCount()
+      ) {
+        throw new DomainError(
+          "AW_QUOTA_EXCEEDED",
+          `提案数量达到上限 ${this.maxCount()}`,
+          "清理过期提案后重试",
+        );
+      }
+      await this.guard.atomicWrite(
+        this.fileOf(proposal.proposalId),
+        `${JSON.stringify(proposal, null, 2)}\n`,
+      );
+    });
   }
 
   async get(proposalId: string): Promise<ProposalRecord | undefined> {
@@ -58,23 +139,7 @@ export class ProposalStore {
   }
 
   async listAll(): Promise<ProposalRecord[]> {
-    const files = (await this.guard.listDir(this.dir)).filter((f) => f.endsWith(".json"));
-    const out: ProposalRecord[] = [];
-    for (const file of files) {
-      const text = await this.guard.readTextIfExists(path.join(this.dir, file));
-      if (!text) continue;
-      try {
-        const parsed = JSON.parse(text) as ProposalRecord;
-        if (parsed && typeof parsed.proposalId === "string") out.push(parsed);
-      } catch {
-        // 损坏提案跳过；由 lint 报告
-      }
-    }
-    return out.sort(
-      (a, b) =>
-        (b.createdAt < a.createdAt ? -1 : b.createdAt > a.createdAt ? 1 : 0) ||
-        (a.proposalId < b.proposalId ? -1 : a.proposalId > b.proposalId ? 1 : 0),
-    );
+    return this.listAllUnlocked();
   }
 
   async findByOriginRef(originRef: string): Promise<ProposalRecord | undefined> {
@@ -85,15 +150,21 @@ export class ProposalStore {
     proposalId: string,
     status: ProposalRecord["status"],
   ): Promise<ProposalRecord | undefined> {
-    const proposal = await this.get(proposalId);
-    if (!proposal) return undefined;
-    const updated: ProposalRecord = { ...proposal, status };
-    await this.guard.atomicWrite(this.fileOf(proposalId), `${JSON.stringify(updated, null, 2)}\n`);
-    return updated;
+    return this.enqueue(async () => {
+      const proposal = await this.get(proposalId);
+      if (!proposal) return undefined;
+      const updated: ProposalRecord = { ...proposal, status };
+      await this.guard.atomicWrite(
+        this.fileOf(proposalId),
+        `${JSON.stringify(updated, null, 2)}\n`,
+      );
+      return updated;
+    });
   }
 
   async metadataForUi(
     limit: number,
+    preloaded?: ProposalRecord[],
   ): Promise<
     Array<
       Pick<
@@ -109,7 +180,7 @@ export class ProposalStore {
       >
     >
   > {
-    const all = await this.listAll();
+    const all = preloaded ?? (await this.listAll());
     return all.slice(0, Math.max(1, limit)).map((p) => ({
       proposalId: p.proposalId,
       kind: p.kind,
@@ -126,14 +197,64 @@ export class ProposalStore {
     return (await this.listAll()).filter((p) => p.status === "pending").length;
   }
 
-  async expire(nowMs: number): Promise<number> {
-    let count = 0;
-    for (const p of await this.listAll()) {
+  private async maintenanceUnlocked(nowMs: number): Promise<ProposalMaintenanceResult> {
+    const all = await this.listAllUnlocked();
+    let expired = 0;
+    const current: ProposalRecord[] = [];
+    for (const p of all) {
       if (p.status === "pending" && Date.parse(p.expiresAt) <= nowMs) {
-        await this.updateStatus(p.proposalId, "expired");
-        count += 1;
+        const updated: ProposalRecord = { ...p, status: "expired" };
+        await this.guard.atomicWrite(
+          this.fileOf(p.proposalId),
+          `${JSON.stringify(updated, null, 2)}\n`,
+        );
+        current.push(updated);
+        expired += 1;
+      } else {
+        current.push(p);
       }
     }
-    return count;
+    const remove = new Set<string>();
+    const cutoff = nowMs - this.retentionDays() * 86_400_000;
+    for (const p of current) {
+      const created = Date.parse(p.createdAt);
+      if (p.status !== "committed" && Number.isFinite(created) && created < cutoff) {
+        remove.add(p.proposalId);
+      }
+    }
+    const committed = current.filter((p) => p.status === "committed").sort(byCreatedDesc);
+    for (const p of committed.slice(this.committedKeep())) remove.add(p.proposalId);
+    let remaining = current.filter((p) => !remove.has(p.proposalId));
+    const max = this.maxCount();
+    if (remaining.length > max) {
+      const pruneable = remaining
+        .filter((p) => p.status !== "committed")
+        .sort((a, b) => -byCreatedDesc(a, b));
+      for (const p of pruneable) {
+        if (remaining.length <= max) break;
+        remove.add(p.proposalId);
+        remaining = remaining.filter((item) => item.proposalId !== p.proposalId);
+      }
+    }
+    let removed = 0;
+    for (const id of remove) {
+      try {
+        await this.guard.remove(this.fileOf(id));
+        removed += 1;
+      } catch {
+        /* 清理失败不阻断维护 */
+      }
+    }
+    return { expired, removed };
+  }
+
+  /** 维护：过期 pending 标 expired；按留存/配额/committed 保留策略清理旧提案。 */
+  async maintenance(nowMs: number): Promise<ProposalMaintenanceResult> {
+    return this.enqueue(() => this.maintenanceUnlocked(nowMs));
+  }
+
+  async expire(nowMs: number): Promise<number> {
+    const res = await this.maintenance(nowMs);
+    return res.expired;
   }
 }

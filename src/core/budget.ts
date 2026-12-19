@@ -76,8 +76,11 @@ export function arbitrateBudget(input: {
   const effTotal = Math.floor(hardMax * 0.95);
   const effEvidence = Math.floor(Math.floor(budget.evidenceMax) * 0.95);
   const effWiki = Math.floor(Math.floor(budget.wikiMax) * 0.95);
-  const evidenceSorted = sortCandidates(input.evidence);
-  const wikiSorted = sortCandidates(input.wiki);
+  const allowEvidence = input.route === "evidence" || input.route === "both";
+  const allowWiki = input.route === "wiki" || input.route === "both";
+  const evidenceSorted = allowEvidence ? sortCandidates(input.evidence) : [];
+  const wikiSorted = allowWiki ? sortCandidates(input.wiki) : [];
+  if (evidenceSorted.length === 0 && wikiSorted.length === 0) return empty;
   const allCandidates = [
     ...evidenceSorted.map((c) => tokenOf(c)),
     ...wikiSorted.map((c) => tokenOf(c)),

@@ -26,16 +26,18 @@
           topK: 5
           wikiTopK: 3
           snapshotMaxTokens: 300
-        # 治理：Vault 写入必须审批。
+        # 治理：Vault 写入必须审批；提案留存 7 天 / 上限 50（committed 保留最近 20）。
         governance:
           approvalRequired: true
+          proposalRetentionDays: 7
+          proposalMaxCount: 50
         # 观测：本地 JSONL + 日统计；关闭后清理且零本地持久化。
         observability:
           enabled: true
           retentionDays: 30
-          sessionRecords: true
+        # 审计：会话插件记录（仅宿主显式暴露写入接缝时生效）。
         audit:
-          enabled: false
+          sessionRecords: true
         # 只读 React 工作台：只注册 GET /api/anic-wiki/* 路由。
         ui:
           enabled: true

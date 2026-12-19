@@ -79,7 +79,10 @@ export class MemoryLexicalIndex implements LexicalIndex {
       if (ch) this.totalChunkLength -= ch.content.length + ch.headingPath.length;
       this.chunks.delete(rowId);
       this.rowLength.delete(rowId);
-      for (const map of this.postings.values()) map.delete(rowId);
+      for (const [key, map] of this.postings) {
+        map.delete(rowId);
+        if (map.size === 0) this.postings.delete(key);
+      }
     }
     this.docChunkIds.delete(docId);
     this.docs.delete(docId);
@@ -155,6 +158,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
     if (topK === 0) return [];
     const top: SearchHit[] = [];
     const betterThanWorst = (raw: number, docId: string, ordinal: number): boolean => {
+      if (top.length < topK) return true;
       const worst = top[top.length - 1];
       if (!worst) return true;
       if (raw !== worst.rawScore) return raw > worst.rawScore;
