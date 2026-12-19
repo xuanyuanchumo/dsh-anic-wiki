@@ -100,3 +100,83 @@ export function defaultClientViewOptions(): Required<ClientViewOptions> {
     maxSearchResults: UI_MAX_SEARCH_RESULTS,
   };
 }
+
+/** 宿主可观测源的最小接口（与 DSH HostObservable 结构兼容，不依赖宿主类型）。 */
+export interface ClientViewOptionsObservable {
+  getSnapshot(): ClientViewOptions;
+  subscribe(listener: () => void): () => void;
+}
+
+export interface ClientViewOptionsSource extends ClientViewOptionsObservable {
+  dispose(): void;
+}
+
+function sameViewOptions(a: ClientViewOptions, b: ClientViewOptions): boolean {
+  return (
+    a.prefix === b.prefix &&
+    a.refreshIntervalMs === b.refreshIntervalMs &&
+    a.maxSearchResults === b.maxSearchResults
+  );
+}
+
+/**
+ * 把 DSH 同步配置包装成稳定可观测源：值不变时 getSnapshot 返回同一对象且不通知；
+ * 首个订阅者出现时挂载宿主订阅，最后一个订阅者离开时自动清理，dispose 可强制释放。
+ */
+export function createClientViewOptionsSource(config: unknown): ClientViewOptionsSource {
+  let snapshot = readClientViewOptions(config);
+  let stopWatch: (() => void) | null = null;
+  let disposed = false;
+  const listeners = new Set<() => void>();
+
+  const refresh = (): void => {
+    if (disposed) return;
+    const next = readClientViewOptions(config);
+    if (sameViewOptions(snapshot, next)) return;
+    snapshot = next;
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener();
+      } catch {
+        /* 单个订阅者异常不阻断其他订阅者 */
+      }
+    }
+  };
+
+  const stop = (): void => {
+    const fn = stopWatch;
+    stopWatch = null;
+    if (fn) {
+      try {
+        fn();
+      } catch {
+        /* 清理失败不阻断 */
+      }
+    }
+  };
+
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      if (disposed) return () => undefined;
+      listeners.add(listener);
+      if (listeners.size === 1) {
+        stopWatch = watchClientViewOptions(config, refresh);
+        refresh();
+      }
+      let active = true;
+      return () => {
+        if (!active) return;
+        active = false;
+        if (!listeners.delete(listener)) return;
+        if (listeners.size === 0) stop();
+      };
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      listeners.clear();
+      stop();
+    },
+  };
+}

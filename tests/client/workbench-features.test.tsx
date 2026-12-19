@@ -3,17 +3,40 @@
  * 工作台增强业务测试：键盘页签、检索上限/高亮/复制、召回与提案筛选、刷新保留旧数据与重试、配置解析。
  */
 import { describe, expect, it, vi } from "vite-plus/test";
-import { createElement, type ComponentType } from "react";
+import { createElement, useSyncExternalStore, type ComponentType } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Workbench } from "../../src/client/workbench";
 import { apply } from "../../src/client/index";
 import {
+  createClientViewOptionsSource,
   defaultClientViewOptions,
   readClientViewOptions,
   validRoutePrefix,
   watchClientViewOptions,
+  type ClientViewOptions,
 } from "../../src/client/options";
 import type { ProposalDto, RecallTraceDto, StatusDto } from "../../src/shared/dto";
+
+interface ViewOptionsSourceLike {
+  getSnapshot: () => ClientViewOptions;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function SlotHost({
+  component,
+  source,
+}: {
+  component: ComponentType<never>;
+  source: ViewOptionsSourceLike;
+}) {
+  const useViewOptions = <T,>(selector: (snapshot: ClientViewOptions) => T): T =>
+    useSyncExternalStore(
+      (onChange) => source.subscribe(onChange),
+      () => selector(source.getSnapshot()),
+      () => selector(source.getSnapshot()),
+    );
+  return createElement(component, { useViewOptions } as never);
+}
 
 const statusDto: StatusDto = {
   version: "0.1.0",
@@ -105,8 +128,9 @@ function makeConfigRef<T>(initial: T) {
     },
     update: (next: T) => {
       current = next;
-      for (const fn of listeners) fn();
+      for (const fn of Array.from(listeners)) fn();
     },
+    listenerCount: () => listeners.size,
   };
 }
 
@@ -139,6 +163,48 @@ describe("client view options", () => {
     expect(changes).toBe(1);
   });
 
+  it("publishes stable snapshots, dedupes equal values and cleans subscriptions", () => {
+    const ui = makeConfigRef({
+      routePrefix: "/api/a",
+      refreshIntervalMs: 1000,
+      maxSearchResults: 3,
+    });
+    const source = createClientViewOptionsSource({ ui });
+    expect(ui.listenerCount()).toBe(0);
+    const first = source.getSnapshot();
+    expect(first).toEqual({ prefix: "/api/a", refreshIntervalMs: 1000, maxSearchResults: 3 });
+    expect(source.getSnapshot()).toBe(first);
+
+    let changes = 0;
+    const off = source.subscribe(() => {
+      changes++;
+    });
+    expect(ui.listenerCount()).toBe(1);
+    ui.update({ routePrefix: "/api/a", refreshIntervalMs: 1000, maxSearchResults: 3 });
+    expect(changes).toBe(0);
+    expect(source.getSnapshot()).toBe(first);
+
+    ui.update({ routePrefix: "/api/b", refreshIntervalMs: 1000, maxSearchResults: 3 });
+    expect(changes).toBe(1);
+    const second = source.getSnapshot();
+    expect(second).not.toBe(first);
+    expect(second.prefix).toBe("/api/b");
+
+    const extra = source.subscribe(() => undefined);
+    off();
+    off();
+    expect(ui.listenerCount()).toBe(1);
+    extra();
+    expect(ui.listenerCount()).toBe(0);
+    source.dispose();
+    let disposedNotifications = 0;
+    source.subscribe(() => {
+      disposedNotifications++;
+    });
+    ui.update({ routePrefix: "/api/c", refreshIntervalMs: 1000, maxSearchResults: 3 });
+    expect(disposedNotifications).toBe(0);
+  });
+
   it("re-renders the registered view and refetches when synced ui config updates", async () => {
     const ui = makeConfigRef({
       routePrefix: "/api/ref-a",
@@ -146,13 +212,15 @@ describe("client view options", () => {
       maxSearchResults: 5,
     });
     let registered: ComponentType<never> | undefined;
+    let entry: Record<string, unknown> | undefined;
     const ctx = {
       slots: {
         inject: (_slot: string, factory: () => unknown) => {
           factory();
           return () => undefined;
         },
-        register: (_entry: Record<string, unknown>, component: ComponentType<never>) => {
+        register: (def: Record<string, unknown>, component: ComponentType<never>) => {
+          entry = def;
           registered = component;
           return () => undefined;
         },
@@ -164,7 +232,10 @@ describe("client view options", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     try {
-      render(createElement(registered as ComponentType));
+      const injected = (entry!.inject as () => { hooks: { viewOptions: ViewOptionsSourceLike } })();
+      render(
+        createElement(SlotHost, { component: registered!, source: injected.hooks.viewOptions }),
+      );
       expect(await screen.findByText(/同源接口 \/api\/ref-a/)).toBeTruthy();
       expect(String(fetchMock.mock.calls[0]![0])).toContain("/api/ref-a/status");
       ui.update({ routePrefix: "/api/ref-b", refreshIntervalMs: 60_000, maxSearchResults: 5 });

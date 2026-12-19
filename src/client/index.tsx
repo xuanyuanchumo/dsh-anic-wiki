@@ -7,7 +7,12 @@
  */
 import { useEffect, useState, type ComponentType } from "react";
 import { Workbench, type WorkbenchProps } from "./workbench";
-import { readClientViewOptions, watchClientViewOptions } from "./options";
+import {
+  createClientViewOptionsSource,
+  readClientViewOptions,
+  watchClientViewOptions,
+  type ClientViewOptions,
+} from "./options";
 
 export { Workbench } from "./workbench";
 export { createUiApi, UiApiError, resolveUiPrefix } from "./api";
@@ -52,7 +57,7 @@ interface ClientViewOptionsLike {
   [key: string]: unknown;
 }
 
-/** 由选项构造稳定的 React 视图组件；闭包把配置传给 Workbench（无需全局）。 */
+/** 由选项构造稳定的 React 视图组件；闭包把配置传给 Workbench（兼容旧宿主/测试）。 */
 export function createViewComponent(
   options: Partial<WorkbenchProps> = {},
   config?: unknown,
@@ -74,6 +79,35 @@ export function createViewComponent(
   };
 }
 
+/** DSH 渲染器注入的 selector hook 形状：源快照经 selector 投影为组件 props。 */
+export type ClientViewOptionsHook = <T>(selector: (snapshot: ClientViewOptions) => T) => T;
+
+export interface AnicWikiSlotViewProps {
+  useViewOptions?: ClientViewOptionsHook;
+}
+
+const EMPTY_VIEW_OPTIONS: ClientViewOptions = Object.freeze({});
+
+function useFallbackViewOptions<T>(selector: (snapshot: ClientViewOptions) => T): T {
+  return selector(EMPTY_VIEW_OPTIONS);
+}
+
+function selectAllViewOptions(snapshot: ClientViewOptions): ClientViewOptions {
+  return snapshot;
+}
+
+/**
+ * 官方 slots 规范的稳定模块级视图组件：组件不接触 ctx，配置通过 entry inject 的
+ * `hooks.viewOptions` observable source 由渲染器绑定为 `useViewOptions(selector)` prop。
+ * 旧宿主未注入该 hook 时回落到默认选项，保持只读工作台可用。
+ */
+export function AnicWikiSlotView({
+  useViewOptions = useFallbackViewOptions,
+}: AnicWikiSlotViewProps = {}): ReturnType<typeof Workbench> {
+  const resolved = useViewOptions(selectAllViewOptions);
+  return <Workbench {...resolved} />;
+}
+
 function warn(ctx: ClientPluginContext, message: string): void {
   try {
     ctx.logger?.warn?.(message);
@@ -86,32 +120,48 @@ function captureDisposer(value: unknown): MaybeDisposer {
   return typeof value === "function" ? (value as () => void) : undefined;
 }
 
-/** 真实 DSH 0.3 slot 注册：等待 conversation.view 声明后注册，生命周期随调用方 fiber。 */
+/** 真实 DSH 0.3 slot 注册：等待 conversation.view 声明后注册稳定组件，配置经 entry inject hooks 投影。 */
 function registerRealView(
   ctx: ClientPluginContext,
-  options: Partial<WorkbenchProps>,
   config?: unknown,
 ): { ok: boolean; dispose?: MaybeDisposer } {
   const slots = ctx.slots;
   if (!slots || typeof slots !== "object" || typeof slots.register !== "function") {
     return { ok: false };
   }
-  const View = createViewComponent(options, config);
+  const source = createClientViewOptionsSource(config);
+  let released = false;
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    source.dispose();
+  };
   const entry: Record<string, unknown> = {
     name: "conversation.view",
     id: VIEW_ID,
     order: VIEW_ORDER,
     label: () => VIEW_TITLE,
+    inject: () => ({ hooks: { viewOptions: source } }),
   };
+  const wrap =
+    (hostDisposer: MaybeDisposer): (() => void) =>
+    () => {
+      try {
+        hostDisposer?.();
+      } finally {
+        release();
+      }
+    };
   try {
-    const register = () => slots.register!(entry, View as ComponentType<never>);
+    const register = () => slots.register!(entry, AnicWikiSlotView as ComponentType<never>);
     if (typeof slots.inject === "function") {
       const d = captureDisposer(slots.inject("conversation.view", register));
-      return { ok: true, dispose: d };
+      return { ok: true, dispose: wrap(d) };
     }
     const d = captureDisposer(register());
-    return { ok: true, dispose: d };
+    return { ok: true, dispose: wrap(d) };
   } catch (err) {
+    release();
     warn(ctx, `anic-wiki: 客户端视图注册失败：${err instanceof Error ? err.message : String(err)}`);
     return { ok: false };
   }
@@ -119,14 +169,13 @@ function registerRealView(
 
 /**
  * Cordis 客户端插件主体：由真实 DSH 客户端模块加载器调用。
- * 返回清理函数（仅直接 register 回退路径需要；slots.inject 的清理由宿主 fiber 管理）。
+ * 返回清理函数（注销宿主注册并释放配置观测源；slots.inject 的清理由宿主 fiber 管理）。
  */
 export function apply(
   ctx: ClientPluginContext,
   config: ClientViewConfig = {},
 ): (() => void) | undefined {
-  const options: Partial<WorkbenchProps> = readClientViewOptions(config);
-  const result = registerRealView(ctx, options, config);
+  const result = registerRealView(ctx, config);
   if (!result.ok) warn(ctx, "anic-wiki: 未发现可用的 conversation.view 插槽，工作台不显示");
   return result.dispose ?? undefined;
 }
@@ -191,7 +240,7 @@ export function activate(clientCtx?: unknown, config: ClientViewConfig = {}): Ac
     const ctx = (clientCtx ?? {}) as ClientPluginContext;
     const slots = ctx.slots;
     if (slots && typeof slots.register === "function" && typeof slots.inject === "function") {
-      const result = registerRealView(ctx, readClientViewOptions(config), config);
+      const result = registerRealView(ctx, config);
       if (!result.ok) return { ok: false, reason: "slots_unavailable" };
       legacyDisposer = result.dispose ?? null;
       return { ok: true };
