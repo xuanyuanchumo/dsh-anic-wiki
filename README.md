@@ -3,7 +3,7 @@ title: dsh-anic-wiki 研究卷
 doc_id: root-readme
 status: current
 version: 0.2.0
-updated: 2026-12-17
+updated: 2026-12-19
 owner: research
 source_of_truth:
   - docs/doc-manifest.json
@@ -19,7 +19,7 @@ derived_from: []
 - **共享会话集成层与治理层**：统一意图路由、Token 预算裁决、写入审批、降级可见性、可观测双通道与解释面。
 - **只读 React 工作台（Client 视图层）**：按 DSH Cordis 客户端契约（`apply/inject` + `ctx.slots.inject("conversation.view", …)` 两参数注册）在会话视图提供「Anic Wiki/知识库」页签，含状态/检索/召回 trace/提案四视图；支持键盘 ARIA 页签、搜索结果上限与 500 字校验、引用复制与关键词高亮、召回/提案筛选与条数上限、降级/健康告警、错误重试与配置热更新；只调用同源只读 GET API，不提供写入/审批/删除按钮。
 
-本仓库当前处于**可运行实现（包版本 0.1.0）与文档集 0.2.0 对齐**阶段：研究卷（5 篇）+ 5 篇 ADR + 开发文档集（需求 2 + 总体设计 2 + 详细设计 3 + 开发 1 + 测试 1 + 发布 1，共 10 篇）已齐（`docVersion: 0.2.0`）；Host（`dist/host.js`，零运行时依赖）、只读 React 19 工作台（`dist/client.js`）、10 个 `awiki_*` 工具、3 个 `/awiki-*` 命令、只读 UI API、可观测双通道、17 道门禁（DSH 自带 Node 24.22.3 下全绿；27 个测试文件 127 项通过 + 基准 1 项跳过，共 28 文件/128 项）与发布元数据均已落地；模型复用宿主能力（`ctx.llm` + `agentDefaultModel` 默认模型，编译增强/审稿双门控与失败回退确定性），可选适配器经 `ctx.subprocess` 支持 docx/pdf 提取（需外部工具）并提供 none/embedding 向量 lane，另新增纯 Node DOCX 内置回退（无 pandoc/textutil 时 `builtin-docx` 提取主文档文本）；CJK 1–2 字短查询采用与 SQLite LIKE 一致的内存回退与排序（20 条金标双索引 Top5 一致，10k chunks 短查询 P95 5.681 ms）。真实隔离沙箱已完成只读 API 与 S5-9 页面渲染复验（「Anic Wiki/知识库」页签、四视图真实 API 200、0 console error）。研究卷回答“依据与为什么”，开发文档集回答“做什么、怎么做、怎么验、怎么发”；实现状态与已知差异见 [开发指南 §1](docs/04-开发/01-开发指南.md)。
+本仓库当前处于**实现落地与文档集 0.2.0 对齐**阶段（分支 `feat/full-audit-closure`）：研究卷（5 篇）+ 5 篇 ADR + 开发文档集（需求 2 + 总体设计 2 + 详细设计 3 + 开发 1 + 测试 1 + 发布 1，共 10 篇）齐备（`docVersion: 0.2.0`）；Host（`dist/host.js`，零运行时依赖）、只读 React 19 工作台（`dist/client.js`）、10 个 `awiki_*` 工具、3 个 `/awiki-*` 命令、只读 UI API、可观测双通道与 17 道门禁（DSH 自带 Node 24.22.3 下全绿；29 个测试文件 142 项通过 + 基准 1 项跳过，共 30 文件 / 143 项）均已落地；模型复用宿主能力（`ctx.llm` + `agentDefaultModel`），可选适配器经 `ctx.subprocess` 支持 docx/pdf 提取并提供 none/embedding 向量 lane 与纯 Node DOCX 内置回退。2026-12-19 全量审计补齐：客户端按官方规范重构为稳定模块级 `AnicWikiSlotView` + entry `inject: () => ({ hooks: { viewOptions: source } })` 可观测源（懒订阅、稳定 snapshot、值不变不通知），修复文件守卫符号链接/字节上限、Vault 旧 `chronicle/<date>.md` 读取、提案过期与配额、队列终态裁剪、观测清理排队回放、证据混合融合与路由过滤、内存倒排同分 TopK 容量等真实缺陷，并新增 `hardening-stores.test.ts`/`hardening-engines.test.ts`。真实隔离沙箱已完成只读 API 与 S5-9 页面渲染验证（「Anic Wiki/知识库」页签、四视图真实 API 200、0 console error），最新代码的真机复验见 [宿主冒烟记录](docs/05-测试/宿主冒烟记录.md)；实现状态与已知差异见 [开发指南 §1](docs/04-开发/01-开发指南.md)。
 
 ## 结论摘要
 
@@ -42,7 +42,7 @@ derived_from: []
 | [02 · 验收用例与场景](docs/01-需求/02-验收用例与场景.md) | UC-01..UC-13 端到端场景（含 UC-13 工作台）、金标 fixture、验收证据 | 测试/评审 |
 | [总体架构设计](docs/02-总体设计/01-总体架构设计.md) | 系统上下文（含 Client 与构建流水线）、L0–L5 分层、组件、数据流、9 端口、配置总览（含 `ui`）、生命周期 | 架构/开发 |
 | [数据与存储设计](docs/02-总体设计/02-数据与存储设计.md) | 类型化数据结构（Document/Chunk/Page/Proposal/Queue/Trace/DTO）、证据库 DDL、Vault 规范、提案、队列、Error Book、观测存储、迁移 | 开发 |
-| [宿主集成与契约设计](docs/03-详细设计/01-宿主集成与契约设计.md) | `dist/host.js` 入口导出、18 步激活、host-probe、pre-step、context 快照、session/event、审批、工具 schema、错误码、客户端 Loader 与只读 API 契约 | 开发 |
+| [宿主集成与契约设计](docs/03-详细设计/01-宿主集成与契约设计.md) | `dist/host.js` 入口导出、激活序列与清理、host-probe、pre-step、context 快照、session/event、审批、工具 schema、错误码、客户端稳定组件与 entry inject hooks、只读 API 契约 | 开发 |
 | [核心算法与工具设计](docs/03-详细设计/02-核心算法与工具设计.md) | 切块、检索、页面权重与 RRF、意图路由、预算裁决、捕获、编译校验、脱敏、工具行为（与数学模型一致） | 开发 |
 | [数学模型与算法规格](docs/03-详细设计/03-数学模型与算法规格.md) | 记号、TS 核心数据结构与不变量、切块/预算/检索/RRF/意图路由公式、状态机、定理与复杂度、数值编码边界 | 算法/开发/评审 |
 | [开发指南](docs/04-开发/01-开发指南.md) | 仓库结构（TS/Vite+）、工程约定、`vite.config.ts` 示意、WP-01..WP-10、**17 道门禁**、S5 沙箱命令、执行版红线 | 开发 |
@@ -73,17 +73,15 @@ derived_from: []
 | 上游（点名的整合对象） | `chancelu/dsh-llmwiki` v0.1.1（`9fe9479`）；`detpecca/LLM-Wiki`（`dbdb8a0`）；`@detpecca/dsh-llm-wiki` v0.3.0（`2e235e6`）；`htcqp802/dsh-knowledge-base` v0.1.5（`c084a21`）；均 MIT | 源码级取证见 05 号文档；可移植但需 `NOTICE` + `PROVENANCE.md`；UI 不照搬 |
 | 工程参考 | `dsh-plugin-git-dev-kb` 0.14.0（本地源码，HEAD `4e48b04`） | 工程实践、门禁与发布流程的主要参照 |
 | 官方知识参考 | `dsh-plugin-dev-kb` 1.8.7（npm 包内嵌官方文档镜像与补充文档） | 宿主 API 与官方开发/发布口径的权威依据（含 client-modules/frontend/React 19 升级文档） |
-| 宿主环境 | npm `@deepseek-ai/dsh` 最新版 `0.3.0-rc.3`，`engines.node = ^24.22.3 \|\| >=26.13.1` | 真机验证以实际安装版本为准；`engines.dsh` 只设下界 |
+| 宿主环境 | 真实隔离沙箱验证 DSH Desktop `0.3.0-rc.4`（`engines.node >=24.22.3`；`engines.dsh` 只设下界不设上界） | 真机验证以实际安装版本为准；能力探测 fail-soft |
 | 工具链 | TypeScript strict；Vite+ `1.11.x`（`vp` CLI、`vite` 8.x、`vitest` 4.x 经 `vite-plus/test`）；React 19.3（宿主共享 external）；pnpm `11.25.0`；Node ≥24.22.3 | 决策与替代方案见 ADR-005；门禁 `.mjs` 脚本零依赖保持 Node 22 可跑 |
 | 本机探针 | Node `v22.23.2`；`node:sqlite` 可用；内存库 FTS5 建表/查询通过（带 ExperimentalWarning）；`vp 0.2.6` 已装 | 只证明能力存在，不替代桌面运行时探测；`vp`/Vitest/宿主 CLI 需 Node 24 |
 
-## 下一步
+## 当前阶段与后续
 
-1. 评审并确认文档集 0.2.0（重点：FR-28/UC-13、ADR-005、数学模型不变量、Q11–Q13 与需求 §7 “去糟粕”清单）；有异议处按“改文档 → 再编码”闭环回写。
-2. 按 [开发指南](docs/04-开发/01-开发指南.md) 执行 **WP-01 脚手架与工具链（M1）**：`package.json`（`dependencies: {}`、`exports`、`dsh.client`）、`pnpm-lock.yaml`、`vite.config.ts`、`tsconfig*.json`、`build/plugins/dsh-client-loader.ts`、`src/index.ts`/`src/config.ts`/`src/client/index.tsx` 骨架、`dsh-plugin.json`、`cordis.patch.yml`、`LICENSE`/`NOTICE`/`PROVENANCE.md`、`skills/anic-wiki.md`、`scripts/{build,selfcheck,validate-manifest,check-build,sync-version,verify}.mjs`。
-3. 执行 0.5 天 **Spike**：目标 DSH Desktop 运行时与 Node 24 CLI 探测 `node:sqlite`/FTS5、`agent/pre-step`、`systemPrompt.context`、`ctx.approval`、`ctx.jobs`、`ctx.llm`、`webServer` 与 `__ModuleLoader__`/React 版本，结论回写 02 号文档、宿主契约与 `docs/05-测试/宿主冒烟记录.md`。
-4. 按 WP-02 → WP-03 → WP-04 打通最小纵切：“导入文档 → 检索 → `awiki_read` → `agent/pre-step` 注入 → `awiki_explain` 可解释 → 会话可审计”；随后进入 WP-05 观测、WP-06 捕获审批、WP-07 编译校验、WP-08 只读 React 工作台。
-5. 每次工作包收口跑 `pnpm run verify`（17 道门禁）与 `pnpm run build`；M5 收口后做 S5-9 工作台验证，M6 治理收口后按 [发布流程](docs/06-发布/01-发布流程与检查清单.md) 做完整 S5 沙箱验证与 `v0.1.0` 发布评估。
+1. 代码、测试与 17 道门禁已闭环（29 测试文件 142 通过 + 1 基准跳过）；文档集已按实现回写（数学/数据/宿主集成/核心算法/开发指南/测试计划/冒烟记录）。
+2. 分支 `feat/full-audit-closure` 按规范分主题提交；最新代码需在隔离 `DSH_HOME`/`ANIC_WIKI_HOME` 下重跑真机回归（真实 DSH `0.3.0-rc.4` 启停、`/status`、无头 Chrome 页签与 entry hooks 生效、0 console error），不触碰默认 `~/.dsh`。
+3. 真实模型会话相关 S5-3/4/5/6/7 仍需用户配置模型 Key 后做端到端验证；向量 lane 仍为注入式可选实现（宿主无 embedding 端口，默认 none 并诚实标 `degraded:vector`）；`engines.dsh` 只设下界、不设上界，能力探测失败一律 fail-soft。
 
 ## 版权与来源声明
 

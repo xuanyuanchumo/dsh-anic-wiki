@@ -3,7 +3,7 @@ title: 文档中心
 doc_id: docs-index
 status: current
 version: 0.2.0
-updated: 2026-12-18
+updated: 2026-12-19
 owner: research
 source_of_truth:
   - docs/doc-manifest.json
@@ -14,7 +14,7 @@ derived_from: []
 
 > 本目录是 `dsh-anic-wiki` 研究卷与开发文档集的唯一入口。阅读顺序：**研究（为什么这么设计）→ 需求（做什么/验收标准）→ 总体设计 → 详细设计（含数学模型）→ 开发指南 → 测试计划 → 发布流程 → 决策记录**。
 >
-> 当前状态（文档集 0.2.0 / 包版本 0.1.0）：研究卷（01–05 + 5 篇 ADR）与开发文档集（需求 2、总体设计 2、详细设计 3、开发 1、测试 1、发布 1，共 10 篇）已按 **TS + React + Vite + Vitest + Vite+** 技术栈与数学模型升级；实现已按 WP-01..WP-10 落地（Host/Client 构建、27 个测试文件 127 项通过 + 基准 1 项默认跳过（共 28 文件/128 项）、17 道门禁在 DSH 自带 Node 24.22.3 下全绿、发布元数据与只读工作台），并包含宿主 LLM 复用适配（`ctx.llm` + `agentDefaultModel`，双门控编译增强/审稿与失败回退确定性）、WP-09 可选适配器（`ctx.subprocess` docx/pdf 提取、none/embedding 向量 lane、CJK 短查询 LIKE 回退与 20 条金标/10k 基准复核），以及真实 DSH `0.3.0-rc.4` 契约适配（`settings.configure({auto:true})`/volatile 实时生效、`tools` 的 `output.render` 与受支持 Schema 子集、真实 `(session,event)` 折叠与无 session pre-step 归因、审批 `exec.agent` 透传、`sessionRecords` 实验接缝诚实降级、`ui.routePrefix` 接线）；真实 DSH Desktop 运行时隔离沙箱已完成 S5-1/S5-2，并在隔离 `web` profile 通过 token 会话验证只读 API（`caps=11/12` 缺 `sessionRecords`、`tools={registered:10,failed:0}`、`degraded=[]`、`sqlite-fts5`）；2026-12-19 进一步按真实 DSH `app.asar` 修复客户端 Cordis 契约（`apply/inject` + `ctx.slots.inject('conversation.view', …)` 两参数注册、顶层 `ui` volatile 配置同步与 routePrefix 热迁移），重写工作台四视图（键盘 ARIA 页签、搜索/召回/提案筛选与上限、复制引用、错误重试、只读），并新增纯 Node DOCX 内置回退提取；无头 Chrome 真实打开会话已验证「Anic Wiki/知识库」页签出现、四视图渲染与真实只读 API 200、0 console error；实现状态、已知差异与剩余 S5 项见 [开发指南 §1](04-开发/01-开发指南.md) 与 [宿主冒烟记录](05-测试/宿主冒烟记录.md)。
+> 当前状态（文档集 0.2.0 / 包版本 0.1.0）：研究卷（01–05 + 5 篇 ADR）与开发文档集（需求 2、总体设计 2、详细设计 3、开发 1、测试 1、发布 1，共 10 篇）已按 **TS + React + Vite + Vitest + Vite+** 技术栈与数学模型升级，并已按全量审计回写实现：29 个测试文件 142 项通过 + 基准 1 项默认跳过（共 30 文件 / 143 项）、17 道门禁在 DSH 自带 Node 24.22.3 下全绿；Host/Client 构建、10 个 `awiki_*` 工具、宿主 LLM 复用（`ctx.llm` + `agentDefaultModel`）、`ctx.subprocess` 文档提取与纯 Node DOCX 回退、none/embedding 向量 lane、CJK 短查询回退、两阶段审批与 Error Book、双通道观测均落地。真实 DSH `0.3.0-rc.4` 契约已完成：`settings.configure({auto:true})`/volatile 实时生效、`output.render` 与受支持 Schema 子集、真实 `(session,event)` 折叠与无 session pre-step 归因、审批 `exec.agent` 透传、`sessionRecords` 实验接缝诚实降级；2026-12-19 客户端按官方 `slots.md`/`client-modules.md` 重构为稳定模块级组件 `AnicWikiSlotView` + entry `inject` hooks 可观测配置源（懒订阅、稳定 snapshot、值不变不通知），并完成文件守卫符号链接/字节上限、Vault 旧布局读取、提案/队列配额、观测清理回放、证据混合融合、路由过滤与内存倒排同分容量修复等加固（新增 `hardening-stores.test.ts`/`hardening-engines.test.ts`）；真实隔离沙箱与无头 Chrome 曾验证「Anic Wiki/知识库」页签、四视图真实只读 API 200 与 0 console error，最新代码的真机复验记录见 [宿主冒烟记录](05-测试/宿主冒烟记录.md)。实现状态、已知差异与剩余 S5 项见 [开发指南 §1](04-开发/01-开发指南.md)。
 
 ## 1. 文档链与导航
 
@@ -26,7 +26,7 @@ derived_from: []
 | 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-13、金标 fixture） | current | 0.2.0 |
 | 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.2.0 |
 | 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.2.0 |
-| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、18 步激活、pre-step、context、session、审批、工具、错误码、客户端 Loader 与只读 API） | current | 0.2.0 |
+| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、只读 API） | current | 0.2.0 |
 | 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.2.0 |
 | 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.2.0 |
 | 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、17 道门禁、S5 沙箱） | current | 0.2.0 |
@@ -58,15 +58,15 @@ derived_from: []
 | 文档集版本（文档轨） | `docs/doc-manifest.json.docVersion` | 0.2.0 | 每篇 frontmatter 的 `version` 与根 `README.md` 文档集版本等于该值 |
 | 包版本（包轨） | `package.json.version`（当前 `0.1.0`） | `dsh-plugin.json`、`src/version.ts`、`CHANGELOG.md` 最新版本段与 git 标签 `vX.Y.Z` 一致；与文档轨独立，不要求相等 |
 | Vault 模式版本 | 设计常量 `VAULT_SCHEMA_VERSION` | 草案 v1 | 页面 frontmatter 与索引各自带版本，独立迁移 |
-| 证据库模式版本 | 设计常量 `EVIDENCE_SCHEMA_VERSION` | 草案 v1 | SQLite `user_version` 或元数据表记录 |
-| 宿主已验证基线 | `kb/meta/source.json`（未来） | DSH 0.3.0-rc.3（`engines.node >=24.22.3`） | 仅记录实测版本，不设兼容上界 |
+| 证据库模式版本 | 代码常量 `EVIDENCE_SCHEMA_VERSION=1` | v1 | 当前用于索引哈希语义，SQLite 暂未写 `user_version`；未来迁移再启用 |
+| 宿主已验证基线 | 隔离沙箱实测 | DSH Desktop `0.3.0-rc.4`（`engines.node >=24.22.3`） | 仅记录实测版本，不设 `engines.dsh` 上界 |
 | 工具链基线 | ADR-005 | TypeScript strict；Vite+ 1.11.x（`vp` / Vite 8 / Vitest 4 via `vite-plus/test`）；React 19.3；pnpm 11.25.0 | 单一 `vite.config.ts`；发布只含 `dist/` |
 | 上游参考基线 | 05 号文档 §2 取证表（四个 MIT 仓库的 commit） | 固定至所列 commit | 只作设计与归属参考，不作运行时依赖；UI 不照搬 |
 
 ## 3. 治理规则
 
 1. **frontmatter 必填**：`title`、`doc_id`、`status`、`version`、`updated`、`owner`、`source_of_truth`、`derived_from`。
-2. **SSOT 优先**：设计文档的 `source_of_truth` 指向代码、清单或配置文件（配置真相源 `src/config.ts`、共享 DTO `src/shared/ui-api.ts`、数学公式见数学模型文档）。文档与代码冲突时以代码为准，并回写文档。
+2. **SSOT 优先**：设计文档的 `source_of_truth` 指向代码、清单或配置文件（配置真相源 `src/contracts/config.ts`（类型）+ `src/config.ts`（Schema/默认值）+ `src/config-normalize.ts`（规范化/实时读取），共享 DTO `src/shared/ui-api.ts`，数学公式见数学模型文档）。文档与代码冲突时以代码为准，并回写文档。
 3. **默认不新建文档**：优先扩展现有文档。确需新建时，先在 `doc-manifest.json` 登记，再更新本页导航表。
 4. **历史靠 Git**：不建归档目录。废弃文档标 `status: legacy` 并写 `superseded_by`，不删除。
 5. **确定性检查**：脚手架建立后，`scripts/check-docs.mjs` 校验 frontmatter、版本一致、文档链、相对链接与 `source_of_truth` 可达；`check-trace` 校验 45 条 QA ID、UP、FR 落点；`sync-version` 校验包轨/文档轨；代码检查统一 `vp check`（类型/Oxlint/Oxfmt）与 `vp test`（Vitest）；以上全部并入 `pnpm run verify`（17 道）。

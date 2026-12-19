@@ -9,12 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 2026-12-19 全量审计加固与官方客户端契约升级：
+  - 客户端官方稳定契约：`src/client/options.ts` 新增 `ClientViewOptionsObservable/Source` 与 `createClientViewOptionsSource(config)`（懒订阅、值不变返回同一冻结 snapshot 且不通知、字段比较 `prefix/refreshIntervalMs/maxSearchResults`、listener 异常隔离、最后订阅自动停止、`dispose` 幂等且之后 no-op）；`src/client/index.tsx` 改为稳定模块级导出组件 `AnicWikiSlotView`（不接触 ctx、不直接 `useSyncExternalStore`），entry 增加 `inject: () => ({ hooks: { viewOptions: source } })` 交由宿主渲染器绑定 `useViewOptions(selector)`，无 hook 旧宿主回落默认选项；包装宿主 disposer 确保释放 source。
+  - 模块拆分：`src/contracts/config.ts`（`AnicWikiConfig` 类型）、`src/config-normalize.ts`（`normalizeConfig`/`createLiveConfig`）、`src/engines/compiler-validation.ts`（`PAGE_TYPES`/`renderPageMarkdown`/`validatePageDraft`）、`src/engines/evidence-search.ts`（词法/向量混合检索与降级回退）、`src/engines/wiki-search.ts`（四路 RRF + `total`）；`src/config.ts`/`src/engines/compiler.ts` 保留兼容重导出并保持 ≤400 行门禁。
+  - 新增测试 `tests/unit/hardening-stores.test.ts`（6 项：FileGuard junction/字节上限、VaultFsStore 旧布局与自定义 index/未知 frontmatter/并发、ProposalStore 过期与配额、QueueStore 终态档位与活跃上限、Observability 清理回放与 dispose、StatsStore 规范化）与 `tests/unit/hardening-engines.test.ts`（8 项：配置别名/降级、证据 hybrid/lexical/auto 与 vector 回退、Embedding lane 缓存、Wiki RRF、recall 路由热切换、编译 `@hash16` stale、捕获字节预算、Web 跨站 Origin）；`tests/client/workbench.test.tsx`（7 项）与 `tests/client/workbench-features.test.tsx`（10 项）改用 `SlotHost` 验证 entry `inject` hooks 与 source 语义。
+  - 文档集同步：总体架构配置表、数据与存储设计、数学模型与算法规格、核心算法与工具设计、宿主集成与契约设计、需求 FR-28/UC-13、开发指南、测试计划与冒烟记录、README/文档中心均按真实实现回写。
 - 2026-12-19 真实 DSH 客户端契约与工作台增强：`src/client/index.tsx` 改为 Cordis 命名导出 `apply/inject`（`inject=["slots"]`）+ `ctx.slots.inject("conversation.view", () => ctx.slots.register(entry, View))` 两参数注册（`id="anic-wiki"`、`order=60`、中文标签「Anic Wiki/知识库」），`package.json#dsh.client.inject` 修正为 `@deepseek-ai/dsh-client-ui-conversation`/`@deepseek-ai/dsh-client-ui-renderer`；保留 legacy `activate/deactivate` 仅服务非 DSH 宿主/旧测试。
 - 工作台四视图业务完善（`src/client/workbench.tsx` + `src/client/views/*`）：可见性感知轮询、手动刷新与后台轮询分离、AbortController 取消过期请求、切页懒加载防循环；搜索上限选择（默认 10，统一 `UI_MAX_SEARCH_RESULTS=10`）、500 字符本地校验、`[kb:doc#chunk]` 引用复制、关键词 `<mark>` 高亮；召回 5/10 条与路由筛选、`droppedPlanes` 丢弃 ID 展开、token 明细/延迟；提案 20/50 条与状态/类型筛选、来源 chips、截断/降级提示；健康告警、503/错误重试、保留旧状态；键盘与 ARIA 页签（roving tabIndex/Arrow/Home/End）、`--dsw-alias-*` 主题变量、`prefers-reduced-motion`；保持严格只读，无写入/审批/删除按钮。
 - 客户端配置同步与路由热迁移：顶层 `ui` 配置改为 `.volatile()` 对象（DSH 只投影顶层 volatile 字段到浏览器同步配置）；`src/client/options.ts` 新增 `unwrapConfigValue`/`watchClientViewOptions`（`.get()/.subscribe`），视图组件随配置引用热更新；新增 `src/host/ui-routes-mount.ts` 监听 `loader/volatile-update` 在 `routePrefix` 变化时释放旧路由并按新前缀重挂（`ui.enabled` 仍动态 404/200）。
 - 宿主版本探测补齐：`src/host/session-records.ts` 的 `hostVersion(ctx)` 在公开 `hostInfo/app/dsh` 服务之外，增加只读 `pluginPackages.resolution.entries`（`@deepseek-ai/dsh-app-boot`/`@deepseek-ai/dsh`/`@deepseek-ai/dsh-desktop-host`/`@deepseek-ai/dsh-cli`/`dsh`）与 `packageOf(name, ctx.baseUrl)` 回退（带 semver 形校验与全链路 fail-soft）；`tests/unit/session-records-probe.test.ts` 新增断言，真实 DSH 0.3.0-rc.4 沙箱页面 `host.version` 由 `unknown` 变为 `0.3.0-rc.4`。
 - 纯 Node DOCX 内置回退提取：新增 `src/adapters/docx-builtin.ts`（ZIP 中央目录、stored/Deflate、`node:zlib.inflateRawSync` 32 MiB/4096 项上限、WordprocessingML `w:t/w:tab/w:br` 与实体解码、折叠空行）；`DocumentExtractor.canExtract(format)` 与 `ImportService` 接线，无 `ctx.subprocess` 或 pandoc/textutil 缺失时自动回退 `tool:"builtin-docx"`，PDF 仍依赖 `pdftotext` 并诚实返回 `AW_IMPORT_UNSUPPORTED`。
-- 新增测试：`tests/client/workbench-features.test.tsx`（9 项）、`tests/unit/css-scope.test.ts`（2 项）、`tests/unit/docx-builtin.test.ts`（4 项）；`tests/client/workbench.test.tsx` 扩为 7 项（真实 `slots.inject`/两参数 `register`、配置前缀、legacy activate），`tests/contract/ui-api.test.ts` 收紧严格 DTO guards，`tests/unit/client-bundle.test.ts`/`tests/integration/runtime.test.ts`/`tests/integration/live-settings.test.ts` 补客户端契约、`q_too_long` 与 routePrefix 热迁移断言。
+- 新增测试：`tests/client/workbench-features.test.tsx`（10 项）、`tests/unit/css-scope.test.ts`（2 项）、`tests/unit/docx-builtin.test.ts`（4 项）；`tests/client/workbench.test.tsx` 扩为 7 项（真实 `slots.inject`/两参数 `register`、配置前缀、legacy activate），`tests/contract/ui-api.test.ts` 收紧严格 DTO guards，`tests/unit/client-bundle.test.ts`/`tests/integration/runtime.test.ts`/`tests/integration/live-settings.test.ts` 补客户端契约、`q_too_long` 与 routePrefix 热迁移断言。
 - FR-24 后台任务链路：新增 `ctx.get("jobs")` 适配器（`owner`/`toolCall` 绑定、进度/日志/取消/终态映射与失败回退）；`awiki_import` 对 >2 MiB 文件返回 `jobId` 后台导入，`/awiki-reindex` 后台重建索引；jobs 不可用时同步回退并标 `degraded:jobs`。
 - 捕获队列 worker 抽离为 `startQueueWorker`：`session/event` 串行入队后仅通知 worker，jobs 可用时挂受控任务，否则微任务 drain + `unref` 定时轮询恢复；卸载时等待在途任务。
 - `ImportService` 拆分为 `planImport`/`executeImport` 两阶段，供同步与后台任务共用幂等/冲突检查。
@@ -28,10 +33,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `session/event` 移除了 `processing` 丢事件标志，改为串行 enqueue 链；补充 jobs 适配器与 worker 的单元/集成测试。
+- 默认测试基线更新为 29 个测试文件 142 项通过 + 基准 1 项跳过（共 30 文件 / 143 项）；All files 覆盖 95.33/85.22/98.95/97.37；DSH 自带 Node `v24.22.3` 下 `pnpm run build`、`check-build` 与 17 道门禁全绿；真实隔离 `sb-web` 沙箱复验 `caps=11/12`、`tools=10/0`、`host.degraded=[]`、`degraded=[]`、`backend=sqlite-fts5`，无头 Chrome 真实打开会话验证「Anic Wiki/知识库」页签（entry inject hooks 生效）、四视图与真实只读 API 200、0 console error（S5-9 通过，详见 `docs/05-测试/宿主冒烟记录.md`）。
+- 配置模型规范化：`ui.refreshIntervalMs` 夹取 500–60000（不再允许 0）、`ui.maxSearchResults` 1–10、`recall.route` 与 `compilation.autoCapture.mode` 为 volatile；`audit.sessionRecords` 兼容读取旧别名 `observability.sessionRecords`，移除 `audit.enabled`；非法配置项按 `config:<dotted.key>` 去重写入 `degraded`；`governance.approvalRequired=false` 强制 true 并降级。
+- 证据混合检索拆分至 `evidence-search.ts`：`mode=lexical` 不请求向量 lane；`mode=hybrid` 或 `auto ∧ evidence.vector.enabled` 且 lane 可用时以权重 `(1.0, 0.8)`、k=60 的 RRF 融合，向量独有命中经 `index.getChunk` 补全 snippet/headingPath；lane 缺失/`none`/抛错回退词法并标 `degradedReasons:["vector"]`。
+- 捕获截断改为码点上限 + UTF-8 字节权重预算（小侧 ≤16 B 完整保留，其余按比例至少 16 B，单侧 `truncateBytesHeadTail` 按完整码点保头尾插入 `…`，总字节严格 ≤4096）。
+- 只读 Web 路由安全：`isCrossSite` 对 `Origin: null`、缺失 `Host`、非法 URL、主机不匹配、`Sec-Fetch-Site: cross-site` 一律 403 `forbidden_origin`；同源与无 Origin 允许。
+
+### Fixed
+
+- 2026-12-19 审计发现并修复：① `MemoryLexicalIndex` TopK 容量判断在未满额时仍比较最差项，导致同分且后续 ordinal 候选被误丢（修复为 `top.length < topK` 直接接纳）；② `VaultFsStore` 将 `CHRONICLE_DIR="chronicle/daily"` 再拼 `"daily"` 形成 `chronicle/daily/daily`，导致四层目录与旧 `chronicle/<date>.md` 无法读取（新增 `CHRONICLE_ROOT_DIR` 并纳入列目录/读取候选）；③ 观测关闭清理期间重新启用丢事件（清理期最多排队 256 条并在完成后回放，`dispose` 后不再激活/写入）；④ 队列终态无限增长与活跃项无上限（活跃 ≤100 满则 `queue_full`，终态各保留 50）；⑤ 提案过期 pending 未标记与配额淘汰顺序问题（`maintenance` 统计 `{expired, removed}`，满配额先维护再 `AW_QUOTA_EXCEEDED`）；⑥ Vault `index.md` 写入覆盖自定义内容（改为受管标记区块 `<!-- anic-wiki:index:start/end -->` 且保留自定义内容、未知 frontmatter 字段与自定义 index）；⑦ `recall.route` 强制路由时未过滤另一平面候选（预算裁决前按路由过滤平面）；⑧ 编译校验 `P4` 在 `index.md` 缺失时漏报（补 `index_inconsistent`）并支持 `@hash16` stale 校验。
 - `compiler.ts` 将 `slugTitle`、LLM 增强/审稿编排迁至 `compiler-llm.ts`（`compiler.ts` 保持 ≤400 行）；`CompileInput` 增加 `useLlm?`，`CompileResult` 增加 `degraded?`/`llmReason?`/`llmSuggestions?`；`awiki_compile` 透传 `useLlm` 并对齐信封 `degraded` 与 `data.llmReason`/`data.llmSuggestions`。
 - 默认测试基线更新为 27 个测试文件 127 项通过 + 基准 1 项跳过（共 28 文件/128 项）；All files 覆盖 95.75/84.68/98.90/97.76；DSH 自带 Node `v24.22.3` 下 `pnpm run build`、`check-build` 与 17 道门禁全绿；真实隔离 `sb-web` 复验 `caps=11/12`、`tools=10/0`、`host.degraded=[]`、`degraded=[]`、`backend=sqlite-fts5`；无头 Chrome 真实打开会话验证「Anic Wiki/知识库」页签、四视图与真实只读 API 200、0 console error（S5-9 通过）。
 - 只读 Web 路由搜索参数收紧：`q` 空/超 500 字符返回 400 `missing_q`/`q_too_long`，不再静默截断；`ui.maxSearchResults` 上限从 50 统一为 10；`StatusDto/ProposalDto/SearchResultDto/RecallTraceItem` DTO guards 严格校验；CSS 作用域插件 `scopeCss` 改为字符解析器（逗号逐选择器、递归穿透 `@media/@supports/@container/@layer/@document`、原样保留 `@keyframes` 等）。
+- `session/event` 移除了 `processing` 丢事件标志，改为串行 enqueue 链；补充 jobs 适配器与 worker 的单元/集成测试。
 
 ## [0.1.0] - 2026-12-17
 
