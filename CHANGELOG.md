@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 2026-12-19 GitHub 安装验证基线：隔离 `DSH_HOME` 无 `allowBuilds` 安装 `github:xuanyuanchumo/dsh-anic-wiki#0e91eda` 成功（25.3s，tarball 598 KiB，无 `prepack$`）；残留 `set this to true or false` 占位行的 profile 同样安装成功；真实启动 + 无头 Chrome 复验 `__DSH_BOOT__.entries`（`error:""`）、四视图与 `/api/anic-wiki/{status,recall,proposals,search}` 全 200、`ERRORS=[]`、`caps=11/12`、`tools=10/0`、`backend=sqlite-fts5`；`pnpm run verify` 17 门禁全绿（`vp check` 161 文件 0 告警），`pnpm run smoke:git-install` 通过（详见 `docs/05-测试/宿主冒烟记录.md` §2.5）。
 - 默认测试基线更新为 29 个测试文件 142 项通过 + 基准 1 项跳过（共 30 文件 / 143 项）；All files 覆盖 95.33/85.22/98.95/97.37；DSH 自带 Node `v24.22.3` 下 `pnpm run build`、`check-build` 与 17 道门禁全绿；真实隔离 `sb-web` 沙箱复验 `caps=11/12`、`tools=10/0`、`host.degraded=[]`、`degraded=[]`、`backend=sqlite-fts5`，无头 Chrome 真实打开会话验证「Anic Wiki/知识库」页签（entry inject hooks 生效）、四视图与真实只读 API 200、0 console error（S5-9 通过，详见 `docs/05-测试/宿主冒烟记录.md`）。
 - 配置模型规范化：`ui.refreshIntervalMs` 夹取 500–60000（不再允许 0）、`ui.maxSearchResults` 1–10、`recall.route` 与 `compilation.autoCapture.mode` 为 volatile；`audit.sessionRecords` 兼容读取旧别名 `observability.sessionRecords`，移除 `audit.enabled`；非法配置项按 `config:<dotted.key>` 去重写入 `degraded`；`governance.approvalRequired=false` 强制 true 并降级。
 - 证据混合检索拆分至 `evidence-search.ts`：`mode=lexical` 不请求向量 lane；`mode=hybrid` 或 `auto ∧ evidence.vector.enabled` 且 lane 可用时以权重 `(1.0, 0.8)`、k=60 的 RRF 融合，向量独有命中经 `index.getChunk` 补全 snippet/headingPath；lane 缺失/`none`/抛错回退词法并标 `degradedReasons:["vector"]`。
