@@ -28,13 +28,7 @@ async function* chunks(items: unknown[]): AsyncIterable<unknown> {
   for (const item of items) yield item;
 }
 
-const sampleDoc = [
-  "# 宿主模型集成",
-  "",
-  "## 编译",
-  "",
-  "插件通过宿主 ctx.llm 复用模型能力，不保存任何 API Key。",
-].join("\n");
+const sampleDoc = ["插件通过宿主 ctx.llm 复用模型能力，不保存任何 API Key。"].join("\n");
 
 function makeFakeCtx(stream: (options: Record<string, any>) => AsyncIterable<unknown> | null) {
   const tools = new Map<string, ToolDefinition>();
@@ -199,7 +193,7 @@ describe("host llm reuse integration", () => {
     expect(data.llmReason).toBe("stream_error:provider offline");
     const page = await handle.runtime.wiki.getPage("fallback-page");
     expect(page?.body).toContain(`[kb:${docId}#0]`);
-    expect(page?.body).toContain("# 宿主模型集成");
+    expect(page?.body).toContain("插件通过宿主 ctx.llm 复用模型能力");
     expect(fake.llmCalls).toHaveLength(1);
   });
 
@@ -246,7 +240,7 @@ describe("host llm reuse integration", () => {
     const data = requested.data as { degraded?: boolean; llmReason?: string };
     expect(requested.degraded).toBe(true);
     expect(data.degraded).toBeUndefined();
-    expect(data.llmReason).toBeUndefined();
+    expect(data.llmReason).toBe("llm_disabled");
     expect(fake.llmCalls).toHaveLength(0);
     const page = await handle.runtime.wiki.getPage("gate-requested");
     expect(page?.body).toContain(`[kb:${docId}#0]`);

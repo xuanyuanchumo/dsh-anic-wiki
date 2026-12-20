@@ -78,9 +78,10 @@ export async function applyLlmEnhancement(
     degraded: true,
     reason,
   });
-  if (!args.requested || args.llmEnabled !== true) {
+  if (!args.requested) {
     return { summary: args.summary, facts: args.facts, degraded: false };
   }
+  if (args.llmEnabled !== true) return fallback("llm_disabled");
   const llm = args.llm;
   if (!llm?.available) return fallback("llm_unavailable");
   const enhanced = await llm.enhanceCompile({

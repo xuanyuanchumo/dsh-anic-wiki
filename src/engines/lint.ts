@@ -10,10 +10,19 @@ import { sha256Hex } from "../core/hash";
 import { extractWikilinks } from "../core/graph";
 import { parseFrontmatter } from "../core/frontmatter";
 import type { ErrorBookStore } from "../stores/errorbook-store";
+import { errorIdOf } from "../stores/errorbook-store";
 import type { ValidationIssue } from "./compiler";
 import { validatePageDraft } from "./compiler";
 
 const REF_RE = /^([a-f0-9]{16})#([0-9]+)(?:@([a-f0-9]{16}))?$/;
+const DETERMINISTIC_ERROR_TYPES = new Set<string>([
+  "incomplete_page",
+  "dangling_link",
+  "malformed_ref",
+  "unseen_overwrite",
+  "index_inconsistent",
+  "stale_source",
+]);
 
 export interface LintResult {
   ok: boolean;
@@ -69,7 +78,7 @@ export async function lintVault(input: {
         errorType: "index_inconsistent",
         pageId: page.pageId,
         detail,
-        errorId: sha256Hex(`${page.pageId}|${detail}`).slice(0, 12),
+        errorId: errorIdOf("index_inconsistent", page.pageId, detail),
       });
     }
   }
@@ -80,7 +89,7 @@ export async function lintVault(input: {
       errorType: "index_inconsistent",
       pageId: "index",
       detail,
-      errorId: sha256Hex(`index|${detail}`).slice(0, 12),
+      errorId: errorIdOf("index_inconsistent", "index", detail),
     });
   } else if (indexContent !== undefined) {
     for (const pageId of pageIds) {
@@ -90,14 +99,28 @@ export async function lintVault(input: {
           errorType: "index_inconsistent",
           pageId: "index",
           detail,
-          errorId: sha256Hex(`index|${detail}`).slice(0, 12),
+          errorId: errorIdOf("index_inconsistent", "index", detail),
         });
       }
     }
   }
   const nowIso = input.now().toISOString();
   if (input.errorBook) {
-    for (const iss of issues) input.errorBook.add(iss.errorType, iss.pageId, iss.detail, nowIso);
+    const activeIds = new Set<string>();
+    for (const iss of issues) {
+      input.errorBook.add(iss.errorType, iss.pageId, iss.detail, nowIso);
+      activeIds.add(errorIdOf(iss.errorType, iss.pageId, iss.detail));
+    }
+    // 复验关闭：确定性校验条目本轮不再出现即视为已修复，推进五阶段并 closed；LLM 建议项保持 open 供人工/后续裁决。
+    for (const entry of input.errorBook.open()) {
+      if (!DETERMINISTIC_ERROR_TYPES.has(entry.errorType)) continue;
+      if (activeIds.has(entry.errorId)) continue;
+      try {
+        input.errorBook.resolve(entry.errorId, "复核通过：awiki_lint 不再报告该问题", nowIso);
+      } catch {
+        /* 历史异常阶段不阻断 lint 报告 */
+      }
+    }
   }
   const staleSourceCount = issues.filter((i) => i.errorType === "stale_source").length;
   return {

@@ -18,6 +18,8 @@ import { getService, type HostLogger } from "./ctx-get";
 export interface HostModelSelection {
   provider: string;
   model: string;
+  /** 宿主模型目录选定的推理强度（官方 GenerateOptions.reasoningEffort，可选）。 */
+  reasoningEffort?: string;
 }
 
 export interface LlmTextRequest {
@@ -95,8 +97,13 @@ export class HostLlmAdapter implements LlmEnhancer {
       if (!raw || typeof raw !== "object") return undefined;
       const provider = asString((raw as Record<string, unknown>).provider);
       const model = asString((raw as Record<string, unknown>).model);
+      const reasoningEffort = asString((raw as Record<string, unknown>).reasoningEffort);
       if (!provider || !model) return undefined;
-      return { provider, model };
+      return {
+        provider,
+        model,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+      };
     } catch {
       return undefined;
     }
@@ -119,6 +126,7 @@ export class HostLlmAdapter implements LlmEnhancer {
       const stream = llm.stream({
         provider: selection.provider,
         model: selection.model,
+        ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
         system: request.system,
         messages: [
           {
@@ -136,6 +144,8 @@ export class HostLlmAdapter implements LlmEnhancer {
       }
       let deltas = "";
       const blocks: string[] = [];
+      let finishKind: string | undefined;
+      let failureCode: string | undefined;
       for await (const raw of stream as AsyncIterable<Record<string, unknown>>) {
         if (!raw || typeof raw !== "object") continue;
         if (raw.type === "text-delta" && typeof raw.text === "string") {
@@ -143,10 +153,28 @@ export class HostLlmAdapter implements LlmEnhancer {
         } else if (raw.type === "block-end") {
           const block = raw.block as Record<string, unknown> | undefined;
           if (block?.type === "text" && typeof block.text === "string") blocks.push(block.text);
+        } else if (raw.type === "finish") {
+          const reasonRaw = raw.reason;
+          if (typeof reasonRaw === "string") {
+            finishKind = reasonRaw;
+          } else if (reasonRaw && typeof reasonRaw === "object") {
+            const reason = reasonRaw as Record<string, unknown>;
+            if (typeof reason.kind === "string") finishKind = reason.kind;
+            const failure = reason.failure as Record<string, unknown> | undefined;
+            if (typeof failure?.code === "string" && failure.code.trim()) {
+              failureCode = failure.code.trim();
+            }
+          }
         }
       }
+      if (timedOut) return { ok: false, reason: "timeout" };
+      // 官方 StreamChunk 终止契约：finish { kind:'error'|'aborted', failure } 即使伴随部分文本也不可当作成功响应。
+      if (finishKind === "aborted") return { ok: false, reason: "llm_aborted" };
+      if (finishKind === "error") {
+        return { ok: false, reason: `llm_error:${cleanInline(failureCode ?? "UNKNOWN", 80)}` };
+      }
       const text = (deltas || blocks.join("")).trim();
-      if (!text) return { ok: false, reason: timedOut ? "timeout" : "empty_response" };
+      if (!text) return { ok: false, reason: "empty_response" };
       return {
         ok: true,
         text,

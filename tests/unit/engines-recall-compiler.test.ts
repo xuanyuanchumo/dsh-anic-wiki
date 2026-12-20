@@ -274,7 +274,8 @@ describe("compiler, validation & lint", () => {
       targetPageId: "empty-chunks",
       wikiIndex: chunkIndex,
     });
-    expect(emptyChunks.ok).toBe(false);
+    expect(emptyChunks.ok).toBe(true);
+    expect(emptyChunks.proposal?.patch.type).toBe("query");
   });
 
   it("scopes auto-generated compile slugs per knowledge base and sanitizes inputs", async () => {

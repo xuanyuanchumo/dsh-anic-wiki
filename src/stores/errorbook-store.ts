@@ -203,6 +203,23 @@ export class ErrorBookStore {
     return this.advance(errorId, "closed", undefined, nowIso);
   }
 
+  /** 复验通过：沿合法五阶段顺序推进至 verify_close 并关闭（已关闭条目直接返回）。 */
+  resolve(errorId: string, constraint: string | undefined, nowIso: string): ErrorBookEntry {
+    let entry = this.require(errorId);
+    if (entry.stage === "closed") return { ...entry };
+    const fallback = constraint?.trim() || "复核通过：问题不再出现";
+    const step = (to: ErrorStage, text?: string): void => {
+      if (ERROR_STAGES.indexOf(entry.stage) < ERROR_STAGES.indexOf(to)) {
+        entry = this.advance(errorId, to, text, nowIso);
+      }
+    };
+    step("attribute");
+    step("constrain", constraint?.trim() || entry.constraint.trim() || fallback);
+    step("inject");
+    step("verify_close", entry.constraint.trim() || fallback);
+    return this.close(errorId, nowIso);
+  }
+
   /** 等待所有排队中的持久化写入完成；写入失败时抛出最近一次错误。 */
   async flush(): Promise<void> {
     while (this.pending) await this.persistChain;

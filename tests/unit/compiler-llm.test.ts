@@ -126,6 +126,9 @@ describe("compiler llm enhancement", () => {
       relatedPageIds: ["other-page"],
     });
     expect(h.validateCalls).toHaveLength(1);
+    expect(h.validateCalls[0]?.relatedPages).toEqual([
+      { pageId: "other-page", summary: "关联页面摘要" },
+    ]);
     expect(h.validateCalls[0]?.body).toContain("- LLM 事实 A [kb:aaaaaaaaaaaaaaaa#0]");
     expect(h.validateCalls[0]?.relatedPages).toEqual([
       { pageId: "other-page", summary: "关联页面摘要" },
@@ -150,7 +153,8 @@ describe("compiler llm enhancement", () => {
     const disabledConfig = setup({ llmEnabled: false });
     const res = await disabledConfig.compiler.compile(disabledConfig.input);
     expect(res.ok).toBe(true);
-    expect(res.degraded).toBeUndefined();
+    expect(res.degraded).toBe(true);
+    expect(res.llmReason).toBe("llm_disabled");
     expect(res.proposal?.patch.summary).toBe("原始摘要");
     expect(res.proposal?.patch.body).toContain("原始 事实一");
     expect(disabledConfig.enhanceCalls).toHaveLength(0);
@@ -244,7 +248,8 @@ describe("compiler llm enhancement", () => {
     let enabled = false;
     const h = setup({ llmEnabled: () => enabled });
     const first = await h.compiler.compile(h.input);
-    expect(first.degraded).toBeUndefined();
+    expect(first.degraded).toBe(true);
+    expect(first.llmReason).toBe("llm_disabled");
     expect(first.proposal?.patch.summary).toBe("原始摘要");
     expect(h.enhanceCalls).toHaveLength(0);
     enabled = true;

@@ -160,6 +160,7 @@ export async function createRuntime(
     wiki,
     proposals,
     errorBook,
+    index,
     now,
     idFactory,
     llm,
