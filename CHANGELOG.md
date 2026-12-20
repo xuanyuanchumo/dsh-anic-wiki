@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
+- 暂无。
+
+## [0.1.0] - 2026-12-20
+
 ### Fixed
 
 - 2026-12-20 测试稳定性（Issue #20，分支 `bugfix/ANIC-20-stabilize-capture-wait`，PR #21 以 rebase 合并为 `main` 提交 `33cbad4`）：
@@ -35,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 稳定性加固：`FileGuard.atomicWrite` 的 `rename` 对 Windows 瞬时占用（`EPERM/EACCES/EBUSY`）退避重试 ≤4 次；`Publisher` 的提案状态回写短暂重试 ≤3 次，仍失败记 `error(scope=proposal_status)` 事件但不回滚已提交页面；`runtime` 捕获提交异常不再吞掉而是抛回 `CaptureQueue` 按 `attempts≤3` 重试，队列重试命中既有 `pending` 提案时重新走一次发布（不重复生成提案），终态提案仍按 `proposal_exists` 幂等跳过；同步数据与存储设计、数学模型 §8.2/§9.3。
   - 测试：新增 `tests/unit/settings-console.test.ts`（7 项）、`tests/unit/console-service.test.ts`（10 项）、`tests/unit/web-console-routes.test.ts`（6 项）、`tests/client/knowledge-settings-panel.test.tsx`（5 项），更新 `workbench*.test.tsx`（6 页签/5 槽位）、`sidebar-panel.test.tsx`（settings 两槽位）与 `client-css.test.ts`（递归全部 CSS 模块）。
   - 文档：新增 [ADR-008](docs/07-决策/ADR-008-受控设置与宿主设置分区.md) 并登记 manifest（28 份）；同步 SRS FR-28/FR-30/新增 FR-31、UC-15/新增 UC-16、研究 01/03/04/05/06、总体架构、数据与存储、宿主契约 §12/§13、核心算法 §10.1、数学模型 §12.2/§13、测试计划、开发指南、发布清单、README/CHANGELOG 与宿主冒烟记录 §2.14。
-  - 验证基线（2026-12-20）：`pnpm run verify` 17 道门禁全绿；测试 44 个文件 230 项通过 + 基准 1 项跳过（共 45 文件 / 231 项）；覆盖率 94.38/85.63/97.57/96.55；`vp check` 221 文件格式化 / 203 文件 0 错误 0 告警；`dist/host.js` 328,250 B、`dist/host.d.ts` 32,335 B、`dist/client.js` 123,261 B（阈值 153,600 B）；隔离真实 DSH `0.3.0-rc.4` 单探针通过（`main` 6 页签/18 SVG/无 emoji/`maxWidth=1120px`、`/kb`/`/settings` 200、未知/全量 kb 400、写路由安全矩阵 403/415/400/405/413/503、配置 revision 0→2→4 与 409 冲突、本地非法值 `postCountDelta=0`、模型空目录降级提示、反馈 `noteHash` 16 位且原文不回显/清空、宿主设置分区打开/关闭，`ERRORS` 仅预期负向 4xx/503 资源日志、stderr 空，见 `docs/05-测试/宿主冒烟记录.md` §2.14）。
+  - 验证基线（2026-12-20）：`pnpm run verify` 17 道门禁全绿；测试 44 个文件 230 项通过 + 基准 1 项跳过（共 45 文件 / 231 项）；覆盖率 94.38/85.63/97.57/96.55；`vp check` 221 文件格式化 / 203 文件 0 错误 0 告警；`dist/host.js` 328,250 B、`dist/host.d.ts` 32,335 B、`dist/client.js` 123,261 B（阈值 153,600 B）；隔离真实 DSH `0.3.0-rc.4` 单探针通过（`main` 6 页签/18 SVG/无 emoji/`maxWidth=1120px`、`/kb`/`/settings` 200、未知/全量 kb 400、写路由安全矩阵 403/415/400/405/413/503、配置 revision 0→2→4 与 409 冲突、本地非法值 `postCountDelta=0`、模型空目录降级提示、反馈 `noteHash` 16 位且原文不回显/清空、宿主设置分区打开/关闭，`ERRORS` 仅预期负向 4xx/503 资源日志、stderr 空，见 `docs/05-测试/宿主冒烟记录.md` §2.14）；分支提交 `2f22692` 经 PR #23（`Closes #22`）以 rebase 合并为 `main` 提交 `bf44aac`，合并后主分支 `pnpm run verify` 17 道门禁全绿且 `pnpm run smoke:git-install` 通过（`ok git-hosted install @bf44aac skipped build scripts and shipped prebuilt dist`）。
 - 2026-12-20 多知识库分型、现代化无表情前端与 DSH 宿主入口差异闭环（Issue #12，分支 `feat/ANIC-12-kb-scopes-modern-ui`）：
   - L0 领域模型 `src/shared/knowledge-bases.ts`：内置冻结 `general`（通用知识库）/`experience`（经验知识库）/`project`（项目知识库），配置 `knowledgeBases.custom[]` 支持最多 16 个自定义扩展库（ID `^[a-z][a-z0-9-]{1,31}$`、label ≤40、description ≤200、`captureMode ∈ off|proposal`）；提供 `normalizeCustomKnowledgeBaseList`、`buildKnowledgeBaseDescriptors`、`normalizeKnowledgeBaseScope`、`pageKnowledgeBaseId`/`documentKnowledgeBaseId`/`inferLegacyKnowledgeBaseId`、`buildKnowledgeBaseSummaries`、`defaultKnowledgeBaseSummaries` 纯函数。
   - 配置：`knowledgeBases.{defaultWrite,recallScope,custom}` 顶层 volatile section；非法/重复/超限项剔除并写入 `config:knowledgeBases.custom`，未知 `defaultWrite` 回退 `general` 并 degraded，未知/非法 `recallScope` 过滤并 degraded；运行时经 `createLiveConfig` 热生效。
@@ -106,7 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 只读 Web 路由搜索参数收紧：`q` 空/超 500 字符返回 400 `missing_q`/`q_too_long`，不再静默截断；`ui.maxSearchResults` 上限从 50 统一为 10；`StatusDto/ProposalDto/SearchResultDto/RecallTraceItem` DTO guards 严格校验；CSS 作用域插件 `scopeCss` 改为字符解析器（逗号逐选择器、递归穿透 `@media/@supports/@container/@layer/@document`、原样保留 `@keyframes` 等）。
 - `session/event` 移除了 `processing` 丢事件标志，改为串行 enqueue 链；补充 jobs 适配器与 worker 的单元/集成测试。
 
-## [0.1.0] - 2026-12-17
+### 初始基线（2026-12-17）
 
 ### Added
 
