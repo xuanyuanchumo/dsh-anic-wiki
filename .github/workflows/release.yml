@@ -16,6 +16,7 @@ on:
       - "dsh-plugin.json"
       - "package.json"
       - "scripts/check-release.mjs"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: read
@@ -35,4 +36,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
       - run: node scripts/check-dist-sync.mjs
-      - run: node scripts/check-release.mjs --tag "${{ github.event.inputs.tag || format('v{0}', '0.1.0') }}"
+      - name: Check release metadata
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="v$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")"
+          fi
+          echo "Checking release tag: $TAG"
+          node scripts/check-release.mjs --tag "$TAG"
