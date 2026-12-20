@@ -1,6 +1,6 @@
 /**
  * 轻量 frontmatter 解析/序列化。
- * 职责：Vault 页面元数据读写；支持字符串、数字、布尔、行内数组与块数组。
+ * 职责：Vault 页面元数据读写；支持字符串、数字、布尔、行内数组、行内对象（JSON）、块数组与单层块映射（如 appliesTo）。
  * 边界：只实现 YAML 子集，不引第三方 YAML 库；不执行任意标签/锚点。
  * 失败模式：缺失/损坏 frontmatter 返回空 data + 原文 body。
  * 质量属性：REL-04、SEC-06、MNT-02。
@@ -43,6 +43,14 @@ function parseScalar(raw: string): unknown {
     }
     return inner.split(",").map((part) => unquote(part));
   }
+  if (s.startsWith("{") && s.endsWith("}")) {
+    try {
+      const parsed: unknown = JSON.parse(s);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {
+      // fall through to string scalar
+    }
+  }
   if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
   return unquote(s);
 }
@@ -71,7 +79,19 @@ export function parseFrontmatter(markdown: string): FrontmatterResult {
     if (item && currentKey) {
       const existing = data[currentKey];
       if (Array.isArray(existing)) existing.push(parseScalar(item[1] ?? ""));
-      else data[currentKey] = [parseScalar(item[1] ?? "")];
+      else if (existing === undefined || existing === null)
+        data[currentKey] = [parseScalar(item[1] ?? "")];
+      continue;
+    }
+    // 单层块映射：`appliesTo:` 后跟缩进的 `language: Java` / `versionRange: ">=17 <21"` 行。
+    const nested = /^\s+([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (nested && currentKey) {
+      const existing = data[currentKey];
+      if (Array.isArray(existing) && existing.length === 0) {
+        data[currentKey] = { [nested[1]!]: parseScalar(nested[2] ?? "") };
+      } else if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+        (existing as Record<string, unknown>)[nested[1]!] = parseScalar(nested[2] ?? "");
+      }
       continue;
     }
     const pair = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);

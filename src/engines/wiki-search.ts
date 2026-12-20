@@ -14,6 +14,14 @@ import { buildCorpusStats, keywordScore } from "../core/page-score";
 import { buildAdjacency, graphDiffusion } from "../core/graph";
 import { isTemporalQuery, temporalScore } from "../core/temporal";
 import { rrfFuse } from "../core/rrf";
+import {
+  evaluateApplicability,
+  evaluateEligibility,
+  inferQueryContext,
+  VERSION_MISMATCH_PENALTY,
+  type AppliesTo,
+  type QueryContext,
+} from "../shared/applicability";
 
 export interface WikiSearchItem {
   pageId: string;
@@ -21,6 +29,11 @@ export interface WikiSearchItem {
   score: number;
   type: string;
   summary: string;
+  /** 页面声明的适用性（若存在）；供工具/前端展示与治理。 */
+  appliesTo?: AppliesTo;
+  /** 查询上下文与页面 appliesTo 不匹配时的软降权标记。 */
+  applicabilityMismatch?: boolean;
+  applicabilityReasons?: string[];
 }
 
 export interface WikiLine {
@@ -35,6 +48,10 @@ export interface WikiSearchOptions {
   temporalOn?: boolean;
   evidenceMeta?: Array<{ id: string; score: number }>;
   nowMs?: number;
+  /** 查询时点（ISO）；设置后过滤 validFrom 晚于该时点的页面，并用该时点判定 validUntil。 */
+  asOf?: string;
+  /** 显式查询上下文；省略时由查询文本保守推断语言/版本。 */
+  queryContext?: QueryContext;
 }
 
 export interface WikiSearchResult {
@@ -42,6 +59,10 @@ export interface WikiSearchResult {
   candidates: BudgetCandidate[];
   lines: Map<string, WikiLine>;
   total: number;
+  queryContext?: QueryContext;
+  asOf?: string;
+  /** 被 as-of/有效期/取代关系硬过滤的页面 ID（仅页面 ID，无正文）。 */
+  ineligiblePageIds?: string[];
 }
 
 export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
@@ -55,7 +76,26 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
   if (pages.length === 0 || terms.length === 0 || topK === 0) {
     return { items, candidates, lines, total: 0 };
   }
-  const fields = pages.map((p) => ({
+  const nowMs = options.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const ineligiblePageIds: string[] = [];
+  const activePages = pages.filter((p) => {
+    const result = evaluateEligibility(p, options.asOf, nowIso);
+    if (!result.eligible) ineligiblePageIds.push(p.pageId);
+    return result.eligible;
+  });
+  if (activePages.length === 0) {
+    return {
+      items,
+      candidates,
+      lines,
+      total: 0,
+      ...(options.asOf ? { asOf: options.asOf } : {}),
+      ...(ineligiblePageIds.length > 0 ? { ineligiblePageIds } : {}),
+    };
+  }
+  const queryContext = inferQueryContext(options.query, options.queryContext);
+  const fields = activePages.map((p) => ({
     pageId: p.pageId,
     title: p.title,
     aliases: p.aliases,
@@ -69,21 +109,20 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
     const score = keywordScore(f, terms, stats);
     if (score > 0) kwScores.set(f.pageId, score);
   }
-  const adjacency = buildAdjacency(pages.map((p) => ({ pageId: p.pageId, body: p.body })));
+  const adjacency = buildAdjacency(activePages.map((p) => ({ pageId: p.pageId, body: p.body })));
   const seeds = new Map(Array.from(kwScores.entries()));
   const graph = new Map(graphDiffusion(seeds, adjacency).map((g) => [g.id, g.score]));
   const temporalOn = options.temporalOn ?? isTemporalQuery(nq.normalized);
-  const nowMs = options.nowMs ?? Date.now();
   const temporal = new Map<string, number>();
   if (temporalOn) {
-    for (const p of pages) {
+    for (const p of activePages) {
       const score = temporalScore(p.updated, nowMs);
       if (score > 0) temporal.set(p.pageId, score);
     }
   }
   const evPage = new Map<string, number>();
   for (const hit of options.evidenceMeta ?? []) {
-    for (const p of pages) {
+    for (const p of activePages) {
       if (p.sources.some((src) => src === hit.id || src.startsWith(`${hit.id}@`))) {
         evPage.set(p.pageId, Math.max(evPage.get(p.pageId) ?? 0, hit.score));
       }
@@ -122,8 +161,23 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
       : []),
   ].filter((lane) => lane.candidates.length > 0);
   const fusedAll = rrfFuse(lanes);
-  const fused = fusedAll.slice(0, topK);
-  const pageById = new Map<string, PageRecord>(pages.map((p) => [p.pageId, p]));
+  const pageById = new Map<string, PageRecord>(activePages.map((p) => [p.pageId, p]));
+  const adjusted = fusedAll
+    .map((item, order) => {
+      const page = pageById.get(item.id);
+      const check = page
+        ? evaluateApplicability(page.appliesTo, queryContext)
+        : { mismatch: false, reasons: [] as string[] };
+      return {
+        ...item,
+        order,
+        score: check.mismatch ? item.score * VERSION_MISMATCH_PENALTY : item.score,
+        mismatch: check.mismatch,
+        reasons: check.reasons,
+      };
+    })
+    .sort((a, b) => b.score - a.score || a.order - b.order);
+  const fused = adjusted.slice(0, topK);
   for (const item of fused) {
     const page = pageById.get(item.id);
     if (!page) continue;
@@ -133,7 +187,8 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
       "…",
     );
     const title = truncateSafe(sanitizeUntrusted(page.title), 80, "…");
-    const line = `- [[${page.pageId}]] ${title} — ${summary}`;
+    const notice = item.mismatch ? `（适用性提示：${item.reasons.join("；")}）` : "";
+    const line = `- [[${page.pageId}]] ${title} — ${summary}${notice}`;
     lines.set(page.pageId, { line, plane: "wiki" });
     candidates.push({
       id: page.pageId,
@@ -148,7 +203,17 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
       score: item.score,
       type: page.type,
       summary: page.summary,
+      ...(page.appliesTo ? { appliesTo: page.appliesTo } : {}),
+      ...(item.mismatch ? { applicabilityMismatch: true, applicabilityReasons: item.reasons } : {}),
     });
   }
-  return { items, candidates, lines, total: fusedAll.length };
+  return {
+    items,
+    candidates,
+    lines,
+    total: adjusted.length,
+    ...(Object.keys(queryContext).length > 0 ? { queryContext } : {}),
+    ...(options.asOf ? { asOf: options.asOf } : {}),
+    ...(ineligiblePageIds.length > 0 ? { ineligiblePageIds } : {}),
+  };
 }

@@ -21,11 +21,16 @@ import type { IntentRouterPort } from "./intent-router";
 import { HeuristicRouter } from "./intent-router";
 import { searchEvidenceHybrid } from "./evidence-search";
 import { searchWikiPages, type WikiSearchItem, type WikiSearchOptions } from "./wiki-search";
+import { inferQueryContext, type QueryContext } from "../shared/applicability";
 
 export interface RecallTraceFull extends RecallTraceItem {
   candidates: Array<{ id: string; plane: "evidence" | "wiki"; score: number }>;
   budget: { max: number; evidence: number; wiki: number };
   kbScope: string[];
+  queryContext?: QueryContext;
+  asOf?: string;
+  applicabilityNotes?: Array<{ pageId: string; reasons: string[] }>;
+  ineligiblePageIds?: string[];
 }
 
 function inKnowledgeBaseScope(pages: PageRecord[], kbIds: string[] | undefined): PageRecord[] {
@@ -176,6 +181,8 @@ export class RecallEngine {
     }
 
     const wikiItems: WikiSearchItem[] = [];
+    let wikiQueryContext: QueryContext | undefined;
+    let wikiIneligible: string[] | undefined;
     if (route === "wiki" || route === "both") {
       const pages = inKnowledgeBaseScope(await this.deps.wiki.listPages(), kbIds);
       const wikiRes = searchWikiPages({
@@ -189,6 +196,8 @@ export class RecallEngine {
       for (const [id, entry] of wikiRes.lines) lines.set(id, entry);
       wikiCandidates.push(...wikiRes.candidates);
       wikiItems.push(...wikiRes.items);
+      wikiQueryContext = wikiRes.queryContext;
+      wikiIneligible = wikiRes.ineligiblePageIds;
     }
 
     const plan = selectBudget({
@@ -199,6 +208,10 @@ export class RecallEngine {
     });
     const messageText = plan.inject ? renderRecallMessage(plan, lines, traceId) : "";
     const latencyMs = Math.max(0, (this.deps.now?.() ?? new Date()).getTime() - started);
+    const applicabilityNotes = wikiItems
+      .filter((i) => i.applicabilityMismatch && i.applicabilityReasons?.length)
+      .map((i) => ({ pageId: i.pageId, reasons: i.applicabilityReasons ?? [] }));
+    const traceContext = wikiQueryContext ?? inferQueryContext(input.query);
     const trace: RecallTraceFull = {
       traceId,
       sessionHash: input.sessionHash ?? "",
@@ -212,6 +225,9 @@ export class RecallEngine {
       degraded: degradedReasons.length > 0,
       createdAt: (this.deps.now?.() ?? new Date()).toISOString(),
       kbScope,
+      ...(Object.keys(traceContext).length > 0 ? { queryContext: traceContext } : {}),
+      ...(applicabilityNotes.length > 0 ? { applicabilityNotes } : {}),
+      ...(wikiIneligible && wikiIneligible.length > 0 ? { ineligiblePageIds: wikiIneligible } : {}),
       candidates: [
         ...evidenceCandidates.map((c) => ({
           id: c.id,
@@ -244,6 +260,7 @@ export class RecallEngine {
       docId?: string;
       mode?: "auto" | "lexical" | "hybrid";
       kbIds?: string[];
+      sourceTypes?: import("../contracts/ports").DocumentSourceType[];
     } = {},
   ): Promise<{ dto: SearchResultDto; degraded: boolean }> {
     return searchEvidenceHybrid(
@@ -267,12 +284,17 @@ export class RecallEngine {
       nowMs?: number;
       pages?: PageRecord[];
       kbIds?: string[];
+      asOf?: string;
+      queryContext?: QueryContext;
     } = {},
   ): Promise<{
     items: WikiSearchItem[];
     total: number;
     degraded: boolean;
     degradedReasons: string[];
+    queryContext?: QueryContext;
+    asOf?: string;
+    ineligiblePageIds?: string[];
   }> {
     const kbIds = options.kbIds;
     const pages = inKnowledgeBaseScope(options.pages ?? (await this.deps.wiki.listPages()), kbIds);
@@ -283,12 +305,17 @@ export class RecallEngine {
       ...(options.temporalOn !== undefined ? { temporalOn: options.temporalOn } : {}),
       ...(options.evidenceMeta ? { evidenceMeta: options.evidenceMeta } : {}),
       ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
+      ...(options.asOf ? { asOf: options.asOf } : {}),
+      ...(options.queryContext ? { queryContext: options.queryContext } : {}),
     });
     return {
       items: res.items,
       total: res.total,
       degraded: false,
       degradedReasons: [],
+      ...(res.queryContext ? { queryContext: res.queryContext } : {}),
+      ...(res.asOf ? { asOf: res.asOf } : {}),
+      ...(res.ineligiblePageIds ? { ineligiblePageIds: res.ineligiblePageIds } : {}),
     };
   }
 }

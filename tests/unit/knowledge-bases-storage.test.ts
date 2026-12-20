@@ -377,6 +377,6 @@ describe("evidence index knowledge-base partition", () => {
     const raw = new DatabaseSync(file);
     const version = raw.prepare("PRAGMA user_version").get() as { user_version?: number };
     raw.close();
-    expect(version.user_version).toBe(2);
+    expect(version.user_version).toBe(3);
   });
 });

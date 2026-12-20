@@ -7,6 +7,7 @@
  */
 import { objectSchema } from "../contracts/tools";
 import { DomainError, failEnvelope, okEnvelope } from "../contracts/errors";
+import { validateAppliesTo } from "../shared/applicability";
 import { PAGE_TYPES } from "../engines/compiler-validation";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optStr } from "./validate";
@@ -18,6 +19,11 @@ const COMPILE_SCHEMA = objectSchema({
   docId: {
     type: "string",
     description: "证据文档 ID（≤128 字符）；省略 chunkIds 时编译该文档前 12 个片段",
+  },
+  workspaceBaseline: {
+    type: "boolean",
+    description:
+      "扫描当前工作区（package.json/README.md/AGENTS.md/docs/*.md）生成 workspace_scan 事实基线证据并编译；独立来源，不与 docId/chunkIds/summary 同用",
   },
   chunkIds: {
     type: "array",
@@ -53,6 +59,22 @@ const COMPILE_SCHEMA = objectSchema({
   },
   useLlm: { type: "boolean", description: "是否请求宿主 LLM 增强（默认关闭，离线回退模板）" },
   kb: { type: "string", description: "目标知识库 ID（缺省保留现有归属，新页取 defaultWrite）" },
+  appliesTo: {
+    type: "object",
+    description:
+      "适用范围：{language?, versionRange?, environment?}，versionRange 为 SemVer 子集（如 >=17 <21）",
+    properties: {
+      language: { type: "string", description: "语言/运行时（如 java/node/python/react）" },
+      versionRange: { type: "string", description: "版本范围（如 >=17 <21、^1.2、17.x）" },
+      environment: { type: "string", description: "环境（如 browser/node/docker）" },
+    },
+  },
+  validFrom: {
+    type: "string",
+    description: "生效起始时点（ISO 日期/时间，可选的 as-of 过滤字段）",
+  },
+  validUntil: { type: "string", description: "失效时点（ISO 日期/时间，<= 查询时点则不再活跃）" },
+  supersededBy: { type: "string", description: "取代当前页面的同库页面 ID（设置该页视为不活跃）" },
 });
 
 function optStringList(
@@ -97,7 +119,31 @@ export function createCompileTool(rt: ToolRuntime) {
     (raw, exec) =>
       guarded(async () => {
         const args = raw === undefined ? {} : asObject(raw);
-        const docId = optStr(args, "docId", 128);
+        const workspaceBaseline = optBool(args, "workspaceBaseline", false);
+        let docId = optStr(args, "docId", 128);
+        let summary = optStr(args, "summary", 4000);
+        let baselineMeta: Record<string, unknown> | undefined;
+        if (workspaceBaseline) {
+          if (docId || args.chunkIds !== undefined || summary) {
+            throw new DomainError(
+              "AW_BAD_REQUEST",
+              "workspaceBaseline 是独立来源，不能与 docId/chunkIds/summary 同时使用",
+              "仅传 workspaceBaseline:true，或移除它改用文档/摘要来源",
+            );
+          }
+          const prepared = await rt.importer.planWorkspaceBaseline();
+          const plan = prepared.plan;
+          const imported =
+            plan.kind === "unchanged" ? plan.result : await rt.importer.executeImport(plan);
+          docId = imported.docId;
+          baselineMeta = {
+            docId,
+            workspaceHash: prepared.baseline.workspaceHash,
+            capturedAt: imported.sourceMeta?.capturedAt ?? prepared.baseline.sourceMeta.capturedAt,
+            scannedFiles: prepared.baseline.scannedFiles,
+            unchanged: plan.kind === "unchanged",
+          };
+        }
         const rawChunkIds = args.chunkIds;
         let chunkIds: number[] | undefined;
         if (rawChunkIds !== undefined && rawChunkIds !== null) {
@@ -134,12 +180,11 @@ export function createCompileTool(rt: ToolRuntime) {
           }
           chunkIds = Array.from(new Set(rawChunkIds as number[]));
         }
-        const summary = optStr(args, "summary", 4000);
         if (!docId && !summary) {
           throw new DomainError(
             "AW_BAD_REQUEST",
-            "awiki_compile 需要至少一个来源：docId、docId+chunkIds 或 summary",
-            "提供 docId（可附 chunkIds）或 summary",
+            "awiki_compile 需要至少一个来源：docId、docId+chunkIds、summary 或 workspaceBaseline",
+            "提供 docId（可附 chunkIds）、summary 或 workspaceBaseline:true",
           );
         }
         if (docId && !chunkIds) {
@@ -174,7 +219,28 @@ export function createCompileTool(rt: ToolRuntime) {
           );
         }
         const useLlm = optBool(args, "useLlm", false);
-        const kb = optToolKb(rt.config, optStr(args, "kb", 40));
+        const kb =
+          optToolKb(rt.config, optStr(args, "kb", 40)) ??
+          (workspaceBaseline ? "project" : undefined);
+        const appliesToCheck =
+          args.appliesTo !== undefined ? validateAppliesTo(args.appliesTo) : undefined;
+        if (appliesToCheck && !appliesToCheck.ok) {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            appliesToCheck.errors[0] ?? "appliesTo 非法",
+            "appliesTo 仅支持 language/versionRange/environment，versionRange 使用 SemVer 子集语法",
+          );
+        }
+        const validFrom = optStr(args, "validFrom", 40);
+        const validUntil = optStr(args, "validUntil", 40);
+        const supersededBy = optStr(args, "supersededBy", 64);
+        if (supersededBy !== undefined && !PAGE_ID_RE.test(supersededBy)) {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            "supersededBy 非合法页面 ID",
+            "使用同库页面的 kebab-case ID（≤64 字符）",
+          );
+        }
         let degraded = false;
         if (useLlm && !rt.config.compilation.llm.enabled) degraded = true;
         const common = {
@@ -187,6 +253,10 @@ export function createCompileTool(rt: ToolRuntime) {
           ...(relatedPageIds ? { relatedPageIds } : {}),
           ...(useLlm ? { useLlm: true } : {}),
           ...(kb ? { kbId: kb } : {}),
+          ...(appliesToCheck?.value ? { appliesTo: appliesToCheck.value } : {}),
+          ...(validFrom !== undefined ? { validFrom } : {}),
+          ...(validUntil !== undefined ? { validUntil } : {}),
+          ...(supersededBy !== undefined ? { supersededBy } : {}),
         };
 
         const result =
@@ -195,6 +265,7 @@ export function createCompileTool(rt: ToolRuntime) {
                 docId,
                 chunkIds,
                 ...common,
+                ...(workspaceBaseline ? { replaceDocumentSources: true } : {}),
                 wikiIndex: { getChunk: (d, c) => rt.index.getChunk(d, c) },
               })
             : await rt.compiler.compile(common);
@@ -217,6 +288,7 @@ export function createCompileTool(rt: ToolRuntime) {
               validation: result.validation,
               ...relatedMeta,
               ...llmMeta,
+              ...(baselineMeta ? { workspaceBaseline: baselineMeta } : {}),
             },
             degraded,
           );
@@ -236,6 +308,7 @@ export function createCompileTool(rt: ToolRuntime) {
               validation: result.validation,
               ...relatedMeta,
               ...llmMeta,
+              ...(baselineMeta ? { workspaceBaseline: baselineMeta } : {}),
             },
             degraded,
           );
@@ -257,6 +330,7 @@ export function createCompileTool(rt: ToolRuntime) {
             validation: result.validation,
             ...relatedMeta,
             ...llmMeta,
+            ...(baselineMeta ? { workspaceBaseline: baselineMeta } : {}),
           },
           degraded,
         );

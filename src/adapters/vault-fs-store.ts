@@ -24,6 +24,7 @@ import {
   normalizeKnowledgeBaseId,
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
+import { mergeApplicabilityFields } from "../shared/applicability";
 import type { FileGuard } from "../stores/file-guard";
 import {
   buildPageFromFiles,
@@ -268,6 +269,7 @@ export class VaultFsStore implements WikiStore {
       sources: mergedSources,
       updated: nowIso,
       contentHash: sha256Hex(body),
+      ...mergeApplicabilityFields(patch, current),
     };
     const extras = found.raw === undefined ? {} : unknownFrontmatter(found.raw);
     const markdown = pageToMarkdown(page, body, extras);

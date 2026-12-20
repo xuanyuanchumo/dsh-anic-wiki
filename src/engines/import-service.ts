@@ -1,7 +1,7 @@
 /**
  * 文档导入服务：路径守卫 → 读取/哈希 → 文本抽取 → 切块 → 单事务替换 → 事件。
  * 职责：幂等导入（相同 sha unchanged）、两阶段 plan/execute 供后台任务分批执行、索引版本变化。
- * 边界：只读允许根内普通文件；不联网；docx/pdf 无提取器时显式不支持。
+ * 边界：文件只读允许根内普通文件；网页仅经宿主可选 webFetch（不直接联网）；docx/pdf 无提取器时显式不支持。
  * 失败模式：越界/超限/格式不支持/冲突均抛 DomainError；索引失败不写 raw 指针。
  * 质量属性：FR-01/03/04/24、UP-01、REL-01、SEC-02。
  */
@@ -9,50 +9,41 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { AnicWikiConfig } from "../config";
 import type { ActivityEvent } from "../contracts/events";
-import type { DocumentExtractor, DocumentInput, LexicalIndex } from "../contracts/ports";
+import type {
+  DocumentExtractor,
+  DocumentInput,
+  DocumentSourceMeta,
+  DocumentSourceType,
+  LexicalIndex,
+} from "../contracts/ports";
 import { DomainError } from "../contracts/errors";
 import { CHUNK_MAX_CHARS, CHUNK_MIN_CHARS } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
 import { splitDocument } from "../core/chunk";
-import {
-  DEFAULT_KB_ID,
-  buildKnowledgeBaseDescriptors,
-  isKnownKnowledgeBaseId,
-  normalizeKnowledgeBaseId,
-} from "../shared/knowledge-bases";
+import { DEFAULT_KB_ID } from "../shared/knowledge-bases";
 import type { FileGuard } from "../stores/file-guard";
+import type {
+  ImportFormat,
+  ImportPlan,
+  ImportResult,
+  PreparedImport,
+  WebFetcher,
+} from "./import-types";
+import {
+  planSyntheticImportWith,
+  planUrlImportWith,
+  resolveImportKbId,
+  type ExtendedImportPlanContext,
+} from "./import-plans";
+import { scanWorkspaceBaseline, type WorkspaceBaseline } from "./workspace-scan";
 
-export type ImportFormat = "auto" | "md" | "txt" | "json" | "yaml" | "docx" | "pdf";
-
-export interface ImportResult {
-  docId: string;
-  sourceName: string;
-  chunks: number;
-  indexed: boolean;
-  sha256: string;
-  outcome: "imported" | "replaced" | "unchanged";
-  degraded: boolean;
-  /** 文档所属知识库。 */
-  kbId: string;
-}
-
-/** 已通过守卫与幂等/冲突检查、可执行（同步或后台）的导入计划。 */
-export interface PreparedImport {
-  kind: "ready";
-  format: Exclude<ImportFormat, "auto">;
-  realPath: string;
-  sourceName: string;
-  bytes: Uint8Array;
-  sha256: string;
-  docId: string;
-  byteSize: number;
-  existing: boolean;
-  replace: boolean;
-  /** 目标知识库（已校验在注册表内）。 */
-  kbId: string;
-}
-
-export type ImportPlan = { kind: "unchanged"; result: ImportResult } | PreparedImport;
+export type {
+  ImportFormat,
+  ImportPlan,
+  ImportResult,
+  PreparedImport,
+  WebFetcher,
+} from "./import-types";
 
 function flattenJson(value: unknown, prefix: string, out: string[]): void {
   if (Array.isArray(value)) {
@@ -113,6 +104,10 @@ export interface ImportServiceDeps {
   onImported?: (info: ImportResult, realPath: string) => Promise<void>;
   /** 可选二进制文档提取适配器（docx/pdf）；缺省/不可用 → AW_IMPORT_UNSUPPORTED。 */
   extractor?: DocumentExtractor;
+  /** 宿主可选 web.fetch 适配器；缺省 → 网页导入 AW_IMPORT_UNSUPPORTED（不直接联网）。 */
+  webFetch?: WebFetcher;
+  /** 当前工作区根目录（工作区事实基线扫描用）；缺省 process.cwd()。 */
+  workspaceDir?: string;
 }
 
 export class ImportService {
@@ -131,8 +126,7 @@ export class ImportService {
     replace?: boolean;
     kbId?: string;
   }): Promise<ImportPlan> {
-    const descriptors = buildKnowledgeBaseDescriptors(this.deps.config.knowledgeBases.custom);
-    const kbId = this.resolveKbId(input.kbId, descriptors);
+    const kbId = resolveImportKbId(this.deps.config, input.kbId);
     const format = detectFormat(input.format ?? "auto", input.path);
     if (format === "docx" || format === "pdf") {
       const can =
@@ -145,7 +139,11 @@ export class ImportService {
         );
       }
     }
-    const { realPath } = await this.deps.guard.resolveReadable(input.path, {
+    // 相对路径按当前工作区解析（工具契约：相对当前工作目录），绝对路径交由 FileGuard 校验
+    const requestedPath = path.isAbsolute(input.path)
+      ? input.path
+      : path.resolve(this.deps.workspaceDir ?? process.cwd(), input.path);
+    const { realPath } = await this.deps.guard.resolveReadable(requestedPath, {
       maxBytes: this.deps.config.evidence.maxSourceBytes,
     });
     const bytes = await fs.readFile(realPath);
@@ -172,6 +170,8 @@ export class ImportService {
         outcome: "unchanged",
         degraded: false,
         kbId,
+        sourceType: "file",
+        sourceMeta: {},
       };
       this.emit({
         type: "ingest",
@@ -203,31 +203,67 @@ export class ImportService {
       existing: Boolean(existing),
       replace: input.replace !== false,
       kbId,
+      sourceType: "file",
+      sourceMeta: {},
     };
   }
 
-  private resolveKbId(
-    requested: string | undefined,
-    descriptors: ReturnType<typeof buildKnowledgeBaseDescriptors>,
-  ): string {
-    const fallback =
-      normalizeKnowledgeBaseId(this.deps.config.knowledgeBases.defaultWrite) ?? DEFAULT_KB_ID;
-    const safeFallback = isKnownKnowledgeBaseId(descriptors, fallback) ? fallback : DEFAULT_KB_ID;
-    if (requested === undefined || requested.trim() === "") return safeFallback;
-    const normalized = normalizeKnowledgeBaseId(requested);
-    if (!normalized || !isKnownKnowledgeBaseId(descriptors, normalized)) {
-      throw new DomainError(
-        "AW_BAD_REQUEST",
-        `未知知识库：${requested.slice(0, 40)}`,
-        "使用 general/experience/project 或配置中声明的自定义知识库 ID",
-      );
-    }
-    return normalized;
+  /** 网页导入计划（实现委托 import-plans，保持单文件 ≤400 行）。 */
+  async planUrlImport(input: {
+    url: string;
+    replace?: boolean;
+    kbId?: string;
+  }): Promise<ImportPlan> {
+    return planUrlImportWith(this.extendedCtx(), input);
+  }
+
+  /** 合成文本导入计划（工作区事实基线等）。 */
+  async planSyntheticImport(input: {
+    docId: string;
+    sourceName: string;
+    sourcePath: string;
+    sourceType: DocumentSourceType;
+    sourceMeta: DocumentSourceMeta;
+    text: string;
+    kbId?: string;
+    replace?: boolean;
+  }): Promise<ImportPlan> {
+    return planSyntheticImportWith(this.extendedCtx(), input);
+  }
+
+  /** 扫描当前工作区生成 workspace_scan 事实基线证据计划（默认落 project 库，仍走正常编译审批）。 */
+  async planWorkspaceBaseline(): Promise<{ plan: ImportPlan; baseline: WorkspaceBaseline }> {
+    const baseline = await scanWorkspaceBaseline(
+      this.deps.guard,
+      this.deps.workspaceDir ?? process.cwd(),
+      this.deps.now().toISOString(),
+    );
+    const plan = await this.planSyntheticImport({
+      docId: baseline.docId,
+      sourceName: baseline.sourceName,
+      sourcePath: baseline.sourcePath,
+      sourceType: "workspace_scan",
+      sourceMeta: baseline.sourceMeta,
+      text: baseline.text,
+      kbId: "project",
+      replace: true,
+    });
+    return { plan, baseline };
+  }
+
+  private extendedCtx(): ExtendedImportPlanContext {
+    return {
+      index: this.deps.index,
+      config: this.deps.config,
+      now: this.deps.now,
+      ...(this.deps.webFetch ? { webFetch: this.deps.webFetch } : {}),
+      emit: (event) => this.emit(event),
+    };
   }
 
   /** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
   async executeImport(plan: PreparedImport): Promise<ImportResult> {
-    const text = await this.extractDocumentText(plan);
+    const text = plan.preprocessedText ?? (await this.extractDocumentText(plan));
     const drafts = splitDocument(text, { max: CHUNK_MAX_CHARS, min: CHUNK_MIN_CHARS });
     const doc: DocumentInput = {
       docId: plan.docId,
@@ -237,6 +273,8 @@ export class ImportService {
       byteSize: plan.byteSize,
       chunks: drafts,
       kbId: plan.kbId,
+      sourceType: plan.sourceType,
+      sourceMeta: plan.sourceMeta,
     };
     const importedAt = this.deps.now().toISOString();
     await this.deps.index.replaceDocument(doc, importedAt);
@@ -251,6 +289,8 @@ export class ImportService {
       outcome,
       degraded: false,
       kbId: plan.kbId,
+      sourceType: plan.sourceType,
+      sourceMeta: plan.sourceMeta,
     };
     if (this.deps.onImported) await this.deps.onImported(result, plan.realPath);
     this.emit({
@@ -329,6 +369,12 @@ export class ImportService {
     kbId?: string;
   }): Promise<ImportResult> {
     const plan = await this.planImport(input);
+    if (plan.kind === "unchanged") return plan.result;
+    return this.executeImport(plan);
+  }
+
+  async importUrl(input: { url: string; replace?: boolean; kbId?: string }): Promise<ImportResult> {
+    const plan = await this.planUrlImport(input);
     if (plan.kind === "unchanged") return plan.result;
     return this.executeImport(plan);
   }

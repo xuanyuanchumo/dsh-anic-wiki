@@ -6,10 +6,11 @@
  * 质量属性：FR-13、REL-05。
  */
 import { objectSchema } from "../contracts/tools";
-import { okEnvelope } from "../contracts/errors";
+import { DomainError, okEnvelope } from "../contracts/errors";
 import { extractWikilinks } from "../core/graph";
 import { truncateSafe } from "../core/sanitize";
 import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
+import { normalizeIsoTimestamp, parseVersion, sanitizeQueryContext } from "../shared/applicability";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optInt, optStr, reqStr } from "./validate";
 import { optToolKb } from "./kb";
@@ -23,6 +24,19 @@ const MEMORY_SEARCH_SCHEMA = objectSchema(
       description: "是否附带证据片段并参与证据 RRF 融合，默认 true",
     },
     kb: { type: "string", description: "限定知识库 ID（缺省检索全部）" },
+    asOf: {
+      type: "string",
+      description: "查询时点（ISO 日期/时间，如 2026-01-01）；过滤该时点未生效/已失效/被取代的页面",
+    },
+    language: {
+      type: "string",
+      description: "显式语言/运行时上下文（如 java/node/react；缺省从 query 保守推断）",
+    },
+    version: {
+      type: "string",
+      description: "显式版本上下文（如 17 或 21.0.1）；版本不匹配仅软降权并标注",
+    },
+    environment: { type: "string", description: "显式环境上下文（如 browser/node/docker）" },
   },
   ["query"],
 );
@@ -40,6 +54,28 @@ export function createMemorySearchTool(rt: ToolRuntime) {
         const includeEvidence = optBool(args, "includeEvidence", true);
         const kb = optToolKb(rt.config, optStr(args, "kb", 40));
         const kbIds = kb ? [kb] : undefined;
+        const rawAsOf = optStr(args, "asOf", 40);
+        const asOf = rawAsOf !== undefined ? normalizeIsoTimestamp(rawAsOf) : undefined;
+        if (rawAsOf !== undefined && !asOf) {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            "asOf 非合法 ISO 日期/时间",
+            "使用如 2026-01-01 或 2026-01-01T00:00:00Z 的时点",
+          );
+        }
+        const rawVersion = optStr(args, "version", 32);
+        if (rawVersion !== undefined && !parseVersion(rawVersion)) {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            "version 非合法数字版本",
+            "使用 17、21.0 或 21.0.1 这类 1–4 段数字版本",
+          );
+        }
+        const queryContext = sanitizeQueryContext({
+          language: optStr(args, "language", 32),
+          version: rawVersion,
+          environment: optStr(args, "environment", 32),
+        });
         const pages = await rt.wiki.listPages();
         const pageById = new Map(pages.map((p) => [p.pageId, p]));
         const degradedReasons: string[] = [];
@@ -63,6 +99,8 @@ export function createMemorySearchTool(rt: ToolRuntime) {
           pages,
           ...(kbIds ? { kbIds } : {}),
           nowMs: rt.now().getTime(),
+          ...(asOf ? { asOf } : {}),
+          ...(Object.keys(queryContext).length > 0 ? { queryContext } : {}),
         });
         const items = wikiRes.items.map((it) => {
           const page = pageById.get(it.pageId);
@@ -75,19 +113,34 @@ export function createMemorySearchTool(rt: ToolRuntime) {
             score: it.score,
             links: page ? extractWikilinks(page.body).slice(0, 12) : [],
             sources: page ? page.sources.slice(0, 12) : [],
+            ...(it.appliesTo ? { appliesTo: it.appliesTo } : {}),
+            ...(it.applicabilityMismatch
+              ? { applicabilityMismatch: true, applicabilityReasons: it.applicabilityReasons ?? [] }
+              : {}),
           };
         });
         const truncated = wikiRes.total > topK;
         const lines = items.length
           ? items.map(
               (it, i) =>
-                `${i + 1}. [[${it.pageId}]] ${it.title}（${it.type}${it.kbId ? `·${it.kbId}` : ""}，score=${it.score.toFixed(3)}）— ${it.summary}`,
+                `${i + 1}. [[${it.pageId}]] ${it.title}（${it.type}${it.kbId ? `·${it.kbId}` : ""}，score=${it.score.toFixed(3)}）— ${it.summary}${it.applicabilityMismatch ? `（适用性提示：${(it.applicabilityReasons ?? []).join("；")}）` : ""}`,
             )
           : ["未找到匹配的 Wiki 页面。"];
+        const context = wikiRes.queryContext ?? queryContext;
         const text = `Wiki 命中 ${items.length} 个页面：\n${lines.join("\n")}`;
         return okEnvelope(
           text,
-          { items, evidence, truncated, degradedReasons },
+          {
+            items,
+            evidence,
+            truncated,
+            degradedReasons,
+            ...(Object.keys(context).length > 0 ? { queryContext: context } : {}),
+            ...(asOf ? { asOf } : {}),
+            ...(wikiRes.ineligiblePageIds?.length
+              ? { ineligiblePageIds: wikiRes.ineligiblePageIds }
+              : {}),
+          },
           degradedReasons.length > 0,
         );
       }),

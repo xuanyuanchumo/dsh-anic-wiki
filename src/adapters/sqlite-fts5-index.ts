@@ -25,67 +25,12 @@ import {
   shouldUseFts5,
 } from "../core/tokenize";
 import { documentKnowledgeBaseId } from "../shared/knowledge-bases";
+import { normalizeDocumentSourceType, sanitizeSourceMeta } from "../shared/document-source";
+import type { DocumentSourceMeta } from "../contracts/ports";
+import { EVIDENCE_SCHEMA_SQL as SCHEMA, num, str, type SqlDatabase } from "./sqlite-schema";
 
-/** 当前 evidence 库结构版本：2 起 documents 增加 kb_id（旧库 open() 时幂等 ALTER 迁移）。 */
-export const EVIDENCE_SCHEMA_VERSION = 2;
-
-interface SqlStatement {
-  run(...params: unknown[]): unknown;
-  all(...params: unknown[]): Array<Record<string, unknown>>;
-  get(...params: unknown[]): Record<string, unknown> | undefined;
-}
-interface SqlDatabase {
-  exec(sql: string): void;
-  prepare(sql: string): SqlStatement;
-  close(): void;
-}
-
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS documents (
-  doc_id TEXT PRIMARY KEY,
-  source_name TEXT NOT NULL,
-  source_path TEXT NOT NULL,
-  sha256 TEXT NOT NULL,
-  byte_size INTEGER NOT NULL,
-  chunk_count INTEGER NOT NULL,
-  imported_at TEXT NOT NULL,
-  kb_id TEXT NOT NULL DEFAULT 'general'
-);
-CREATE TABLE IF NOT EXISTS chunks (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  doc_id TEXT NOT NULL,
-  ordinal INTEGER NOT NULL,
-  heading_path TEXT NOT NULL,
-  content TEXT NOT NULL,
-  content_hash TEXT NOT NULL,
-  start_offset INTEGER NOT NULL,
-  end_offset INTEGER NOT NULL,
-  UNIQUE(doc_id, ordinal)
-);
-CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-  heading_path, content, content='chunks', content_rowid='id', tokenize='trigram'
-);
-CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
-  INSERT INTO chunks_fts(rowid, heading_path, content) VALUES (new.id, new.heading_path, new.content);
-END;
-CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
-  INSERT INTO chunks_fts(chunks_fts, rowid, heading_path, content) VALUES ('delete', old.id, old.heading_path, old.content);
-END;
-CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
-  INSERT INTO chunks_fts(chunks_fts, rowid, heading_path, content) VALUES ('delete', old.id, old.heading_path, old.content);
-  INSERT INTO chunks_fts(rowid, heading_path, content) VALUES (new.id, new.heading_path, new.content);
-END;
-`;
-
-function num(v: unknown): number {
-  return typeof v === "bigint" ? Number(v) : Number(v ?? 0);
-}
-
-function str(v: unknown): string {
-  if (typeof v === "string") return v;
-  if (typeof v === "number" || typeof v === "bigint") return String(v);
-  return "";
-}
+/** 当前 evidence 库结构版本：2 起 documents 增加 kb_id；3 起增加 source_type/source_meta（旧库 open() 时幂等 ALTER）。 */
+export const EVIDENCE_SCHEMA_VERSION = 3;
 
 export class SqliteFts5Index implements LexicalIndex {
   readonly kind = "sqlite-fts5" as const;
@@ -117,7 +62,7 @@ export class SqliteFts5Index implements LexicalIndex {
     }
   }
 
-  /** 幂等迁移：v1 → v2 为 documents 增加 kb_id（默认 general），并写入 user_version。 */
+  /** 幂等迁移：v1 → v2 增加 kb_id；v2 → v3 增加 source_type/source_meta，并写入 user_version。 */
   private migrate(db: SqlDatabase): void {
     const columns = db
       .prepare("PRAGMA table_info(documents)")
@@ -125,6 +70,12 @@ export class SqliteFts5Index implements LexicalIndex {
       .map((row) => str(row.name));
     if (!columns.includes("kb_id")) {
       db.exec("ALTER TABLE documents ADD COLUMN kb_id TEXT NOT NULL DEFAULT 'general';");
+    }
+    if (!columns.includes("source_type")) {
+      db.exec("ALTER TABLE documents ADD COLUMN source_type TEXT NOT NULL DEFAULT 'file';");
+    }
+    if (!columns.includes("source_meta")) {
+      db.exec("ALTER TABLE documents ADD COLUMN source_meta TEXT NOT NULL DEFAULT '{}';");
     }
     db.exec(`PRAGMA user_version = ${EVIDENCE_SCHEMA_VERSION};`);
   }
@@ -143,7 +94,7 @@ export class SqliteFts5Index implements LexicalIndex {
       db.prepare("DELETE FROM chunks WHERE doc_id = ?").run(doc.docId);
       db.prepare("DELETE FROM documents WHERE doc_id = ?").run(doc.docId);
       db.prepare(
-        "INSERT INTO documents(doc_id, source_name, source_path, sha256, byte_size, chunk_count, imported_at, kb_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO documents(doc_id, source_name, source_path, sha256, byte_size, chunk_count, imported_at, kb_id, source_type, source_meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         doc.docId,
         doc.sourceName,
@@ -153,6 +104,8 @@ export class SqliteFts5Index implements LexicalIndex {
         doc.chunks.length,
         importedAt,
         documentKnowledgeBaseId(doc),
+        normalizeDocumentSourceType(doc.sourceType),
+        JSON.stringify(sanitizeSourceMeta(doc.sourceMeta)),
       );
       const insert = db.prepare(
         "INSERT INTO chunks(doc_id, ordinal, heading_path, content, content_hash, start_offset, end_offset) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -187,6 +140,15 @@ export class SqliteFts5Index implements LexicalIndex {
   }
 
   private mapDocument(row: Record<string, unknown>): StoredDocument {
+    let meta: DocumentSourceMeta = {};
+    const rawMeta = str(row.source_meta);
+    if (rawMeta) {
+      try {
+        meta = sanitizeSourceMeta(JSON.parse(rawMeta) as unknown);
+      } catch {
+        meta = {};
+      }
+    }
     return {
       docId: str(row.doc_id),
       sourceName: str(row.source_name),
@@ -196,6 +158,8 @@ export class SqliteFts5Index implements LexicalIndex {
       chunkCount: num(row.chunk_count),
       importedAt: str(row.imported_at),
       kbId: str(row.kb_id) || "general",
+      sourceType: normalizeDocumentSourceType(row.source_type),
+      sourceMeta: meta,
     };
   }
 
@@ -242,6 +206,7 @@ export class SqliteFts5Index implements LexicalIndex {
     const terms = queryTerms(nq.normalized);
     if (terms.length === 0) return [];
     if (query.kbIds !== undefined && query.kbIds.length === 0) return [];
+    if (query.sourceTypes !== undefined && query.sourceTypes.length === 0) return [];
     if (shouldUseFts5(nq.codePointLen)) {
       try {
         const hits = this.searchFts(db, terms, query);
@@ -264,6 +229,10 @@ export class SqliteFts5Index implements LexicalIndex {
     if (query.kbIds !== undefined) {
       clauses.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
       params.push(...query.kbIds);
+    }
+    if (query.sourceTypes !== undefined) {
+      clauses.push(`d.source_type IN (${query.sourceTypes.map(() => "?").join(", ")})`);
+      params.push(...query.sourceTypes.map((t) => normalizeDocumentSourceType(t)));
     }
     const rows = db
       .prepare(
@@ -306,6 +275,10 @@ export class SqliteFts5Index implements LexicalIndex {
     if (query.kbIds !== undefined) {
       filters.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
       params.push(...query.kbIds);
+    }
+    if (query.sourceTypes !== undefined) {
+      filters.push(`d.source_type IN (${query.sourceTypes.map(() => "?").join(", ")})`);
+      params.push(...query.sourceTypes.map((t) => normalizeDocumentSourceType(t)));
     }
     for (const t of terms) {
       const pattern = `%${escapeLike(t)}%`;
@@ -359,7 +332,7 @@ export class SqliteFts5Index implements LexicalIndex {
   async indexHash(): Promise<string> {
     const rows = this.requireDb()
       .prepare(
-        "SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.content_hash AS content_hash, d.kb_id AS kb_id FROM chunks c LEFT JOIN documents d ON d.doc_id = c.doc_id ORDER BY c.doc_id ASC, c.ordinal ASC",
+        "SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.content_hash AS content_hash, d.kb_id AS kb_id, d.source_type AS source_type, d.source_meta AS source_meta FROM chunks c LEFT JOIN documents d ON d.doc_id = c.doc_id ORDER BY c.doc_id ASC, c.ordinal ASC",
       )
       .all();
     return sha256Hex(
@@ -367,6 +340,8 @@ export class SqliteFts5Index implements LexicalIndex {
         rows.map((r) => [
           str(r.doc_id),
           str(r.kb_id) || "general",
+          normalizeDocumentSourceType(r.source_type),
+          str(r.source_meta) || "{}",
           num(r.ordinal),
           str(r.content_hash),
         ]),

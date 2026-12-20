@@ -21,6 +21,7 @@ import {
   normalizeKnowledgeBaseId,
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
+import { normalizeIsoTimestamp, validateAppliesTo } from "../shared/applicability";
 import type { ErrorBookStore } from "../stores/errorbook-store";
 import type { ProposalStore } from "../stores/proposal-store";
 import {
@@ -39,6 +40,13 @@ import {
 } from "./compiler-facts";
 import { SELECT_PAGES_MAX, selectRelatedPages } from "./compiler-select";
 import {
+  cleanLabels,
+  type CompileFromChunksInput,
+  type CompileInput,
+  type CompileResult,
+} from "./compiler-types";
+export type { CompileInput, CompileResult } from "./compiler-types";
+import {
   PAGE_TYPES,
   renderPageMarkdown,
   validatePageDraft,
@@ -49,44 +57,6 @@ import {
 
 export { PAGE_TYPES, renderPageMarkdown, validatePageDraft };
 export type { PageDraftInput, ValidateOptions, ValidationIssue };
-
-function cleanLabels(values: string[] | undefined, maxItems = 20): string[] {
-  const out: string[] = [];
-  if (!Array.isArray(values)) return out;
-  for (const raw of values) {
-    if (typeof raw !== "string") continue;
-    const label = sanitizeInlineText(raw, 80);
-    if (!label || out.includes(label)) continue;
-    out.push(label);
-    if (out.length >= maxItems) break;
-  }
-  return out;
-}
-
-export interface CompileInput {
-  summary?: string;
-  evidence?: CompileEvidence[];
-  targetPageId?: string;
-  title?: string;
-  type?: PageRecord["type"];
-  aliases?: string[];
-  tags?: string[];
-  relatedPageIds?: string[];
-  /** 是否请求宿主 LLM 增强（默认 false；仅在 llmEnabled 且 llm 端口可用时生效）。 */
-  useLlm?: boolean;
-  /** 目标知识库；缺省保留现有页面归属，新页面取 defaultKbId；自动 slug 跨库冲突时追加 kbId 限定。 */
-  kbId?: string;
-}
-
-export interface CompileResult {
-  ok: boolean;
-  proposal?: ProposalRecord;
-  validation: { ok: boolean; errors: ValidationIssue[] };
-  relatedPageIds?: string[];
-  degraded?: boolean;
-  llmReason?: string;
-  llmSuggestions?: DraftLlmSuggestion[];
-}
 
 export interface CompilerDeps {
   wiki: WikiStore;
@@ -238,6 +208,26 @@ export class CompilerEngine {
       summary: truncateSafe(summary.replace(/\s+/g, " "), 200, "…"),
       body,
       sources: refs,
+      ...(input.appliesTo !== undefined
+        ? { appliesTo: input.appliesTo }
+        : existing?.appliesTo
+          ? { appliesTo: existing.appliesTo }
+          : {}),
+      ...(input.validFrom !== undefined
+        ? { validFrom: input.validFrom }
+        : existing?.validFrom
+          ? { validFrom: existing.validFrom }
+          : {}),
+      ...(input.validUntil !== undefined
+        ? { validUntil: input.validUntil }
+        : existing?.validUntil
+          ? { validUntil: existing.validUntil }
+          : {}),
+      ...(input.supersededBy !== undefined
+        ? { supersededBy: input.supersededBy }
+        : existing?.supersededBy
+          ? { supersededBy: existing.supersededBy }
+          : {}),
     };
     const indexContent = await this.deps.wiki.readIndex();
     const checkSource = this.sourceChecker();
@@ -247,7 +237,15 @@ export class CompilerEngine {
       ...(checkSource ? { checkSource } : {}),
       baseSha256: existing?.sha256 ?? null,
       currentSha256: existing?.sha256 ?? null,
-      ...(existing && existing.sources.length > 0 ? { existingSources: existing.sources } : {}),
+      ...(existing && existing.sources.length > 0
+        ? {
+            existingSources: input.allowReplaceSourcesOfDocId
+              ? existing.sources.filter(
+                  (src) => !src.startsWith(`${input.allowReplaceSourcesOfDocId}#`),
+                )
+              : existing.sources,
+          }
+        : {}),
     });
     // 受管 index.md 在原子提交时重建；编译阶段只保留内容/来源/链接类校验（索引一致性由 awiki_lint 复核）。
     const filtered = errors.filter((e) => e.errorType !== "index_inconsistent");
@@ -305,6 +303,16 @@ export class CompilerEngine {
         summary: draft.summary ?? "",
         body,
         sources: refs,
+        ...(draft.appliesTo
+          ? { appliesTo: validateAppliesTo(draft.appliesTo).value ?? draft.appliesTo }
+          : {}),
+        ...(draft.validFrom
+          ? { validFrom: normalizeIsoTimestamp(draft.validFrom) ?? draft.validFrom }
+          : {}),
+        ...(draft.validUntil
+          ? { validUntil: normalizeIsoTimestamp(draft.validUntil) ?? draft.validUntil }
+          : {}),
+        ...(draft.supersededBy ? { supersededBy: draft.supersededBy } : {}),
       },
       kbId,
       sources: refs,
@@ -328,25 +336,7 @@ export class CompilerEngine {
   }
 
   /** 读取索引中的证据片段并编译（供 awiki_compile 使用）。 */
-  async compileFromChunks(input: {
-    docId: string;
-    chunkIds: number[];
-    summary?: string;
-    targetPageId?: string;
-    title?: string;
-    type?: PageRecord["type"];
-    aliases?: string[];
-    tags?: string[];
-    relatedPageIds?: string[];
-    useLlm?: boolean;
-    kbId?: string;
-    wikiIndex: {
-      getChunk: (
-        docId: string,
-        chunkId: number,
-      ) => Promise<{ content: string; contentHash: string; headingPath: string } | undefined>;
-    };
-  }): Promise<CompileResult> {
+  async compileFromChunks(input: CompileFromChunksInput): Promise<CompileResult> {
     if (input.chunkIds.length > 12) {
       throw new DomainError(
         "AW_BAD_REQUEST",
@@ -389,6 +379,11 @@ export class CompilerEngine {
       ...(input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}),
       ...(input.useLlm ? { useLlm: true } : {}),
       ...(input.kbId ? { kbId: input.kbId } : {}),
+      ...(input.appliesTo !== undefined ? { appliesTo: input.appliesTo } : {}),
+      ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
+      ...(input.validUntil !== undefined ? { validUntil: input.validUntil } : {}),
+      ...(input.supersededBy !== undefined ? { supersededBy: input.supersededBy } : {}),
+      ...(input.replaceDocumentSources ? { allowReplaceSourcesOfDocId: input.docId } : {}),
       evidence,
     });
   }

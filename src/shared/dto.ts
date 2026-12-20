@@ -10,6 +10,8 @@ import type {
   KnowledgeBaseKind,
   KnowledgeBaseSummaryDto,
 } from "./knowledge-bases";
+import type { AppliesTo, QueryContext } from "./applicability";
+import type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
 
 export type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
 
@@ -20,6 +22,9 @@ export interface SearchItemDto {
   snippet: string;
   score: number;
   offsets: { start: number; end: number };
+  /** 来源类型与受控元数据（网页 URL/站点/抓取时间、工作区哈希等）；旧索引可缺省。 */
+  sourceType?: DocumentSourceType;
+  sourceMeta?: DocumentSourceMeta;
 }
 
 export interface SearchResultDto {
@@ -42,6 +47,14 @@ export interface RecallTraceItem {
   createdAt: string;
   /** 本次召回生效的知识库范围；缺省/空数组表示全部知识库。 */
   kbScope?: string[];
+  /** 本次召回推断/显式使用的版本查询上下文。 */
+  queryContext?: QueryContext;
+  /** 本次召回使用的 as-of 时点（ISO）。 */
+  asOf?: string;
+  /** 因适用性不匹配被软降权的页面与原因（仅页面 ID + 原因，不含正文）。 */
+  applicabilityNotes?: Array<{ pageId: string; reasons: string[] }>;
+  /** 因 supersededBy/有效期/as-of 被硬过滤的页面 ID。 */
+  ineligiblePageIds?: string[];
 }
 
 export interface RecallTraceDto {
@@ -131,6 +144,8 @@ export interface KnowledgeBaseDocumentItemDto {
   sourceName: string;
   chunkCount: number;
   importedAt: string;
+  /** 来源类型；旧索引可缺省（按 file 处理）。 */
+  sourceType?: DocumentSourceType;
 }
 
 /** 单个知识库详情（/kb?kb=...）：不暴露 sourcePath 等本地路径。 */
@@ -159,6 +174,11 @@ export interface KnowledgeBasePageDetailDto {
   body: string;
   bodyTruncated: boolean;
   degraded: string[];
+  /** 页面适用性/有效期元数据（只读展示；旧 Host 可缺省）。 */
+  appliesTo?: AppliesTo;
+  validFrom?: string;
+  validUntil?: string;
+  supersededBy?: string;
 }
 
 export type RecallRouteSetting = "auto" | "evidence" | "wiki" | "both";

@@ -2,7 +2,7 @@
 title: ADR-005 TypeScript、React 与 Vite+ 统一工具链
 doc_id: adr-005
 status: current
-version: 0.2.3
+version: 0.2.4
 updated: 2026-12-17
 owner: architecture
 source_of_truth:

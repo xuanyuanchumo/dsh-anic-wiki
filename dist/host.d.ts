@@ -103,6 +103,32 @@ interface ActivityEvent {
   type: EventType;
   [key: string]: unknown;
 }
+interface AppliesTo {
+  language?: string;
+  versionRange?: string;
+  environment?: string;
+}
+interface QueryContext {
+  language?: string;
+  version?: string;
+  environment?: string;
+}
+type DocumentSourceType = "file" | "web" | "workspace_scan" | "session_review";
+interface DocumentSourceMeta {
+  sourceUrl?: string;
+  requestedUrl?: string;
+  siteDomain?: string;
+  pageTitle?: string;
+  fetchedAt?: string;
+  statusCode?: number;
+  truncated?: boolean;
+  contentType?: string;
+  workspaceName?: string;
+  workspaceHash?: string;
+  capturedAt?: string;
+  scannedFiles?: string[];
+  extractTool?: string;
+}
 interface ChunkInput {
   ordinal: number;
   headingPath: string;
@@ -120,6 +146,10 @@ interface DocumentInput {
   chunks: ChunkInput[];
   /** 所属知识库；缺省按 general 处理（兼容旧调用方）。 */
   kbId?: string;
+  /** 来源类型；缺省按 file 处理（兼容旧调用方）。 */
+  sourceType?: DocumentSourceType;
+  /** 受控来源元数据（站点/抓取时间/工作区哈希等；不含本地绝对路径）。 */
+  sourceMeta?: DocumentSourceMeta;
 }
 interface StoredDocument {
   docId: string;
@@ -131,6 +161,9 @@ interface StoredDocument {
   importedAt: string;
   /** 所属知识库；旧索引升级后默认 general。 */
   kbId?: string;
+  /** 来源类型；旧索引升级后默认 file。 */
+  sourceType?: DocumentSourceType;
+  sourceMeta?: DocumentSourceMeta;
 }
 interface StoredChunk extends ChunkInput {
   docId: string;
@@ -153,6 +186,8 @@ interface SearchQuery {
   docId?: string;
   /** 限定知识库范围；undefined 表示全部，空数组表示无结果。 */
   kbIds?: string[];
+  /** 限定来源类型；undefined 表示全部，空数组表示无结果。 */
+  sourceTypes?: DocumentSourceType[];
 }
 interface LexicalIndex {
   readonly kind: "sqlite-fts5" | "memory";
@@ -184,6 +219,14 @@ interface PageRecord {
   sha256: string;
   /** 所属知识库；缺省按页面类型推断（project → project，其余 general）。 */
   kbId?: string;
+  /** 适用范围（语言/版本范围/环境），用于检索软降权与健康巡检。 */
+  appliesTo?: AppliesTo;
+  /** 生效起始时点（ISO），as-of 查询过滤。 */
+  validFrom?: string;
+  /** 失效时点（ISO，<= 查询时点则不再活跃）。 */
+  validUntil?: string;
+  /** 被同库页面取代时指向新页面 ID（设置即视为不活跃）。 */
+  supersededBy?: string;
 }
 interface PagePatch {
   operation: "create" | "update" | "append";
@@ -196,6 +239,11 @@ interface PagePatch {
   sources: string[];
   /** 目标知识库；缺省保留现有页面归属，新页面按类型推断。 */
   kbId?: string;
+  /** 适用范围；提案/更新未提供时沿用现有页面值。 */
+  appliesTo?: AppliesTo;
+  validFrom?: string;
+  validUntil?: string;
+  supersededBy?: string;
 }
 interface ProposalRecord {
   proposalId: string;
@@ -503,6 +551,9 @@ interface SearchItemDto {
     start: number;
     end: number;
   };
+  /** 来源类型与受控元数据（网页 URL/站点/抓取时间、工作区哈希等）；旧索引可缺省。 */
+  sourceType?: DocumentSourceType;
+  sourceMeta?: DocumentSourceMeta;
 }
 interface SearchResultDto {
   items: SearchItemDto[];
@@ -527,6 +578,17 @@ interface RecallTraceItem {
   createdAt: string;
   /** 本次召回生效的知识库范围；缺省/空数组表示全部知识库。 */
   kbScope?: string[];
+  /** 本次召回推断/显式使用的版本查询上下文。 */
+  queryContext?: QueryContext;
+  /** 本次召回使用的 as-of 时点（ISO）。 */
+  asOf?: string;
+  /** 因适用性不匹配被软降权的页面与原因（仅页面 ID + 原因，不含正文）。 */
+  applicabilityNotes?: Array<{
+    pageId: string;
+    reasons: string[];
+  }>;
+  /** 因 supersededBy/有效期/as-of 被硬过滤的页面 ID。 */
+  ineligiblePageIds?: string[];
 }
 interface StatusDto {
   version: string;
@@ -622,6 +684,11 @@ interface WikiSearchItem {
   score: number;
   type: string;
   summary: string;
+  /** 页面声明的适用性（若存在）；供工具/前端展示与治理。 */
+  appliesTo?: AppliesTo;
+  /** 查询上下文与页面 appliesTo 不匹配时的软降权标记。 */
+  applicabilityMismatch?: boolean;
+  applicabilityReasons?: string[];
 }
 interface WikiSearchOptions {
   query: string;
@@ -633,6 +700,10 @@ interface WikiSearchOptions {
     score: number;
   }>;
   nowMs?: number;
+  /** 查询时点（ISO）；设置后过滤 validFrom 晚于该时点的页面，并用该时点判定 validUntil。 */
+  asOf?: string;
+  /** 显式查询上下文；省略时由查询文本保守推断语言/版本。 */
+  queryContext?: QueryContext;
 }
 interface RecallTraceFull extends RecallTraceItem {
   candidates: Array<{
@@ -646,6 +717,13 @@ interface RecallTraceFull extends RecallTraceItem {
     wiki: number;
   };
   kbScope: string[];
+  queryContext?: QueryContext;
+  asOf?: string;
+  applicabilityNotes?: Array<{
+    pageId: string;
+    reasons: string[];
+  }>;
+  ineligiblePageIds?: string[];
 }
 interface RecallResult {
   plan: BudgetPlan;
@@ -689,6 +767,7 @@ declare class RecallEngine {
     docId?: string;
     mode?: "auto" | "lexical" | "hybrid";
     kbIds?: string[];
+    sourceTypes?: DocumentSourceType[];
   }): Promise<{
     dto: SearchResultDto;
     degraded: boolean;
@@ -701,14 +780,19 @@ declare class RecallEngine {
     nowMs?: number;
     pages?: PageRecord[];
     kbIds?: string[];
+    asOf?: string;
+    queryContext?: QueryContext;
   }): Promise<{
     items: WikiSearchItem[];
     total: number;
     degraded: boolean;
     degradedReasons: string[];
+    queryContext?: QueryContext;
+    asOf?: string;
+    ineligiblePageIds?: string[];
   }>;
 }
-declare const CAPABILITIES: readonly ["tools", "preStep", "sessionEvent", "sessionRecords", "approval", "jobs", "settings", "webServer", "commands", "systemPromptContext", "llm", "subprocess"];
+declare const CAPABILITIES: readonly ["tools", "preStep", "sessionEvent", "sessionRecords", "approval", "jobs", "settings", "webServer", "commands", "systemPromptContext", "llm", "subprocess", "webFetch"];
 type CapabilityName = (typeof CAPABILITIES)[number];
 interface HostProbeResult {
   present: Record<CapabilityName, boolean>;
@@ -915,6 +999,13 @@ interface CompileInput {
   useLlm?: boolean;
   /** 目标知识库；缺省保留现有页面归属，新页面取 defaultKbId；自动 slug 跨库冲突时追加 kbId 限定。 */
   kbId?: string;
+  /** 适用性/版本治理字段；缺省沿用现有页面值。 */
+  appliesTo?: AppliesTo;
+  validFrom?: string;
+  validUntil?: string;
+  supersededBy?: string;
+  /** 仅当调用方确认整份证据文档已替换时设置：豁免该文档旧来源引用的 unseen_overwrite 覆盖检查。 */
+  allowReplaceSourcesOfDocId?: string;
 }
 interface CompileResult {
   ok: boolean;
@@ -927,6 +1018,19 @@ interface CompileResult {
   degraded?: boolean;
   llmReason?: string;
   llmSuggestions?: DraftLlmSuggestion[];
+}
+interface CompileFromChunksInput extends Omit<CompileInput, "evidence"> {
+  docId: string;
+  chunkIds: number[];
+  /** 证据文档已整体替换（如工作区事实基线更新）：豁免同文档旧来源引用检查。 */
+  replaceDocumentSources?: boolean;
+  wikiIndex: {
+    getChunk: (docId: string, chunkId: number) => Promise<{
+      content: string;
+      contentHash: string;
+      headingPath: string;
+    } | undefined>;
+  };
 }
 interface CompilerDeps {
   wiki: WikiStore;
@@ -950,26 +1054,7 @@ declare class CompilerEngine {
   private sourceChecker;
   compile(input: CompileInput): Promise<CompileResult>;
   /** 读取索引中的证据片段并编译（供 awiki_compile 使用）。 */
-  compileFromChunks(input: {
-    docId: string;
-    chunkIds: number[];
-    summary?: string;
-    targetPageId?: string;
-    title?: string;
-    type?: PageRecord["type"];
-    aliases?: string[];
-    tags?: string[];
-    relatedPageIds?: string[];
-    useLlm?: boolean;
-    kbId?: string;
-    wikiIndex: {
-      getChunk: (docId: string, chunkId: number) => Promise<{
-        content: string;
-        contentHash: string;
-        headingPath: string;
-      } | undefined>;
-    };
-  }): Promise<CompileResult>;
+  compileFromChunks(input: CompileFromChunksInput): Promise<CompileResult>;
 }
 declare const FEEDBACK_KINDS: readonly ["wrong", "missing", "stale", "misjudged"];
 type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
@@ -998,11 +1083,16 @@ interface ImportResult {
   degraded: boolean;
   /** 文档所属知识库。 */
   kbId: string;
+  /** 来源类型（file/web/workspace_scan/session_review）。 */
+  sourceType: DocumentSourceType;
+  /** 受控来源元数据（不含本地绝对路径与凭据）。 */
+  sourceMeta: DocumentSourceMeta;
 }
 /** 已通过守卫与幂等/冲突检查、可执行（同步或后台）的导入计划。 */
 interface PreparedImport {
   kind: "ready";
   format: Exclude<ImportFormat, "auto">;
+  /** 文件为真实路径；网页为最终 URL；合成基线为 `workspace:<hash>`（不暴露本机路径）。 */
   realPath: string;
   sourceName: string;
   bytes: Uint8Array;
@@ -1011,13 +1101,41 @@ interface PreparedImport {
   byteSize: number;
   existing: boolean;
   replace: boolean;
-  /** 目标知识库（已校验在注册表内）。 */
   kbId: string;
+  sourceType: DocumentSourceType;
+  sourceMeta: DocumentSourceMeta;
+  /** 已预处理正文（网页 HTML→文本/工作区基线）；存在时 executeImport 不再走文件抽取。 */
+  preprocessedText?: string;
 }
 type ImportPlan = {
   kind: "unchanged";
   result: ImportResult;
 } | PreparedImport;
+/** 宿主可选 ctx.web.fetch 的规范化结果（由 host 适配器包装异常）。 */
+type WebFetchOutcome = {
+  ok: true;
+  url: string;
+  statusCode: number;
+  kind: "html" | "text";
+  content: string;
+  truncated: boolean;
+} | {
+  ok: false;
+  reason: string;
+  code?: string;
+};
+interface WebFetcher {
+  fetch(url: string): Promise<WebFetchOutcome>;
+}
+interface WorkspaceBaseline {
+  docId: string;
+  sourceName: string;
+  sourcePath: string;
+  text: string;
+  sourceMeta: DocumentSourceMeta;
+  workspaceHash: string;
+  scannedFiles: string[];
+}
 interface ImportServiceDeps {
   index: LexicalIndex;
   guard: FileGuard;
@@ -1027,6 +1145,10 @@ interface ImportServiceDeps {
   onImported?: (info: ImportResult, realPath: string) => Promise<void>;
   /** 可选二进制文档提取适配器（docx/pdf）；缺省/不可用 → AW_IMPORT_UNSUPPORTED。 */
   extractor?: DocumentExtractor;
+  /** 宿主可选 web.fetch 适配器；缺省 → 网页导入 AW_IMPORT_UNSUPPORTED（不直接联网）。 */
+  webFetch?: WebFetcher;
+  /** 当前工作区根目录（工作区事实基线扫描用）；缺省 process.cwd()。 */
+  workspaceDir?: string;
 }
 declare class ImportService {
   private readonly deps;
@@ -1040,13 +1162,40 @@ declare class ImportService {
     replace?: boolean;
     kbId?: string;
   }): Promise<ImportPlan>;
-  private resolveKbId;
+  /** 网页导入计划（实现委托 import-plans，保持单文件 ≤400 行）。 */
+  planUrlImport(input: {
+    url: string;
+    replace?: boolean;
+    kbId?: string;
+  }): Promise<ImportPlan>;
+  /** 合成文本导入计划（工作区事实基线等）。 */
+  planSyntheticImport(input: {
+    docId: string;
+    sourceName: string;
+    sourcePath: string;
+    sourceType: DocumentSourceType;
+    sourceMeta: DocumentSourceMeta;
+    text: string;
+    kbId?: string;
+    replace?: boolean;
+  }): Promise<ImportPlan>;
+  /** 扫描当前工作区生成 workspace_scan 事实基线证据计划（默认落 project 库，仍走正常编译审批）。 */
+  planWorkspaceBaseline(): Promise<{
+    plan: ImportPlan;
+    baseline: WorkspaceBaseline;
+  }>;
+  private extendedCtx;
   /** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
   executeImport(plan: PreparedImport): Promise<ImportResult>;
   private extractDocumentText;
   importDocument(input: {
     path: string;
     format?: ImportFormat;
+    replace?: boolean;
+    kbId?: string;
+  }): Promise<ImportResult>;
+  importUrl(input: {
+    url: string;
     replace?: boolean;
     kbId?: string;
   }): Promise<ImportResult>;

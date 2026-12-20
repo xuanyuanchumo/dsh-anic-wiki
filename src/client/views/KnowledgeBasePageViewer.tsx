@@ -23,6 +23,16 @@ export interface KnowledgeBasePageViewerProps {
 
 export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
   const { selectedPageId, detail, loading, err, onClose, onRetry } = props;
+  const appliesChips: string[] = [];
+  if (detail?.appliesTo) {
+    if (detail.appliesTo.language) appliesChips.push(`语言 ${detail.appliesTo.language}`);
+    if (detail.appliesTo.versionRange) appliesChips.push(`版本 ${detail.appliesTo.versionRange}`);
+    if (detail.appliesTo.environment) appliesChips.push(`环境 ${detail.appliesTo.environment}`);
+  }
+  const lifecycleChips: string[] = [];
+  if (detail?.validFrom) lifecycleChips.push(`生效 ${detail.validFrom}`);
+  if (detail?.validUntil) lifecycleChips.push(`失效 ${detail.validUntil}`);
+  if (detail?.supersededBy) lifecycleChips.push(`已被 ${detail.supersededBy} 取代`);
   return (
     <section className={kbPanel.pageDetail} aria-label="页面内容">
       <div className={kbPanel.pageDetailHead}>
@@ -97,6 +107,34 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
                     {detail.sources.map((source) => (
                       <span key={`source-${source}`} className={panel.codeChip}>
                         {source}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {appliesChips.length > 0 || lifecycleChips.length > 0 ? (
+            <div className={kbPanel.pageMetaGroups}>
+              {appliesChips.length > 0 ? (
+                <div className={kbPanel.pageMetaRow}>
+                  <span className={kbPanel.pageMetaLabel}>适用范围</span>
+                  <span className={panel.badgeRow}>
+                    {appliesChips.map((chip) => (
+                      <span key={`applies-${chip}`} className={panel.badge}>
+                        {chip}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              ) : null}
+              {lifecycleChips.length > 0 ? (
+                <div className={kbPanel.pageMetaRow}>
+                  <span className={kbPanel.pageMetaLabel}>生命周期</span>
+                  <span className={panel.badgeRow}>
+                    {lifecycleChips.map((chip) => (
+                      <span key={`lifecycle-${chip}`} className={panel.badgeMuted}>
+                        {chip}
                       </span>
                     ))}
                   </span>

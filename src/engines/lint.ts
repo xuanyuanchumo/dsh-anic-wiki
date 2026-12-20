@@ -14,6 +14,7 @@ import { errorIdOf } from "../stores/errorbook-store";
 import type { ValidationIssue } from "./compiler";
 import { validatePageDraft } from "./compiler";
 import { makeValidationIssue, validatePageFrontmatter } from "./compiler-validation";
+import { buildHealthReport, type HealthReport } from "./health";
 
 const REF_RE = /^([a-f0-9]{16})#([0-9]+)(?:@([a-f0-9]{16}))?$/;
 const DETERMINISTIC_ERROR_TYPES = new Set<string>([
@@ -31,6 +32,8 @@ export interface LintResult {
   issues: ValidationIssue[];
   errorBookOpen: number;
   staleSourceCount: number;
+  /** 只读健康巡检建议（冲突候选/标签缺失/过期候选），不参与 ok 判定、不自动修改。 */
+  health: HealthReport;
 }
 
 export async function lintVault(input: {
@@ -39,6 +42,7 @@ export async function lintVault(input: {
   errorBook?: ErrorBookStore;
   now: () => Date;
 }): Promise<LintResult> {
+  const nowIso = input.now().toISOString();
   const records: PageSourceRecord[] = input.wiki.listPageSources
     ? await input.wiki.listPageSources()
     : (await input.wiki.listPages()).map((page) => ({ page }));
@@ -141,7 +145,6 @@ export async function lintVault(input: {
       }
     }
   }
-  const nowIso = input.now().toISOString();
   if (input.errorBook) {
     const activeIds = new Set<string>();
     for (const iss of issues) {
@@ -160,12 +163,14 @@ export async function lintVault(input: {
     }
   }
   const staleSourceCount = issues.filter((i) => i.errorType === "stale_source").length;
+  const health = buildHealthReport(pages, nowIso);
   return {
     ok: issues.length === 0,
     pages: pages.length,
     issues,
     errorBookOpen: input.errorBook ? input.errorBook.openCount() : 0,
     staleSourceCount,
+    health,
   };
 }
 

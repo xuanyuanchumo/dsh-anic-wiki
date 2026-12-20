@@ -45,6 +45,12 @@ export const SEARCH_SCHEMA = objectSchema(
     topK: { type: "integer", description: "返回条数 1-10，默认 5" },
     docId: { type: "string", description: "限定文档 ID" },
     kb: { type: "string", description: "限定知识库 ID（general/experience/project 或自定义）" },
+    sourceType: {
+      type: "string",
+      enum: ["file", "web", "workspace_scan", "session_review"],
+      description:
+        "限定来源类型：file 本地文件、web 网页、workspace_scan 工作区基线、session_review 会话复盘",
+    },
   },
   ["query"],
 );

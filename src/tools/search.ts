@@ -8,6 +8,8 @@
 import { SEARCH_SCHEMA } from "../contracts/tools";
 import { DomainError, okEnvelope } from "../contracts/errors";
 import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
+import { isDocumentSourceType, describeDocumentSource } from "../shared/document-source";
+import type { DocumentSourceType } from "../contracts/ports";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optInt, optStr, reqStr } from "./validate";
 import { optToolKb } from "./kb";
@@ -32,11 +34,23 @@ export function createSearchTool(rt: ToolRuntime) {
         const topK = optInt(args, "topK", 1, 10, rt.config.recall.topK) ?? 5;
         const docId = optStr(args, "docId", 128);
         const kb = optToolKb(rt.config, optStr(args, "kb", 40));
+        const sourceTypeRaw = optStr(args, "sourceType", 32);
+        if (sourceTypeRaw !== undefined && !isDocumentSourceType(sourceTypeRaw)) {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            "sourceType 只能为 file/web/workspace_scan/session_review",
+            "改用合法来源类型或省略该参数",
+          );
+        }
+        const sourceTypes: DocumentSourceType[] | undefined = sourceTypeRaw
+          ? [sourceTypeRaw]
+          : undefined;
         const res = await rt.recall.searchEvidence(query, {
           topK,
           mode: modeRaw,
           ...(docId ? { docId } : {}),
           ...(kb ? { kbIds: [kb] } : {}),
+          ...(sourceTypes ? { sourceTypes } : {}),
         });
         const items = res.dto.items;
         const lines = items.map((it, i) => {
@@ -46,7 +60,11 @@ export function createSearchTool(rt: ToolRuntime) {
             "…",
           );
           const heading = truncateSafe(sanitizeUntrusted(it.headingPath || "正文"), 60, "…");
-          return `${i + 1}. [kb:${it.docId}#${it.chunkId}] ${heading} — ${fact}`;
+          const sourceTag =
+            it.sourceType && it.sourceType !== "file"
+              ? ` [${describeDocumentSource(it.sourceType, it.sourceMeta)}]`
+              : "";
+          return `${i + 1}. [kb:${it.docId}#${it.chunkId}]${sourceTag} ${heading} — ${fact}`;
         });
         const head = items.length
           ? `找到 ${items.length} 条证据（${res.degraded ? "降级模式" : "正常"}）：`
@@ -60,7 +78,16 @@ export function createSearchTool(rt: ToolRuntime) {
             surface: "tool:search",
           });
         }
-        return okEnvelope(text, { ...res.dto, query, ...(kb ? { kb } : {}) }, res.degraded);
+        return okEnvelope(
+          text,
+          {
+            ...res.dto,
+            query,
+            ...(kb ? { kb } : {}),
+            ...(sourceTypeRaw ? { sourceType: sourceTypeRaw } : {}),
+          },
+          res.degraded,
+        );
       }),
   );
 }

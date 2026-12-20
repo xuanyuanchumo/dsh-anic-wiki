@@ -17,6 +17,7 @@ import { bm25fScore, countOccurrences, likeScore, normalizeScore } from "../core
 import { canonicalJson, sha256Hex } from "../core/hash";
 import { indexKeys, normalizeQuery, queryTerms, shouldUseFts5 } from "../core/tokenize";
 import { documentKnowledgeBaseId } from "../shared/knowledge-bases";
+import { normalizeDocumentSourceType, sanitizeSourceMeta } from "../shared/document-source";
 
 export class MemoryLexicalIndex implements LexicalIndex {
   readonly kind = "memory" as const;
@@ -70,6 +71,8 @@ export class MemoryLexicalIndex implements LexicalIndex {
       chunkCount: doc.chunks.length,
       importedAt,
       kbId: documentKnowledgeBaseId(doc),
+      sourceType: normalizeDocumentSourceType(doc.sourceType),
+      sourceMeta: sanitizeSourceMeta(doc.sourceMeta),
     });
   }
 
@@ -78,6 +81,13 @@ export class MemoryLexicalIndex implements LexicalIndex {
     if (kbIds.length === 0) return false;
     const kb = this.docs.get(docId)?.kbId ?? "general";
     return kbIds.includes(kb);
+  }
+
+  private matchesSourceTypes(docId: string, sourceTypes: string[] | undefined): boolean {
+    if (sourceTypes === undefined) return true;
+    if (sourceTypes.length === 0) return false;
+    const type = this.docs.get(docId)?.sourceType ?? "file";
+    return sourceTypes.includes(type);
   }
 
   private async deleteDocument(docId: string): Promise<void> {
@@ -136,6 +146,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
     const nq = normalizeQuery(query.query);
     const terms = queryTerms(nq.normalized);
     if (terms.length === 0 || this.chunks.size === 0) return [];
+    if (query.sourceTypes !== undefined && query.sourceTypes.length === 0) return [];
     if (!shouldUseFts5(nq.codePointLen)) return this.searchLikeFallback(terms, query);
     const termData = terms.map((term) => {
       const keys = indexKeys(term);
@@ -180,6 +191,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
       if (!ch || length === undefined) continue;
       if (query.docId && ch.docId !== query.docId) continue;
       if (!this.matchesScope(ch.docId, query.kbIds)) continue;
+      if (!this.matchesSourceTypes(ch.docId, query.sourceTypes)) continue;
       let scoreRaw = 0;
       for (const td of termData) {
         let tfH = 64;
@@ -246,6 +258,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
     for (const ch of this.chunks.values()) {
       if (query.docId && ch.docId !== query.docId) continue;
       if (!this.matchesScope(ch.docId, query.kbIds)) continue;
+      if (!this.matchesSourceTypes(ch.docId, query.sourceTypes)) continue;
       const raw = likeScore(ch.headingPath.toLowerCase(), ch.content.toLowerCase(), lowered);
       if (raw <= 0) continue;
       hits.push({
@@ -283,7 +296,13 @@ export class MemoryLexicalIndex implements LexicalIndex {
     const parts: unknown[] = [];
     for (const d of docs) {
       const chunks = await this.listChunks(d.docId);
-      parts.push([d.docId, d.kbId ?? "general", chunks.map((c) => [c.ordinal, c.contentHash])]);
+      parts.push([
+        d.docId,
+        d.kbId ?? "general",
+        d.sourceType ?? "file",
+        canonicalJson(d.sourceMeta ?? {}),
+        chunks.map((c) => [c.ordinal, c.contentHash]),
+      ]);
     }
     return sha256Hex(canonicalJson(parts));
   }

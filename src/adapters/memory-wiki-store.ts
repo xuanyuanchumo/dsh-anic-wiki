@@ -15,6 +15,7 @@ import {
   normalizeKnowledgeBaseId,
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
+import { mergeApplicabilityFields } from "../shared/applicability";
 import { pageToMarkdown } from "./vault-fs-store";
 
 export class MemoryWikiStore implements WikiStore {
@@ -94,6 +95,7 @@ export class MemoryWikiStore implements WikiStore {
       sources: Array.from(new Set([...(current?.sources ?? []), ...patch.sources])),
       updated: nowIso,
       contentHash: sha256Hex(body),
+      ...mergeApplicabilityFields(patch, current),
     };
     const markdown = pageToMarkdown(page, body);
     if (Buffer.byteLength(markdown, "utf8") > MAX_PAGE_BYTES) {

@@ -1,0 +1,241 @@
+/**
+ * 网页导入与来源元数据测试：URL 防御、HTML→文本、宿主 WebFetcher 边界与来源标签。
+ */
+import { describe, expect, it } from "vite-plus/test";
+import {
+  htmlToText,
+  isBlockedWebHost,
+  prepareWebDocument,
+  validateWebUrl,
+} from "../../src/engines/import-web";
+import {
+  describeDocumentSource,
+  isDocumentSourceType,
+  normalizeDocumentSourceType,
+  sanitizeSourceMeta,
+} from "../../src/shared/document-source";
+import type { WebFetcher, WebFetchOutcome } from "../../src/engines/import-types";
+import { DomainError } from "../../src/contracts/errors";
+
+function errorCode(fn: () => unknown): string | undefined {
+  try {
+    fn();
+  } catch (err) {
+    return err instanceof DomainError ? err.code : "NON_DOMAIN";
+  }
+  return undefined;
+}
+
+async function errorCodeAsync(fn: () => Promise<unknown>): Promise<string | undefined> {
+  try {
+    await fn();
+  } catch (err) {
+    return err instanceof DomainError ? err.code : "NON_DOMAIN";
+  }
+  return undefined;
+}
+
+describe("web URL validation", () => {
+  it("accepts public http/https and strips fragments", () => {
+    const ok = validateWebUrl(" https://Example.com/docs/guide?q=1#section ");
+    expect(ok.requestedUrl).toBe("https://Example.com/docs/guide?q=1#section");
+    expect(ok.url.href).toBe("https://example.com/docs/guide?q=1");
+    expect(validateWebUrl("http://example.com").url.protocol).toBe("http:");
+  });
+
+  it("rejects invalid schemes, credentials, private/metadata hosts and lengths", () => {
+    expect(errorCode(() => validateWebUrl(""))).toBe("AW_BAD_REQUEST");
+    expect(errorCode(() => validateWebUrl("not a url"))).toBe("AW_BAD_REQUEST");
+    expect(errorCode(() => validateWebUrl("ftp://example.com/a"))).toBe("AW_BAD_REQUEST");
+    expect(errorCode(() => validateWebUrl("file:///etc/passwd"))).toBe("AW_BAD_REQUEST");
+    expect(errorCode(() => validateWebUrl("https://user:pass@example.com"))).toBe("AW_PATH_DENIED");
+    expect(errorCode(() => validateWebUrl("http://localhost:8080"))).toBe("AW_PATH_DENIED");
+    expect(errorCode(() => validateWebUrl("https://app.localhost/x"))).toBe("AW_PATH_DENIED");
+    expect(errorCode(() => validateWebUrl("http://127.0.0.1/x"))).toBe("AW_PATH_DENIED");
+    expect(errorCode(() => validateWebUrl("http://10.0.0.2/x"))).toBe("AW_PATH_DENIED");
+    expect(errorCode(() => validateWebUrl("http://172.16.5.4/x"))).toBe("AW_PATH_DENIED");
+    expect(errorCode(() => validateWebUrl("http://192.168.1.1/x"))).toBe("AW_PATH_DENIED");
+    expect(errorCode(() => validateWebUrl("http://169.254.169.254/latest/meta-data"))).toBe(
+      "AW_PATH_DENIED",
+    );
+    expect(errorCode(() => validateWebUrl("http://metadata.google.internal/x"))).toBe(
+      "AW_PATH_DENIED",
+    );
+    expect(errorCode(() => validateWebUrl("http://[::1]/x"))).toBe("AW_PATH_DENIED");
+    expect(errorCode(() => validateWebUrl(`https://example.com/${"a".repeat(2048)}`))).toBe(
+      "AW_BAD_REQUEST",
+    );
+    expect(isBlockedWebHost("service.internal")).toBe(true);
+    expect(isBlockedWebHost("100.64.1.1")).toBe(true);
+    expect(isBlockedWebHost("8.8.8.8")).toBe(false);
+  });
+});
+
+describe("htmlToText and prepareWebDocument", () => {
+  it("extracts title and block text removing scripts/styles/entities", () => {
+    const out = htmlToText(
+      "<html><head><title>Java &amp; Docs</title><style>.x{color:red}</style></head><body><!-- c --><h1>Java 17</h1><script>alert(1)</script><p>密封类&nbsp;与接口 &lt;T&gt; &#x4E2D;</p><noscript>no</noscript></body></html>",
+    );
+    expect(out.title).toBe("Java & Docs");
+    expect(out.text).toContain("Java 17");
+    expect(out.text).toContain("密封类 与接口 <T> 中");
+    expect(out.text).not.toContain("alert(1)");
+    expect(out.text).not.toContain("color:red");
+    expect(out.text).not.toContain("no");
+  });
+
+  it("prepares a web document with metadata via a host fetcher", async () => {
+    const fetcher: WebFetcher = {
+      fetch: async (url) => ({
+        ok: true,
+        url: `${url}#ignored`,
+        statusCode: 200,
+        kind: "html",
+        content: "<title>官方规范</title><p>Java 21 虚拟线程指南</p>",
+        truncated: false,
+      }),
+    };
+    const prepared = await prepareWebDocument(fetcher, "https://docs.example.com/java#top", {
+      maxSourceBytes: 4096,
+      nowIso: "2026-12-20T08:00:00.000Z",
+    });
+    expect(prepared.sourceUrl).toBe("https://docs.example.com/java");
+    expect(prepared.docId).toMatch(/^[a-f0-9]{16}$/);
+    expect(prepared.text).toContain("Java 21 虚拟线程指南");
+    expect(prepared.sourceMeta).toEqual({
+      sourceUrl: "https://docs.example.com/java",
+      requestedUrl: "https://docs.example.com/java#top",
+      siteDomain: "docs.example.com",
+      pageTitle: "官方规范",
+      fetchedAt: "2026-12-20T08:00:00.000Z",
+      statusCode: 200,
+      truncated: false,
+      contentType: "text/html",
+    });
+    expect(prepared.sourceName).toBe("官方规范 - docs.example.com");
+  });
+
+  it("maps fetch failures and unsafe redirects to explicit domain errors", async () => {
+    const base = { maxSourceBytes: 4096, nowIso: "2026-12-20T08:00:00.000Z" };
+    const failing: WebFetcher = {
+      fetch: async () => ({ ok: false, reason: "boom", code: "ENET" }),
+    };
+    expect(
+      await errorCodeAsync(() => prepareWebDocument(failing, "https://example.com", base)),
+    ).toBe("AW_IMPORT_UNSUPPORTED");
+
+    const throwing: WebFetcher = {
+      fetch: async () => {
+        throw Object.assign(new Error("offline"), { code: "EHOST" });
+      },
+    };
+    expect(
+      await errorCodeAsync(() => prepareWebDocument(throwing, "https://example.com", base)),
+    ).toBe("AW_IMPORT_UNSUPPORTED");
+
+    const redirectToLocal: WebFetcher = {
+      fetch: async () =>
+        ({
+          ok: true,
+          url: "http://127.0.0.1/internal",
+          statusCode: 200,
+          kind: "text",
+          content: "secret",
+          truncated: false,
+        }) satisfies WebFetchOutcome,
+    };
+    expect(
+      await errorCodeAsync(() => prepareWebDocument(redirectToLocal, "https://example.com", base)),
+    ).toBe("AW_PATH_DENIED");
+
+    const notFound: WebFetcher = {
+      fetch: async () => ({
+        ok: true,
+        url: "https://example.com",
+        statusCode: 404,
+        kind: "text",
+        content: "missing",
+        truncated: false,
+      }),
+    };
+    expect(
+      await errorCodeAsync(() => prepareWebDocument(notFound, "https://example.com", base)),
+    ).toBe("AW_IMPORT_UNSUPPORTED");
+
+    const empty: WebFetcher = {
+      fetch: async () => ({
+        ok: true,
+        url: "https://example.com",
+        statusCode: 200,
+        kind: "html",
+        content: "<script>only</script>",
+        truncated: false,
+      }),
+    };
+    expect(await errorCodeAsync(() => prepareWebDocument(empty, "https://example.com", base))).toBe(
+      "AW_IMPORT_UNSUPPORTED",
+    );
+
+    const huge: WebFetcher = {
+      fetch: async () => ({
+        ok: true,
+        url: "https://example.com",
+        statusCode: 200,
+        kind: "text",
+        content: "x".repeat(5000),
+        truncated: false,
+      }),
+    };
+    expect(await errorCodeAsync(() => prepareWebDocument(huge, "https://example.com", base))).toBe(
+      "AW_IMPORT_TOO_LARGE",
+    );
+  });
+});
+
+describe("document source metadata", () => {
+  it("sanitizes whitelisted fields and describes source labels", () => {
+    expect(isDocumentSourceType("web")).toBe(true);
+    expect(isDocumentSourceType("other")).toBe(false);
+    expect(normalizeDocumentSourceType("bogus")).toBe("file");
+    expect(normalizeDocumentSourceType("workspace_scan")).toBe("workspace_scan");
+    expect(
+      sanitizeSourceMeta({
+        sourceUrl: "https://example.com/a",
+        siteDomain: "example.com",
+        pageTitle: "Title",
+        fetchedAt: "2026-12-20T08:00:00.000Z",
+        statusCode: 200,
+        truncated: true,
+        workspaceName: "demo",
+        workspaceHash: "abc",
+        scannedFiles: ["package.json", "package.json", "../bad\nname", "README.md", 123],
+        secretPath: "/home/user/secret",
+        sourcePath: "/local/abs",
+        extra: "drop",
+      }),
+    ).toEqual({
+      sourceUrl: "https://example.com/a",
+      siteDomain: "example.com",
+      pageTitle: "Title",
+      fetchedAt: "2026-12-20T08:00:00.000Z",
+      statusCode: 200,
+      truncated: true,
+      workspaceName: "demo",
+      workspaceHash: "abc",
+      scannedFiles: ["package.json", "README.md"],
+    });
+    expect(sanitizeSourceMeta(null)).toEqual({});
+    expect(sanitizeSourceMeta({ statusCode: 100000, truncated: "yes" })).toEqual({});
+    expect(
+      describeDocumentSource("web", { siteDomain: "example.com", pageTitle: "T", fetchedAt: "t" }),
+    ).toBe("网页 example.com《T》，抓取于 t");
+    expect(
+      describeDocumentSource("workspace_scan", {
+        workspaceName: "demo",
+        workspaceHash: "abcdef0123456789",
+      }),
+    ).toBe("工作区基线 demo（abcdef012345）");
+    expect(describeDocumentSource("session_review", undefined)).toBe("会话复盘候选");
+    expect(describeDocumentSource(undefined, undefined)).toBe("本地文件");
+  });
+});

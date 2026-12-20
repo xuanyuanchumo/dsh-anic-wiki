@@ -10,35 +10,46 @@ import { DomainError, okEnvelope } from "../contracts/errors";
 import { ASYNC_IMPORT_THRESHOLD_BYTES } from "../contracts/constants";
 import { extractJobContext } from "../host/jobs-adapter";
 import { makeTool, type ToolRuntime } from "./types";
-import { asObject, guarded, optBool, optStr, reqStr } from "./validate";
+import { asObject, guarded, optBool, optStr } from "./validate";
 import { optToolKb } from "./kb";
 
-const IMPORT_SCHEMA = objectSchema(
-  {
-    path: {
-      type: "string",
-      description: "本地文件绝对路径或相对当前工作目录路径（1-1024 字符）",
-    },
-    format: {
-      type: "string",
-      enum: ["auto", "md", "txt", "yaml", "json", "docx", "pdf"],
-      description: "格式，默认 auto；docx/pdf 需宿主 subprocess 可选适配器",
-    },
-    replace: { type: "boolean", description: "内容变化时是否覆盖旧版本，默认 false" },
-    kb: { type: "string", description: "目标知识库 ID（缺省取配置 defaultWrite）" },
+const IMPORT_SCHEMA = objectSchema({
+  path: {
+    type: "string",
+    description: "本地文件绝对路径或相对当前工作目录路径（1-1024 字符）；与 url 二选一",
   },
-  ["path"],
-);
+  url: {
+    type: "string",
+    description:
+      "网页地址（http/https，≤2048 字符）；经宿主可选 ctx.web.fetch 抓取并转文本，与 path 二选一",
+  },
+  format: {
+    type: "string",
+    enum: ["auto", "md", "txt", "yaml", "json", "docx", "pdf"],
+    description:
+      "本地文件格式，默认 auto；docx/pdf 需宿主 subprocess 可选适配器；url 导入不用此参数",
+  },
+  replace: { type: "boolean", description: "内容变化时是否覆盖旧版本，默认 false" },
+  kb: { type: "string", description: "目标知识库 ID（缺省取配置 defaultWrite）" },
+});
 
 export function createImportTool(rt: ToolRuntime) {
   return makeTool(
     "awiki_import",
-    "导入 Markdown/TXT/YAML/JSON 文档到证据库（docx/pdf 经宿主 subprocess 可选适配器）；按标题分块并建立关键词索引，重复导入未变化文件会被幂等跳过。",
+    "导入本地文档或网页到证据库：本地支持 Markdown/TXT/YAML/JSON（docx/pdf 经宿主 subprocess 可选适配器）；网页经宿主可选 ctx.web.fetch 抓取并提取标题/站点/抓取时间元数据；按标题分块建索引，未变化内容幂等跳过。",
     IMPORT_SCHEMA,
     (raw, exec) =>
       guarded(async () => {
         const args = asObject(raw);
-        const filePath = reqStr(args, "path", 1, 1024);
+        const filePath = optStr(args, "path", 1024);
+        const url = optStr(args, "url", 2048);
+        if ((filePath ? 1 : 0) + (url ? 1 : 0) !== 1) {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            "awiki_import 需要且只能提供 path 或 url 之一",
+            "本地文件传 path；网页传 http/https url",
+          );
+        }
         const fmtRaw = optStr(args, "format", 16);
         const format = fmtRaw === undefined || fmtRaw === "auto" ? "auto" : fmtRaw;
         if (
@@ -52,18 +63,31 @@ export function createImportTool(rt: ToolRuntime) {
         ) {
           throw new DomainError(
             "AW_BAD_REQUEST",
-            "format 仅支持 auto/md/txt/yaml/json/docx/pdf",
+            "format 仅支持 auto/md/txt/json/yaml/docx/pdf",
             "改用支持的格式",
+          );
+        }
+        if (url && format !== "auto") {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            "url 导入自动识别 HTML/文本，不支持显式 format",
+            "移除 format 参数后重试",
           );
         }
         const replace = optBool(args, "replace", false);
         const kb = optToolKb(rt.config, optStr(args, "kb", 40));
-        const plan = await rt.importer.planImport({
-          path: filePath,
-          ...(format !== "auto" ? { format } : {}),
-          replace,
-          ...(kb ? { kbId: kb } : {}),
-        });
+        const plan = filePath
+          ? await rt.importer.planImport({
+              path: filePath,
+              ...(format !== "auto" ? { format } : {}),
+              replace,
+              ...(kb ? { kbId: kb } : {}),
+            })
+          : await rt.importer.planUrlImport({
+              url: url ?? "",
+              replace,
+              ...(kb ? { kbId: kb } : {}),
+            });
         if (plan.kind === "unchanged") {
           const res = plan.result;
           return okEnvelope(
