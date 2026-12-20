@@ -11,6 +11,37 @@ interface ModuleDef {
 }
 
 describe("client loader style lifecycle", () => {
+  it("keeps multiline template literals verbatim without injecting wrapper indentation", () => {
+    const g = window as unknown as { __ModuleLoader__?: { load(def: ModuleDef): void } };
+    const previous = g.__ModuleLoader__;
+    let loaded: ModuleDef | undefined;
+    g.__ModuleLoader__ = {
+      load(def) {
+        loaded = def;
+      },
+    };
+    try {
+      // 模拟压缩器把 `\n` 转义输出为跨行模板字符串的真实形态。
+      const inner =
+        "var encoded = `provider\nmodel`;\n" +
+        "var separator = `\n`;\n" +
+        "module.exports = { encoded, index: encoded.indexOf(separator) };";
+      const wrapped = wrapClientBundle(inner, "");
+      expect(wrapped).toContain(inner);
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
+      new Function(wrapped)();
+      const requireStub = (name: string): never => {
+        throw new Error(`unexpected require: ${name}`);
+      };
+      const exported = loaded!.factory(requireStub);
+      expect(exported.encoded).toBe("provider\nmodel");
+      expect(exported.index).toBe(8);
+    } finally {
+      if (previous) g.__ModuleLoader__ = previous;
+      else Reflect.deleteProperty(g, "__ModuleLoader__");
+    }
+  });
+
   it("reuses the scoped style element and refreshes its CSS on module reload", () => {
     const g = window as unknown as { __ModuleLoader__?: { load(def: ModuleDef): void } };
     const previous = g.__ModuleLoader__;
