@@ -6,7 +6,7 @@
  * 质量属性：FR-28、FR-31、COMPAT-02、REL-05、MNT-01。
  */
 import { UI_MAX_RECALL_TRACES } from "../contracts/constants";
-import type { ProposalRecord } from "../contracts/ports";
+import type { DocumentSourceType, ProposalRecord } from "../contracts/ports";
 import type { ProposalDto, SearchResultDto, StatusDto } from "../shared/dto";
 import { getService, type HostLogger } from "./ctx-get";
 import type { ConsoleService } from "./console-service";
@@ -24,7 +24,12 @@ export interface RuntimeUiDeps {
   recall: {
     searchEvidence(
       query: string,
-      opts: { topK: number; mode: "auto"; kbIds?: string[] },
+      opts: {
+        topK: number;
+        mode: "auto";
+        kbIds?: string[];
+        sourceTypes?: DocumentSourceType[];
+      },
     ): Promise<{ dto: SearchResultDto }>;
     listTraces(limit: number): import("../shared/dto").RecallTraceDto["items"];
   };
@@ -46,11 +51,12 @@ export function mountRuntimeUiRoutes(deps: RuntimeUiDeps): (() => void) | undefi
   if (!webServer) return undefined;
   const services: UiDataServices = {
     status: () => deps.status(),
-    search: async (query, limit, kb) => {
+    search: async (query, limit, kb, sourceType) => {
       const res = await deps.recall.searchEvidence(query, {
         topK: Math.min(limit, deps.maxSearchResults()),
         mode: "auto",
         ...(kb ? { kbIds: [kb] } : {}),
+        ...(sourceType ? { sourceTypes: [sourceType] } : {}),
       });
       return res.dto;
     },

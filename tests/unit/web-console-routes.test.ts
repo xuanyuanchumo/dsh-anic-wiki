@@ -98,6 +98,25 @@ describe("web console routes: reads", () => {
     expect(putDenied.headers.get("allow")).toBe("GET, HEAD, POST");
   });
 
+  it("forwards search sourceType filter and rejects unknown source types", async () => {
+    const services = baseServices();
+    const base = await start(services);
+    const filtered = await fetch(
+      `${base}/api/anic-wiki/search?q=budget&sourceType=web&kb=general&limit=3`,
+    );
+    expect(filtered.status).toBe(200);
+    expect(services.search).toHaveBeenCalledWith("budget", 3, "general", "web");
+
+    const all = await fetch(`${base}/api/anic-wiki/search?q=budget&sourceType=ALL`);
+    expect(all.status).toBe(200);
+    expect(services.search).toHaveBeenLastCalledWith("budget", 5, undefined, undefined);
+
+    const bad = await fetch(`${base}/api/anic-wiki/search?q=budget&sourceType=other`);
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: "invalid_source_type" });
+    expect(services.search).toHaveBeenCalledTimes(2);
+  });
+
   it("returns 503 when optional read services are missing", async () => {
     const base = await start(
       baseServices({ kb: undefined, settings: undefined, listFeedback: undefined }),

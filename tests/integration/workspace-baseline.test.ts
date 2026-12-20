@@ -92,6 +92,13 @@ describe("workspace baseline + health inspection", () => {
       return tool!.execute(args, {}, {});
     };
 
+    const initialLint = await exec("awiki_lint", {});
+    expect((initialLint.data as Record<string, any>).health.baselineDrift).toMatchObject({
+      state: "not_imported",
+      affectedPageIds: [],
+    });
+    expect(initialLint.text).toContain("工作区基线尚未导入");
+
     const first = await exec("awiki_compile", { workspaceBaseline: true });
     expect(first.ok).toBe(true);
     const data = first.data as Record<string, any>;
@@ -104,6 +111,8 @@ describe("workspace baseline + health inspection", () => {
     expect(data.workspaceBaseline.scannedFiles).not.toContain("docs/notes.txt");
     const hash1 = data.workspaceBaseline.workspaceHash as string;
     expect(hash1).toMatch(/^[a-f0-9]{64}$/);
+    const firstPageId = data.pageId as string;
+    expect(data.workspaceBaseline.changed).toBeUndefined();
     expect(approvalCalls()).toBeGreaterThanOrEqual(1);
 
     const doc = await handle.runtime.index.getDocument(data.workspaceBaseline.docId);
@@ -127,6 +136,23 @@ describe("workspace baseline + health inspection", () => {
     const thirdData = third.data as Record<string, any>;
     expect(thirdData.workspaceBaseline.unchanged).toBe(false);
     expect(thirdData.workspaceBaseline.workspaceHash).not.toBe(hash1);
+    expect(thirdData.workspaceBaseline.changed).toBe(true);
+    expect(thirdData.workspaceBaseline.affectedPageIds).toContain(firstPageId);
+    expect(third.text).toContain("工作区基线已变化");
+
+    // 重编译后基线一致；再次修改工作区但未重编译时 lint 报告漂移与受影响页面
+    const lintSynced = await exec("awiki_lint", {});
+    expect((lintSynced.data as Record<string, any>).health.baselineDrift).toMatchObject({
+      state: "unchanged",
+      affectedPageIds: [],
+    });
+    await fs.writeFile(path.join(ws, "README.md"), "# Demo Workspace\n\n新增发布章节。\n");
+    const drifted = await exec("awiki_lint", {});
+    expect((drifted.data as Record<string, any>).health.baselineDrift).toMatchObject({
+      state: "changed",
+      affectedPageIds: expect.arrayContaining([firstPageId]),
+    });
+    expect(drifted.text).toContain("工作区基线漂移");
 
     // 与显式来源互斥
     const conflict = await exec("awiki_compile", { workspaceBaseline: true, summary: "x" });

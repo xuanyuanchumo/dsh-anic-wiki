@@ -14,7 +14,7 @@ import { errorIdOf } from "../stores/errorbook-store";
 import type { ValidationIssue } from "./compiler";
 import { validatePageDraft } from "./compiler";
 import { makeValidationIssue, validatePageFrontmatter } from "./compiler-validation";
-import { buildHealthReport, type HealthReport } from "./health";
+import { buildHealthReport, type HealthReport, type WorkspaceBaselineProbe } from "./health";
 
 const REF_RE = /^([a-f0-9]{16})#([0-9]+)(?:@([a-f0-9]{16}))?$/;
 const DETERMINISTIC_ERROR_TYPES = new Set<string>([
@@ -41,6 +41,8 @@ export async function lintVault(input: {
   index?: LexicalIndex;
   errorBook?: ErrorBookStore;
   now: () => Date;
+  /** 可选的工作区基线探测（由工具层计算，缺省时 health 不含 baselineDrift）。 */
+  workspaceBaseline?: WorkspaceBaselineProbe;
 }): Promise<LintResult> {
   const nowIso = input.now().toISOString();
   const records: PageSourceRecord[] = input.wiki.listPageSources
@@ -163,7 +165,7 @@ export async function lintVault(input: {
     }
   }
   const staleSourceCount = issues.filter((i) => i.errorType === "stale_source").length;
-  const health = buildHealthReport(pages, nowIso);
+  const health = buildHealthReport(pages, nowIso, input.workspaceBaseline);
   return {
     ok: issues.length === 0,
     pages: pages.length,

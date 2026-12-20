@@ -186,4 +186,33 @@ describe("ui-api helpers", () => {
       message: "响应不是合法 JSON",
     });
   });
+
+  it("forwards kb and sourceType in search URLs and maps invalid source type errors", async () => {
+    let seenUrl = "";
+    const api = createUiApi("/api/anic-wiki", async (url) => {
+      seenUrl = url;
+      return new Response(JSON.stringify({ items: [], truncated: false, degradedReasons: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    await api.search("预算", 5, undefined, "project", "web");
+    expect(seenUrl).toBe(
+      "/api/anic-wiki/search?q=%E9%A2%84%E7%AE%97&limit=5&kb=project&sourceType=web",
+    );
+    await api.search("预算", 5);
+    expect(seenUrl).toBe("/api/anic-wiki/search?q=%E9%A2%84%E7%AE%97&limit=5");
+    const bad = createUiApi(
+      "/api/anic-wiki",
+      async () =>
+        new Response(JSON.stringify({ error: "invalid_source_type" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    await expect(bad.search("x", 5)).rejects.toMatchObject({
+      code: "AW_BAD_REQUEST",
+      message: "来源类型无效",
+    });
+  });
 });

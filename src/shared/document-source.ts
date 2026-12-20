@@ -3,6 +3,7 @@
  * 边界：仅白名单字段与长度限制；不含正文/本地绝对路径/凭据；未知字段丢弃。
  */
 import type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
+export type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
 
 export const DOCUMENT_SOURCE_TYPES: readonly DocumentSourceType[] = [
   "file",
@@ -10,6 +11,18 @@ export const DOCUMENT_SOURCE_TYPES: readonly DocumentSourceType[] = [
   "workspace_scan",
   "session_review",
 ];
+
+/** 来源类型的简短中文标签（UI 徽标/筛选项统一文案，不暴露路径或元数据）。 */
+export const DOCUMENT_SOURCE_LABELS: Readonly<Record<DocumentSourceType, string>> = {
+  file: "本地文件",
+  web: "网页",
+  workspace_scan: "工作区基线",
+  session_review: "会话复盘",
+};
+
+export function documentSourceTypeLabel(value: DocumentSourceType | undefined): string {
+  return DOCUMENT_SOURCE_LABELS[normalizeDocumentSourceType(value)];
+}
 
 export function isDocumentSourceType(value: unknown): value is DocumentSourceType {
   return typeof value === "string" && (DOCUMENT_SOURCE_TYPES as readonly string[]).includes(value);

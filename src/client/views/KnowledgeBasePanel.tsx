@@ -18,6 +18,7 @@ import {
   defaultKnowledgeBaseSummaries,
 } from "../../shared/knowledge-bases";
 import { PROJECT_LINKS, PROJECT_REPO_SLUG } from "../../shared/project-info";
+import { documentSourceTypeLabel } from "../../shared/document-source";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon } from "./Icon";
 import { KnowledgeBasePageViewer } from "./KnowledgeBasePageViewer";
@@ -361,7 +362,9 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
                     <li key={doc.docId} className={panel.listItem}>
                       <div className={panel.listItemHead}>
                         <span className={panel.listTitle}>{doc.sourceName}</span>
-                        <span className={panel.badgeMuted}>{doc.chunkCount} 片段</span>
+                        <span className={panel.badgeMuted}>
+                          {documentSourceTypeLabel(doc.sourceType)} · {doc.chunkCount} 片段
+                        </span>
                       </div>
                       <div className={panel.listMeta}>
                         <span className={panel.codeChip}>{doc.docId}</span>

@@ -32,11 +32,18 @@ import {
   WRITE_REQUEST_HEADER_VALUE,
 } from "../shared/settings";
 import { BUILTIN_KNOWLEDGE_BASES, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
+import { isDocumentSourceType } from "../shared/document-source";
+import type { DocumentSourceType } from "../contracts/ports";
 import { header, readJsonBody } from "./web-body";
 
 export interface UiDataServices {
   status(): Promise<StatusDto>;
-  search(query: string, limit: number, kb?: string): Promise<SearchResultDto>;
+  search(
+    query: string,
+    limit: number,
+    kb?: string,
+    sourceType?: DocumentSourceType,
+  ): Promise<SearchResultDto>;
   recall(limit: number): Promise<RecallTraceDto>;
   proposals(limit: number): Promise<ProposalDto>;
   /** 单知识库详情（页面/文档清单，不暴露本地路径）；缺失时返回 503。 */
@@ -278,7 +285,16 @@ export function createUiHandler(
           sendJson(res, 400, { error: "unknown_kb" }, headOnly);
           return;
         }
-        sendJson(res, 200, await services.search(rawQ, limit, parsedKb.kb), headOnly);
+        const rawSourceType = (url.searchParams.get("sourceType") ?? "").trim().toLowerCase();
+        if (rawSourceType && rawSourceType !== "all" && !isDocumentSourceType(rawSourceType)) {
+          sendJson(res, 400, { error: "invalid_source_type" }, headOnly);
+          return;
+        }
+        const sourceType =
+          rawSourceType && rawSourceType !== "all"
+            ? (rawSourceType as DocumentSourceType)
+            : undefined;
+        sendJson(res, 200, await services.search(rawQ, limit, parsedKb.kb, sourceType), headOnly);
         return;
       }
       if (sub === "/recall") {

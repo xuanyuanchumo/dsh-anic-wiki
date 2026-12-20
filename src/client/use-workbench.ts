@@ -11,6 +11,7 @@ import { createUiApi, resolveUiPrefix, type UiFetcher } from "./api";
 import type { ProposalDto, RecallTraceDto, SearchResultDto } from "../shared/dto";
 import { MAX_QUERY_CHARS, UI_REFRESH_INTERVAL_MS } from "../contracts/constants";
 import { isValidRefreshIntervalMs } from "../shared/ui-api";
+import { isDocumentSourceType } from "../shared/document-source";
 import type { ErrorInfo } from "./views/ErrorBox";
 import type { WorkbenchTabId } from "./views/WorkbenchChrome";
 import { cancelController, clampMaxResults, isAbort, toErrorInfo } from "./workbench-utils";
@@ -48,13 +49,14 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
   const [query, setQuery] = useState("");
   const [searchLimit, setSearchLimit] = useState(() => Math.min(5, maxResults));
   const [kbFilter, setKbFilter] = useState("all");
+  const [sourceTypeFilter, setSourceTypeFilter] = useState("all");
   const [lastQuery, setLastQuery] = useState("");
   const [searchResult, setSearchResult] = useState<SearchResultDto | null>(null);
   const [searchErr, setSearchErr] = useState<ErrorInfo | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const searchAbort = useRef<AbortController | null>(null);
-  /** 上次成功结果对应的检索范围，用于切换范围后阻止展示带新标签的陈旧结果。 */
-  const searchResultScopeRef = useRef("all");
+  /** 上次成功结果对应的检索范围（kb|sourceType），用于切换范围后阻止展示带新标签的陈旧结果。 */
+  const searchResultScopeRef = useRef("all|all");
 
   const [recall, setRecall] = useState<RecallTraceDto | null>(null);
   const [recallErr, setRecallErr] = useState<ErrorInfo | null>(null);
@@ -161,13 +163,15 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
 
   const runSearch = (
     e?: FormEvent,
-    overrides?: { query?: string; limit?: number; kb?: string },
+    overrides?: { query?: string; limit?: number; kb?: string; sourceType?: string },
   ): Promise<void> => {
     e?.preventDefault();
     const raw = overrides?.query ?? query;
     const q = raw.trim();
     const scope = overrides?.kb ?? kbFilter;
     const kb = scope !== "all" ? scope : undefined;
+    const sourceScope = overrides?.sourceType ?? sourceTypeFilter;
+    const sourceType = isDocumentSourceType(sourceScope) ? sourceScope : undefined;
     const reject = (text: string, fix: string): Promise<void> => {
       cancelController(searchAbort);
       setSearchLoading(false);
@@ -188,12 +192,13 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     setSearchLoading(true);
     setSearchErr(null);
     if (q !== lastQuery) setLastQuery(q);
-    if (q !== lastQuery || scope !== searchResultScopeRef.current) setSearchResult(null);
+    const scopeKey = `${scope}|${sourceScope}`;
+    if (q !== lastQuery || scopeKey !== searchResultScopeRef.current) setSearchResult(null);
     return api
-      .search(q, limit, ac.signal, kb)
+      .search(q, limit, ac.signal, kb, sourceType)
       .then((dto) => {
         if (!ac.signal.aborted && aliveRef.current) {
-          searchResultScopeRef.current = scope;
+          searchResultScopeRef.current = scopeKey;
           setSearchResult(dto);
         }
       })
@@ -231,6 +236,13 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     setKbFilter(next);
     if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
       void runSearch(undefined, { query: lastQuery, limit: searchLimit, kb: next });
+    }
+  };
+
+  const changeSourceTypeFilter = (next: string): void => {
+    setSourceTypeFilter(next);
+    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
+      void runSearch(undefined, { query: lastQuery, limit: searchLimit, sourceType: next });
     }
   };
 
@@ -304,6 +316,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     maxResults,
     kbFilter,
     changeKbFilter,
+    sourceTypeFilter,
+    changeSourceTypeFilter,
     searchInKb,
     runSearch,
     changeSearchLimit,

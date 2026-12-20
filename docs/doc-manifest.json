@@ -1,6 +1,6 @@
 {
   "manifestVersion": "1",
-  "docVersion": "0.2.4",
+  "docVersion": "0.2.5",
   "updated": "2026-12-20",
   "docs": [
     {
@@ -8,203 +8,203 @@
       "path": "README.md",
       "title": "dsh-anic-wiki 研究卷",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "docs-index",
       "path": "docs/README.md",
       "title": "文档中心",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "res-qa",
       "path": "docs/01-研究/01-质量属性研究.md",
       "title": "质量属性研究",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "res-reference",
       "path": "docs/01-研究/02-参考对标与宿主契约.md",
       "title": "参考对标与宿主契约",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "res-workflow",
       "path": "docs/01-研究/03-开发与发布工作流规范.md",
       "title": "开发与发布工作流规范",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "res-trace",
       "path": "docs/01-研究/04-追溯矩阵与路线图.md",
       "title": "追溯矩阵与路线图",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "res-upstream",
       "path": "docs/01-研究/05-上游源码解剖与整合方案.md",
       "title": "上游源码解剖与整合方案",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "res-kb-entry-matrix",
       "path": "docs/01-研究/06-多知识库分型与宿主入口能力差异.md",
       "title": "多知识库分型与宿主入口能力差异",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "res-evolution-governance",
       "path": "docs/01-研究/07-知识演进与多源治理愿景评估.md",
       "title": "知识演进与多源治理愿景评估",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "req-srs",
       "path": "docs/01-需求/01-需求规格说明.md",
       "title": "需求规格说明",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "req-scenarios",
       "path": "docs/01-需求/02-验收用例与场景.md",
       "title": "验收用例与场景",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "design-architecture",
       "path": "docs/02-总体设计/01-总体架构设计.md",
       "title": "总体架构设计",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "design-data",
       "path": "docs/02-总体设计/02-数据与存储设计.md",
       "title": "数据与存储设计",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "design-host",
       "path": "docs/03-详细设计/01-宿主集成与契约设计.md",
       "title": "宿主集成与契约设计",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "design-core",
       "path": "docs/03-详细设计/02-核心算法与工具设计.md",
       "title": "核心算法与工具设计",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "design-math",
       "path": "docs/03-详细设计/03-数学模型与算法规格.md",
       "title": "数学模型与算法规格",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "dev-guide",
       "path": "docs/04-开发/01-开发指南.md",
       "title": "开发指南",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "test-plan",
       "path": "docs/05-测试/01-测试计划与用例矩阵.md",
       "title": "测试计划与用例矩阵",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "host-smoke-record",
       "path": "docs/05-测试/宿主冒烟记录.md",
       "title": "宿主冒烟记录",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "bench-record",
       "path": "docs/05-测试/基准记录.md",
       "title": "基准记录",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "release-guide",
       "path": "docs/06-发布/01-发布流程与检查清单.md",
       "title": "发布流程与检查清单",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "adr-001",
       "path": "docs/07-决策/ADR-001-双平面分治与单裁决器.md",
       "title": "ADR-001 双平面分治与单裁决器",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "adr-002",
       "path": "docs/07-决策/ADR-002-证据存储可插拔与降级可见.md",
       "title": "ADR-002 证据存储可插拔与降级可见",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "adr-003",
       "path": "docs/07-决策/ADR-003-可观测性双通道与隐私边界.md",
       "title": "ADR-003 可观测性双通道与隐私边界",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "adr-004",
       "path": "docs/07-决策/ADR-004-编译写入两阶段审批.md",
       "title": "ADR-004 编译写入两阶段审批",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "adr-005",
       "path": "docs/07-决策/ADR-005-TypeScript与React工具链.md",
       "title": "ADR-005 TypeScript、React 与 Vite+ 统一工具链",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "adr-006",
       "path": "docs/07-决策/ADR-006-客户端双入口与左侧栏全局面板.md",
       "title": "ADR-006 客户端双入口：会话页签与左侧栏全局面板",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "adr-007",
       "path": "docs/07-决策/ADR-007-多知识库分型与无表情现代前端.md",
       "title": "ADR-007 多知识库分型与无表情现代前端",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "id": "adr-008",
       "path": "docs/07-决策/ADR-008-受控设置与宿主设置分区.md",
       "title": "ADR-008 受控设置、默认模型切换与宿主设置分区",
       "status": "current",
-      "version": "0.2.4"
+      "version": "0.2.5"
     }
   ]
 }

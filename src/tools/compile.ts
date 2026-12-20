@@ -9,6 +9,7 @@ import { objectSchema } from "../contracts/tools";
 import { DomainError, failEnvelope, okEnvelope } from "../contracts/errors";
 import { validateAppliesTo } from "../shared/applicability";
 import { PAGE_TYPES } from "../engines/compiler-validation";
+import { collectBaselineAffectedPages } from "../engines/health";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optStr } from "./validate";
 import { optToolKb } from "./kb";
@@ -133,8 +134,16 @@ export function createCompileTool(rt: ToolRuntime) {
           }
           const prepared = await rt.importer.planWorkspaceBaseline();
           const plan = prepared.plan;
+          const previous = await rt.index
+            .getDocument(prepared.baseline.docId)
+            .catch(() => undefined);
           const imported =
             plan.kind === "unchanged" ? plan.result : await rt.importer.executeImport(plan);
+          const changed =
+            previous !== undefined && plan.kind === "ready" && previous.sha256 !== plan.sha256;
+          const affectedPageIds = changed
+            ? collectBaselineAffectedPages(await rt.wiki.listPages(), prepared.baseline.docId)
+            : [];
           docId = imported.docId;
           baselineMeta = {
             docId,
@@ -142,6 +151,7 @@ export function createCompileTool(rt: ToolRuntime) {
             capturedAt: imported.sourceMeta?.capturedAt ?? prepared.baseline.sourceMeta.capturedAt,
             scannedFiles: prepared.baseline.scannedFiles,
             unchanged: plan.kind === "unchanged",
+            ...(changed ? { changed: true, affectedPageIds } : {}),
           };
         }
         const rawChunkIds = args.chunkIds;
@@ -296,8 +306,18 @@ export function createCompileTool(rt: ToolRuntime) {
         const proposal = result.proposal;
         const pub = await rt.publishProposal(proposal, exec);
         if (pub.status === "committed") {
+          const changedAffected =
+            baselineMeta?.changed === true && Array.isArray(baselineMeta.affectedPageIds)
+              ? (baselineMeta.affectedPageIds as string[])
+              : [];
+          const driftHint =
+            baselineMeta?.changed !== true
+              ? ""
+              : changedAffected.length > 0
+                ? `工作区基线已变化，以下页面仍引用旧基线需复核：${changedAffected.join("、")}。`
+                : "工作区基线已变化，当前没有页面引用旧基线。";
           return okEnvelope(
-            `已编译并写入页面 ${proposal.targetPageId}（提案 ${proposal.proposalId}）。`,
+            `已编译并写入页面 ${proposal.targetPageId}（提案 ${proposal.proposalId}）。${driftHint}`,
             {
               committed: true,
               proposalId: proposal.proposalId,

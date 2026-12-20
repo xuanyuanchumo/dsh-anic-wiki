@@ -1184,6 +1184,8 @@ declare class ImportService {
     plan: ImportPlan;
     baseline: WorkspaceBaseline;
   }>;
+  /** 只读探测当前工作区基线（不导入、不抛错；无可用工作区或扫描失败返回 undefined）。 */
+  peekWorkspaceBaseline(): Promise<WorkspaceBaseline | undefined>;
   private extendedCtx;
   /** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
   executeImport(plan: PreparedImport): Promise<ImportResult>;

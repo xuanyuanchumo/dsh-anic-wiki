@@ -10,18 +10,92 @@ import type { WebFetcher } from "./import-types";
 
 export const MAX_WEB_URL_LENGTH = 2048;
 
-function isPrivateIPv4(host: string): boolean {
+/** 解析点分十进制 IPv4 为 32 位无符号整数；非法返回 undefined。 */
+function parseIPv4(host: string): number | undefined {
   const parts = host.split(".");
-  if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return false;
+  if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return undefined;
   const nums = parts.map((p) => Number.parseInt(p, 10));
-  if (nums.some((n) => n < 0 || n > 255)) return false;
-  const [a, b] = nums as [number, number, number, number];
+  if (nums.some((n) => n < 0 || n > 255)) return undefined;
+  const [a, b, c, d] = nums as [number, number, number, number];
+  return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
+}
+
+/** 非公网 IPv4 判定（IANA 特殊用途地址段 + 保留/组播/广播，含 CGNAT/文档/基准/6to4）。 */
+function isNonPublicIPv4(n: number): boolean {
+  const a = n >>> 24;
+  const b = (n >>> 16) & 0xff;
+  const c = (n >>> 8) & 0xff;
   if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 88 && c === 99) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
   if (a >= 224) return true;
+  return false;
+}
+
+/** 解析 IPv6 字面量为 8 个 16 位分组（支持 :: 压缩与末尾内嵌 IPv4）；非法返回 undefined。 */
+function parseIPv6Groups(raw: string): number[] | undefined {
+  const input = raw.toLowerCase();
+  const dbl = input.indexOf("::");
+  if (dbl >= 0 && dbl !== input.lastIndexOf("::")) return undefined;
+  const head = dbl >= 0 ? input.slice(0, dbl) : input;
+  const tail = dbl >= 0 ? input.slice(dbl + 2) : "";
+  const toGroups = (part: string): number[] | undefined => {
+    if (!part) return [];
+    const tokens = part.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i] ?? "";
+      if (tok.includes(".")) {
+        if (i !== tokens.length - 1) return undefined;
+        const v4 = parseIPv4(tok);
+        if (v4 === undefined) return undefined;
+        out.push((v4 >>> 16) & 0xffff, v4 & 0xffff);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return undefined;
+        out.push(Number.parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+  const h = toGroups(head);
+  const t = toGroups(tail);
+  if (!h || !t) return undefined;
+  if (dbl < 0) return h.length === 8 ? h : undefined;
+  const zeros = 8 - h.length - t.length;
+  if (zeros < 1) return undefined;
+  return [...h, ...Array.from({ length: zeros }, () => 0), ...t];
+}
+
+function ipv4FromGroups(hi: number, lo: number): number {
+  return (((hi & 0xffff) << 16) | (lo & 0xffff)) >>> 0;
+}
+
+/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/文档/本地/组播。 */
+function isBlockedIPv6(groups: readonly number[]): boolean {
+  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
+  if (groups.every((g) => g === 0)) return true;
+  const embedded = ipv4FromGroups(g6, g7);
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return isNonPublicIPv4(embedded);
+  }
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+    return isNonPublicIPv4(embedded);
+  }
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return isNonPublicIPv4(embedded);
+  }
+  if (g0 === 0x2002) return isNonPublicIPv4(ipv4FromGroups(g1, g2));
+  if (g0 === 0x2001 && (g1 === 0 || g1 === 0xdb8)) return true;
+  if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true;
+  if ((g0 & 0xfe00) === 0xfc00) return true;
+  if ((g0 & 0xff00) === 0xff00) return true;
   return false;
 }
 
@@ -32,14 +106,15 @@ export function isBlockedWebHost(hostname: string): boolean {
   if (host === "localhost" || host.endsWith(".localhost")) return true;
   if (host.endsWith(".local") || host.endsWith(".internal")) return true;
   if (host === "metadata.google.internal" || host === "metadata") return true;
-  if (isPrivateIPv4(host)) return true;
-  if (host.startsWith("[") && host.endsWith("]")) {
-    const inner = host.slice(1, -1);
-    if (inner === "::1" || inner === "::") return true;
-    if (/^fe[89ab][0-9a-f]:/i.test(inner) || /^f[cd][0-9a-f]{2}:/i.test(inner)) return true;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(inner);
-    if (mapped && isPrivateIPv4(mapped[1] ?? "")) return true;
+  const bracketed = host.startsWith("[") && host.endsWith("]");
+  if (bracketed || host.includes(":")) {
+    const inner = bracketed ? host.slice(1, -1) : host;
+    const groups = parseIPv6Groups(inner);
+    if (!groups) return true;
+    return isBlockedIPv6(groups);
   }
+  const v4 = parseIPv4(host);
+  if (v4 !== undefined) return isNonPublicIPv4(v4);
   return false;
 }
 

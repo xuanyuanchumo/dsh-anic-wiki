@@ -129,6 +129,8 @@ export function Workbench(props: WorkbenchProps = {}) {
             kbFilter={wb.kbFilter}
             kbOptions={kbOptions}
             onKbFilterChange={wb.changeKbFilter}
+            sourceTypeFilter={wb.sourceTypeFilter}
+            onSourceTypeFilterChange={wb.changeSourceTypeFilter}
           />
         ) : null}
         {wb.tab === "recall" ? (

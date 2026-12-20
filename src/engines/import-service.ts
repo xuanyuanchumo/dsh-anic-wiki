@@ -251,6 +251,19 @@ export class ImportService {
     return { plan, baseline };
   }
 
+  /** 只读探测当前工作区基线（不导入、不抛错；无可用工作区或扫描失败返回 undefined）。 */
+  async peekWorkspaceBaseline(): Promise<WorkspaceBaseline | undefined> {
+    try {
+      return await scanWorkspaceBaseline(
+        this.deps.guard,
+        this.deps.workspaceDir ?? process.cwd(),
+        this.deps.now().toISOString(),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
   private extendedCtx(): ExtendedImportPlanContext {
     return {
       index: this.deps.index,

@@ -41,6 +41,7 @@ import type {
   SettingsPatchDto,
   StatusDto,
 } from "../shared/dto";
+import type { DocumentSourceType } from "../shared/document-source";
 
 export class UiApiError extends Error {
   readonly code: string;
@@ -57,7 +58,13 @@ export type UiFetcher = (input: string, init?: RequestInit) => Promise<Response>
 
 export interface UiApi {
   status(signal?: AbortSignal): Promise<StatusDto>;
-  search(query: string, limit: number, signal?: AbortSignal, kb?: string): Promise<SearchResultDto>;
+  search(
+    query: string,
+    limit: number,
+    signal?: AbortSignal,
+    kb?: string,
+    sourceType?: DocumentSourceType,
+  ): Promise<SearchResultDto>;
   recall(limit: number, signal?: AbortSignal): Promise<RecallTraceDto>;
   proposals(limit: number, signal?: AbortSignal): Promise<ProposalDto>;
   kb(kbId: string, limit: number, signal?: AbortSignal): Promise<KnowledgeBaseDetailDto>;
@@ -87,6 +94,8 @@ function mapHttpError(status: number, serverError: unknown): UiApiError {
       return new UiApiError("AW_UNKNOWN_KB", "未知的知识库", "从知识库列表中选择已注册的知识库");
     if (detail === "invalid_page_id")
       return new UiApiError("AW_BAD_REQUEST", "页面 ID 无效", "从页面清单重新选择页面");
+    if (detail === "invalid_source_type")
+      return new UiApiError("AW_BAD_REQUEST", "来源类型无效", "从来源类型筛选项中重新选择");
     if (detail === "kb_in_use")
       return new UiApiError(
         "AW_KB_IN_USE",
@@ -284,8 +293,13 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
   return {
     prefix: safePrefix,
     status: (signal) => get("status", {}, isStatusDto, signal),
-    search: (query, limit, signal, kb) =>
-      get("search", { q: query, limit, ...(kb ? { kb } : {}) }, isSearchResultDto, signal),
+    search: (query, limit, signal, kb, sourceType) =>
+      get(
+        "search",
+        { q: query, limit, ...(kb ? { kb } : {}), ...(sourceType ? { sourceType } : {}) },
+        isSearchResultDto,
+        signal,
+      ),
     recall: (limit, signal) => get("recall", { limit }, isRecallTraceDto, signal),
     proposals: (limit, signal) => get("proposals", { limit }, isProposalDto, signal),
     kb: (kbId, limit, signal) => get("kb", { kb: kbId, limit }, isKnowledgeBaseDetailDto, signal),
