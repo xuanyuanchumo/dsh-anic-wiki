@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 2026-12-20 测试稳定性（Issue #20，分支 `bugfix/ANIC-20-stabilize-capture-wait`，PR #21 以 rebase 合并为 `main` 提交 `33cbad4`）：
+  - `tests/integration/knowledge-bases-flow.test.ts` 的自动捕获异步等待由固定 80 × 15ms（约 1.2s）改为 10s 截止时间 + 20ms 间隔，避免 17 道门禁覆盖率并发负载下偶发 `pending` 超时；仅测试改动，无生产代码与 `dist/` 变更，修复后 `main` 上 `pnpm run verify` 17 道门禁全绿。
+
 - 2026-12-20 多知识库隔离、编译加固与前端状态闭环（Issue #18，分支 `feature/ANIC-18-kb-isolation-hardening`）：
   - 编年史隔离：`src/shared/knowledge-bases.ts` 新增 `legacyDailyPageId`/`qualifiedDailyPageId`/`dailyPageIdFor`/`resolveDailyPageTarget` 与 `dailyFileStem`/`isDailyFileStem`；`general` 与旧 `daily-YYYY-MM-DD` 页面保持兼容，自定义库首建与旧页属于其他库时使用 `daily-<kbId>-YYYY-MM-DD`；`CaptureQueue.processNext`、`awiki_memory_save` 统一按 `defaultWrite`/显式 `kb` 解析目标页，`VaultFsStore` 将限定页面落盘到 `chronicle/daily/<kbId>-<date>.md` 并可回读/列举/追加。
   - 编译隔离与加固：`resolveAutoCompilePageId` 对自动生成的 slug 做跨库冲突消歧（`<slug>-<kbId>`，再次冲突使用确定性哈希后缀），显式 `targetPageId` 保留迁移语义；`compile` 净化单行标题、`aliases`/`tags` 列表（≤20 项、≤80 字符、去重），`validatePageDraft` 增加 `kbId` 格式与标题控制字符校验；`VaultFsStore`/`MemoryWikiStore` 统一单行净化页面标题与受管 `index.md` 行。
