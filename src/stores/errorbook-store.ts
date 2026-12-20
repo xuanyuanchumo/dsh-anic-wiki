@@ -121,7 +121,17 @@ export class ErrorBookStore {
   add(errorType: string, pageId: string, detail: string, nowIso: string): ErrorBookEntry {
     const errorId = errorIdOf(errorType, pageId, detail);
     const existing = this.entries.get(errorId);
-    if (existing) return { ...existing };
+    if (existing) {
+      if (existing.stage !== "closed") return { ...existing };
+      // 已关闭条目再次被 lint/编译发现：新证据重开一轮 Discover，closed 仍不可经 advance 迁移。
+      existing.stage = "discover";
+      existing.status = "open";
+      existing.constraint = "";
+      existing.closedAt = null;
+      existing.updatedAt = nowIso;
+      this.schedulePersist();
+      return { ...existing };
+    }
     const entry: ErrorBookEntry = {
       errorId,
       errorType,

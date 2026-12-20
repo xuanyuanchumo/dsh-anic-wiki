@@ -213,9 +213,19 @@ interface ProposalRecord {
   /** 提案归属知识库（可由 patch.kbId 回填）。 */
   kbId?: string;
 }
+/** 原始页面来源记录：供 lint 校验未归一化的 frontmatter 与文件名一致性。 */
+interface PageSourceRecord {
+  page: PageRecord;
+  /** 原始 Markdown；缺省时 lint 不能校验 frontmatter 原文。 */
+  raw?: string;
+  /** 仅由文件名推导的页面 ID（不含 frontmatter pageId）。 */
+  filePageId?: string;
+}
 interface WikiStore {
   readonly kind: "fs" | "memory";
   listPages(): Promise<PageRecord[]>;
+  /** 可选：返回原始 Markdown 与文件名推导 ID；缺省时 lint 退化为仅校验归一化 PageRecord。 */
+  listPageSources?(): Promise<PageSourceRecord[]>;
   getPage(pageId: string): Promise<PageRecord | undefined>;
   readIndex(): Promise<string | undefined>;
   writeIndex(content: string): Promise<void>;

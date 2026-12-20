@@ -96,7 +96,7 @@ function setup(options: HarnessOptions = {}) {
     summary: "原始摘要",
     targetPageId: "llm-page",
     title: "LLM 页面",
-    relatedPageIds: ["other-page", "missing-page"],
+    relatedPageIds: ["other-page"],
     evidence: [
       { docId: DOC_ID, chunkId: 0, content: "  原始  事实一  " },
       { docId: DOC_ID, chunkId: 1, content: "原始事实二" },

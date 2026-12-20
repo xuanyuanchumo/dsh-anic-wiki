@@ -57,7 +57,11 @@ export function parseFrontmatter(markdown: string): FrontmatterResult {
     return { data: {}, body: normalized, bodyStart: 0 };
   const closeStart = 4 + endMatch.index;
   const header = normalized.slice(4, closeStart);
-  const bodyStart = 4 + endMatch.index + endMatch[0].length;
+  let bodyStart = 4 + endMatch.index + endMatch[0].length;
+  // 序列化器在闭合分隔线后输出一个空行作为分隔；解析时剥离该单个空行，
+  // 使正文与 contentHash 计算基准一致（保留正文自身的前导空行）。
+  if (normalized.startsWith("\r\n", bodyStart)) bodyStart += 2;
+  else if (normalized.startsWith("\n", bodyStart)) bodyStart += 1;
   const body = normalized.slice(bodyStart);
   const data: Record<string, unknown> = {};
   let currentKey: string | null = null;

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.3] - 2026-12-20
+
+### Fixed
+
+- 2026-12-20 编译完整性、导入保护与知识库只读页面查看加固（Issue #30，分支 `feature/ANIC-30-kb-compile-integrity`）：
+  - 编译校验完整性：`validatePageDraft` 新增 `existingSources` 检查，更新页面时若新 `sources` 未覆盖目标已有来源，报 `unseen_overwrite`（`CompilerEngine.compile` 透传 `existing.sources`）；显式 `relatedPageIds` 改为严格校验——包含目标自身、页面不存在或跨知识库均返回 `AW_BAD_REQUEST`（此前静默丢弃），随后再经同库防御式选页合并（k≤5）；`compileFromChunks` 明确拒绝超 12 片段与不存在的片段（`AW_BAD_REQUEST`/`AW_NOT_FOUND`），`awiki_compile` 显式 `chunkIds: []` 返回 `AW_BAD_REQUEST`，仅省略 `chunkIds` 且提供 `docId` 时才自动取前 12 片段。
+  - 原始 frontmatter 与 Vault 校验：新增 `validatePageFrontmatter`（针对未归一化 frontmatter 校验 pageId/type/title/sources/updated/contentHash/schemaVersion 与可选 kb/aliases/tags/summary，并识别 pageId 与文件名推导 ID 不一致）；`WikiStore.listPageSources?()` 与 `PageSourceRecord` 保留原始 Markdown 与文件派生 ID（`VaultFsStore`/`MemoryWikiStore` 实现），`lintVault` 据此报重复 pageId `index_inconsistent` 与原始字段问题，同时保持归一化页级校验；修复 `parseFrontmatter` 未剥离序列化器在闭合 `---` 后输出的单个分隔空行导致 `contentHash` 与解析正文基线不一致的问题，Vault 提交页面经 `awiki_lint` 保持 lint-clean。
+  - 导入与 Error Book 生命周期：`ImportService.planImport` 在内容变化（sha 不同）且 `replace=false` 时，即使目标知识库不同也拒绝覆盖（同 sha 迁移知识库且不覆盖内容仍允许）；`ErrorBookStore.add` 对同 `errorId` 的已关闭条目重新发现时重开为 `discover/open`（清空 `constraint`/`closedAt` 并刷新时间），open 条目保持幂等，closed 条目 `advance` 仍拒绝迁移。
+  - 知识库只读页面查看：新增 `GET/HEAD /api/anic-wiki/kb/page?kb=<id>&pageId=<id>`（`ConsoleService.getKnowledgeBasePageDetail` + 白名单投影 DTO `KnowledgeBasePageDetailDto`），校验已知知识库、`PAGE_ID_RE`、目标库归属与 store 回退（`getPage` 缺失回退 `listPages`），规范化控制字符/CRLF，正文按 20000 字符截断并设 `bodyTruncated`，标签/别名/来源最多 50 项且单项 ≤200 字符，不返回 `sourcePath`；错误码 `unknown_kb`/`invalid_page_id` 400、`page_not_found` 404、store 异常 503，GET/HEAD 保留已知 400/404 错误码；客户端知识库页新增「查看页面」只读入口与 `KnowledgeBasePageViewer`（元数据、标签/别名/来源、摘要、降级/截断提示、正文 `<pre>`、关闭与失败重试保留旧详情，不提供任何写入/审批/删除控件），切换知识库或刷新状态时同步关闭/刷新，无 emoji 图标。
+  - 可维护性拆分：`vault-fs-store.ts` 拆出 `vault-page-format.ts`、`console-service.ts` 拆出 `console-page.ts`、`web-routes.ts` 拆出 `web-body.ts`、`KnowledgeBasePanel.tsx` 拆出 `KnowledgeBasePageViewer.tsx` 与 `kb-view-meta.ts`，保持所有文件满足 `src/**` ≤400 行规模门禁，功能不裁剪。
+  - 版本与验证：包轨与文档轨同步提升至 `0.2.3`；新增/扩展测试 `tests/unit/compiler-integrity.test.ts`（10 项）、`tests/unit/kb-page-detail.test.ts`（7 项）、`tests/client/kb-page-viewer.test.tsx`（3 项）等；`pnpm run verify` 17 道门禁全绿（50 个测试文件 277 项通过 + 基准 1 项跳过，共 51 文件 / 278 项；覆盖率 94.59/86.26/97.88/96.93；`vp check` 239 文件格式化通过、220 文件 0 lint/type 告警；`check-size` 224 文件 ≤400/600 行限制；`dist/host.js` 357,138 B、`dist/host.d.ts` 33,414 B、`dist/client.js` 150,490 B（阈值 153,600 B））；构建产物沙箱探针与全新隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针通过（只读页面 API 与 UI 查看/关闭、无编辑控件、无 `sourcePath` 泄露、负向 400/404 预期日志、stderr 无插件错误；详见 `docs/05-测试/宿主冒烟记录.md` §2.18）。
+
 ## [0.2.2] - 2026-12-20
 
 ### 发布

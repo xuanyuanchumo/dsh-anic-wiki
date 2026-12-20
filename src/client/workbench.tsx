@@ -103,6 +103,13 @@ export function Workbench(props: WorkbenchProps = {}) {
             onRetry={wb.retryKb}
             onSearchKb={wb.searchInKb}
             onOpenSettings={() => wb.setTab("settings")}
+            selectedPageId={wb.selectedPageId}
+            pageDetail={wb.pageDetail}
+            pageLoading={wb.pageLoading}
+            pageErr={wb.pageErr}
+            onOpenPage={wb.openPage}
+            onClosePage={wb.closePage}
+            onRetryPage={wb.retryPage}
           />
         ) : null}
         {wb.tab === "search" ? (

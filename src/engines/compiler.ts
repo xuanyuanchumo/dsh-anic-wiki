@@ -160,12 +160,37 @@ export class CompilerEngine {
       (existing
         ? pageKnowledgeBaseId(existing)
         : (configuredDefault ?? inferLegacyKnowledgeBaseId(type)));
+    const explicitRelated = input.relatedPageIds ?? [];
+    for (const relId of explicitRelated) {
+      if (relId === pageId) {
+        throw new DomainError(
+          "AW_BAD_REQUEST",
+          `relatedPageIds 不能包含目标页面自身：${relId}`,
+          "移除与目标页面相同的关联页面 ID",
+        );
+      }
+      const rel = pages.find((p) => p.pageId === relId);
+      if (!rel) {
+        throw new DomainError(
+          "AW_BAD_REQUEST",
+          `relatedPageIds 含不存在的页面：${relId}`,
+          "先确认关联页面 ID 已存在，再重新编译",
+        );
+      }
+      if (pageKnowledgeBaseId(rel) !== kbId) {
+        throw new DomainError(
+          "AW_BAD_REQUEST",
+          `relatedPageIds 含跨库页面：${relId}`,
+          `仅允许 ${kbId} 知识库内的页面作为显式关联页`,
+        );
+      }
+    }
     const related = selectRelatedPages({
       pages,
       kbId,
       excludePageId: pageId,
       query: [title, summary, ...factTexts].join(" "),
-      ...(input.relatedPageIds ? { explicitPageIds: input.relatedPageIds } : {}),
+      ...(explicitRelated.length > 0 ? { explicitPageIds: explicitRelated } : {}),
       max: SELECT_PAGES_MAX,
     });
 
@@ -222,6 +247,7 @@ export class CompilerEngine {
       ...(checkSource ? { checkSource } : {}),
       baseSha256: existing?.sha256 ?? null,
       currentSha256: existing?.sha256 ?? null,
+      ...(existing && existing.sources.length > 0 ? { existingSources: existing.sources } : {}),
     });
     // 受管 index.md 在原子提交时重建；编译阶段只保留内容/来源/链接类校验（索引一致性由 awiki_lint 复核）。
     const filtered = errors.filter((e) => e.errorType !== "index_inconsistent");
@@ -321,11 +347,19 @@ export class CompilerEngine {
       ) => Promise<{ content: string; contentHash: string; headingPath: string } | undefined>;
     };
   }): Promise<CompileResult> {
+    if (input.chunkIds.length > 12) {
+      throw new DomainError(
+        "AW_BAD_REQUEST",
+        "chunkIds 单次最多 12 个",
+        "减少证据片段或分多次编译",
+      );
+    }
     const evidence: CompileEvidence[] = [];
-    const ids = Array.from(new Set(input.chunkIds)).slice(0, 12);
+    const ids = Array.from(new Set(input.chunkIds));
+    const missing: number[] = [];
     for (const chunkId of ids) {
       const chunk = await input.wikiIndex.getChunk(input.docId, chunkId);
-      if (chunk)
+      if (chunk) {
         evidence.push({
           docId: input.docId,
           chunkId,
@@ -333,12 +367,16 @@ export class CompilerEngine {
           headingPath: chunk.headingPath,
           contentHash: chunk.contentHash,
         });
+      } else {
+        missing.push(chunkId);
+      }
     }
-    if (input.chunkIds.length > 0 && evidence.length === 0) {
+    if (missing.length > 0) {
+      const preview = missing.slice(0, 5).join(", ");
       throw new DomainError(
         "AW_NOT_FOUND",
-        "未找到指定证据片段",
-        "先调用 awiki_search 确认 docId/chunkId",
+        `未找到指定证据片段：${preview}${missing.length > 5 ? ` 等 ${missing.length} 个` : ""}`,
+        "先调用 awiki_search 确认 docId/chunkId 全部存在",
       );
     }
     return this.compile({

@@ -6,153 +6,42 @@
  * 质量属性：UP-06、UP-07、REL-03、REL-06、SEC-04。
  */
 import path from "node:path";
-import type { PagePatch, PageRecord, ProposalRecord, WikiStore } from "../contracts/ports";
+import type {
+  PagePatch,
+  PageRecord,
+  PageSourceRecord,
+  ProposalRecord,
+  WikiStore,
+} from "../contracts/ports";
 import { DomainError } from "../contracts/errors";
 import { CHRONICLE_DIR, MAX_PAGE_BYTES } from "../contracts/constants";
-import { parseFrontmatter, serializeFrontmatter } from "../core/frontmatter";
+import { parseFrontmatter } from "../core/frontmatter";
 import { canonicalJson, sha256Hex } from "../core/hash";
 import { sanitizeInlineText } from "../core/sanitize";
 import {
   dailyFileStem,
   inferLegacyKnowledgeBaseId,
-  isDailyFileStem,
   normalizeKnowledgeBaseId,
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
 import type { FileGuard } from "../stores/file-guard";
+import {
+  buildPageFromFiles,
+  firstSummary,
+  isGeneratedLegacyIndex,
+  pageIdFromFile,
+  pageIdFromFileName,
+  pageToMarkdown,
+  TYPE_DIRS,
+  unknownFrontmatter,
+} from "./vault-page-format";
 
-const PAGE_TYPES = [
-  "entity",
-  "concept",
-  "comparison",
-  "project",
-  "query",
-  "daily",
-  "other",
-] as const;
-const FM_ORDER = [
-  "pageId",
-  "kb",
-  "type",
-  "title",
-  "aliases",
-  "tags",
-  "summary",
-  "sources",
-  "updated",
-  "contentHash",
-  "schemaVersion",
-];
-const TYPE_DIRS: Partial<Record<PageRecord["type"], string>> = {
-  entity: "entities",
-  concept: "concepts",
-  comparison: "comparisons",
-  project: "projects",
-  query: "queries",
-};
+export { buildPageFromFiles, pageToMarkdown };
+
 const INDEX_START = "<!-- anic-wiki:index:start -->";
 const INDEX_END = "<!-- anic-wiki:index:end -->";
 /** chancelu 四层布局的日记目录为 chronicle/daily，旧布局为 chronicle/<date>.md。 */
 const CHRONICLE_ROOT_DIR = path.posix.dirname(CHRONICLE_DIR);
-
-function asStringArray(v: unknown): string[] {
-  if (Array.isArray(v)) return v.map((x) => String(x));
-  if (typeof v === "string" && v.trim() !== "") return [v];
-  return [];
-}
-
-function asType(v: unknown): PageRecord["type"] {
-  return (PAGE_TYPES as readonly string[]).includes(String(v))
-    ? (v as PageRecord["type"])
-    : "other";
-}
-
-function pageIdFromFile(file: string, data: Record<string, unknown>): string {
-  if (typeof data.pageId === "string" && /^[a-z0-9][a-z0-9-_]{0,63}$/.test(data.pageId))
-    return data.pageId;
-  const base = path.basename(file, ".md");
-  if (base === "index") return "index";
-  if (isDailyFileStem(base)) return `daily-${base}`;
-  return (
-    base
-      .toLowerCase()
-      .replace(/[^a-z0-9-_]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 64) || "page"
-  );
-}
-
-function firstSummary(body: string): string {
-  const text = body
-    .replace(/^#+\s.*$/gm, "")
-    .replace(/\[\[([^\]]+)\]\]/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-  return text.slice(0, 180);
-}
-
-export function pageToMarkdown(
-  page: Omit<PageRecord, "sha256">,
-  body: string,
-  extras: Record<string, unknown> = {},
-): string {
-  const data: Record<string, unknown> = {
-    ...extras,
-    pageId: page.pageId,
-    kb: page.kbId ?? inferLegacyKnowledgeBaseId(page.type),
-    type: page.type,
-    title: page.title,
-    aliases: page.aliases,
-    tags: page.tags,
-    summary: page.summary,
-    sources: page.sources,
-    updated: page.updated,
-    contentHash: sha256Hex(body),
-    schemaVersion: 1,
-  };
-  const order = [...FM_ORDER, ...Object.keys(extras).filter((k) => !FM_ORDER.includes(k))];
-  return serializeFrontmatter(data, body, order);
-}
-
-export function buildPageFromFiles(pageId: string, raw: string): PageRecord {
-  const { data, body } = parseFrontmatter(raw);
-  const title = typeof data.title === "string" && data.title.trim() !== "" ? data.title : pageId;
-  const type = asType(data.type);
-  return {
-    pageId,
-    kbId: normalizeKnowledgeBaseId(data.kb) ?? inferLegacyKnowledgeBaseId(type),
-    title,
-    type,
-    aliases: asStringArray(data.aliases),
-    tags: asStringArray(data.tags),
-    summary:
-      typeof data.summary === "string" && data.summary !== "" ? data.summary : firstSummary(body),
-    body,
-    sources: asStringArray(data.sources),
-    updated: typeof data.updated === "string" ? data.updated : new Date(0).toISOString(),
-    contentHash: typeof data.contentHash === "string" ? data.contentHash : sha256Hex(body),
-    sha256: sha256Hex(raw),
-  };
-}
-
-function unknownFrontmatter(raw: string): Record<string, unknown> {
-  const data = parseFrontmatter(raw).data;
-  const extras: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    if (!FM_ORDER.includes(key)) extras[key] = value;
-  }
-  return extras;
-}
-
-function isGeneratedLegacyIndex(text: string): boolean {
-  const lines = text.split("\n").map((l) => l.trim());
-  if (lines[0] !== "# Anic Wiki Index") return false;
-  return lines.every((line, idx) => {
-    if (line === "") return true;
-    if (idx === 0) return true;
-    return /^- \[\[[^\]]+\]\].*$/.test(line);
-  });
-}
 
 export class VaultFsStore implements WikiStore {
   readonly kind = "fs" as const;
@@ -231,8 +120,12 @@ export class VaultFsStore implements WikiStore {
     return Array.from(new Set(out));
   }
 
-  async listPages(): Promise<PageRecord[]> {
-    const pages = new Map<string, PageRecord>();
+  /**
+   * 枚举所有页面文件并保留原始 Markdown 与文件名推导 ID（不按 pageId 去重，供 lint 检测重复）。
+   * 读取失败的文件静默跳过（与 listPages 降级一致）。
+   */
+  async listPageSources(): Promise<PageSourceRecord[]> {
+    const out: PageSourceRecord[] = [];
     for (const file of await this.pageFiles()) {
       let raw: string | undefined;
       try {
@@ -241,9 +134,25 @@ export class VaultFsStore implements WikiStore {
         continue;
       }
       if (raw === undefined) continue;
-      const pageId = pageIdFromFile(file, parseFrontmatter(raw).data);
-      if (pageId === "index" || pages.has(pageId)) continue;
-      pages.set(pageId, buildPageFromFiles(pageId, raw));
+      const data = parseFrontmatter(raw).data;
+      const pageId = pageIdFromFile(file, data);
+      if (pageId === "index") continue;
+      const filePageId = pageIdFromFileName(file);
+      out.push({ page: buildPageFromFiles(pageId, raw), raw, filePageId });
+    }
+    return out.sort((a, b) =>
+      a.page.pageId < b.page.pageId
+        ? -1
+        : a.page.pageId > b.page.pageId
+          ? 1
+          : (a.filePageId ?? "").localeCompare(b.filePageId ?? ""),
+    );
+  }
+
+  async listPages(): Promise<PageRecord[]> {
+    const pages = new Map<string, PageRecord>();
+    for (const record of await this.listPageSources()) {
+      if (!pages.has(record.page.pageId)) pages.set(record.page.pageId, record.page);
     }
     return Array.from(pages.values()).sort((a, b) =>
       a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0,

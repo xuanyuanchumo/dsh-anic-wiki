@@ -5,7 +5,7 @@
  * 失败模式：乐观锁冲突/超限与文件实现一致。
  * 质量属性：COMPAT-02、REL-05、UP-06。
  */
-import type { PageRecord, ProposalRecord, WikiStore } from "../contracts/ports";
+import type { PageRecord, PageSourceRecord, ProposalRecord, WikiStore } from "../contracts/ports";
 import { DomainError } from "../contracts/errors";
 import { MAX_PAGE_BYTES } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
@@ -30,6 +30,14 @@ export class MemoryWikiStore implements WikiStore {
     return Array.from(this.pages.values())
       .map((p) => ({ ...p }))
       .sort((a, b) => (a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0));
+  }
+
+  async listPageSources(): Promise<PageSourceRecord[]> {
+    return (await this.listPages()).map((page) => ({
+      page,
+      raw: pageToMarkdown(page, page.body),
+      filePageId: page.pageId,
+    }));
   }
 
   async getPage(pageId: string): Promise<PageRecord | undefined> {

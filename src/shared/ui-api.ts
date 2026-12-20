@@ -12,6 +12,7 @@ import {
   UI_MAX_SEARCH_RESULTS,
   UI_MIN_REFRESH_INTERVAL_MS,
 } from "../contracts/constants";
+import { UI_ROUTES } from "./dto";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto, UiRoute } from "./dto";
 import { isKbSummary } from "./console-guards";
 import { isNum, isObj, isStr, isStrArray } from "./guards-core";
@@ -20,6 +21,7 @@ export {
   isFeedbackListDto,
   isFeedbackResultDto,
   isKnowledgeBaseDetailDto,
+  isKnowledgeBasePageDetailDto,
   isModelSwitchResultDto,
   isSettingsDto,
 } from "./console-guards";
@@ -205,7 +207,7 @@ export function buildUiUrl(
     if (v !== undefined && v !== "") search.set(k, String(v));
   }
   const qs = search.toString();
-  return `${base}/${route}${qs ? `?${qs}` : ""}`;
+  return `${base}${UI_ROUTES[route]}${qs ? `?${qs}` : ""}`;
 }
 
 export function clampSearchLimit(limit: number, max = UI_MAX_SEARCH_RESULTS): number {

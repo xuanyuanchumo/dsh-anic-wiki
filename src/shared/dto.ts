@@ -145,6 +145,22 @@ export interface KnowledgeBaseDetailDto {
   degraded: string[];
 }
 
+/** 只读页面详情（/kb/page?kb=&pageId=）：正文截断到 20000 字符，不含 sourcePath。 */
+export interface KnowledgeBasePageDetailDto {
+  kbId: string;
+  pageId: string;
+  title: string;
+  type: PageTypeDto;
+  summary: string;
+  tags: string[];
+  aliases: string[];
+  updated: string;
+  sources: string[];
+  body: string;
+  bodyTruncated: boolean;
+  degraded: string[];
+}
+
 export type RecallRouteSetting = "auto" | "evidence" | "wiki" | "both";
 export type CaptureModeSetting = "off" | "proposal";
 
@@ -297,6 +313,7 @@ export const UI_ROUTES = {
   recall: "/recall",
   proposals: "/proposals",
   kb: "/kb",
+  kbPage: "/kb/page",
   settings: "/settings",
   config: "/config",
   model: "/model",

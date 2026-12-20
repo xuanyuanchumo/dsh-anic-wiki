@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiApi } from "./api";
-import type { KnowledgeBaseDetailDto, StatusDto } from "../shared/dto";
+import type { KnowledgeBaseDetailDto, KnowledgeBasePageDetailDto, StatusDto } from "../shared/dto";
 import type { ErrorInfo } from "./views/ErrorBox";
 import type { WorkbenchTabId } from "./views/WorkbenchChrome";
 import { cancelController, isAbort, toErrorInfo } from "./workbench-utils";
@@ -28,6 +28,43 @@ export function useKbDetail(opts: UseKbDetailOptions) {
   const [kbErr, setKbErr] = useState<ErrorInfo | null>(null);
   const [kbLoading, setKbLoading] = useState(false);
   const kbAbort = useRef<AbortController | null>(null);
+  const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+  const [pageDetail, setPageDetail] = useState<KnowledgeBasePageDetailDto | null>(null);
+  const [pageErr, setPageErr] = useState<ErrorInfo | null>(null);
+  const [pageLoading, setPageLoading] = useState(false);
+  const pageAbort = useRef<AbortController | null>(null);
+
+  const closePage = useCallback(() => {
+    cancelController(pageAbort);
+    setPageLoading(false);
+    setSelectedPageId(null);
+    setPageDetail(null);
+    setPageErr(null);
+  }, []);
+
+  const loadPageDetail = useCallback(
+    async (kbId: string, pageId: string) => {
+      cancelController(pageAbort);
+      const ac = new AbortController();
+      pageAbort.current = ac;
+      setPageLoading(true);
+      try {
+        const dto = await api.kbPage(kbId, pageId, ac.signal);
+        if (ac.signal.aborted || !aliveRef.current) return;
+        setPageDetail(dto);
+        setPageErr(null);
+      } catch (err) {
+        if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
+        setPageErr(toErrorInfo(err));
+      } finally {
+        if (pageAbort.current === ac) {
+          pageAbort.current = null;
+          if (aliveRef.current) setPageLoading(false);
+        }
+      }
+    },
+    [api, aliveRef],
+  );
 
   const loadKbDetail = useCallback(
     async (kbId: string = selectedKbId, limit: number = kbLimit) => {
@@ -71,13 +108,15 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setSelectedKbId(next);
     setKbDetail(null);
     setKbErr(null);
-  }, [status, selectedKbId]);
+    closePage();
+  }, [status, selectedKbId, closePage]);
 
   const selectKb = (kbId: string): void => {
     if (kbId === selectedKbId) return;
     setSelectedKbId(kbId);
     setKbDetail(null);
     setKbErr(null);
+    closePage();
     void loadKbDetail(kbId, kbLimit);
   };
 
@@ -87,6 +126,22 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     void loadKbDetail(selectedKbId, clamped);
   };
 
+  const openPage = (pageId: string): void => {
+    if (pageId === selectedPageId && !pageErr) return;
+    setSelectedPageId(pageId);
+    setPageDetail(null);
+    setPageErr(null);
+    void loadPageDetail(selectedKbId, pageId);
+  };
+
+  const retryPage = (): void => {
+    if (selectedPageId) void loadPageDetail(selectedKbId, selectedPageId);
+  };
+
+  const reloadPage = useCallback(async () => {
+    if (selectedPageId) await loadPageDetail(selectedKbId, selectedPageId);
+  }, [selectedPageId, selectedKbId, loadPageDetail]);
+
   /** 打开独立知识库页并定位到指定知识库。 */
   const openKbPage = (kbId?: string): void => {
     const target = kbId ?? selectedKbId;
@@ -95,12 +150,16 @@ export function useKbDetail(opts: UseKbDetailOptions) {
       setSelectedKbId(target);
       setKbDetail(null);
       setKbErr(null);
+      closePage();
     } else if (kbDetail === null && !kbLoading && !kbErr) {
       void loadKbDetail(target, kbLimit);
     }
   };
 
-  const cancelKb = useCallback(() => cancelController(kbAbort), []);
+  const cancelKb = useCallback(() => {
+    cancelController(kbAbort);
+    cancelController(pageAbort);
+  }, []);
 
   return {
     selectedKbId,
@@ -114,5 +173,13 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     openKbPage,
     retryKb: () => void loadKbDetail(selectedKbId, kbLimit),
     cancelKb,
+    selectedPageId,
+    pageDetail,
+    pageErr,
+    pageLoading,
+    openPage,
+    closePage,
+    retryPage,
+    reloadPage,
   };
 }

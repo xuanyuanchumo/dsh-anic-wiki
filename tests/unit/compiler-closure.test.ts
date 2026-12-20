@@ -201,7 +201,6 @@ describe("compiler closure behaviors", () => {
           headingPath: "H1 宿主 > H2 编译",
         },
       ],
-      relatedPageIds: ["missing"],
       kbId: "general",
     });
     expect(res.ok).toBe(true);

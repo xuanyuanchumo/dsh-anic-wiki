@@ -5,7 +5,7 @@
  * 失败模式：无 Vault 页面返回空 issues；IO 错误向上抛出。
  * 质量属性：FR-15、UP-07、REL-04。
  */
-import type { LexicalIndex, WikiStore } from "../contracts/ports";
+import type { LexicalIndex, PageRecord, PageSourceRecord, WikiStore } from "../contracts/ports";
 import { sha256Hex } from "../core/hash";
 import { extractWikilinks } from "../core/graph";
 import { parseFrontmatter } from "../core/frontmatter";
@@ -13,6 +13,7 @@ import type { ErrorBookStore } from "../stores/errorbook-store";
 import { errorIdOf } from "../stores/errorbook-store";
 import type { ValidationIssue } from "./compiler";
 import { validatePageDraft } from "./compiler";
+import { makeValidationIssue, validatePageFrontmatter } from "./compiler-validation";
 
 const REF_RE = /^([a-f0-9]{16})#([0-9]+)(?:@([a-f0-9]{16}))?$/;
 const DETERMINISTIC_ERROR_TYPES = new Set<string>([
@@ -38,10 +39,46 @@ export async function lintVault(input: {
   errorBook?: ErrorBookStore;
   now: () => Date;
 }): Promise<LintResult> {
-  const pages = await input.wiki.listPages();
+  const records: PageSourceRecord[] = input.wiki.listPageSources
+    ? await input.wiki.listPageSources()
+    : (await input.wiki.listPages()).map((page) => ({ page }));
+  const counts = new Map<string, number>();
+  for (const rec of records) {
+    counts.set(rec.page.pageId, (counts.get(rec.page.pageId) ?? 0) + 1);
+  }
+  const pages: PageRecord[] = [];
+  const seenPageIds = new Set<string>();
+  for (const rec of records) {
+    if (seenPageIds.has(rec.page.pageId)) continue;
+    seenPageIds.add(rec.page.pageId);
+    pages.push(rec.page);
+  }
   const pageIds = pages.map((p) => p.pageId);
   const indexContent = await input.wiki.readIndex();
   const issues: ValidationIssue[] = [];
+  for (const [pageId, count] of counts) {
+    if (count > 1) {
+      issues.push(
+        makeValidationIssue(
+          "index_inconsistent",
+          pageId,
+          `检测到重复 pageId 页面文件（${count} 个）`,
+        ),
+      );
+    }
+  }
+  for (const rec of records) {
+    if (rec.raw === undefined) continue;
+    const data = parseFrontmatter(rec.raw).data;
+    issues.push(
+      ...validatePageFrontmatter({
+        data,
+        pageId: rec.page.pageId,
+        ...(rec.filePageId ? { filePageId: rec.filePageId } : {}),
+        body: rec.page.body,
+      }),
+    );
+  }
   const checkSource = async (
     docId: string,
     chunkId: number,
