@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 发布
 
 - 2026-12-20 分支 `bugfix/ANIC-26-model-switch-footer-layout` 提交 `de502c5` 推送并创建 PR #27（`Closes #26`），CI `verify` 与 `release-check` 均通过 → 以 rebase 合并为 `main` 提交 `96e0d35`；合并后 `main` 复跑 `pnpm run verify` 17 道门禁全绿（45 测试文件 243 项通过 + 基准 1 项跳过，共 46 文件 / 244 项；覆盖率 94.38/85.63/97.57/96.55），`pnpm run smoke:git-install` 通过（`ok git-hosted install @96e0d35 skipped build scripts and shipped prebuilt dist`）。
+- `pnpm pack` 产物 `dsh-anic-wiki-0.2.1.tgz`：191,116 B（12 个文件，无 `src/tests/scripts/docs/.map/.env`），SHA-256 `972aecad5cf6dedf4113efeebc3ac3df5397cf1322eb49f04218d74455c3f456`；随 annotated tag `v0.2.1`（指向文档提交 `5d4f4f9`，tag 对象 `f94cdbd`）与 [GitHub Release v0.2.1](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.2.1) 发布（资产 `dsh-anic-wiki-0.2.1.tgz` + `SHA256SUMS`，非 draft/非 prerelease）；在全新隔离 `DSH_HOME`/`ANIC_WIKI_HOME` 的 `sb-verify` profile 执行 `dsh plugin --profile sb-verify add github:xuanyuanchumo/dsh-anic-wiki#v0.2.1` 成功（`ADD_EXIT=0`、pnpm v11.28.5 `+ dsh-anic-wiki 0.2.1`、5.7s），`--dump-config` 退出 0 且含 3 处 `dsh-anic-wiki`（`# == dsh-anic-wiki`、`- id: dsh-anic-wiki`、`name: dsh-anic-wiki`），隔离目录与进程已清理；GitHub Actions：`CI`（main `5d4f4f9`）success，`Publish`（tag `v0.2.1`）因未配置仓库变量 `NPM_PUBLISH_ENABLED`/npm Trusted Publishing/`NPM_TK` 而 skipped，npm registry 尚未发布（当前通过 GitHub tag 或 Release tarball 安装）。
 
 ### Fixed
 
