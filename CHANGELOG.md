@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.1] - 2026-12-20
 
+### 发布
+
+- 2026-12-20 分支 `bugfix/ANIC-26-model-switch-footer-layout` 提交 `de502c5` 推送并创建 PR #27（`Closes #26`），CI `verify` 与 `release-check` 均通过 → 以 rebase 合并为 `main` 提交 `96e0d35`；合并后 `main` 复跑 `pnpm run verify` 17 道门禁全绿（45 测试文件 243 项通过 + 基准 1 项跳过，共 46 文件 / 244 项；覆盖率 94.38/85.63/97.57/96.55），`pnpm run smoke:git-install` 通过（`ok git-hosted install @96e0d35 skipped build scripts and shipped prebuilt dist`）。
+
 ### Fixed
 
 - 2026-12-20 修复模型切换报参数无效与设置页底部说明文案遮挡（Issue #26，分支 `bugfix/ANIC-26-model-switch-footer-layout`）：
