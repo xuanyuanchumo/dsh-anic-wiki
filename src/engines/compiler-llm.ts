@@ -4,9 +4,10 @@
  * 边界：只做编排与净化；不访问宿主 ctx；任何失败回退确定性并返回 degraded/reason，不抛出。
  * 质量属性：FR-15、UP-07、REL-04、SEC-06。
  */
-import type { DraftLlmSuggestion, LlmEnhancer } from "../contracts/ports";
+import type { DraftLlmSuggestion, LlmEnhancer, PageRecord } from "../contracts/ports";
 import { sha256Hex } from "../core/hash";
 import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
+import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
 import type { ErrorBookStore } from "../stores/errorbook-store";
 
 /** 由标题生成 kebab-case 页面 ID（纯 ASCII 不足 3 字符时以标题哈希兜底）。 */
@@ -17,6 +18,36 @@ export function slugTitle(title: string): string {
     .replace(/^-+|-+$/g, "");
   if (ascii.length >= 3 && /^[a-z0-9]/.test(ascii)) return ascii.slice(0, 48);
   return `page-${sha256Hex(title).slice(0, 10)}`;
+}
+
+/**
+ * 自动 slug 的知识库消歧：目标 ID 未被占用或归属同一知识库时复用；
+ * 归属其他知识库时改为 `<slug>-<kbId>`，仍冲突再以确定性哈希后缀兜底，避免跨库更新/迁移。
+ */
+export function resolveAutoCompilePageId(
+  baseSlug: string,
+  kbId: string,
+  pages: readonly Pick<PageRecord, "pageId" | "kbId" | "type">[],
+): string {
+  const ownerOf = (id: string): string | undefined => {
+    const hit = pages.find((p) => p.pageId === id);
+    return hit ? pageKnowledgeBaseId(hit) : undefined;
+  };
+  const baseOwner = ownerOf(baseSlug);
+  if (baseOwner === undefined || baseOwner === kbId) return baseSlug;
+  const suffix = `-${kbId}`;
+  const scoped = `${baseSlug.slice(0, Math.max(3, 64 - suffix.length))}${suffix}`;
+  const scopedOwner = ownerOf(scoped);
+  if (scopedOwner === undefined || scopedOwner === kbId) return scoped;
+  const hashSuffix = `-${sha256Hex(`${baseSlug}:${kbId}`).slice(0, 6)}`;
+  let candidate = `${baseSlug.slice(0, 64 - hashSuffix.length)}${hashSuffix}`;
+  for (let attempt = 2; attempt <= 99; attempt += 1) {
+    const owner = ownerOf(candidate);
+    if (owner === undefined || owner === kbId) return candidate;
+    const tail = `-${attempt}`;
+    candidate = `${baseSlug.slice(0, 64 - tail.length)}${tail}`;
+  }
+  return candidate;
 }
 
 export interface EnhanceCompileArgs {

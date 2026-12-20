@@ -326,6 +326,7 @@ export class ImportService {
     path: string;
     format?: ImportFormat;
     replace?: boolean;
+    kbId?: string;
   }): Promise<ImportResult> {
     const plan = await this.planImport(input);
     if (plan.kind === "unchanged") return plan.result;

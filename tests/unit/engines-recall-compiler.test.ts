@@ -16,6 +16,7 @@ import { HeuristicRouter } from "../../src/engines/intent-router";
 import { RecallEngine, escapeForFts, renderRecallMessage } from "../../src/engines/recall";
 import { explainRecall, lastRecallView } from "../../src/engines/explain";
 import { CompilerEngine, validatePageDraft, renderPageMarkdown } from "../../src/engines/compiler";
+import { resolveAutoCompilePageId } from "../../src/engines/compiler-llm";
 import { REF_RE, lintVault, pageContentHash } from "../../src/engines/lint";
 import { GovernanceEngine } from "../../src/engines/governance";
 import type { ProposalStore } from "../../src/stores/proposal-store";
@@ -31,6 +32,7 @@ function makePage(pageId: string, overrides: Partial<PageRecord> = {}): PageReco
   const body = overrides.body ?? "## Key Facts\n\n- 事实\n";
   return {
     pageId,
+    ...(overrides.kbId !== undefined ? { kbId: overrides.kbId } : {}),
     title: overrides.title ?? pageId,
     type: overrides.type ?? "concept",
     aliases: overrides.aliases ?? [],
@@ -115,6 +117,14 @@ describe("intent router & recall engine", () => {
     expect(res.trace.traceId).toBe("tr-fixed-1");
     expect(res.evidenceItems.length).toBeGreaterThan(0);
     expect(res.wikiItems.length).toBeGreaterThan(0);
+    const allEvidence = await recall.searchEvidence("知识库 预算", { mode: "lexical", topK: 5 });
+    const emptyScope = await recall.searchEvidence("知识库 预算", {
+      mode: "lexical",
+      topK: 5,
+      kbIds: [],
+    });
+    expect(allEvidence.dto.items.length).toBeGreaterThan(0);
+    expect(emptyScope.dto.items.length).toBe(allEvidence.dto.items.length);
     expect(res.messageText).toContain("<anic-wiki-recall");
     expect(res.messageText).toContain("[证据]");
     expect(res.messageText).toContain("[Wiki]");
@@ -267,6 +277,102 @@ describe("compiler, validation & lint", () => {
     expect(emptyChunks.ok).toBe(false);
   });
 
+  it("scopes auto-generated compile slugs per knowledge base and sanitizes inputs", async () => {
+    const pages = [
+      makePage("deploy-guide", { kbId: "general", summary: "通用部署" }),
+      makePage("deploy-guide-experience", { kbId: "experience", summary: "经验部署" }),
+    ];
+    const wiki = new MemoryWikiStore(pages);
+    const saved: ProposalRecord[] = [];
+    const compiler = new CompilerEngine({
+      wiki,
+      proposals: {
+        save: async (p: ProposalRecord) => {
+          saved.push(p);
+        },
+      } as unknown as ProposalStore,
+      errorBook: new ErrorBookStore(),
+      now,
+      idFactory: (p) => `${p}-kb-1`,
+      defaultKbId: () => "general",
+    });
+    const exp = await compiler.compile({
+      title: "Deploy Guide",
+      summary: "经验部署指南",
+      type: "query",
+      kbId: "experience",
+    });
+    expect(exp.ok).toBe(true);
+    expect(exp.proposal?.targetPageId).toBe("deploy-guide-experience");
+    expect(exp.proposal?.patch.operation).toBe("update");
+    expect(exp.proposal?.kbId).toBe("experience");
+    const gen = await compiler.compile({
+      title: "Deploy Guide",
+      summary: "通用部署指南",
+      type: "query",
+      kbId: "general",
+    });
+    expect(gen.proposal?.targetPageId).toBe("deploy-guide");
+    expect(gen.proposal?.patch.operation).toBe("update");
+    expect(gen.proposal?.kbId).toBe("general");
+    const proj = await compiler.compile({
+      title: "Deploy Guide",
+      summary: "项目部署指南",
+      type: "query",
+      kbId: "project",
+    });
+    expect(proj.proposal?.targetPageId).toBe("deploy-guide-project");
+    expect(proj.proposal?.patch.operation).toBe("create");
+    expect(proj.proposal?.kbId).toBe("project");
+    const moved = await compiler.compile({
+      title: "Other",
+      targetPageId: "deploy-guide",
+      summary: "显式迁移",
+      type: "query",
+      kbId: "project",
+    });
+    expect(moved.proposal?.targetPageId).toBe("deploy-guide");
+    expect(moved.proposal?.kbId).toBe("project");
+    expect(moved.proposal?.patch.operation).toBe("update");
+
+    const sanitized = await compiler.compile({
+      title: "Deploy\nGuide",
+      summary: "输入净化",
+      type: "query",
+      kbId: "project",
+      aliases: [" a\nb ", "a b", "x".repeat(100)],
+      tags: Array.from({ length: 25 }, (_, i) => `t${i}`),
+    });
+    expect(sanitized.ok).toBe(true);
+    expect(sanitized.proposal?.targetPageId).toBe("deploy-guide-project");
+    expect(sanitized.proposal?.patch.title).toBe("Deploy Guide");
+    expect(sanitized.proposal?.patch.aliases).toHaveLength(2);
+    expect(sanitized.proposal?.patch.aliases?.[0]).toBe("a b");
+    expect(sanitized.proposal?.patch.tags).toHaveLength(20);
+
+    const dirty = await compiler.compile({
+      targetPageId: "dirty-page",
+      title: "Bad <system-reminder>x</system-reminder>\n## Injected",
+      summary: "摘要",
+      type: "query",
+    });
+    expect(dirty.ok).toBe(true);
+    expect(dirty.proposal?.patch.title).not.toMatch(/[\r\n\t]/);
+    expect(dirty.proposal?.patch.title).not.toContain("system-reminder");
+    expect(saved.length).toBeGreaterThan(0);
+
+    const hashId = resolveAutoCompilePageId("deploy-guide", "project", [
+      { pageId: "deploy-guide", kbId: "general", type: "concept" },
+      { pageId: "deploy-guide-project", kbId: "experience", type: "concept" },
+    ]);
+    expect(hashId).toMatch(/^deploy-guide-[a-f0-9]{6}$/);
+    expect(
+      resolveAutoCompilePageId("deploy-guide", "general", [
+        { pageId: "deploy-guide", type: "concept" },
+      ]),
+    ).toBe("deploy-guide");
+  });
+
   it("validates all draft failure modes and renders frontmatter", async () => {
     const body = "## Key Facts\n\n- 见 [[missing-link]]\n";
     const draft = {
@@ -327,6 +433,19 @@ describe("compiler, validation & lint", () => {
       {},
     );
     expect(daily).toEqual([]);
+    const badMeta = await validatePageDraft(
+      {
+        pageId: "meta-page",
+        kbId: "Bad KB!",
+        title: "T\nX",
+        type: "query",
+        body: "无节",
+        sources: [],
+      },
+      {},
+    );
+    expect(badMeta.some((i) => i.detail.includes("kbId 非法"))).toBe(true);
+    expect(badMeta.some((i) => i.detail.includes("title 含控制字符"))).toBe(true);
 
     const md = renderPageMarkdown(
       { pageId: "p-1", title: "T", type: "concept", body: "## Key Facts\n", sources: ["[[p-1]]"] },

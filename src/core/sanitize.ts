@@ -7,6 +7,8 @@
  */
 // eslint-disable-next-line no-control-regex -- 有意匹配需要剔除的控制字符
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+// eslint-disable-next-line no-control-regex -- 有意识别标题等单行字段中的控制字符
+const SINGLE_LINE_FORBIDDEN = /[\u0000-\u001f\u007f]/;
 const FAKE_TAGS =
   /<\/?(?:system-reminder|anic-wiki-recall|im_start|im_end|tool_call|tool_response)[^>]*>|<\|[^|]{0,32}\|>/gi;
 const ROLE_LINE = /^(\s*)(system|assistant|user|tool)\s*:/gim;
@@ -21,6 +23,18 @@ export function sanitizeUntrusted(text: string): string {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** 单行标题/索引标签净化：压缩空白并限制长度，避免破坏 frontmatter / index 行结构。 */
+export function sanitizeInlineText(text: string, maxChars = 160): string {
+  if (typeof text !== "string") return "";
+  const safe = sanitizeUntrusted(text).replace(/\s+/g, " ").trim();
+  return truncateSafe(safe, maxChars, "…");
+}
+
+/** 判断文本是否包含控制字符或换行（用于单行标题校验）。 */
+export function hasControlChars(text: string): boolean {
+  return typeof text === "string" && SINGLE_LINE_FORBIDDEN.test(text);
 }
 
 /** 按 UTF-16 安全截断（不拆代理对），可选追加省略号。 */

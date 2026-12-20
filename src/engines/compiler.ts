@@ -14,7 +14,7 @@ import type {
 } from "../contracts/ports";
 import { DomainError } from "../contracts/errors";
 import { sha256Hex } from "../core/hash";
-import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
+import { sanitizeInlineText, sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import {
   inferLegacyKnowledgeBaseId,
   normalizeKnowledgeBaseId,
@@ -22,7 +22,12 @@ import {
 } from "../shared/knowledge-bases";
 import type { ErrorBookStore } from "../stores/errorbook-store";
 import type { ProposalStore } from "../stores/proposal-store";
-import { applyLlmEnhancement, reviewCompiledDraft, slugTitle } from "./compiler-llm";
+import {
+  applyLlmEnhancement,
+  resolveAutoCompilePageId,
+  reviewCompiledDraft,
+  slugTitle,
+} from "./compiler-llm";
 import {
   PAGE_TYPES,
   renderPageMarkdown,
@@ -34,6 +39,19 @@ import {
 
 export { PAGE_TYPES, renderPageMarkdown, validatePageDraft };
 export type { PageDraftInput, ValidateOptions, ValidationIssue };
+
+function cleanLabels(values: string[] | undefined, maxItems = 20): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(values)) return out;
+  for (const raw of values) {
+    if (typeof raw !== "string") continue;
+    const label = sanitizeInlineText(raw, 80);
+    if (!label || out.includes(label)) continue;
+    out.push(label);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
 
 export interface CompileInput {
   summary?: string;
@@ -52,7 +70,7 @@ export interface CompileInput {
   relatedPageIds?: string[];
   /** 是否请求宿主 LLM 增强（默认 false；仅在 llmEnabled 且 llm 端口可用时生效）。 */
   useLlm?: boolean;
-  /** 目标知识库；缺省保留现有页面归属，新页面取 defaultKbId。 */
+  /** 目标知识库；缺省保留现有页面归属，新页面取 defaultKbId；自动 slug 跨库冲突时追加 kbId 限定。 */
   kbId?: string;
 }
 
@@ -90,12 +108,10 @@ export class CompilerEngine {
     const pages = await this.deps.wiki.listPages();
     let summary = sanitizeUntrusted(input.summary ?? "").trim();
     const title = truncateSafe(
-      (input.title ?? summary.split("\n")[0] ?? "").trim() || "Untitled Page",
+      sanitizeInlineText(input.title ?? summary.split("\n")[0] ?? "", 160) || "Untitled Page",
       80,
       "…",
     );
-    const pageId = input.targetPageId ?? slugTitle(title);
-    const existing = pages.find((p) => p.pageId === pageId);
     const evidence = (input.evidence ?? []).slice(0, 12);
     const refs = evidence.map(
       (e) =>
@@ -106,13 +122,21 @@ export class CompilerEngine {
     );
     if (factTexts.length === 0 && summary)
       factTexts.push(truncateSafe(summary.replace(/\s+/g, " "), 240, "…"));
+    const type = input.type ?? (evidence.length > 0 ? "concept" : "other");
+    const configuredDefault = normalizeKnowledgeBaseId(this.deps.defaultKbId?.());
+    const requestedKb = normalizeKnowledgeBaseId(input.kbId);
+    const baseSlug = slugTitle(title);
+    let pageId = input.targetPageId ?? baseSlug;
+    if (!input.targetPageId) {
+      const desiredKb = requestedKb ?? configuredDefault ?? inferLegacyKnowledgeBaseId(type);
+      pageId = resolveAutoCompilePageId(baseSlug, desiredKb, pages);
+    }
+    const existing = pages.find((p) => p.pageId === pageId);
     const related = (input.relatedPageIds ?? []).filter(
       (id) => pages.some((p) => p.pageId === id) && id !== pageId,
     );
-    const type = input.type ?? (evidence.length > 0 ? "concept" : "other");
-    const configuredDefault = normalizeKnowledgeBaseId(this.deps.defaultKbId?.());
     const kbId =
-      normalizeKnowledgeBaseId(input.kbId) ??
+      requestedKb ??
       (existing
         ? pageKnowledgeBaseId(existing)
         : (configuredDefault ?? inferLegacyKnowledgeBaseId(type)));
@@ -155,8 +179,8 @@ export class CompilerEngine {
       kbId,
       title,
       type,
-      aliases: input.aliases ?? [],
-      tags: input.tags ?? [],
+      aliases: cleanLabels(input.aliases),
+      tags: cleanLabels(input.tags),
       summary: truncateSafe(summary.replace(/\s+/g, " "), 200, "…"),
       body,
       sources: refs,

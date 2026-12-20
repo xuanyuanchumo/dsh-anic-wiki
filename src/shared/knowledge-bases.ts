@@ -208,6 +208,90 @@ export function documentKnowledgeBaseId(doc: { kbId?: unknown }): string {
   return normalizeKnowledgeBaseId(doc.kbId) ?? DEFAULT_KB_ID;
 }
 
+/* --------------------------- 当日编年史页面 ID 规范 --------------------------- */
+
+const LEGACY_DAILY_ID_RE = /^daily-\d{4}-\d{2}-\d{2}$/;
+const QUALIFIED_DAILY_ID_RE = /^daily-[a-z][a-z0-9-]{1,31}-\d{4}-\d{2}-\d{2}$/;
+const DAILY_FILE_BASE_RE = /^(?:[a-z][a-z0-9-]{1,31}-)?\d{4}-\d{2}-\d{2}$/;
+
+/** 旧版全局编年史页面 ID：`daily-YYYY-MM-DD`（保留给 general 与历史页面）。 */
+export function legacyDailyPageId(date: string): string {
+  return `daily-${date}`;
+}
+
+/** 带知识库限定的编年史页面 ID：`daily-<kbId>-YYYY-MM-DD`。 */
+export function qualifiedDailyPageId(kbId: unknown, date: string): string {
+  const kb = normalizeKnowledgeBaseId(kbId) ?? DEFAULT_KB_ID;
+  return `daily-${kb}-${date}`;
+}
+
+/** 新页默认 ID：general 保持旧格式兼容，其余知识库使用限定格式。 */
+export function dailyPageIdFor(kbId: unknown, date: string): string {
+  const kb = normalizeKnowledgeBaseId(kbId) ?? DEFAULT_KB_ID;
+  return kb === DEFAULT_KB_ID ? legacyDailyPageId(date) : qualifiedDailyPageId(kb, date);
+}
+
+/** 判断页面 ID 是否属于编年史（兼容旧格式与限定格式）。 */
+export function isDailyPageId(pageId: string): boolean {
+  return LEGACY_DAILY_ID_RE.test(pageId) || QUALIFIED_DAILY_ID_RE.test(pageId);
+}
+
+/** 编年史文件主名：旧格式为日期，限定格式为 `<kbId>-日期`；非编年史返回 undefined。 */
+export function dailyFileStem(pageId: string): string | undefined {
+  return isDailyPageId(pageId) ? pageId.slice("daily-".length) : undefined;
+}
+
+/** 判断文件主名是否为编年史文件（旧 `日期` 或 `<kbId>-日期`）。 */
+export function isDailyFileStem(base: string): boolean {
+  return DAILY_FILE_BASE_RE.test(base);
+}
+
+export interface DailyPageResolutionInput {
+  kbId?: unknown;
+  date: string;
+  /** 限定 ID 页面是否已存在。 */
+  qualifiedExists: boolean;
+  /** 旧版 `daily-date` 页面；不存在为 null/undefined。 */
+  legacy?: { kbId?: unknown; type: string } | null;
+}
+
+export interface DailyPageResolution {
+  pageId: string;
+  qualifiedPageId: string;
+  legacyPageId: string;
+  /** 旧页面属于另一知识库，已改用限定页面以保持隔离。 */
+  legacyConflict: boolean;
+}
+
+/**
+ * 解析编年史目标页面：限定页面存在时优先追加；
+ * 否则旧页面归属当前知识库时继续复用（兼容升级），无旧页面的 general 保持旧 ID；
+ * 其余场景（自定义库首建或旧页属于其他库）使用带 kbId 的限定 ID。
+ */
+export function resolveDailyPageTarget(input: DailyPageResolutionInput): DailyPageResolution {
+  const kb = normalizeKnowledgeBaseId(input.kbId) ?? DEFAULT_KB_ID;
+  const legacyPageId = legacyDailyPageId(input.date);
+  const qualifiedPageId = qualifiedDailyPageId(kb, input.date);
+  const legacy = input.legacy ?? null;
+  const legacyOwner = legacy ? pageKnowledgeBaseId(legacy) : undefined;
+  let pageId: string;
+  if (input.qualifiedExists) {
+    pageId = qualifiedPageId;
+  } else if (legacy && legacyOwner === kb) {
+    pageId = legacyPageId;
+  } else if (!legacy && kb === DEFAULT_KB_ID) {
+    pageId = legacyPageId;
+  } else {
+    pageId = qualifiedPageId;
+  }
+  return {
+    pageId,
+    qualifiedPageId,
+    legacyPageId,
+    legacyConflict: qualifiedPageId !== legacyPageId && legacy !== null && legacyOwner !== kb,
+  };
+}
+
 export function knowledgeBaseLabel(
   descriptors: readonly KnowledgeBaseDescriptor[],
   id: string,

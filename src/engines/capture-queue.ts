@@ -19,7 +19,11 @@ import { truncateHeadTail } from "../core/sanitize";
 import { localDateKey } from "../core/temporal";
 import {
   DEFAULT_KB_ID,
+  dailyPageIdFor,
+  legacyDailyPageId,
   normalizeKnowledgeBaseId,
+  qualifiedDailyPageId,
+  resolveDailyPageTarget,
   type KnowledgeBaseCaptureMode,
 } from "../shared/knowledge-bases";
 import type { QueueStore } from "../stores/queue-store";
@@ -114,6 +118,7 @@ export function buildDailyProposal(
   item: QueueItem,
   now: Date,
   existingSha: string | null,
+  targetPageId?: string,
 ): ProposalRecord {
   const date = localDateKey(now);
   const userLine = item.userText ?? "";
@@ -127,7 +132,7 @@ export function buildDailyProposal(
   return {
     proposalId: `p-${sha256Hex(`${item.key}:${created.slice(0, 10)}`).slice(0, 16)}`,
     kind: "chronicle",
-    targetPageId: `daily-${date}`,
+    targetPageId: targetPageId ?? dailyPageIdFor(kbId, date),
     baseSha256: existingSha,
     kbId,
     patch: {
@@ -241,8 +246,21 @@ export class CaptureQueue {
         return true;
       }
       const date = localDateKey(now);
-      const page = await this.deps.wiki.getPage(`daily-${date}`);
-      const proposal = buildDailyProposal(item, now, page?.sha256 ?? null);
+      const kbId = normalizeKnowledgeBaseId(item.kbId) ?? DEFAULT_KB_ID;
+      const legacyPage = await this.deps.wiki.getPage(legacyDailyPageId(date));
+      const qualifiedId = qualifiedDailyPageId(kbId, date);
+      const qualifiedPage =
+        qualifiedId === legacyDailyPageId(date)
+          ? legacyPage
+          : await this.deps.wiki.getPage(qualifiedId);
+      const target = resolveDailyPageTarget({
+        kbId,
+        date,
+        qualifiedExists: Boolean(qualifiedPage),
+        legacy: legacyPage ?? null,
+      });
+      const existing = target.pageId === qualifiedId ? qualifiedPage : legacyPage;
+      const proposal = buildDailyProposal(item, now, existing?.sha256 ?? null, target.pageId);
       await this.deps.proposals.save(proposal);
       if (this.deps.onProposal) await this.deps.onProposal(proposal);
       await this.deps.queue.complete(item.key);

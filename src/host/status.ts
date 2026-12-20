@@ -12,7 +12,9 @@ import type { StatusDto } from "../shared/dto";
 import {
   BUILTIN_KNOWLEDGE_BASES,
   buildKnowledgeBaseSummaries,
+  DEFAULT_KB_ID,
   documentKnowledgeBaseId,
+  normalizeKnowledgeBaseId,
   pageKnowledgeBaseId,
   type KnowledgeBaseDescriptor,
 } from "../shared/knowledge-bases";
@@ -67,6 +69,15 @@ export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto>
       /* 注册表异常回退内置三类 */
     }
     const knowledgeBases = buildKnowledgeBaseSummaries(kbDescriptors, documentCounts, pageCounts);
+    const knownIds = new Set(kbDescriptors.map((kb) => kb.id));
+    const configuredDefault = normalizeKnowledgeBaseId(config.knowledgeBases.defaultWrite);
+    const defaultWrite =
+      configuredDefault && knownIds.has(configuredDefault) ? configuredDefault : DEFAULT_KB_ID;
+    const recallScope: string[] = [];
+    for (const rawId of config.knowledgeBases.recallScope ?? []) {
+      const id = normalizeKnowledgeBaseId(rawId);
+      if (id && knownIds.has(id) && !recallScope.includes(id)) recallScope.push(id);
+    }
     const lastRecall = recall.listTraces(1)[0] ?? null;
     const deg = Array.from(new Set(degraded()));
     const ui = deps.ui();
@@ -96,6 +107,7 @@ export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto>
       degraded: deg,
       ui: { enabled: ui.enabled, reason: ui.reason },
       knowledgeBases,
+      knowledgeBaseConfig: { defaultWrite, recallScope },
     };
   };
 }

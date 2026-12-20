@@ -10,9 +10,14 @@ import { DomainError, failEnvelope, okEnvelope } from "../contracts/errors";
 import { PROPOSAL_TTL_DAYS } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
 import { localDateKey } from "../core/temporal";
-import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
+import { sanitizeInlineText, sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import type { PagePatch, ProposalRecord } from "../contracts/ports";
-import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
+import {
+  legacyDailyPageId,
+  pageKnowledgeBaseId,
+  qualifiedDailyPageId,
+  resolveDailyPageTarget,
+} from "../shared/knowledge-bases";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optStr, reqStr } from "./validate";
 import { defaultWriteKb, optToolKb } from "./kb";
@@ -30,7 +35,10 @@ const MEMORY_SAVE_SCHEMA = objectSchema(
     },
     pageId: { type: "string", description: "target=page 时必填：已有页面的 pageId（≤64 字符）" },
     title: { type: "string", description: "可选展示标题（≤120 字符）" },
-    kb: { type: "string", description: "目标知识库 ID（缺省取现有页面归属或 defaultWrite）" },
+    kb: {
+      type: "string",
+      description: "目标知识库 ID（缺省使用 defaultWrite；旧编年史仅在同库时续写）",
+    },
   },
   ["content"],
 );
@@ -40,7 +48,7 @@ const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 export function createMemorySaveTool(rt: ToolRuntime) {
   return makeTool(
     "awiki_memory_save",
-    "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。",
+    "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（按知识库隔离，general 保持 daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。",
     MEMORY_SAVE_SCHEMA,
     (raw, exec) =>
       guarded(async () => {
@@ -68,21 +76,33 @@ export function createMemorySaveTool(rt: ToolRuntime) {
 
         if (target === "chronicle") {
           const date = localDateKey(now);
-          targetPageId = `daily-${date}`;
-          existingRecord = await rt.wiki.getPage(targetPageId);
-          targetKb =
-            kb ??
-            (existingRecord ? pageKnowledgeBaseId(existingRecord) : defaultWriteKb(rt.config));
+          targetKb = kb ?? defaultWriteKb(rt.config);
+          const legacyId = legacyDailyPageId(date);
+          const legacyRecord = await rt.wiki.getPage(legacyId);
+          const qualifiedId = qualifiedDailyPageId(targetKb, date);
+          const qualifiedRecord =
+            qualifiedId === legacyId ? legacyRecord : await rt.wiki.getPage(qualifiedId);
+          const resolution = resolveDailyPageTarget({
+            kbId: targetKb,
+            date,
+            qualifiedExists: Boolean(qualifiedRecord),
+            legacy: legacyRecord ?? null,
+          });
+          targetPageId = resolution.pageId;
+          existingRecord = targetPageId === qualifiedId ? qualifiedRecord : legacyRecord;
           const summary = truncateSafe(content.replace(/\s+/g, " "), 160, "…");
+          const entryTitle =
+            sanitizeInlineText(optStr(args, "title", 120) ?? "Memory Save", 80) || "Memory Save";
+          const existingTitle = existingRecord ? sanitizeInlineText(existingRecord.title, 160) : "";
           patch = {
             operation: existingRecord ? "append" : "create",
-            ...(kb || !existingRecord ? { kbId: targetKb } : {}),
-            title: existingRecord?.title ?? `Daily ${date}`,
+            kbId: targetKb,
+            title: existingTitle || `Daily ${date}`,
             type: "daily",
             aliases: existingRecord?.aliases ?? [],
             tags: existingRecord?.tags ?? [],
             summary: existingRecord?.summary ?? summary,
-            body: `## ${truncateSafe(optStr(args, "title", 120) ?? "Memory Save", 80, "…")}\n\n${content}`,
+            body: `## ${entryTitle}\n\n${content}`,
             sources: [],
           };
           kind = "chronicle";
@@ -110,10 +130,14 @@ export function createMemorySaveTool(rt: ToolRuntime) {
             );
           }
           targetKb = kb ?? pageKnowledgeBaseId(existingRecord);
+          const explicitTitle = optStr(args, "title", 120);
+          const nextTitle = explicitTitle
+            ? sanitizeInlineText(explicitTitle, 120) || existingRecord.title
+            : existingRecord.title;
           patch = {
             operation: "update",
             ...(kb ? { kbId: kb } : {}),
-            title: optStr(args, "title", 120) ?? existingRecord.title,
+            title: nextTitle,
             type: existingRecord.type,
             aliases: existingRecord.aliases,
             tags: existingRecord.tags,

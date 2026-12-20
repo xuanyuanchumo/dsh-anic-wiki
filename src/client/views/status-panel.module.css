@@ -60,6 +60,54 @@
   color: var(--dsw-alias-label-primary, #1f2328);
   overflow-wrap: anywhere;
 }
+.kbConfigBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #ffffff) 90%, transparent);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+.kbConfigBar strong {
+  color: var(--dsw-alias-label-primary, #1f2328);
+  font-weight: 600;
+}
+.kbConfigDivider {
+  color: var(--dsw-alias-border-l2, #d0d7de);
+}
+.kbFlags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.kbFlag,
+.kbFlagPrimary {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.5;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  color: var(--dsw-alias-label-secondary, #57606a);
+  background: transparent;
+}
+.kbFlagPrimary {
+  color: var(--dsw-alias-state-business-primary, #0969da);
+  border-color: color-mix(
+    in srgb,
+    var(--dsw-alias-state-business-primary, #0969da) 32%,
+    transparent
+  );
+  background: var(--dsw-alias-state-business-tertiary, #e4edfd);
+}
 .kbMeta {
   font-size: 11px;
   color: var(--dsw-alias-label-secondary, #57606a);

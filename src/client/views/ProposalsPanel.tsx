@@ -21,6 +21,9 @@ export interface ProposalsPanelProps {
   onStatusFilterChange: (status: string) => void;
   kindFilter: string;
   onKindFilterChange: (kind: string) => void;
+  kbFilter?: string;
+  kbOptions?: ReadonlyArray<{ id: string; label: string }>;
+  onKbFilterChange?: (kb: string) => void;
   onRetry: () => void;
 }
 
@@ -37,13 +40,17 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
     onStatusFilterChange,
     kindFilter,
     onKindFilterChange,
+    kbFilter = "all",
+    kbOptions = [],
+    onKbFilterChange,
     onRetry,
   } = props;
   const all = proposals?.items ?? [];
   const items = all.filter(
     (p) =>
       (statusFilter === "all" || p.status === statusFilter) &&
-      (kindFilter === "all" || p.kind === kindFilter),
+      (kindFilter === "all" || p.kind === kindFilter) &&
+      (kbFilter === "all" || (p.kbId ?? "general") === kbFilter),
   );
   return (
     <div
@@ -98,6 +105,24 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
             <option value="repair">修复</option>
           </select>
         </label>
+        {onKbFilterChange && kbOptions.length > 0 ? (
+          <label className={styles.field}>
+            <span className={styles.subtle}>知识库</span>
+            <select
+              className={styles.select}
+              aria-label="按知识库筛选提案"
+              value={kbFilter}
+              onChange={(e) => onKbFilterChange(e.target.value)}
+            >
+              <option value="all">全部</option>
+              {kbOptions.map((kb) => (
+                <option key={kb.id} value={kb.id}>
+                  {kb.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <button type="button" className={chrome.button} onClick={onRetry} disabled={loading}>
           {loading ? "加载中…" : "刷新提案"}
         </button>

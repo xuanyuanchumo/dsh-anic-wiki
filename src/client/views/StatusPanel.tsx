@@ -48,6 +48,17 @@ export function StatusPanel(props: StatusPanelProps) {
   const { idPrefix = "awiki", status, err, loading, updatedAt, onRetry, onSearchKb } = props;
   const warnings = status ? healthWarnings(status) : [];
   const knowledgeBases = status?.knowledgeBases ?? defaultKnowledgeBaseSummaries();
+  const kbConfig = status?.knowledgeBaseConfig;
+  const kbLabelOf = (id: string): string => knowledgeBases.find((kb) => kb.id === id)?.label ?? id;
+  const recallScope = kbConfig?.recallScope;
+  const recallScopeText =
+    recallScope === undefined
+      ? ""
+      : recallScope.length === 0
+        ? "全部知识库"
+        : recallScope.map(kbLabelOf).join("、");
+  const inRecallScope = (id: string): boolean =>
+    recallScope !== undefined && (recallScope.length === 0 || recallScope.includes(id));
   return (
     <div
       className={styles.panel}
@@ -67,6 +78,23 @@ export function StatusPanel(props: StatusPanelProps) {
           <h3 className={kbStyles.sectionTitle}>知识库分型</h3>
           <span className={styles.subtle}>共 {knowledgeBases.length} 个知识库 · 支持配置扩展</span>
         </div>
+        {kbConfig ? (
+          <div
+            className={kbStyles.kbConfigBar}
+            data-default-write={kbConfig.defaultWrite}
+            data-recall-scope={recallScope?.join(",") ?? ""}
+          >
+            <span>
+              默认写入：<strong>{kbLabelOf(kbConfig.defaultWrite)}</strong>
+            </span>
+            <span className={kbStyles.kbConfigDivider} aria-hidden="true">
+              /
+            </span>
+            <span>
+              逐轮召回：<strong>{recallScopeText}</strong>
+            </span>
+          </div>
+        ) : null}
         <div className={kbStyles.kbGrid}>
           {knowledgeBases.map((kb) => (
             <article key={kb.id} className={kbStyles.kbCard} data-kb-id={kb.id}>
@@ -80,6 +108,16 @@ export function StatusPanel(props: StatusPanelProps) {
                     {KNOWLEDGE_BASE_KIND_LABELS[kb.kind]} · {kb.id}
                     {kb.builtin ? "" : " · 扩展"}
                   </div>
+                  {kbConfig ? (
+                    <div className={kbStyles.kbFlags}>
+                      {kb.id === kbConfig.defaultWrite ? (
+                        <span className={kbStyles.kbFlagPrimary}>默认写入</span>
+                      ) : null}
+                      {inRecallScope(kb.id) ? (
+                        <span className={kbStyles.kbFlag}>召回范围</span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
               <p className={kbStyles.kbDesc}>{kb.description}</p>

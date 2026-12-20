@@ -193,6 +193,57 @@ function pageKnowledgeBaseId(page) {
 function documentKnowledgeBaseId(doc) {
 	return normalizeKnowledgeBaseId(doc.kbId) ?? "general";
 }
+const LEGACY_DAILY_ID_RE = /^daily-\d{4}-\d{2}-\d{2}$/;
+const QUALIFIED_DAILY_ID_RE = /^daily-[a-z][a-z0-9-]{1,31}-\d{4}-\d{2}-\d{2}$/;
+const DAILY_FILE_BASE_RE = /^(?:[a-z][a-z0-9-]{1,31}-)?\d{4}-\d{2}-\d{2}$/;
+/** 旧版全局编年史页面 ID：`daily-YYYY-MM-DD`（保留给 general 与历史页面）。 */
+function legacyDailyPageId(date) {
+	return `daily-${date}`;
+}
+/** 带知识库限定的编年史页面 ID：`daily-<kbId>-YYYY-MM-DD`。 */
+function qualifiedDailyPageId(kbId, date) {
+	return `daily-${normalizeKnowledgeBaseId(kbId) ?? "general"}-${date}`;
+}
+/** 新页默认 ID：general 保持旧格式兼容，其余知识库使用限定格式。 */
+function dailyPageIdFor(kbId, date) {
+	const kb = normalizeKnowledgeBaseId(kbId) ?? "general";
+	return kb === "general" ? legacyDailyPageId(date) : qualifiedDailyPageId(kb, date);
+}
+/** 判断页面 ID 是否属于编年史（兼容旧格式与限定格式）。 */
+function isDailyPageId(pageId) {
+	return LEGACY_DAILY_ID_RE.test(pageId) || QUALIFIED_DAILY_ID_RE.test(pageId);
+}
+/** 编年史文件主名：旧格式为日期，限定格式为 `<kbId>-日期`；非编年史返回 undefined。 */
+function dailyFileStem(pageId) {
+	return isDailyPageId(pageId) ? pageId.slice(6) : void 0;
+}
+/** 判断文件主名是否为编年史文件（旧 `日期` 或 `<kbId>-日期`）。 */
+function isDailyFileStem(base) {
+	return DAILY_FILE_BASE_RE.test(base);
+}
+/**
+* 解析编年史目标页面：限定页面存在时优先追加；
+* 否则旧页面归属当前知识库时继续复用（兼容升级），无旧页面的 general 保持旧 ID；
+* 其余场景（自定义库首建或旧页属于其他库）使用带 kbId 的限定 ID。
+*/
+function resolveDailyPageTarget(input) {
+	const kb = normalizeKnowledgeBaseId(input.kbId) ?? "general";
+	const legacyPageId = legacyDailyPageId(input.date);
+	const qualifiedPageId = qualifiedDailyPageId(kb, input.date);
+	const legacy = input.legacy ?? null;
+	const legacyOwner = legacy ? pageKnowledgeBaseId(legacy) : void 0;
+	let pageId;
+	if (input.qualifiedExists) pageId = qualifiedPageId;
+	else if (legacy && legacyOwner === kb) pageId = legacyPageId;
+	else if (!legacy && kb === "general") pageId = legacyPageId;
+	else pageId = qualifiedPageId;
+	return {
+		pageId,
+		qualifiedPageId,
+		legacyPageId,
+		legacyConflict: qualifiedPageId !== legacyPageId && legacy !== null && legacyOwner !== kb
+	};
+}
 /** 状态摘要工厂：按注册表顺序输出，缺失计数按 0。 */
 function buildKnowledgeBaseSummaries(descriptors, documentCounts, pageCounts) {
 	return descriptors.map((kb) => ({
@@ -1844,7 +1895,7 @@ var MemoryLexicalIndex = class {
 	chunks = /* @__PURE__ */ new Map();
 	rowLength = /* @__PURE__ */ new Map();
 	docChunkIds = /* @__PURE__ */ new Map();
-	/** posting 值编码为 tfH * 64 + tfC（两者上限 64），减少 10k 级语料的堆对象开销。 */
+	/** posting 值编码为 tfH * 64 + tfC（两者上限 63，占 6 位），减少 10k 级语料的堆对象开销。 */
 	postings = /* @__PURE__ */ new Map();
 	nextRowId = 1;
 	totalChunkLength = 0;
@@ -1875,8 +1926,8 @@ var MemoryLexicalIndex = class {
 			}
 			for (const key of keys) {
 				const map = this.postings.get(key) ?? /* @__PURE__ */ new Map();
-				const tfH = countOccurrences(lowerH, key);
-				const tfC = countOccurrences(lowerC, key);
+				const tfH = Math.min(63, countOccurrences(lowerH, key));
+				const tfC = Math.min(63, countOccurrences(lowerC, key));
 				map.set(rowId, tfH * 64 + tfC);
 				this.postings.set(key, map);
 			}
@@ -2179,6 +2230,53 @@ function scalarToYaml(value) {
 function serializeFrontmatter(data, body, keyOrder = []) {
 	return `---\n${[...keyOrder.filter((k) => data[k] !== void 0), ...Object.keys(data).filter((k) => !keyOrder.includes(k)).sort()].map((k) => `${k}: ${scalarToYaml(data[k])}`).join("\n")}\n---\n\n${body.replace(/^\n+/, "").replace(/\n*$/, "\n")}`;
 }
+// src/core/sanitize.ts
+/**
+* 不可信文本净化（召回注入与日志边界）。
+* 职责：移除控制字符、伪造对话/系统标签、行首角色前缀；压缩空行。
+* 边界：纯函数；不修改正常正文语义；不负责截断预算。
+* 失败模式：非字符串按空串处理。
+* 质量属性：SEC-05、OBS-03、REL-04。
+*/
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+const SINGLE_LINE_FORBIDDEN = /[\u0000-\u001f\u007f]/;
+const FAKE_TAGS = /<\/?(?:system-reminder|anic-wiki-recall|im_start|im_end|tool_call|tool_response)[^>]*>|<\|[^|]{0,32}\|>/gi;
+const ROLE_LINE = /^(\s*)(system|assistant|user|tool)\s*:/gim;
+function sanitizeUntrusted(text) {
+	if (typeof text !== "string") return "";
+	return text.replace(CONTROL, "").replace(FAKE_TAGS, "[filtered]").replace(ROLE_LINE, "$1$2 :").replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+/** 单行标题/索引标签净化：压缩空白并限制长度，避免破坏 frontmatter / index 行结构。 */
+function sanitizeInlineText(text, maxChars = 160) {
+	if (typeof text !== "string") return "";
+	return truncateSafe(sanitizeUntrusted(text).replace(/\s+/g, " ").trim(), maxChars, "…");
+}
+/** 判断文本是否包含控制字符或换行（用于单行标题校验）。 */
+function hasControlChars(text) {
+	return typeof text === "string" && SINGLE_LINE_FORBIDDEN.test(text);
+}
+/** 按 UTF-16 安全截断（不拆代理对），可选追加省略号。 */
+function truncateSafe(text, maxChars, ellipsis = "…") {
+	if (maxChars <= 0) return "";
+	if (text.length <= maxChars) return text;
+	let cut = Math.max(0, maxChars - ellipsis.length);
+	if (cut > 0 && cut < text.length) {
+		const prev = text.charCodeAt(cut - 1);
+		const next = text.charCodeAt(cut);
+		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) cut -= 1;
+	}
+	return text.slice(0, cut) + ellipsis;
+}
+/** 截断首尾各 50%（数学模型 §8.1），总长恰为 limit（含 …）。 */
+function truncateHeadTail(text, limit) {
+	if (text.length <= limit) return text;
+	if (limit <= 4) return truncateSafe(text, limit, "");
+	const chars = Array.from(text);
+	if (chars.length <= limit) return text;
+	const headLen = Math.ceil((limit - 1) / 2);
+	const tailLen = Math.floor((limit - 1) / 2);
+	return `${chars.slice(0, headLen).join("")}…${chars.slice(chars.length - tailLen).join("")}`;
+}
 // src/adapters/vault-fs-store.ts
 /**
 * Vault 文件存储（Markdown + frontmatter，原子写 + 乐观锁 + 进程内串行）。
@@ -2232,7 +2330,7 @@ function pageIdFromFile(file, data) {
 	if (typeof data.pageId === "string" && /^[a-z0-9][a-z0-9-_]{0,63}$/.test(data.pageId)) return data.pageId;
 	const base = path.basename(file, ".md");
 	if (base === "index") return "index";
-	if (/^\d{4}-\d{2}-\d{2}$/.test(base)) return `daily-${base}`;
+	if (isDailyFileStem(base)) return `daily-${base}`;
 	return base.toLowerCase().replace(/[^a-z0-9-_]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "page";
 }
 function firstSummary(body) {
@@ -2302,15 +2400,10 @@ var VaultFsStore = class {
 		this.writeChain = run.then(() => void 0, () => void 0);
 		return run;
 	}
-	dailyPattern(documentId) {
-		return /^daily-\d{4}-\d{2}-\d{2}$/.test(documentId);
-	}
 	/** 返回 pageId 可能所在的路径（按类型目录→其他类型目录→根目录），用于兼容上游四层布局。 */
 	pageFileCandidates(pageId, type) {
-		if (this.dailyPattern(pageId)) {
-			const date = pageId.slice(6);
-			return [this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), date), this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_ROOT_DIR), date)];
-		}
+		const dailyStem = dailyFileStem(pageId);
+		if (dailyStem !== void 0) return [this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), dailyStem), this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_ROOT_DIR), dailyStem)];
 		const dirs = [];
 		const typed = type ? TYPE_DIRS[type] : void 0;
 		if (typed) dirs.push(typed);
@@ -2387,7 +2480,10 @@ var VaultFsStore = class {
 		return this.enqueue(() => this.writeIndexUnlocked(content));
 	}
 	renderIndexLines(pages) {
-		return pages.map((p) => `- [[${p.pageId}]] ${p.title} (${p.type})`);
+		return pages.map((p) => {
+			const title = sanitizeInlineText(p.title, 120) || p.pageId;
+			return `- [[${p.pageId}]] ${title} (${p.type})`;
+		});
 	}
 	async rebuildIndexUnlocked() {
 		const pages = await this.listPages();
@@ -2449,7 +2545,7 @@ var VaultFsStore = class {
 		const page = {
 			pageId: target,
 			kbId: normalizeKnowledgeBaseId(patch.kbId) ?? (current ? pageKnowledgeBaseId(current) : inferLegacyKnowledgeBaseId(patch.type)),
-			title: patch.title || current?.title || target,
+			title: sanitizeInlineText(patch.title || current?.title || target, 160) || target,
 			type: patch.type || current?.type || "other",
 			aliases: patch.aliases.length ? patch.aliases : current?.aliases ?? [],
 			tags: patch.tags.length ? patch.tags : current?.tags ?? [],
@@ -2472,7 +2568,8 @@ var VaultFsStore = class {
 		};
 	}
 	targetFileForNew(pageId, type) {
-		if (this.dailyPattern(pageId)) return this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), pageId.slice(6));
+		const dailyStem = dailyFileStem(pageId);
+		if (dailyStem !== void 0) return this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), dailyStem);
 		const dir = TYPE_DIRS[type];
 		if (dir) return this.guard.resolvePagePath(path.join(this.vaultDir, dir), pageId);
 		return this.guard.resolvePagePath(this.vaultDir, pageId);
@@ -2494,43 +2591,6 @@ var NoneVectorLane = class {
 		return [];
 	}
 };
-// src/core/sanitize.ts
-/**
-* 不可信文本净化（召回注入与日志边界）。
-* 职责：移除控制字符、伪造对话/系统标签、行首角色前缀；压缩空行。
-* 边界：纯函数；不修改正常正文语义；不负责截断预算。
-* 失败模式：非字符串按空串处理。
-* 质量属性：SEC-05、OBS-03、REL-04。
-*/
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
-const FAKE_TAGS = /<\/?(?:system-reminder|anic-wiki-recall|im_start|im_end|tool_call|tool_response)[^>]*>|<\|[^|]{0,32}\|>/gi;
-const ROLE_LINE = /^(\s*)(system|assistant|user|tool)\s*:/gim;
-function sanitizeUntrusted(text) {
-	if (typeof text !== "string") return "";
-	return text.replace(CONTROL, "").replace(FAKE_TAGS, "[filtered]").replace(ROLE_LINE, "$1$2 :").replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-/** 按 UTF-16 安全截断（不拆代理对），可选追加省略号。 */
-function truncateSafe(text, maxChars, ellipsis = "…") {
-	if (maxChars <= 0) return "";
-	if (text.length <= maxChars) return text;
-	let cut = Math.max(0, maxChars - ellipsis.length);
-	if (cut > 0 && cut < text.length) {
-		const prev = text.charCodeAt(cut - 1);
-		const next = text.charCodeAt(cut);
-		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) cut -= 1;
-	}
-	return text.slice(0, cut) + ellipsis;
-}
-/** 截断首尾各 50%（数学模型 §8.1），总长恰为 limit（含 …）。 */
-function truncateHeadTail(text, limit) {
-	if (text.length <= limit) return text;
-	if (limit <= 4) return truncateSafe(text, limit, "");
-	const chars = Array.from(text);
-	if (chars.length <= limit) return text;
-	const headLen = Math.ceil((limit - 1) / 2);
-	const tailLen = Math.floor((limit - 1) / 2);
-	return `${chars.slice(0, headLen).join("")}…${chars.slice(chars.length - tailLen).join("")}`;
-}
 // src/host/ctx-get.ts
 function getService(ctx, name) {
 	if (!ctx || typeof name !== "string") return void 0;
@@ -3280,8 +3340,7 @@ function toDto(raw, terms, score) {
 		}
 	};
 }
-async function buildKbFilter(sources, options, hits) {
-	const kbIds = options.kbIds;
+async function buildKbFilter(sources, kbIds, hits) {
 	if (kbIds === void 0) return () => true;
 	if (kbIds.length === 0) return () => false;
 	const allowed = new Set(kbIds);
@@ -3297,6 +3356,7 @@ async function buildKbFilter(sources, options, hits) {
 async function searchEvidenceHybrid(sources, query, options = {}) {
 	const topK = Math.max(1, Math.min(options.topK ?? 5, 10));
 	const mode = options.mode ?? "auto";
+	const kbIds = options.kbIds !== void 0 && options.kbIds.length > 0 ? options.kbIds : void 0;
 	const nq = normalizeQuery(query);
 	const terms = queryTerms(nq.normalized);
 	const vectorRequested = mode === "hybrid" || mode === "auto" && sources.config.evidence.vector.enabled;
@@ -3308,7 +3368,7 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 		query: nq.normalized,
 		topK: lexicalLimit,
 		...options.docId ? { docId: options.docId } : {},
-		...options.kbIds !== void 0 ? { kbIds: options.kbIds } : {}
+		...kbIds ? { kbIds } : {}
 	});
 	let vectorHits = [];
 	let vectorFailed = false;
@@ -3324,7 +3384,7 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 	}
 	if (vectorRequested && lane && laneUsable) try {
 		const raw = await lane.search(nq.normalized, hybridLimit);
-		const kbAllowed = await buildKbFilter(sources, options, raw);
+		const kbAllowed = await buildKbFilter(sources, kbIds, raw);
 		vectorHits = raw.filter((h) => h && typeof h.docId === "string" && Number.isFinite(h.chunkId) && typeof h.score === "number" && Number.isFinite(h.score)).filter((h) => !options.docId || h.docId === options.docId).filter((h) => kbAllowed(h.docId)).slice(0, hybridLimit);
 	} catch {
 		vectorHits = [];
@@ -4280,7 +4340,7 @@ function skipReason(input) {
 function originRefOf(sessionId, turn, seq) {
 	return sha256Hex(`${sessionId}:${turn}:${seq}`).slice(0, 16);
 }
-function buildDailyProposal(item, now, existingSha) {
+function buildDailyProposal(item, now, existingSha, targetPageId) {
 	const date = localDateKey(now);
 	const userLine = item.userText ?? "";
 	const assistantLine = item.assistantText ?? "";
@@ -4296,7 +4356,7 @@ function buildDailyProposal(item, now, existingSha) {
 	return {
 		proposalId: `p-${sha256Hex(`${item.key}:${created.slice(0, 10)}`).slice(0, 16)}`,
 		kind: "chronicle",
-		targetPageId: `daily-${date}`,
+		targetPageId: targetPageId ?? dailyPageIdFor(kbId, date),
 		baseSha256: existingSha,
 		kbId,
 		patch: {
@@ -4404,7 +4464,17 @@ var CaptureQueue = class {
 				return true;
 			}
 			const date = localDateKey(now);
-			const proposal = buildDailyProposal(item, now, (await this.deps.wiki.getPage(`daily-${date}`))?.sha256 ?? null);
+			const kbId = normalizeKnowledgeBaseId(item.kbId) ?? "general";
+			const legacyPage = await this.deps.wiki.getPage(legacyDailyPageId(date));
+			const qualifiedId = qualifiedDailyPageId(kbId, date);
+			const qualifiedPage = qualifiedId === legacyDailyPageId(date) ? legacyPage : await this.deps.wiki.getPage(qualifiedId);
+			const target = resolveDailyPageTarget({
+				kbId,
+				date,
+				qualifiedExists: Boolean(qualifiedPage),
+				legacy: legacyPage ?? null
+			});
+			const proposal = buildDailyProposal(item, now, (target.pageId === qualifiedId ? qualifiedPage : legacyPage)?.sha256 ?? null, target.pageId);
 			await this.deps.proposals.save(proposal);
 			if (this.deps.onProposal) await this.deps.onProposal(proposal);
 			await this.deps.queue.complete(item.key);
@@ -4444,6 +4514,31 @@ function slugTitle(title) {
 	const ascii = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 	if (ascii.length >= 3 && /^[a-z0-9]/.test(ascii)) return ascii.slice(0, 48);
 	return `page-${sha256Hex(title).slice(0, 10)}`;
+}
+/**
+* 自动 slug 的知识库消歧：目标 ID 未被占用或归属同一知识库时复用；
+* 归属其他知识库时改为 `<slug>-<kbId>`，仍冲突再以确定性哈希后缀兜底，避免跨库更新/迁移。
+*/
+function resolveAutoCompilePageId(baseSlug, kbId, pages) {
+	const ownerOf = (id) => {
+		const hit = pages.find((p) => p.pageId === id);
+		return hit ? pageKnowledgeBaseId(hit) : void 0;
+	};
+	const baseOwner = ownerOf(baseSlug);
+	if (baseOwner === void 0 || baseOwner === kbId) return baseSlug;
+	const suffix = `-${kbId}`;
+	const scoped = `${baseSlug.slice(0, Math.max(3, 64 - suffix.length))}${suffix}`;
+	const scopedOwner = ownerOf(scoped);
+	if (scopedOwner === void 0 || scopedOwner === kbId) return scoped;
+	const hashSuffix = `-${sha256Hex(`${baseSlug}:${kbId}`).slice(0, 6)}`;
+	let candidate = `${baseSlug.slice(0, 64 - hashSuffix.length)}${hashSuffix}`;
+	for (let attempt = 2; attempt <= 99; attempt += 1) {
+		const owner = ownerOf(candidate);
+		if (owner === void 0 || owner === kbId) return candidate;
+		const tail = `-${attempt}`;
+		candidate = `${baseSlug.slice(0, 64 - tail.length)}${tail}`;
+	}
+	return candidate;
 }
 /** 按配置/调用门控执行 LLM 润色；失败或形状不符时整体回退确定性输入。 */
 async function applyLlmEnhancement(args) {
@@ -4556,9 +4651,11 @@ async function validatePageDraft(draft, options = {}) {
 	const issues = [];
 	const pageId = draft.pageId;
 	if (!PAGE_ID_RE$1.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
+	if (draft.kbId !== void 0 && !KB_ID_PATTERN.test(draft.kbId)) issues.push(issue("malformed_ref", pageId, "kbId 非法"));
 	if (Buffer.byteLength(draft.body, "utf8") > 262144) issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
 	const needsSections = draft.type !== "daily" && draft.type !== "query";
 	if (!draft.title.trim()) issues.push(issue("incomplete_page", pageId, "title 为空"));
+	else if (hasControlChars(draft.title)) issues.push(issue("incomplete_page", pageId, "title 含控制字符或换行"));
 	if (!PAGE_TYPES.includes(draft.type)) issues.push(issue("incomplete_page", pageId, `未知页面类型 ${String(draft.type)}`));
 	if (needsSections) {
 		if (draft.sources.length === 0) issues.push(issue("incomplete_page", pageId, "sources 为空"));
@@ -4595,6 +4692,18 @@ async function validatePageDraft(draft, options = {}) {
 	return issues;
 }
 // src/engines/compiler.ts
+function cleanLabels(values, maxItems = 20) {
+	const out = [];
+	if (!Array.isArray(values)) return out;
+	for (const raw of values) {
+		if (typeof raw !== "string") continue;
+		const label = sanitizeInlineText(raw, 80);
+		if (!label || out.includes(label)) continue;
+		out.push(label);
+		if (out.length >= maxItems) break;
+	}
+	return out;
+}
 var CompilerEngine = class {
 	deps;
 	constructor(deps) {
@@ -4608,17 +4717,20 @@ var CompilerEngine = class {
 		const now = this.deps.now();
 		const pages = await this.deps.wiki.listPages();
 		let summary = sanitizeUntrusted(input.summary ?? "").trim();
-		const title = truncateSafe((input.title ?? summary.split("\n")[0] ?? "").trim() || "Untitled Page", 80, "…");
-		const pageId = input.targetPageId ?? slugTitle(title);
-		const existing = pages.find((p) => p.pageId === pageId);
+		const title = truncateSafe(sanitizeInlineText(input.title ?? summary.split("\n")[0] ?? "", 160) || "Untitled Page", 80, "…");
 		const evidence = (input.evidence ?? []).slice(0, 12);
 		const refs = evidence.map((e) => `${e.docId}#${e.chunkId}${e.contentHash && /^[a-f0-9]{16,}$/i.test(e.contentHash) ? `@${e.contentHash.slice(0, 16).toLowerCase()}` : ""}`);
 		let factTexts = evidence.map((e) => truncateSafe(sanitizeUntrusted(e.content.replace(/\s+/g, " ").trim()), 180, "…"));
 		if (factTexts.length === 0 && summary) factTexts.push(truncateSafe(summary.replace(/\s+/g, " "), 240, "…"));
-		const related = (input.relatedPageIds ?? []).filter((id) => pages.some((p) => p.pageId === id) && id !== pageId);
 		const type = input.type ?? (evidence.length > 0 ? "concept" : "other");
 		const configuredDefault = normalizeKnowledgeBaseId(this.deps.defaultKbId?.());
-		const kbId = normalizeKnowledgeBaseId(input.kbId) ?? (existing ? pageKnowledgeBaseId(existing) : configuredDefault ?? inferLegacyKnowledgeBaseId(type));
+		const requestedKb = normalizeKnowledgeBaseId(input.kbId);
+		const baseSlug = slugTitle(title);
+		let pageId = input.targetPageId ?? baseSlug;
+		if (!input.targetPageId) pageId = resolveAutoCompilePageId(baseSlug, requestedKb ?? configuredDefault ?? inferLegacyKnowledgeBaseId(type), pages);
+		const existing = pages.find((p) => p.pageId === pageId);
+		const related = (input.relatedPageIds ?? []).filter((id) => pages.some((p) => p.pageId === id) && id !== pageId);
+		const kbId = requestedKb ?? (existing ? pageKnowledgeBaseId(existing) : configuredDefault ?? inferLegacyKnowledgeBaseId(type));
 		const llmRequestedAllowed = this.llmEnabled();
 		const enhanced = await applyLlmEnhancement({
 			llm: this.deps.llm,
@@ -4656,8 +4768,8 @@ var CompilerEngine = class {
 			kbId,
 			title,
 			type,
-			aliases: input.aliases ?? [],
-			tags: input.tags ?? [],
+			aliases: cleanLabels(input.aliases),
+			tags: cleanLabels(input.tags),
 			summary: truncateSafe(summary.replace(/\s+/g, " "), 200, "…"),
 			body,
 			sources: refs
@@ -6619,6 +6731,14 @@ function createStatusProvider(deps) {
 			if (fromDeps && fromDeps.length > 0) kbDescriptors = fromDeps;
 		} catch {}
 		const knowledgeBases = buildKnowledgeBaseSummaries(kbDescriptors, documentCounts, pageCounts);
+		const knownIds = new Set(kbDescriptors.map((kb) => kb.id));
+		const configuredDefault = normalizeKnowledgeBaseId(config.knowledgeBases.defaultWrite);
+		const defaultWrite = configuredDefault && knownIds.has(configuredDefault) ? configuredDefault : DEFAULT_KB_ID;
+		const recallScope = [];
+		for (const rawId of config.knowledgeBases.recallScope ?? []) {
+			const id = normalizeKnowledgeBaseId(rawId);
+			if (id && knownIds.has(id) && !recallScope.includes(id)) recallScope.push(id);
+		}
 		const lastRecall = recall.listTraces(1)[0] ?? null;
 		const deg = Array.from(new Set(degraded()));
 		const ui = deps.ui();
@@ -6657,7 +6777,11 @@ function createStatusProvider(deps) {
 				enabled: ui.enabled,
 				reason: ui.reason
 			},
-			knowledgeBases
+			knowledgeBases,
+			knowledgeBaseConfig: {
+				defaultWrite,
+				recallScope
+			}
 		};
 	};
 }
@@ -7247,12 +7371,12 @@ const MEMORY_SAVE_SCHEMA = objectSchema({
 	},
 	kb: {
 		type: "string",
-		description: "目标知识库 ID（缺省取现有页面归属或 defaultWrite）"
+		description: "目标知识库 ID（缺省使用 defaultWrite；旧编年史仅在同库时续写）"
 	}
 }, ["content"]);
 const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function createMemorySaveTool(rt) {
-	return makeTool("awiki_memory_save", "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。", MEMORY_SAVE_SCHEMA, (raw, exec) => guarded(async () => {
+	return makeTool("awiki_memory_save", "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（按知识库隔离，general 保持 daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。", MEMORY_SAVE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = asObject(raw);
 		const content = sanitizeUntrusted(reqStr(args, "content", 1, 4e3)).trim();
 		const targetRaw = optStr(args, "target", 16) ?? "chronicle";
@@ -7269,19 +7393,30 @@ function createMemorySaveTool(rt) {
 		let targetKb;
 		if (target === "chronicle") {
 			const date = localDateKey(now);
-			targetPageId = `daily-${date}`;
-			existingRecord = await rt.wiki.getPage(targetPageId);
-			targetKb = kb ?? (existingRecord ? pageKnowledgeBaseId(existingRecord) : defaultWriteKb(rt.config));
+			targetKb = kb ?? defaultWriteKb(rt.config);
+			const legacyId = legacyDailyPageId(date);
+			const legacyRecord = await rt.wiki.getPage(legacyId);
+			const qualifiedId = qualifiedDailyPageId(targetKb, date);
+			const qualifiedRecord = qualifiedId === legacyId ? legacyRecord : await rt.wiki.getPage(qualifiedId);
+			targetPageId = resolveDailyPageTarget({
+				kbId: targetKb,
+				date,
+				qualifiedExists: Boolean(qualifiedRecord),
+				legacy: legacyRecord ?? null
+			}).pageId;
+			existingRecord = targetPageId === qualifiedId ? qualifiedRecord : legacyRecord;
 			const summary = truncateSafe(content.replace(/\s+/g, " "), 160, "…");
+			const entryTitle = sanitizeInlineText(optStr(args, "title", 120) ?? "Memory Save", 80) || "Memory Save";
+			const existingTitle = existingRecord ? sanitizeInlineText(existingRecord.title, 160) : "";
 			patch = {
 				operation: existingRecord ? "append" : "create",
-				...kb || !existingRecord ? { kbId: targetKb } : {},
-				title: existingRecord?.title ?? `Daily ${date}`,
+				kbId: targetKb,
+				title: existingTitle || `Daily ${date}`,
 				type: "daily",
 				aliases: existingRecord?.aliases ?? [],
 				tags: existingRecord?.tags ?? [],
 				summary: existingRecord?.summary ?? summary,
-				body: `## ${truncateSafe(optStr(args, "title", 120) ?? "Memory Save", 80, "…")}\n\n${content}`,
+				body: `## ${entryTitle}\n\n${content}`,
 				sources: []
 			};
 			kind = "chronicle";
@@ -7293,10 +7428,12 @@ function createMemorySaveTool(rt) {
 			existingRecord = await rt.wiki.getPage(pageId);
 			if (!existingRecord) throw new DomainError("AW_BAD_REQUEST", `页面不存在：${pageId}`, "先用 awiki_compile 创建页面，或改用 target=chronicle");
 			targetKb = kb ?? pageKnowledgeBaseId(existingRecord);
+			const explicitTitle = optStr(args, "title", 120);
+			const nextTitle = explicitTitle ? sanitizeInlineText(explicitTitle, 120) || existingRecord.title : existingRecord.title;
 			patch = {
 				operation: "update",
 				...kb ? { kbId: kb } : {},
-				title: optStr(args, "title", 120) ?? existingRecord.title,
+				title: nextTitle,
 				type: existingRecord.type,
 				aliases: existingRecord.aliases,
 				tags: existingRecord.tags,

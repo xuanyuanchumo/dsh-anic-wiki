@@ -24,7 +24,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
   private chunks = new Map<number, StoredChunk>();
   private rowLength = new Map<number, number>();
   private docChunkIds = new Map<string, number[]>();
-  /** posting 值编码为 tfH * 64 + tfC（两者上限 64），减少 10k 级语料的堆对象开销。 */
+  /** posting 值编码为 tfH * 64 + tfC（两者上限 63，占 6 位），减少 10k 级语料的堆对象开销。 */
   private postings = new Map<string, Map<number, number>>();
   private nextRowId = 1;
   private totalChunkLength = 0;
@@ -54,8 +54,8 @@ export class MemoryLexicalIndex implements LexicalIndex {
       }
       for (const key of keys) {
         const map = this.postings.get(key) ?? new Map<number, number>();
-        const tfH = countOccurrences(lowerH, key);
-        const tfC = countOccurrences(lowerC, key);
+        const tfH = Math.min(63, countOccurrences(lowerH, key));
+        const tfC = Math.min(63, countOccurrences(lowerC, key));
         map.set(rowId, tfH * 64 + tfC);
         this.postings.set(key, map);
       }

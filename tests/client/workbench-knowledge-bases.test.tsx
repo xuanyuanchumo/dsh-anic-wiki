@@ -120,10 +120,12 @@ describe("workbench knowledge-base UI", () => {
     expect(screen.getByText("会话页签")).toBeTruthy();
     expect(container.querySelectorAll("svg[aria-hidden='true']").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "返回会话" })).toBeNull();
+    expect(container.querySelector("[data-default-write]")).toBeNull();
 
     // 旧 Host 不返回 knowledgeBases 时回退内置三类，计数为 0
     const legacyStatus: StatusDto = { ...statusDto };
     delete legacyStatus.knowledgeBases;
+    delete legacyStatus.knowledgeBaseConfig;
     rerender(
       <Workbench
         refreshIntervalMs={0}
@@ -235,9 +237,100 @@ describe("workbench knowledge-base UI", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "召回" }));
     expect(await screen.findByText("知识库范围：experience、ops")).toBeTruthy();
+    const recallKb = screen.getByLabelText("按知识库筛选召回") as HTMLSelectElement;
+    fireEvent.change(recallKb, { target: { value: "general" } });
+    expect(screen.getByText("没有符合筛选条件的召回记录。")).toBeTruthy();
+    fireEvent.change(recallKb, { target: { value: "experience" } });
+    expect(screen.getByText("知识库范围：experience、ops")).toBeTruthy();
+
     fireEvent.click(screen.getByRole("tab", { name: "提案" }));
     expect(await screen.findByText("prop-kb")).toBeTruthy();
     expect(screen.getByText("ops")).toBeTruthy();
+    const proposalKb = screen.getByLabelText("按知识库筛选提案") as HTMLSelectElement;
+    fireEvent.change(proposalKb, { target: { value: "general" } });
+    expect(screen.getByText("没有符合筛选条件的提案。")).toBeTruthy();
+    fireEvent.change(proposalKb, { target: { value: "ops" } });
+    expect(screen.getByText("prop-kb")).toBeTruthy();
+  });
+
+  it("shows default write and recall scope summaries with card badges", async () => {
+    const configured: StatusDto = {
+      ...statusDto,
+      knowledgeBaseConfig: { defaultWrite: "ops", recallScope: ["experience", "ops"] },
+    };
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return json(configured);
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    const view = render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findByText("知识库分型");
+    const bar = document.querySelector("[data-default-write]") as HTMLElement;
+    expect(bar).toBeTruthy();
+    expect(bar.textContent).toContain("默认写入：运维库");
+    expect(bar.textContent).toContain("逐轮召回：经验知识库、运维库");
+    const card = (id: string): HTMLElement =>
+      document.querySelector(`[data-kb-id="${id}"]`) as HTMLElement;
+    expect(card("ops").textContent).toContain("默认写入");
+    expect(card("ops").textContent).toContain("召回范围");
+    expect(card("experience").textContent).toContain("召回范围");
+    expect(card("experience").textContent).not.toContain("默认写入");
+    expect(card("general").textContent).not.toContain("默认写入");
+    expect(card("general").textContent).not.toContain("召回范围");
+
+    view.unmount();
+    const allScope: StatusDto = {
+      ...statusDto,
+      knowledgeBaseConfig: { defaultWrite: "general", recallScope: [] },
+    };
+    render(
+      <Workbench
+        refreshIntervalMs={0}
+        fetcher={vi.fn((url: string) =>
+          url.includes("/status")
+            ? json(allScope)
+            : json({ items: [], truncated: false, degraded: [] }),
+        )}
+      />,
+    );
+    await screen.findByText("知识库分型");
+    expect(document.querySelector("[data-default-write]")?.textContent).toContain(
+      "逐轮召回：全部知识库",
+    );
+    expect(card("general").textContent).toContain("默认写入");
+    expect(card("general").textContent).toContain("召回范围");
+    expect(card("project").textContent).toContain("召回范围");
+  });
+
+  it("clears stale results when switching knowledge-base scope fails", async () => {
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return json(statusDto);
+      if (url.includes("/search")) {
+        if (url.includes("kb=experience")) return json({ error: "boom" }, 500);
+        const body: SearchResultDto = {
+          items: [searchItem],
+          truncated: false,
+          degradedReasons: [],
+        };
+        return json(body);
+      }
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findByText("知识库分型");
+    fireEvent.click(screen.getByRole("tab", { name: "检索" }));
+    fireEvent.change(screen.getByLabelText("检索证据"), { target: { value: "共享词" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    await screen.findByText("返回 1 条结果");
+    expect(screen.getByText("知识库范围：全部知识库")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("知识库范围"), { target: { value: "experience" } });
+    await screen.findByText(/请求失败（HTTP 500）/);
+    expect(screen.queryByText("返回 1 条结果")).toBeNull();
+    expect(screen.queryByText("共享词 发布流程")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("知识库范围"), { target: { value: "all" } });
+    await screen.findByText("返回 1 条结果");
+    expect(screen.getByText("知识库范围：全部知识库")).toBeTruthy();
   });
 
   it("shows active knowledge-base scope when a filtered search returns no matches", async () => {
