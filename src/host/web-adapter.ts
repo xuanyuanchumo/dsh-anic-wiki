@@ -1,0 +1,69 @@
+/**
+ * 宿主可选 ctx.web.fetch 适配器：把 DSH WebRuntime.fetch 包装为插件内部 WebFetcher。
+ * 证据边界：DSH KB `site/reference/subsystems/web.md`（fetch(request:{url}, signal?) → {url,statusCode,body:{kind,content},truncated}；失败抛 WebError）。
+ * 边界：能力缺失返回 undefined（fail-soft）；所有异常转结构化 {ok:false}，不向工具层抛裸错误。
+ */
+import { getService, type HostLogger } from "./ctx-get";
+import type { WebFetchOutcome, WebFetcher } from "../engines/import-types";
+
+const FETCH_TIMEOUT_MS = 20_000;
+
+interface RawWebService {
+  fetch?: (
+    request: { url: string },
+    signal?: AbortSignal,
+  ) => Promise<{
+    url?: unknown;
+    statusCode?: unknown;
+    body?: { kind?: unknown; content?: unknown };
+    truncated?: unknown;
+  }>;
+}
+
+export function createWebFetcher(ctx: unknown, logger?: HostLogger): WebFetcher | undefined {
+  const web = getService(ctx, "web") as RawWebService | undefined;
+  if (typeof web?.fetch !== "function") return undefined;
+  const fetchFn = web.fetch.bind(web);
+  return {
+    async fetch(url: string): Promise<WebFetchOutcome> {
+      try {
+        const signal =
+          typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+            ? AbortSignal.timeout(FETCH_TIMEOUT_MS)
+            : undefined;
+        const res = await fetchFn({ url }, signal);
+        const kind = res?.body?.kind;
+        const content = res?.body?.content;
+        if ((kind !== "html" && kind !== "text") || typeof content !== "string") {
+          return {
+            ok: false,
+            code: "WEB_UNSUPPORTED_CONTENT_TYPE",
+            reason: "web.fetch 返回不支持的正文类型",
+          };
+        }
+        const statusCode = typeof res?.statusCode === "number" ? res.statusCode : 0;
+        return {
+          ok: true,
+          url: typeof res?.url === "string" && res.url ? res.url : url,
+          statusCode,
+          kind,
+          content,
+          truncated: res?.truncated === true,
+        };
+      } catch (err) {
+        const rawCode =
+          err && typeof err === "object" && "code" in err
+            ? (err as { code?: unknown }).code
+            : undefined;
+        const code = typeof rawCode === "string" ? rawCode : "";
+        const message = err instanceof Error ? err.message : String(err);
+        logger?.warn?.(`anic-wiki: web.fetch 失败 ${code || "unknown"}: ${message.slice(0, 120)}`);
+        return {
+          ok: false,
+          ...(code ? { code } : {}),
+          reason: (message || "web provider unavailable").slice(0, 160),
+        };
+      }
+    },
+  };
+}

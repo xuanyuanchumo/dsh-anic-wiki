@@ -131,6 +131,36 @@ describe("ConsoleService knowledge base page detail", () => {
     expect(isKnowledgeBasePageDetailDto(dto)).toBe(true);
   });
 
+  it("projects applicability and lifecycle metadata read-only with whitelist clipping", async () => {
+    const governed = {
+      ...PAGE,
+      appliesTo: {
+        language: "java",
+        versionRange: ">=17 <21",
+        environment: "node",
+        secret: "drop-me",
+      },
+      validFrom: "2026-01-01T00:00:00.000Z",
+      validUntil: "2027-01-01T00:00:00.000Z",
+      supersededBy: "new-budget-page",
+    };
+    const { service } = makeService({ page: governed });
+    const dto = await service.getKnowledgeBasePageDetail("general", "budget-page");
+    expect(dto.appliesTo).toEqual({
+      language: "java",
+      versionRange: ">=17 <21",
+      environment: "node",
+    });
+    expect(dto.validFrom).toBe("2026-01-01T00:00:00.000Z");
+    expect(dto.validUntil).toBe("2027-01-01T00:00:00.000Z");
+    expect(dto.supersededBy).toBe("new-budget-page");
+    expect(JSON.stringify(dto)).not.toContain("drop-me");
+    const invalid = makeService({ page: { ...PAGE, appliesTo: ["bad"], validFrom: 123 } });
+    const invalidDto = await invalid.service.getKnowledgeBasePageDetail("general", "budget-page");
+    expect(invalidDto.appliesTo).toBeUndefined();
+    expect(invalidDto.validFrom).toBeUndefined();
+  });
+
   it("rejects unknown KB, invalid pageId, missing and cross-KB pages, and maps store errors", async () => {
     const { service } = makeService();
     await expectConsoleError(

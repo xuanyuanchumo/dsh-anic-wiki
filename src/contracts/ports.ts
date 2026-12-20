@@ -6,6 +6,25 @@
  * 质量属性：EXT-01、EXT-02、MNT-02。
  */
 import type { ActivityEvent } from "./events";
+import type { AppliesTo } from "../shared/applicability";
+
+export type DocumentSourceType = "file" | "web" | "workspace_scan" | "session_review";
+
+export interface DocumentSourceMeta {
+  sourceUrl?: string;
+  requestedUrl?: string;
+  siteDomain?: string;
+  pageTitle?: string;
+  fetchedAt?: string;
+  statusCode?: number;
+  truncated?: boolean;
+  contentType?: string;
+  workspaceName?: string;
+  workspaceHash?: string;
+  capturedAt?: string;
+  scannedFiles?: string[];
+  extractTool?: string;
+}
 
 export interface ChunkInput {
   ordinal: number;
@@ -25,6 +44,10 @@ export interface DocumentInput {
   chunks: ChunkInput[];
   /** 所属知识库；缺省按 general 处理（兼容旧调用方）。 */
   kbId?: string;
+  /** 来源类型；缺省按 file 处理（兼容旧调用方）。 */
+  sourceType?: DocumentSourceType;
+  /** 受控来源元数据（站点/抓取时间/工作区哈希等；不含本地绝对路径）。 */
+  sourceMeta?: DocumentSourceMeta;
 }
 
 export interface StoredDocument {
@@ -37,6 +60,9 @@ export interface StoredDocument {
   importedAt: string;
   /** 所属知识库；旧索引升级后默认 general。 */
   kbId?: string;
+  /** 来源类型；旧索引升级后默认 file。 */
+  sourceType?: DocumentSourceType;
+  sourceMeta?: DocumentSourceMeta;
 }
 
 export interface StoredChunk extends ChunkInput {
@@ -62,6 +88,8 @@ export interface SearchQuery {
   docId?: string;
   /** 限定知识库范围；undefined 表示全部，空数组表示无结果。 */
   kbIds?: string[];
+  /** 限定来源类型；undefined 表示全部，空数组表示无结果。 */
+  sourceTypes?: DocumentSourceType[];
 }
 
 export interface LexicalIndex {
@@ -95,6 +123,14 @@ export interface PageRecord {
   sha256: string;
   /** 所属知识库；缺省按页面类型推断（project → project，其余 general）。 */
   kbId?: string;
+  /** 适用范围（语言/版本范围/环境），用于检索软降权与健康巡检。 */
+  appliesTo?: AppliesTo;
+  /** 生效起始时点（ISO），as-of 查询过滤。 */
+  validFrom?: string;
+  /** 失效时点（ISO，<= 查询时点则不再活跃）。 */
+  validUntil?: string;
+  /** 被同库页面取代时指向新页面 ID（设置即视为不活跃）。 */
+  supersededBy?: string;
 }
 
 export interface PagePatch {
@@ -108,6 +144,11 @@ export interface PagePatch {
   sources: string[];
   /** 目标知识库；缺省保留现有页面归属，新页面按类型推断。 */
   kbId?: string;
+  /** 适用范围；提案/更新未提供时沿用现有页面值。 */
+  appliesTo?: AppliesTo;
+  validFrom?: string;
+  validUntil?: string;
+  supersededBy?: string;
 }
 
 export interface ProposalRecord {

@@ -110,7 +110,12 @@ export function createLintTool(rt: ToolRuntime) {
         const fixText = fixInfo
           ? `\n修复：${fixInfo.status === "no_auto_fix" ? "无可自动修复项" : `提案 ${fixInfo.proposalId}（${fixInfo.status}）`}`
           : "";
-        const text = `Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${fixText}`;
+        const HS = report.health.summary;
+        const healthText =
+          HS.conflicts + HS.missingApplicability + HS.stale > 0
+            ? `\n健康巡检建议（仅报告不自动修改）：冲突候选 ${HS.conflicts}、适用性标签缺失 ${HS.missingApplicability}、过期/长期未更新候选 ${HS.stale}`
+            : "";
+        const text = `Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${healthText}${fixText}`;
         return okEnvelope(text, { ...report, ...(fixInfo ? { fix: fixInfo } : {}) }, !report.ok);
       }),
   );

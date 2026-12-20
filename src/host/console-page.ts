@@ -3,6 +3,7 @@
  * 边界：不访问存储/网络；不返回 sourcePath 等本地路径；仅用于 UI 只读视图。
  * 质量属性：FR-28、FR-29、SEC-03、MNT-01。
  */
+import type { AppliesTo } from "../shared/applicability";
 import type { KnowledgeBasePageDetailDto, PageTypeDto } from "../shared/dto";
 
 export const MAX_TITLE_CHARS = 200;
@@ -72,6 +73,17 @@ function clipMetaList(value: unknown): string[] {
   return out;
 }
 
+function projectAppliesTo(value: unknown): AppliesTo | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const src = value as Record<string, unknown>;
+  const out: AppliesTo = {};
+  for (const key of ["language", "versionRange", "environment"] as const) {
+    const text = clipText(src[key], 64);
+    if (text) out[key] = text;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** 将 Wiki 页面记录投影为只读 DTO（不包含 sourcePath/sha256 等内部字段）。 */
 export function projectPageDetail(
   page: Record<string, unknown>,
@@ -80,6 +92,10 @@ export function projectPageDetail(
   degraded: readonly string[],
 ): KnowledgeBasePageDetailDto {
   const { text: body, truncated: bodyTruncated } = clipBody(page.body, MAX_PAGE_BODY_CHARS);
+  const appliesTo = projectAppliesTo(page.appliesTo);
+  const validFrom = clipText(page.validFrom, 40);
+  const validUntil = clipText(page.validUntil, 40);
+  const supersededBy = clipText(page.supersededBy, 64);
   return {
     kbId,
     pageId: clipText(page.pageId, 200) || requestedPageId,
@@ -93,5 +109,9 @@ export function projectPageDetail(
     body,
     bodyTruncated,
     degraded: Array.from(new Set(degraded)),
+    ...(appliesTo ? { appliesTo } : {}),
+    ...(validFrom ? { validFrom } : {}),
+    ...(validUntil ? { validUntil } : {}),
+    ...(supersededBy ? { supersededBy } : {}),
   };
 }

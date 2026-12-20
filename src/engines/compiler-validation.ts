@@ -17,6 +17,11 @@ import {
   KB_ID_PATTERN,
   normalizeKnowledgeBaseId,
 } from "../shared/knowledge-bases";
+import {
+  normalizeIsoTimestamp,
+  validateAppliesTo,
+  type ApplicabilityFields,
+} from "../shared/applicability";
 
 export const PAGE_TYPES = [
   "entity",
@@ -54,6 +59,10 @@ export interface PageDraftInput {
   body: string;
   sources: string[];
   kbId?: string;
+  appliesTo?: PageRecord["appliesTo"];
+  validFrom?: string;
+  validUntil?: string;
+  supersededBy?: string;
 }
 
 export interface ValidateOptions {
@@ -79,6 +88,51 @@ function issue(
 }
 
 export { issue as makeValidationIssue };
+
+function validateApplicabilityFields(
+  fields: ApplicabilityFields,
+  pageId: string,
+  knownIds?: Set<string>,
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  if (fields.appliesTo !== undefined) {
+    const check = validateAppliesTo(fields.appliesTo);
+    if (!check.ok) {
+      issues.push(
+        issue(
+          "malformed_ref",
+          pageId,
+          check.errors[0] ?? "appliesTo 非法（需 language/versionRange/environment）",
+        ),
+      );
+    }
+  }
+  let fromMs: number | undefined;
+  let untilMs: number | undefined;
+  if (fields.validFrom !== undefined) {
+    const norm = normalizeIsoTimestamp(fields.validFrom);
+    if (!norm) issues.push(issue("malformed_ref", pageId, "validFrom 非 ISO 日期/时间"));
+    else fromMs = Date.parse(norm);
+  }
+  if (fields.validUntil !== undefined) {
+    const norm = normalizeIsoTimestamp(fields.validUntil);
+    if (!norm) issues.push(issue("malformed_ref", pageId, "validUntil 非 ISO 日期/时间"));
+    else untilMs = Date.parse(norm);
+  }
+  if (fromMs !== undefined && untilMs !== undefined && fromMs >= untilMs) {
+    issues.push(issue("malformed_ref", pageId, "validFrom 必须早于 validUntil"));
+  }
+  if (fields.supersededBy !== undefined) {
+    if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE.test(fields.supersededBy)) {
+      issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
+    } else if (fields.supersededBy === pageId) {
+      issues.push(issue("malformed_ref", pageId, "supersededBy 不能指向自身"));
+    } else if (knownIds && !knownIds.has(fields.supersededBy)) {
+      issues.push(issue("dangling_link", pageId, `supersededBy 目标不存在 ${fields.supersededBy}`));
+    }
+  }
+  return issues;
+}
 
 const CONTENT_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -152,7 +206,33 @@ export function validatePageFrontmatter(input: PageFrontmatterInput): Validation
   if (data.schemaVersion !== 1) {
     issues.push(issue("incomplete_page", pageId, "frontmatter schemaVersion 缺失或非法"));
   }
+  issues.push(
+    ...validateApplicabilityFields(
+      toApplicabilityFields({
+        appliesTo: has("appliesTo") ? data.appliesTo : undefined,
+        validFrom: has("validFrom") ? data.validFrom : undefined,
+        validUntil: has("validUntil") ? data.validUntil : undefined,
+        supersededBy: has("supersededBy") ? data.supersededBy : undefined,
+      }),
+      pageId,
+    ),
+  );
   return issues;
+}
+
+function toApplicabilityFields(src: {
+  appliesTo?: unknown;
+  validFrom?: unknown;
+  validUntil?: unknown;
+  supersededBy?: unknown;
+}): ApplicabilityFields {
+  const out: ApplicabilityFields = {};
+  if (src.appliesTo !== undefined)
+    out.appliesTo = src.appliesTo as NonNullable<PageRecord["appliesTo"]>;
+  if (src.validFrom !== undefined) out.validFrom = src.validFrom as string;
+  if (src.validUntil !== undefined) out.validUntil = src.validUntil as string;
+  if (src.supersededBy !== undefined) out.supersededBy = src.supersededBy as string;
+  return out;
 }
 
 /** 生成页面 Markdown（供校验与提交一致性）。 */
@@ -165,6 +245,12 @@ export function renderPageMarkdown(draft: PageDraftInput, nowIso: string): strin
     aliases: draft.aliases ?? [],
     tags: draft.tags ?? [],
     summary: draft.summary ?? "",
+    ...(draft.appliesTo && Object.keys(draft.appliesTo).length > 0
+      ? { appliesTo: draft.appliesTo }
+      : {}),
+    ...(draft.validFrom ? { validFrom: draft.validFrom } : {}),
+    ...(draft.validUntil ? { validUntil: draft.validUntil } : {}),
+    ...(draft.supersededBy ? { supersededBy: draft.supersededBy } : {}),
     sources: draft.sources,
     updated: nowIso,
     contentHash: sha256Hex(draft.body),
@@ -178,6 +264,10 @@ export function renderPageMarkdown(draft: PageDraftInput, nowIso: string): strin
     "aliases",
     "tags",
     "summary",
+    "appliesTo",
+    "validFrom",
+    "validUntil",
+    "supersededBy",
     "sources",
     "updated",
     "contentHash",
@@ -195,6 +285,20 @@ export async function validatePageDraft(
   if (!PAGE_ID_RE.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
   if (draft.kbId !== undefined && !KB_ID_PATTERN.test(draft.kbId))
     issues.push(issue("malformed_ref", pageId, "kbId 非法"));
+  const known = new Set(options.allPageIds ?? []);
+  known.add(pageId);
+  issues.push(
+    ...validateApplicabilityFields(
+      toApplicabilityFields({
+        appliesTo: draft.appliesTo,
+        validFrom: draft.validFrom,
+        validUntil: draft.validUntil,
+        supersededBy: draft.supersededBy,
+      }),
+      pageId,
+      known,
+    ),
+  );
   if (Buffer.byteLength(draft.body, "utf8") > MAX_PAGE_BYTES)
     issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
   const needsSections = draft.type !== "daily" && draft.type !== "query";
@@ -210,8 +314,6 @@ export async function validatePageDraft(
         issues.push(issue("incomplete_page", pageId, `缺少必需章节 ${section}`));
     }
   }
-  const known = new Set(options.allPageIds ?? []);
-  known.add(pageId);
   for (const target of extractWikilinks(draft.body)) {
     if (!known.has(target)) issues.push(issue("dangling_link", pageId, `链接目标不存在 ${target}`));
   }

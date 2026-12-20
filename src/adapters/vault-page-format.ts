@@ -11,6 +11,7 @@ import {
   isDailyFileStem,
   normalizeKnowledgeBaseId,
 } from "../shared/knowledge-bases";
+import { normalizeIsoTimestamp, validateAppliesTo } from "../shared/applicability";
 
 const PAGE_TYPES = [
   "entity",
@@ -29,6 +30,10 @@ const FM_ORDER = [
   "aliases",
   "tags",
   "summary",
+  "appliesTo",
+  "validFrom",
+  "validUntil",
+  "supersededBy",
   "sources",
   "updated",
   "contentHash",
@@ -97,6 +102,10 @@ export function pageToMarkdown(
     aliases: page.aliases,
     tags: page.tags,
     summary: page.summary,
+    ...(page.appliesTo ? { appliesTo: page.appliesTo } : {}),
+    ...(page.validFrom ? { validFrom: page.validFrom } : {}),
+    ...(page.validUntil ? { validUntil: page.validUntil } : {}),
+    ...(page.supersededBy ? { supersededBy: page.supersededBy } : {}),
     sources: page.sources,
     updated: page.updated,
     contentHash: sha256Hex(body),
@@ -110,6 +119,13 @@ export function buildPageFromFiles(pageId: string, raw: string): PageRecord {
   const { data, body } = parseFrontmatter(raw);
   const title = typeof data.title === "string" && data.title.trim() !== "" ? data.title : pageId;
   const type = asType(data.type);
+  const appliesToCheck = validateAppliesTo(data.appliesTo);
+  const validFrom = normalizeIsoTimestamp(data.validFrom);
+  const validUntil = normalizeIsoTimestamp(data.validUntil);
+  const supersededBy =
+    typeof data.supersededBy === "string" && /^[a-z0-9][a-z0-9-_]{0,63}$/.test(data.supersededBy)
+      ? data.supersededBy
+      : undefined;
   return {
     pageId,
     kbId: normalizeKnowledgeBaseId(data.kb) ?? inferLegacyKnowledgeBaseId(type),
@@ -124,6 +140,10 @@ export function buildPageFromFiles(pageId: string, raw: string): PageRecord {
     updated: typeof data.updated === "string" ? data.updated : new Date(0).toISOString(),
     contentHash: typeof data.contentHash === "string" ? data.contentHash : sha256Hex(body),
     sha256: sha256Hex(raw),
+    ...(appliesToCheck.ok && appliesToCheck.value ? { appliesTo: appliesToCheck.value } : {}),
+    ...(validFrom ? { validFrom } : {}),
+    ...(validUntil ? { validUntil } : {}),
+    ...(supersededBy ? { supersededBy } : {}),
   };
 }
 

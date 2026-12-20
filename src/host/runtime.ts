@@ -42,6 +42,7 @@ import { configureSettings } from "./settings-adapter";
 import { createJobsAdapter } from "./jobs-adapter";
 import { startQueueWorker } from "./queue-worker";
 import { createLlmAdapter } from "./llm-adapter";
+import { createWebFetcher } from "./web-adapter";
 import { createObservabilityRuntime } from "./observability-runtime";
 import { createProposalPublisher } from "./publisher";
 import { createStatusProvider } from "./status";
@@ -172,6 +173,7 @@ export async function createRuntime(
   const probe = probeHost(ctx);
   const jobs = createJobsAdapter(ctx, logger);
   const publishProposal = createProposalPublisher({ approval, proposals, wiki, now, emit });
+  const webFetch = createWebFetcher(ctx, logger);
 
   const importer = new ImportService({
     index,
@@ -180,6 +182,8 @@ export async function createRuntime(
     now,
     emit,
     extractor: createSubprocessExtractor(ctx, logger),
+    ...(webFetch ? { webFetch } : {}),
+    workspaceDir: cwd,
     onImported: async (info) => {
       try {
         await wiki.writeRawPointer(info.docId, {
@@ -189,6 +193,8 @@ export async function createRuntime(
           chunks: info.chunks,
           importedAt: now().toISOString(),
           kbId: info.kbId,
+          sourceType: info.sourceType,
+          sourceMeta: info.sourceMeta,
         });
       } catch {
         /* 原始指针写入失败不阻断导入 */

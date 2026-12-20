@@ -102,6 +102,9 @@ function pageDetail(kbId: string, pageId: string): KnowledgeBasePageDetailDto {
     body: "## Key Facts\n\n- 预算正文第一段\n- 第二行",
     bodyTruncated: false,
     degraded: [],
+    appliesTo: { language: "java", versionRange: ">=17 <21", environment: "node" },
+    validFrom: "2026-01-01T00:00:00.000Z",
+    validUntil: "2027-01-01T00:00:00.000Z",
   };
 }
 
@@ -144,6 +147,13 @@ describe("knowledge base read-only page viewer", () => {
     expect(within(panel).getByText("aaaaaaaaaaaaaaaa#0@0123456789abcdef")).toBeTruthy();
     expect(within(panel).getByText("bbbbbbbbbbbbbbbb#1")).toBeTruthy();
     expect(within(panel).getByText("预算说明")).toBeTruthy();
+    expect(within(panel).getByText("适用范围")).toBeTruthy();
+    expect(within(panel).getByText("语言 java")).toBeTruthy();
+    expect(within(panel).getByText("版本 >=17 <21")).toBeTruthy();
+    expect(within(panel).getByText("环境 node")).toBeTruthy();
+    expect(within(panel).getByText("生命周期")).toBeTruthy();
+    expect(within(panel).getByText("生效 2026-01-01T00:00:00.000Z")).toBeTruthy();
+    expect(within(panel).getByText("失效 2027-01-01T00:00:00.000Z")).toBeTruthy();
     expect(panel.querySelector("pre")).toBeTruthy();
     expect(panel.querySelector("textarea")).toBeNull();
     expect(panel.querySelector("input")).toBeNull();

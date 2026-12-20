@@ -6,7 +6,8 @@
  * 质量属性：FR-02、FR-20、PERF-03、REL-04/05、SEC-05。
  */
 import type { AnicWikiConfig } from "../config";
-import type { LexicalIndex, VectorLane } from "../contracts/ports";
+import type { DocumentSourceType, LexicalIndex, VectorLane } from "../contracts/ports";
+import { normalizeDocumentSourceType } from "../shared/document-source";
 import type { SearchItemDto, SearchResultDto } from "../shared/dto";
 import { normalizeQuery, queryTerms } from "../core/tokenize";
 import { makeSnippet } from "../core/snippet";
@@ -24,6 +25,8 @@ export interface EvidenceSearchOptions {
   mode?: "auto" | "lexical" | "hybrid";
   /** 限定知识库范围；undefined 或空数组表示全部知识库（空数组在低层索引表示无结果）。 */
   kbIds?: string[];
+  /** 限定来源类型；undefined 或空数组表示全部来源。 */
+  sourceTypes?: DocumentSourceType[];
 }
 
 interface RawChunk {
@@ -46,24 +49,68 @@ function toDto(raw: RawChunk, terms: string[], score: number): SearchItemDto {
   };
 }
 
-async function buildKbFilter(
+async function buildVectorFilter(
   sources: EvidenceSearchSources,
-  kbIds: string[] | undefined,
+  filters: { kbIds?: string[]; sourceTypes?: DocumentSourceType[] },
   hits: Array<{ docId: string }>,
 ): Promise<(docId: string) => boolean> {
-  if (kbIds === undefined) return () => true;
-  if (kbIds.length === 0) return () => false;
-  const allowed = new Set(kbIds);
-  const docKb = new Map<string, string>();
+  const hasKb = filters.kbIds !== undefined;
+  const hasType = filters.sourceTypes !== undefined;
+  if (!hasKb && !hasType) return () => true;
+  if (hasKb && filters.kbIds?.length === 0) return () => false;
+  if (hasType && filters.sourceTypes?.length === 0) return () => false;
+  const allowedKb = hasKb ? new Set(filters.kbIds) : undefined;
+  const allowedType = hasType ? new Set(filters.sourceTypes) : undefined;
+  const meta = new Map<string, { kbId: string; sourceType: DocumentSourceType }>();
   for (const docId of new Set(hits.map((h) => h.docId))) {
     try {
       const doc = await sources.index.getDocument(docId);
-      docKb.set(docId, doc?.kbId ?? "general");
+      meta.set(docId, {
+        kbId: doc?.kbId ?? "general",
+        sourceType: normalizeDocumentSourceType(doc?.sourceType),
+      });
     } catch {
-      docKb.set(docId, "general");
+      meta.set(docId, { kbId: "general", sourceType: "file" });
     }
   }
-  return (docId: string) => allowed.has(docKb.get(docId) ?? "general");
+  return (docId: string) => {
+    const m = meta.get(docId) ?? { kbId: "general", sourceType: "file" as const };
+    if (allowedKb && !allowedKb.has(m.kbId)) return false;
+    if (allowedType && !allowedType.has(m.sourceType)) return false;
+    return true;
+  };
+}
+
+async function enrichSourceMeta(
+  sources: EvidenceSearchSources,
+  items: SearchItemDto[],
+): Promise<SearchItemDto[]> {
+  if (items.length === 0) return items;
+  const meta = new Map<
+    string,
+    { sourceType: DocumentSourceType; sourceMeta?: NonNullable<SearchItemDto["sourceMeta"]> }
+  >();
+  for (const docId of new Set(items.map((i) => i.docId))) {
+    try {
+      const doc = await sources.index.getDocument(docId);
+      if (doc) {
+        const sourceMeta = doc.sourceMeta as NonNullable<SearchItemDto["sourceMeta"]> | undefined;
+        meta.set(docId, {
+          sourceType: normalizeDocumentSourceType(doc.sourceType),
+          ...(sourceMeta && Object.keys(sourceMeta).length > 0 ? { sourceMeta } : {}),
+        });
+      }
+    } catch {
+      // 来源元数据仅是增强信息，读取失败不阻断检索结果
+    }
+  }
+  return items.map((item) => {
+    const m = meta.get(item.docId);
+    if (!m) return item;
+    const enriched: SearchItemDto = { ...item, sourceType: m.sourceType };
+    if (m.sourceMeta) enriched.sourceMeta = m.sourceMeta;
+    return enriched;
+  });
 }
 
 export async function searchEvidenceHybrid(
@@ -75,6 +122,10 @@ export async function searchEvidenceHybrid(
   const mode = options.mode ?? "auto";
   // 对外契约统一：空数组与 undefined 均表示全部知识库；低层索引仍保持“空数组=无结果”。
   const kbIds = options.kbIds !== undefined && options.kbIds.length > 0 ? options.kbIds : undefined;
+  const sourceTypes =
+    options.sourceTypes !== undefined && options.sourceTypes.length > 0
+      ? options.sourceTypes
+      : undefined;
   const nq = normalizeQuery(query);
   const terms = queryTerms(nq.normalized);
   const vectorRequested =
@@ -91,6 +142,7 @@ export async function searchEvidenceHybrid(
           topK: lexicalLimit,
           ...(options.docId ? { docId: options.docId } : {}),
           ...(kbIds ? { kbIds } : {}),
+          ...(sourceTypes ? { sourceTypes } : {}),
         });
 
   let vectorHits: Array<{ docId: string; chunkId: number; score: number }> = [];
@@ -98,7 +150,10 @@ export async function searchEvidenceHybrid(
   if (vectorRequested) {
     if (!laneUsable) {
       const degradedReasons = ["vector"];
-      const items = hits.slice(0, topK).map((h) => toDto(h, terms, h.score));
+      const items = await enrichSourceMeta(
+        sources,
+        hits.slice(0, topK).map((h) => toDto(h, terms, h.score)),
+      );
       return {
         dto: { items, truncated: hits.length > topK, degradedReasons },
         degraded: true,
@@ -108,7 +163,14 @@ export async function searchEvidenceHybrid(
   if (vectorRequested && lane && laneUsable) {
     try {
       const raw = await lane.search(nq.normalized, hybridLimit);
-      const kbAllowed = await buildKbFilter(sources, kbIds, raw);
+      const allowed = await buildVectorFilter(
+        sources,
+        {
+          ...(kbIds ? { kbIds } : {}),
+          ...(sourceTypes ? { sourceTypes } : {}),
+        },
+        raw,
+      );
       vectorHits = raw
         .filter(
           (h) =>
@@ -119,7 +181,7 @@ export async function searchEvidenceHybrid(
             Number.isFinite(h.score),
         )
         .filter((h) => !options.docId || h.docId === options.docId)
-        .filter((h) => kbAllowed(h.docId))
+        .filter((h) => allowed(h.docId))
         .slice(0, hybridLimit);
     } catch {
       vectorHits = [];
@@ -142,7 +204,10 @@ export async function searchEvidenceHybrid(
 
   if (!laneUsable || vectorHits.length === 0) {
     const degradedReasons = vectorFailed ? ["vector"] : [];
-    const items = hits.slice(0, topK).map((h) => toDto(h, terms, h.score));
+    const items = await enrichSourceMeta(
+      sources,
+      hits.slice(0, topK).map((h) => toDto(h, terms, h.score)),
+    );
     return {
       dto: { items, truncated: hits.length > topK, degradedReasons },
       degraded: degradedReasons.length > 0,
@@ -190,7 +255,7 @@ export async function searchEvidenceHybrid(
   }
   return {
     dto: {
-      items,
+      items: await enrichSourceMeta(sources, items),
       truncated: hits.length > topK || vectorHits.length >= hybridLimit,
       degradedReasons: [],
     },

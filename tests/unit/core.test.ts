@@ -210,6 +210,30 @@ describe("frontmatter / privacy / sanitize / snippet / graph / temporal", () => 
     expect(parsed.body.trim()).toBe("正文内容");
   });
 
+  it("parses one-level nested block mappings such as appliesTo", () => {
+    const md = [
+      "---",
+      "pageId: nested-page",
+      "appliesTo:",
+      '  language: "Java"',
+      '  versionRange: ">=17 <21"',
+      '  environment: "jvm"',
+      "tags:",
+      "  - java",
+      "---",
+      "",
+      "body",
+    ].join("\n");
+    const parsed = parseFrontmatter(md);
+    expect(parsed.data.appliesTo).toEqual({
+      language: "Java",
+      versionRange: ">=17 <21",
+      environment: "jvm",
+    });
+    expect(parsed.data.tags).toEqual(["java"]);
+    expect(parsed.body.trim()).toBe("body");
+  });
+
   it("redacts emails, phones, keys and absolute user paths", () => {
     const raw =
       "联系 admin@example.com 或 13812345678，密钥 sk-abcdefghijklmnopqrstuvwxyz012345 位于 C:\\Users\\alice\\secret.txt 与 /home/bob/.ssh/id_rsa";

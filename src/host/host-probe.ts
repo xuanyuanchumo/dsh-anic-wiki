@@ -20,6 +20,7 @@ export const CAPABILITIES = [
   "systemPromptContext",
   "llm",
   "subprocess",
+  "webFetch",
 ] as const;
 
 export type CapabilityName = (typeof CAPABILITIES)[number];
@@ -65,6 +66,7 @@ export function probeHost(ctx: unknown): HostProbeResult {
     systemPromptContext: typeof systemPrompt?.context === "function",
     llm: typeof read("llm")?.stream === "function",
     subprocess: typeof read("subprocess")?.spawn === "function",
+    webFetch: typeof read("web")?.fetch === "function",
   };
   const missing = CAPABILITIES.filter((k) => !present[k]);
   const available = CAPABILITIES.length - missing.length;
