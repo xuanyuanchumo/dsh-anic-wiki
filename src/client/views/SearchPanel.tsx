@@ -7,6 +7,12 @@ import { useState, type FormEvent } from "react";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import type { SearchResultDto } from "../../shared/dto";
+import type { DocumentSourceType } from "../../shared/document-source";
+import {
+  DOCUMENT_SOURCE_TYPES,
+  describeDocumentSource,
+  documentSourceTypeLabel,
+} from "../../shared/document-source";
 import { MAX_QUERY_CHARS } from "../../contracts/constants";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon } from "./Icon";
@@ -28,6 +34,8 @@ export interface SearchPanelProps {
   kbFilter?: string;
   kbOptions?: ReadonlyArray<{ id: string; label: string }>;
   onKbFilterChange?: (kb: string) => void;
+  sourceTypeFilter?: string;
+  onSourceTypeFilterChange?: (sourceType: string) => void;
 }
 
 function limitOptions(maxResults: number, current: number): number[] {
@@ -54,6 +62,8 @@ export function SearchPanel(props: SearchPanelProps) {
     kbFilter = "all",
     kbOptions = [],
     onKbFilterChange,
+    sourceTypeFilter = "all",
+    onSourceTypeFilterChange,
   } = props;
   const [copyState, setCopyState] = useState<{
     key: string;
@@ -67,6 +77,10 @@ export function SearchPanel(props: SearchPanelProps) {
   const chars = Array.from(query).length;
   const overLimit = chars > MAX_QUERY_CHARS;
   const activeKbLabel = kbOptions.find((kb) => kb.id === kbFilter)?.label ?? "全部知识库";
+  const activeSourceLabel =
+    sourceTypeFilter === "all"
+      ? "全部来源"
+      : documentSourceTypeLabel(sourceTypeFilter as DocumentSourceType);
   const currentResult = !loading && result && result.items.length > 0 ? result : null;
   // 按当前结果对象与查询词派生反馈，不再用 effect 重置：避免异步剪贴板写入与结果到达后的
   // 被动 effect 竞态把刚出现的「已复制」清空，同时迟到解决的旧复制不会污染新结果。
@@ -125,6 +139,21 @@ export function SearchPanel(props: SearchPanelProps) {
             ))}
           </select>
         ) : null}
+        {onSourceTypeFilterChange ? (
+          <select
+            className={styles.select}
+            aria-label="来源类型"
+            value={sourceTypeFilter}
+            onChange={(e) => onSourceTypeFilterChange(e.target.value)}
+          >
+            <option value="all">全部来源</option>
+            {DOCUMENT_SOURCE_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {documentSourceTypeLabel(type)}
+              </option>
+            ))}
+          </select>
+        ) : null}
         <select
           className={styles.select}
           aria-label="结果上限"
@@ -166,7 +195,8 @@ export function SearchPanel(props: SearchPanelProps) {
       ) : null}
       {!loading && result && result.items.length === 0 ? (
         <div className={styles.empty}>
-          <span>没有匹配的证据片段。</span> <span>当前知识库范围：{activeKbLabel}。</span>
+          <span>没有匹配的证据片段。</span> <span>当前知识库范围：{activeKbLabel}。</span>{" "}
+          <span>当前来源范围：{activeSourceLabel}。</span>
         </div>
       ) : null}
       {currentResult ? (
@@ -174,6 +204,7 @@ export function SearchPanel(props: SearchPanelProps) {
           <div className={styles.resultSummary} aria-live="polite">
             <span>返回 {currentResult.items.length} 条结果</span>
             <span>知识库范围：{activeKbLabel}</span>
+            <span>来源范围：{activeSourceLabel}</span>
           </div>
           <ul className={styles.list}>
             {currentResult.items.map((it) => {
@@ -201,7 +232,8 @@ export function SearchPanel(props: SearchPanelProps) {
                     </span>
                   </div>
                   <div className={styles.subtle}>
-                    {it.headingPath || "正文"} · 偏移 {it.offsets.start}–{it.offsets.end}
+                    {it.headingPath || "正文"} · 偏移 {it.offsets.start}–{it.offsets.end} · 来源：
+                    {describeDocumentSource(it.sourceType, it.sourceMeta)}
                   </div>
                   <div className={styles.snippet}>
                     {parts.map((p, i) =>

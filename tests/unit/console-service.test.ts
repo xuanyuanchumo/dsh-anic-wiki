@@ -99,6 +99,8 @@ function makeHarness(overrides: { withServices?: boolean; catalogEmpty?: boolean
         chunkCount: 4,
         importedAt: "2026-12-19T08:00:00Z",
         kbId: "general",
+        sourceType: "web",
+        sourceMeta: { siteDomain: "docs.example.com", pageTitle: "通用手册" },
         sourcePath: "/secret/path/should-not-leak.md",
       },
       {
@@ -107,6 +109,7 @@ function makeHarness(overrides: { withServices?: boolean; catalogEmpty?: boolean
         chunkCount: 2,
         importedAt: "2026-12-20T08:00:00Z",
         kbId: "project",
+        sourceType: "workspace_scan",
       },
       { docId: "doc-default", sourceName: "", chunkCount: 1, importedAt: "" },
     ]),
@@ -190,11 +193,15 @@ describe("ConsoleService knowledge base detail", () => {
     expect(detail.pages.map((p) => p.title)).toEqual(["召回预算", "编年史"]);
     expect(detail.pages[0]).toMatchObject({ type: "concept", sources: 2 });
     expect(detail.documents.map((d) => d.docId)).toEqual(["doc-general", "doc-default"]);
+    expect(detail.documents.map((d) => d.sourceType)).toEqual(["web", "file"]);
     expect(detail.documents[1]!.sourceName).toBe("未命名文档");
     const json = JSON.stringify(detail);
     expect(json).not.toContain("/secret/");
     expect(json).not.toContain("sourcePath");
+    expect(json).not.toContain("siteDomain");
     expect(detail.degraded).toEqual(["host:jobs"]);
+    const project = await service.getKnowledgeBaseDetail("project", 20);
+    expect(project.documents.map((d) => d.sourceType)).toEqual(["workspace_scan"]);
   });
 
   it("clamps limit, reports truncation, and rejects unknown KB", async () => {

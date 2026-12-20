@@ -4853,18 +4853,86 @@ function splitDocument(source, options = {}) {
 * 失败模式：非法 URL/受限主机 AW_PATH_DENIED；非 2xx/空正文/超限/抓取异常 AW_IMPORT_UNSUPPORTED/AW_IMPORT_TOO_LARGE。
 */
 const MAX_WEB_URL_LENGTH = 2048;
-function isPrivateIPv4(host) {
+/** 解析点分十进制 IPv4 为 32 位无符号整数；非法返回 undefined。 */
+function parseIPv4(host) {
 	const parts = host.split(".");
-	if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return false;
+	if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return void 0;
 	const nums = parts.map((p) => Number.parseInt(p, 10));
-	if (nums.some((n) => n < 0 || n > 255)) return false;
-	const [a, b] = nums;
+	if (nums.some((n) => n < 0 || n > 255)) return void 0;
+	const [a, b, c, d] = nums;
+	return (a << 24 | b << 16 | c << 8 | d) >>> 0;
+}
+/** 非公网 IPv4 判定（IANA 特殊用途地址段 + 保留/组播/广播，含 CGNAT/文档/基准/6to4）。 */
+function isNonPublicIPv4(n) {
+	const a = n >>> 24;
+	const b = n >>> 16 & 255;
+	const c = n >>> 8 & 255;
 	if (a === 0 || a === 10 || a === 127) return true;
+	if (a === 100 && b >= 64 && b <= 127) return true;
 	if (a === 169 && b === 254) return true;
 	if (a === 172 && b >= 16 && b <= 31) return true;
 	if (a === 192 && b === 168) return true;
-	if (a === 100 && b >= 64 && b <= 127) return true;
+	if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+	if (a === 192 && b === 88 && c === 99) return true;
+	if (a === 198 && (b === 18 || b === 19)) return true;
+	if (a === 198 && b === 51 && c === 100) return true;
+	if (a === 203 && b === 0 && c === 113) return true;
 	if (a >= 224) return true;
+	return false;
+}
+/** 解析 IPv6 字面量为 8 个 16 位分组（支持 :: 压缩与末尾内嵌 IPv4）；非法返回 undefined。 */
+function parseIPv6Groups(raw) {
+	const input = raw.toLowerCase();
+	const dbl = input.indexOf("::");
+	if (dbl >= 0 && dbl !== input.lastIndexOf("::")) return void 0;
+	const head = dbl >= 0 ? input.slice(0, dbl) : input;
+	const tail = dbl >= 0 ? input.slice(dbl + 2) : "";
+	const toGroups = (part) => {
+		if (!part) return [];
+		const tokens = part.split(":");
+		const out = [];
+		for (let i = 0; i < tokens.length; i++) {
+			const tok = tokens[i] ?? "";
+			if (tok.includes(".")) {
+				if (i !== tokens.length - 1) return void 0;
+				const v4 = parseIPv4(tok);
+				if (v4 === void 0) return void 0;
+				out.push(v4 >>> 16 & 65535, v4 & 65535);
+			} else {
+				if (!/^[0-9a-f]{1,4}$/.test(tok)) return void 0;
+				out.push(Number.parseInt(tok, 16));
+			}
+		}
+		return out;
+	};
+	const h = toGroups(head);
+	const t = toGroups(tail);
+	if (!h || !t) return void 0;
+	if (dbl < 0) return h.length === 8 ? h : void 0;
+	const zeros = 8 - h.length - t.length;
+	if (zeros < 1) return void 0;
+	return [
+		...h,
+		...Array.from({ length: zeros }, () => 0),
+		...t
+	];
+}
+function ipv4FromGroups(hi, lo) {
+	return ((hi & 65535) << 16 | lo & 65535) >>> 0;
+}
+/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/文档/本地/组播。 */
+function isBlockedIPv6(groups) {
+	const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
+	if (groups.every((g) => g === 0)) return true;
+	const embedded = ipv4FromGroups(g6, g7);
+	if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isNonPublicIPv4(embedded);
+	if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 65535) return isNonPublicIPv4(embedded);
+	if (g0 === 100 && g1 === 65435 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isNonPublicIPv4(embedded);
+	if (g0 === 8194) return isNonPublicIPv4(ipv4FromGroups(g1, g2));
+	if (g0 === 8193 && (g1 === 0 || g1 === 3512)) return true;
+	if ((g0 & 65472) === 65152 || (g0 & 65472) === 65216) return true;
+	if ((g0 & 65024) === 64512) return true;
+	if ((g0 & 65280) === 65280) return true;
 	return false;
 }
 /** 防御性拒绝明显的内网/回环/链路本地/元数据主机（宿主 HTTP provider 不限制目的地址）。 */
@@ -4874,14 +4942,14 @@ function isBlockedWebHost(hostname) {
 	if (host === "localhost" || host.endsWith(".localhost")) return true;
 	if (host.endsWith(".local") || host.endsWith(".internal")) return true;
 	if (host === "metadata.google.internal" || host === "metadata") return true;
-	if (isPrivateIPv4(host)) return true;
-	if (host.startsWith("[") && host.endsWith("]")) {
-		const inner = host.slice(1, -1);
-		if (inner === "::1" || inner === "::") return true;
-		if (/^fe[89ab][0-9a-f]:/i.test(inner) || /^f[cd][0-9a-f]{2}:/i.test(inner)) return true;
-		const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(inner);
-		if (mapped && isPrivateIPv4(mapped[1] ?? "")) return true;
+	const bracketed = host.startsWith("[") && host.endsWith("]");
+	if (bracketed || host.includes(":")) {
+		const groups = parseIPv6Groups(bracketed ? host.slice(1, -1) : host);
+		if (!groups) return true;
+		return isBlockedIPv6(groups);
 	}
+	const v4 = parseIPv4(host);
+	if (v4 !== void 0) return isNonPublicIPv4(v4);
 	return false;
 }
 /** 校验并规范化 URL：仅 http/https、≤2048 字符、无 userinfo、拒绝受限主机；移除 fragment。 */
@@ -5415,6 +5483,14 @@ var ImportService = class {
 			}),
 			baseline
 		};
+	}
+	/** 只读探测当前工作区基线（不导入、不抛错；无可用工作区或扫描失败返回 undefined）。 */
+	async peekWorkspaceBaseline() {
+		try {
+			return await scanWorkspaceBaseline(this.deps.guard, this.deps.workspaceDir ?? process.cwd(), this.deps.now().toISOString());
+		} catch {
+			return;
+		}
 	}
 	extendedCtx() {
 		return {
@@ -7973,7 +8049,13 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 					sendJson(res, 400, { error: "unknown_kb" }, headOnly);
 					return;
 				}
-				sendJson(res, 200, await services.search(rawQ, limit, parsedKb.kb), headOnly);
+				const rawSourceType = (url.searchParams.get("sourceType") ?? "").trim().toLowerCase();
+				if (rawSourceType && rawSourceType !== "all" && !isDocumentSourceType(rawSourceType)) {
+					sendJson(res, 400, { error: "invalid_source_type" }, headOnly);
+					return;
+				}
+				const sourceType = rawSourceType && rawSourceType !== "all" ? rawSourceType : void 0;
+				sendJson(res, 200, await services.search(rawQ, limit, parsedKb.kb, sourceType), headOnly);
 				return;
 			}
 			if (sub === "/recall") {
@@ -8112,11 +8194,12 @@ function mountRuntimeUiRoutes(deps) {
 		knownKbIds: deps.knownKbIds,
 		services: {
 			status: () => deps.status(),
-			search: async (query, limit, kb) => {
+			search: async (query, limit, kb, sourceType) => {
 				return (await deps.recall.searchEvidence(query, {
 					topK: Math.min(limit, deps.maxSearchResults()),
 					mode: "auto",
-					...kb ? { kbIds: [kb] } : {}
+					...kb ? { kbIds: [kb] } : {},
+					...sourceType ? { sourceTypes: [sourceType] } : {}
 				})).dto;
 			},
 			recall: async (limit) => ({ items: deps.recall.listTraces(Math.max(1, Math.min(limit, 10))) }),
@@ -9112,7 +9195,7 @@ function createProposalPublisher(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.2.4";
+const PLUGIN_VERSION = "0.2.5";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -9553,7 +9636,8 @@ var ConsoleService = class {
 			docId: clipText(doc.docId, 200),
 			sourceName: clipText(doc.sourceName, 200) || "未命名文档",
 			chunkCount: asFiniteInt(doc.chunkCount),
-			importedAt: clipText(doc.importedAt, 64)
+			importedAt: clipText(doc.importedAt, 64),
+			sourceType: normalizeDocumentSourceType(doc.sourceType)
 		})).filter((doc) => doc.docId !== "").sort((a, b) => a.importedAt < b.importedAt ? 1 : a.importedAt > b.importedAt ? -1 : a.docId.localeCompare(b.docId));
 		const configuredDefault = normalizeKnowledgeBaseId(this.deps.config.knowledgeBases.defaultWrite);
 		const scope = this.deps.config.knowledgeBases.recallScope ?? [];
@@ -10505,6 +10589,164 @@ function createExplainTool(rt) {
 		].join("\n"), view);
 	}));
 }
+// src/engines/health.ts
+const MAX_CONFLICT_PAIRS = 10;
+const MAX_MISSING = 20;
+const MAX_STALE = 20;
+const MAX_BASELINE_PAGES = 20;
+/** 收集 sources 引用指定工作区基线文档的未取代页面（去重、排序、限额）。 */
+function collectBaselineAffectedPages(pages, docId, max = MAX_BASELINE_PAGES) {
+	const prefix = `${docId}#`;
+	const ids = /* @__PURE__ */ new Set();
+	for (const page of pages) {
+		if (page.supersededBy) continue;
+		if (page.sources.some((s) => s === docId || s.startsWith(prefix))) ids.add(page.pageId);
+	}
+	return Array.from(ids).sort().slice(0, Math.max(0, max));
+}
+function buildBaselineDrift(pages, probe) {
+	if (!probe || !probe.docId) return void 0;
+	const indexed = probe.indexedWorkspaceHash;
+	const state = indexed === void 0 ? "not_imported" : indexed === probe.currentWorkspaceHash ? "unchanged" : "changed";
+	const affectedPageIds = state === "changed" ? collectBaselineAffectedPages(pages, probe.docId) : [];
+	const current = probe.currentWorkspaceHash.slice(0, 12);
+	const detail = state === "changed" ? `工作区基线已变化（${(indexed ?? "").slice(0, 12)} → ${current}），${affectedPageIds.length} 个页面仍引用旧基线，建议重新运行 awiki_compile({workspaceBaseline:true}) 并复核` : state === "not_imported" ? "工作区基线尚未导入证据索引，可运行 awiki_compile({workspaceBaseline:true}) 生成项目事实基线" : "工作区基线与证据索引一致";
+	return {
+		docId: probe.docId,
+		...probe.workspaceName ? { workspaceName: probe.workspaceName } : {},
+		state,
+		currentWorkspaceHash: probe.currentWorkspaceHash,
+		...indexed !== void 0 ? { indexedWorkspaceHash: indexed } : {},
+		affectedPageIds,
+		detail
+	};
+}
+function normalizeTopicLabel(value) {
+	return value.trim().toLowerCase().replace(/[\s_\-./]+/g, " ").replace(/[，。；：、,!?;:'"“”‘’（）()]+/g, "").trim();
+}
+function appliesSignature(page) {
+	const a = page.appliesTo;
+	return [
+		a?.language?.trim().toLowerCase() ?? "",
+		a?.versionRange?.trim() ?? "",
+		a?.environment?.trim().toLowerCase() ?? ""
+	].join("|");
+}
+function describeApplies(page) {
+	const a = page.appliesTo;
+	if (!a) return "未声明";
+	const parts = [
+		a.language ? `language=${a.language}` : "",
+		a.versionRange ? `versionRange=${a.versionRange}` : "",
+		a.environment ? `environment=${a.environment}` : ""
+	].filter(Boolean);
+	return parts.length > 0 ? parts.join(", ") : "未声明";
+}
+function isTopicConflict(a, b) {
+	const keysA = /* @__PURE__ */ new Set();
+	const titleA = normalizeTopicLabel(a.title);
+	if (titleA) keysA.add(titleA);
+	for (const alias of a.aliases) {
+		const n = normalizeTopicLabel(alias);
+		if (n) keysA.add(n);
+	}
+	if (keysA.size === 0) return false;
+	const candidatesB = [b.title, ...b.aliases];
+	for (const raw of candidatesB) {
+		const n = normalizeTopicLabel(raw);
+		if (n && keysA.has(n)) return true;
+	}
+	return false;
+}
+/** 确定性巡检：同库页面按 pageId 排序后成对比较；限额避免大库输出膨胀。 */
+function buildHealthReport(pages, nowIso, baseline) {
+	const nowMs = Date.parse(nowIso);
+	const validNowMs = Number.isFinite(nowMs);
+	const sorted = [...pages].sort((x, y) => `${pageKnowledgeBaseId(x)}\u0000${x.pageId}`.localeCompare(`${pageKnowledgeBaseId(y)}\u0000${y.pageId}`));
+	const conflictCandidates = [];
+	let pairCount = 0;
+	for (let i = 0; i < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; i += 1) {
+		const a = sorted[i];
+		if (a.supersededBy) continue;
+		const kbA = pageKnowledgeBaseId(a);
+		for (let j = i + 1; j < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; j += 1) {
+			const b = sorted[j];
+			if (b.supersededBy) continue;
+			if (pageKnowledgeBaseId(b) !== kbA) continue;
+			if (a.pageId === b.pageId) continue;
+			if (!isTopicConflict(a, b)) continue;
+			const hasA = Boolean(a.appliesTo && Object.keys(a.appliesTo).length > 0);
+			const hasB = Boolean(b.appliesTo && Object.keys(b.appliesTo).length > 0);
+			const varies = hasA && hasB && appliesSignature(a) !== appliesSignature(b);
+			const kind = varies ? "version_variant" : "duplicate_topic";
+			const detail = varies ? `同主题但适用性声明不同（${describeApplies(a)}；${describeApplies(b)}），可能为版本/环境变体，建议人工裁决` : "同库出现重复主题页面，建议人工合并或标注取代关系";
+			conflictCandidates.push({
+				kbId: kbA,
+				pageIds: [a.pageId, b.pageId],
+				titles: [a.title, b.title],
+				kind,
+				detail
+			});
+			pairCount += 1;
+			if (pairCount >= MAX_CONFLICT_PAIRS) break;
+		}
+	}
+	const missingApplicability = [];
+	for (const page of sorted) {
+		if (missingApplicability.length >= MAX_MISSING) break;
+		if (page.supersededBy) continue;
+		const kbId = pageKnowledgeBaseId(page);
+		if (kbId !== "experience" && kbId !== "project") continue;
+		if (page.type === "daily" || page.type === "query") continue;
+		if (!isApplicabilityMissing(page.appliesTo)) continue;
+		missingApplicability.push({
+			kbId,
+			pageId: page.pageId,
+			title: page.title,
+			type: page.type,
+			detail: `建议补充 appliesTo（language/versionRange/environment），降低多版本召回混淆风险`
+		});
+	}
+	const staleCandidates = [];
+	const staleThresholdMs = 15552e6;
+	for (const page of sorted) {
+		if (staleCandidates.length >= MAX_STALE) break;
+		if (page.supersededBy) continue;
+		const kbId = pageKnowledgeBaseId(page);
+		const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
+		if (validNowMs && Number.isFinite(untilMs) && untilMs <= nowMs) {
+			staleCandidates.push({
+				kbId,
+				pageId: page.pageId,
+				title: page.title,
+				reason: "valid_until_expired",
+				detail: `validUntil ${page.validUntil} 已过期，建议人工确认是否标记 supersededBy 或更新有效期`
+			});
+			continue;
+		}
+		const updatedMs = Date.parse(page.updated);
+		if (validNowMs && Number.isFinite(updatedMs) && nowMs - updatedMs >= staleThresholdMs) staleCandidates.push({
+			kbId,
+			pageId: page.pageId,
+			title: page.title,
+			reason: "inactive_long",
+			detail: `超过 180 天未更新（updated ${page.updated}），建议复核是否仍有效或补充标签`
+		});
+	}
+	const baselineDrift = buildBaselineDrift(sorted, baseline);
+	return {
+		generatedAt: nowIso,
+		conflictCandidates,
+		missingApplicability,
+		staleCandidates,
+		summary: {
+			conflicts: conflictCandidates.length,
+			missingApplicability: missingApplicability.length,
+			stale: staleCandidates.length
+		},
+		...baselineDrift ? { baselineDrift } : {}
+	};
+}
 // src/tools/compile.ts
 /**
 * awiki_compile：证据片段/摘要 → 结构化页面草稿 → 校验 → 提案 → 审批提交。
@@ -10624,14 +10866,21 @@ function createCompileTool(rt) {
 			if (docId || args.chunkIds !== void 0 || summary) throw new DomainError("AW_BAD_REQUEST", "workspaceBaseline 是独立来源，不能与 docId/chunkIds/summary 同时使用", "仅传 workspaceBaseline:true，或移除它改用文档/摘要来源");
 			const prepared = await rt.importer.planWorkspaceBaseline();
 			const plan = prepared.plan;
+			const previous = await rt.index.getDocument(prepared.baseline.docId).catch(() => void 0);
 			const imported = plan.kind === "unchanged" ? plan.result : await rt.importer.executeImport(plan);
+			const changed = previous !== void 0 && plan.kind === "ready" && previous.sha256 !== plan.sha256;
+			const affectedPageIds = changed ? collectBaselineAffectedPages(await rt.wiki.listPages(), prepared.baseline.docId) : [];
 			docId = imported.docId;
 			baselineMeta = {
 				docId,
 				workspaceHash: prepared.baseline.workspaceHash,
 				capturedAt: imported.sourceMeta?.capturedAt ?? prepared.baseline.sourceMeta.capturedAt,
 				scannedFiles: prepared.baseline.scannedFiles,
-				unchanged: plan.kind === "unchanged"
+				unchanged: plan.kind === "unchanged",
+				...changed ? {
+					changed: true,
+					affectedPageIds
+				} : {}
 			};
 		}
 		const rawChunkIds = args.chunkIds;
@@ -10706,18 +10955,22 @@ function createCompileTool(rt) {
 		}
 		const proposal = result.proposal;
 		const pub = await rt.publishProposal(proposal, exec);
-		if (pub.status === "committed") return okEnvelope(`已编译并写入页面 ${proposal.targetPageId}（提案 ${proposal.proposalId}）。`, {
-			committed: true,
-			proposalId: proposal.proposalId,
-			pageId: proposal.targetPageId,
-			kbId: proposal.kbId ?? proposal.patch.kbId,
-			status: pub.status,
-			sha256: pub.sha256,
-			validation: result.validation,
-			...relatedMeta,
-			...llmMeta,
-			...baselineMeta ? { workspaceBaseline: baselineMeta } : {}
-		}, degraded);
+		if (pub.status === "committed") {
+			const changedAffected = baselineMeta?.changed === true && Array.isArray(baselineMeta.affectedPageIds) ? baselineMeta.affectedPageIds : [];
+			const driftHint = baselineMeta?.changed !== true ? "" : changedAffected.length > 0 ? `工作区基线已变化，以下页面仍引用旧基线需复核：${changedAffected.join("、")}。` : "工作区基线已变化，当前没有页面引用旧基线。";
+			return okEnvelope(`已编译并写入页面 ${proposal.targetPageId}（提案 ${proposal.proposalId}）。${driftHint}`, {
+				committed: true,
+				proposalId: proposal.proposalId,
+				pageId: proposal.targetPageId,
+				kbId: proposal.kbId ?? proposal.patch.kbId,
+				status: pub.status,
+				sha256: pub.sha256,
+				validation: result.validation,
+				...relatedMeta,
+				...llmMeta,
+				...baselineMeta ? { workspaceBaseline: baselineMeta } : {}
+			}, degraded);
+		}
 		return failEnvelope("NOT_APPROVED", pub.status === "denied" ? `编译提案 ${proposal.proposalId} 被审批拒绝，未写入 ${proposal.targetPageId}。` : `编译提案 ${proposal.proposalId} 已保存待审（${pub.status}），尚未写入 ${proposal.targetPageId}。`, pub.status === "denied" ? "调整页面内容后重新编译" : "在宿主审批界面通过该提案，或稍后重试提交", {
 			committed: false,
 			proposalId: proposal.proposalId,
@@ -10730,134 +10983,6 @@ function createCompileTool(rt) {
 			...baselineMeta ? { workspaceBaseline: baselineMeta } : {}
 		}, degraded);
 	}));
-}
-// src/engines/health.ts
-const MAX_CONFLICT_PAIRS = 10;
-const MAX_MISSING = 20;
-const MAX_STALE = 20;
-function normalizeTopicLabel(value) {
-	return value.trim().toLowerCase().replace(/[\s_\-./]+/g, " ").replace(/[，。；：、,!?;:'"“”‘’（）()]+/g, "").trim();
-}
-function appliesSignature(page) {
-	const a = page.appliesTo;
-	return [
-		a?.language?.trim().toLowerCase() ?? "",
-		a?.versionRange?.trim() ?? "",
-		a?.environment?.trim().toLowerCase() ?? ""
-	].join("|");
-}
-function describeApplies(page) {
-	const a = page.appliesTo;
-	if (!a) return "未声明";
-	const parts = [
-		a.language ? `language=${a.language}` : "",
-		a.versionRange ? `versionRange=${a.versionRange}` : "",
-		a.environment ? `environment=${a.environment}` : ""
-	].filter(Boolean);
-	return parts.length > 0 ? parts.join(", ") : "未声明";
-}
-function isTopicConflict(a, b) {
-	const keysA = /* @__PURE__ */ new Set();
-	const titleA = normalizeTopicLabel(a.title);
-	if (titleA) keysA.add(titleA);
-	for (const alias of a.aliases) {
-		const n = normalizeTopicLabel(alias);
-		if (n) keysA.add(n);
-	}
-	if (keysA.size === 0) return false;
-	const candidatesB = [b.title, ...b.aliases];
-	for (const raw of candidatesB) {
-		const n = normalizeTopicLabel(raw);
-		if (n && keysA.has(n)) return true;
-	}
-	return false;
-}
-/** 确定性巡检：同库页面按 pageId 排序后成对比较；限额避免大库输出膨胀。 */
-function buildHealthReport(pages, nowIso) {
-	const nowMs = Date.parse(nowIso);
-	const validNowMs = Number.isFinite(nowMs);
-	const sorted = [...pages].sort((x, y) => `${pageKnowledgeBaseId(x)}\u0000${x.pageId}`.localeCompare(`${pageKnowledgeBaseId(y)}\u0000${y.pageId}`));
-	const conflictCandidates = [];
-	let pairCount = 0;
-	for (let i = 0; i < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; i += 1) {
-		const a = sorted[i];
-		if (a.supersededBy) continue;
-		const kbA = pageKnowledgeBaseId(a);
-		for (let j = i + 1; j < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; j += 1) {
-			const b = sorted[j];
-			if (b.supersededBy) continue;
-			if (pageKnowledgeBaseId(b) !== kbA) continue;
-			if (a.pageId === b.pageId) continue;
-			if (!isTopicConflict(a, b)) continue;
-			const hasA = Boolean(a.appliesTo && Object.keys(a.appliesTo).length > 0);
-			const hasB = Boolean(b.appliesTo && Object.keys(b.appliesTo).length > 0);
-			const varies = hasA && hasB && appliesSignature(a) !== appliesSignature(b);
-			const kind = varies ? "version_variant" : "duplicate_topic";
-			const detail = varies ? `同主题但适用性声明不同（${describeApplies(a)}；${describeApplies(b)}），可能为版本/环境变体，建议人工裁决` : "同库出现重复主题页面，建议人工合并或标注取代关系";
-			conflictCandidates.push({
-				kbId: kbA,
-				pageIds: [a.pageId, b.pageId],
-				titles: [a.title, b.title],
-				kind,
-				detail
-			});
-			pairCount += 1;
-			if (pairCount >= MAX_CONFLICT_PAIRS) break;
-		}
-	}
-	const missingApplicability = [];
-	for (const page of sorted) {
-		if (missingApplicability.length >= MAX_MISSING) break;
-		if (page.supersededBy) continue;
-		const kbId = pageKnowledgeBaseId(page);
-		if (kbId !== "experience" && kbId !== "project") continue;
-		if (page.type === "daily" || page.type === "query") continue;
-		if (!isApplicabilityMissing(page.appliesTo)) continue;
-		missingApplicability.push({
-			kbId,
-			pageId: page.pageId,
-			title: page.title,
-			type: page.type,
-			detail: `建议补充 appliesTo（language/versionRange/environment），降低多版本召回混淆风险`
-		});
-	}
-	const staleCandidates = [];
-	const staleThresholdMs = 15552e6;
-	for (const page of sorted) {
-		if (staleCandidates.length >= MAX_STALE) break;
-		if (page.supersededBy) continue;
-		const kbId = pageKnowledgeBaseId(page);
-		const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
-		if (validNowMs && Number.isFinite(untilMs) && untilMs <= nowMs) {
-			staleCandidates.push({
-				kbId,
-				pageId: page.pageId,
-				title: page.title,
-				reason: "valid_until_expired",
-				detail: `validUntil ${page.validUntil} 已过期，建议人工确认是否标记 supersededBy 或更新有效期`
-			});
-			continue;
-		}
-		const updatedMs = Date.parse(page.updated);
-		if (validNowMs && Number.isFinite(updatedMs) && nowMs - updatedMs >= staleThresholdMs) staleCandidates.push({
-			kbId,
-			pageId: page.pageId,
-			title: page.title,
-			reason: "inactive_long",
-			detail: `超过 180 天未更新（updated ${page.updated}），建议复核是否仍有效或补充标签`
-		});
-	}
-	return {
-		generatedAt: nowIso,
-		conflictCandidates,
-		missingApplicability,
-		staleCandidates,
-		summary: {
-			conflicts: conflictCandidates.length,
-			missingApplicability: missingApplicability.length,
-			stale: staleCandidates.length
-		}
-	};
 }
 // src/engines/lint.ts
 const DETERMINISTIC_ERROR_TYPES = /* @__PURE__ */ new Set([
@@ -10962,7 +11087,7 @@ async function lintVault(input) {
 		}
 	}
 	const staleSourceCount = issues.filter((i) => i.errorType === "stale_source").length;
-	const health = buildHealthReport(pages, nowIso);
+	const health = buildHealthReport(pages, nowIso, input.workspaceBaseline);
 	return {
 		ok: issues.length === 0,
 		pages: pages.length,
@@ -11000,11 +11125,25 @@ function createLintTool(rt) {
 		const args = raw === void 0 ? {} : asObject(raw);
 		const fix = optBool(args, "fix", false);
 		const pageId = optStr(args, "pageId", 64);
+		let workspaceBaseline;
+		try {
+			const baseline = await rt.importer.peekWorkspaceBaseline();
+			if (baseline) {
+				const indexedHash = (await rt.index.getDocument(baseline.docId).catch(() => void 0))?.sourceMeta?.workspaceHash;
+				workspaceBaseline = {
+					docId: baseline.docId,
+					...baseline.sourceMeta.workspaceName ? { workspaceName: baseline.sourceMeta.workspaceName } : {},
+					currentWorkspaceHash: baseline.workspaceHash,
+					...typeof indexedHash === "string" ? { indexedWorkspaceHash: indexedHash } : {}
+				};
+			}
+		} catch {}
 		const full = await lintVault({
 			wiki: rt.wiki,
 			index: rt.index,
 			errorBook: rt.errorBook,
-			now: rt.now
+			now: rt.now,
+			...workspaceBaseline ? { workspaceBaseline } : {}
 		});
 		const issues = pageId ? full.issues.filter((i) => i.pageId === pageId) : full.issues;
 		const report = {
@@ -11061,7 +11200,9 @@ function createLintTool(rt) {
 		const fixText = fixInfo ? `\n修复：${fixInfo.status === "no_auto_fix" ? "无可自动修复项" : `提案 ${fixInfo.proposalId}（${fixInfo.status}）`}` : "";
 		const HS = report.health.summary;
 		const healthText = HS.conflicts + HS.missingApplicability + HS.stale > 0 ? `\n健康巡检建议（仅报告不自动修改）：冲突候选 ${HS.conflicts}、适用性标签缺失 ${HS.missingApplicability}、过期/长期未更新候选 ${HS.stale}` : "";
-		return okEnvelope(`Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${healthText}${fixText}`, {
+		const drift = report.health.baselineDrift;
+		const driftText = drift?.state === "changed" ? `\n工作区基线漂移：${drift.detail}${drift.affectedPageIds.length > 0 ? `（页面：${drift.affectedPageIds.join("、")}）` : ""}` : drift?.state === "not_imported" ? `\n工作区基线：${drift.detail}` : "";
+		return okEnvelope(`Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${healthText}${driftText}${fixText}`, {
 			...report,
 			...fixInfo ? { fix: fixInfo } : {}
 		}, !report.ok);

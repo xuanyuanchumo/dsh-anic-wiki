@@ -2,7 +2,11 @@
  * Wiki 健康巡检纯函数测试：版本变体/重复主题冲突候选、适用性标签缺失、过期与长期未更新候选。
  */
 import { describe, expect, it } from "vite-plus/test";
-import { buildHealthReport, normalizeTopicLabel } from "../../src/engines/health";
+import {
+  buildHealthReport,
+  collectBaselineAffectedPages,
+  normalizeTopicLabel,
+} from "../../src/engines/health";
 import type { PageRecord } from "../../src/contracts/ports";
 
 function page(overrides: Partial<PageRecord> & { pageId: string }): PageRecord {
@@ -107,6 +111,59 @@ describe("buildHealthReport", () => {
       missingApplicability: report.missingApplicability.length,
       stale: report.staleCandidates.length,
     });
+  });
+
+  it("reports workspace baseline drift and affected pages without changing summary shape", () => {
+    const docId = "a1b2c3d4e5f6a7b8";
+    const pages: PageRecord[] = [
+      page({ pageId: "proj-b", kbId: "project", sources: [`${docId}#1@h2`, `${docId}#2@h3`] }),
+      page({ pageId: "proj-a", kbId: "project", sources: [`${docId}#0@h1`] }),
+      page({
+        pageId: "proj-old",
+        kbId: "project",
+        sources: [`${docId}#0@h1`],
+        supersededBy: "proj-a",
+      }),
+      page({ pageId: "other", kbId: "general", sources: ["deadbeefdeadbeef#0@h"] }),
+    ];
+    expect(buildHealthReport(pages, NOW).baselineDrift).toBeUndefined();
+    expect(collectBaselineAffectedPages(pages, docId, 1)).toEqual(["proj-a"]);
+
+    const unchanged = buildHealthReport(pages, NOW, {
+      docId,
+      workspaceName: "demo",
+      currentWorkspaceHash: "hash-new",
+      indexedWorkspaceHash: "hash-new",
+    });
+    expect(unchanged.baselineDrift).toMatchObject({
+      state: "unchanged",
+      workspaceName: "demo",
+      indexedWorkspaceHash: "hash-new",
+      affectedPageIds: [],
+    });
+
+    const changed = buildHealthReport(pages, NOW, {
+      docId,
+      workspaceName: "demo",
+      currentWorkspaceHash: "hash-new",
+      indexedWorkspaceHash: "hash-old",
+    });
+    expect(changed.baselineDrift).toMatchObject({
+      state: "changed",
+      docId,
+      currentWorkspaceHash: "hash-new",
+      indexedWorkspaceHash: "hash-old",
+      affectedPageIds: ["proj-a", "proj-b"],
+    });
+    expect(changed.baselineDrift?.detail).toContain("awiki_compile");
+    expect(Object.keys(changed.summary)).toEqual(["conflicts", "missingApplicability", "stale"]);
+
+    const notImported = buildHealthReport(pages, NOW, { docId, currentWorkspaceHash: "hash-new" });
+    expect(notImported.baselineDrift).toMatchObject({
+      state: "not_imported",
+      affectedPageIds: [],
+    });
+    expect(notImported.baselineDrift?.indexedWorkspaceHash).toBeUndefined();
   });
 
   it("flags validUntil expired candidates before long-inactive ones", () => {

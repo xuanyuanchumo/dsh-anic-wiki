@@ -26,6 +26,7 @@ import {
   pageKnowledgeBaseId,
   type KnowledgeBaseDescriptor,
 } from "../shared/knowledge-bases";
+import { normalizeDocumentSourceType } from "../shared/document-source";
 import {
   MAX_FEEDBACK_TARGET_CHARS,
   buildSettingsConfigDto,
@@ -147,6 +148,7 @@ export class ConsoleService {
         sourceName: clipText(doc.sourceName, MAX_NAME_CHARS) || "未命名文档",
         chunkCount: asFiniteInt(doc.chunkCount),
         importedAt: clipText(doc.importedAt, 64),
+        sourceType: normalizeDocumentSourceType(doc.sourceType),
       }))
       .filter((doc) => doc.docId !== "")
       .sort((a, b) =>

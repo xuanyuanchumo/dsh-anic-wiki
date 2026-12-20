@@ -43,6 +43,50 @@ describe("web URL validation", () => {
     expect(validateWebUrl("http://example.com").url.protocol).toBe("http:");
   });
 
+  it("blocks IPv6-embedded IPv4 forms and non-public IPv4 ranges", () => {
+    const blocked = [
+      "http://[::ffff:127.0.0.1]/x",
+      "http://[::ffff:169.254.169.254]/latest/meta-data",
+      "http://[::7f00:1]/x",
+      "http://[64:ff9b::7f00:1]/x",
+      "http://[2002:7f00:1::]/x",
+      "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/x",
+      "http://[2001:db8::1]/x",
+      "http://[fe80::1]/x",
+      "http://[fec0::1]/x",
+      "http://[fd12:3456::1]/x",
+      "http://[ff02::1]/x",
+      "http://[::]/x",
+      "http://198.18.0.1/x",
+      "http://192.0.2.1/x",
+      "http://192.88.99.1/x",
+      "http://198.51.100.1/x",
+      "http://203.0.113.1/x",
+      "http://192.0.0.8/x",
+    ];
+    for (const url of blocked) {
+      expect(
+        errorCode(() => validateWebUrl(url)),
+        url,
+      ).toBe("AW_PATH_DENIED");
+    }
+    const allowed = [
+      "http://[::ffff:8.8.8.8]/x",
+      "http://[2001:4860:4860::8888]/x",
+      "http://[2404:6800:4005:80b::200e]/x",
+      "http://8.8.8.8/x",
+      "http://203.0.114.1/x",
+    ];
+    for (const url of allowed) {
+      expect(
+        errorCode(() => validateWebUrl(url)),
+        url,
+      ).toBeUndefined();
+    }
+    expect(isBlockedWebHost("::1")).toBe(true);
+    expect(isBlockedWebHost("not:an:ipv6")).toBe(true);
+  });
+
   it("rejects invalid schemes, credentials, private/metadata hosts and lengths", () => {
     expect(errorCode(() => validateWebUrl(""))).toBe("AW_BAD_REQUEST");
     expect(errorCode(() => validateWebUrl("not a url"))).toBe("AW_BAD_REQUEST");

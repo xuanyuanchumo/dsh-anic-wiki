@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.5] - 2026-12-20
+
+### Added
+
+- 2026-12-20 检索来源类型 UI/HTTP 闭环、SSRF IPv6 映射加固与工作区基线漂移巡检（Issue #34，分支 `feature/ANIC-34-source-filter-baseline-drift`）：
+  - 检索来源最后一公里：`GET /api/anic-wiki/search` 新增 `sourceType`（`file|web|workspace_scan|session_review`，`all`/空=不过滤，非法 400 `invalid_source_type`），`UiDataServices.search(query, limit, kb?, sourceType?)` 透传 `searchEvidence({sourceTypes})`；`ConsoleService.getKnowledgeBaseDetail` 为 `documents[]` 填充 `sourceType`（不返回 `sourceMeta/sourcePath`）；新增 `DOCUMENT_SOURCE_LABELS`/`documentSourceTypeLabel` 统一文案；工作台 `SearchPanel` 增来源类型下拉、`来源范围` 摘要、空结果来源范围提示与每条结果来源行（`describeDocumentSource`），`KnowledgeBasePanel` 文档清单显示「来源类型 · 片段数」徽标；`api.ts` 透传 `sourceType` 并映射 `invalid_source_type`，`use-workbench.ts` 增加 `sourceTypeFilter/changeSourceTypeFilter`（切换范围清旧结果并保留竞态保护）；旧 Host 缺字段按 `file` 兼容。
+  - SSRF 加固：`import-web.ts` 以 `parseIPv4/parseIPv6Groups/isNonPublicIPv4/isBlockedIPv6` 重写主机判定，修复 WHATWG URL 规范化后 IPv6 映射十六进制形式（如 `[::ffff:7f00:1]`、`[::ffff:a9fe:a9fe]`）可绕过的问题，覆盖未指定/回环/IPv4-compatible `::/96`/IPv4-mapped `::ffff:0:0/96`/NAT64 `64:ff9b::/96`/6to4 `2002::/16`/Teredo/文档前缀/链路本地/站点本地/ULA/组播，并补全非公网 IPv4 段（`192.0.0.0/24`、`192.0.2.0/24`、`192.88.99.0/24`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`），解析失败 fail-closed。
+  - 工作区基线漂移（研究卷 07 Phase 2C）：`health.ts` 新增 `WorkspaceBaselineProbe`/`HealthBaselineDrift`/`collectBaselineAffectedPages`，`buildHealthReport(pages, nowIso, baseline?)` 输出可选 `baselineDrift{state∈not_imported|unchanged|changed, affectedPageIds≤20, detail}`（不改变 `summary` 形状与 `ok`）；`ImportService.peekWorkspaceBaseline()` 只读探测；`awiki_lint` 工具层注入探测并在文本追加漂移/未导入提示；`awiki_compile({workspaceBaseline:true})` 在已有旧基线且内容变化时回报 `workspaceBaseline.changed=true` 与 `affectedPageIds` 并在成功消息提示复核。
+  - 文档修正与同步：SRS FR-32 修正适用性参数适用范围（显式 `asOf/language/version/environment` 仅 `awiki_memory_search` 提供，自动召回按 query 文本推断，`awiki_search` 面向证据不做页面适用性过滤），补充 ⑦⑧ 条款并同步研究 07 路线、追溯矩阵、总体架构/数据存储/宿主契约/核心算法/数学模型/测试与开发文档；版本提升至 `0.2.5`。
+  - 验证：新增/扩展 `tests/unit/web-import.test.ts`（7 项）、`tests/unit/health.test.ts`（5 项）、`tests/unit/web-console-routes.test.ts`（7 项）、`tests/unit/console-service.test.ts`（13 项）、`tests/contract/ui-api.test.ts`、`tests/client/search-source-filter.test.tsx`（2 项）、`tests/integration/workspace-baseline.test.ts`（基线漂移闭环）与集成测试版本断言；`pnpm run verify` 17 道门禁全绿（56 测试文件 305 项通过 + 基准 1 项跳过，共 57 文件 / 306 项；覆盖率 93 / 83.28 / 97.29 / 95.61；`vp check` 237 文件 0 告警；`check-boundaries` 150 源文件无环、`check-size` 241 文件、`check-docs` 29 份文档、`check-trace` FR-01..FR-32；`dist/host.js` 427,450 B、`dist/host.d.ts` 39,323 B、`dist/client.js` 153,099 B（阈值 153,600 B））。
+
 ## [0.2.4] - 2026-12-20
 
 ### Added
