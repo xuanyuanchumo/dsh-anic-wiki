@@ -22,6 +22,7 @@ import type { LexicalIndex, ProposalRecord, WikiStore } from "../contracts/ports
 import type { HostProbeResult } from "../host/host-probe";
 import type { HostLogger } from "../host/ctx-get";
 import type { JobsAdapter } from "../host/jobs-adapter";
+import type { SessionReviewRunner } from "../host/session-review-service";
 
 export interface PublishResult {
   status: "committed" | "denied" | "pending" | "unavailable";
@@ -48,6 +49,7 @@ export interface ToolRuntime {
   jobs?: JobsAdapter;
   governance: GovernanceEngine;
   queue: CaptureQueue;
+  sessionReview: SessionReviewRunner;
   degraded: () => string[];
   status: () => Promise<StatusDto>;
   publishProposal: (proposal: ProposalRecord, hostExec?: unknown) => Promise<PublishResult>;

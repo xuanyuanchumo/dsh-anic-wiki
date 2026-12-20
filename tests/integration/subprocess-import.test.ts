@@ -92,7 +92,7 @@ describe("subprocess import runtime integration", () => {
     const data = status.data as {
       host: { caps: { total: number; missing: string[] } };
     };
-    expect(data.host.caps.total).toBe(13);
+    expect(data.host.caps.total).toBe(14);
     expect(data.host.caps.missing).not.toContain("subprocess");
   });
 });

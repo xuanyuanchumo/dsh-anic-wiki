@@ -77,7 +77,7 @@ describe("knowledge governance flow", () => {
     };
 
     const status = await exec("awiki_status", {});
-    expect((status.data as any).host.caps.total).toBe(13);
+    expect((status.data as any).host.caps.total).toBe(14);
     expect((status.data as any).host.caps.missing).not.toContain("webFetch");
 
     const imported = await exec("awiki_import", {

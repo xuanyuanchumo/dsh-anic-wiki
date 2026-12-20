@@ -1795,6 +1795,15 @@ function str(v) {
 	if (typeof v === "number" || typeof v === "bigint") return String(v);
 	return "";
 }
+/** 统一 source_meta 的哈希输入表示：解析旧行后按 sanitize + canonicalJson 归一，跨后端与键序一致。 */
+function canonicalSourceMeta(raw) {
+	if (typeof raw !== "string" || raw.length === 0) return canonicalJson({});
+	try {
+		return canonicalJson(sanitizeSourceMeta(JSON.parse(raw)));
+	} catch {
+		return canonicalJson({});
+	}
+}
 var SqliteFts5Index = class {
 	filePath;
 	kind = "sqlite-fts5";
@@ -1840,7 +1849,7 @@ var SqliteFts5Index = class {
 		try {
 			db.prepare("DELETE FROM chunks WHERE doc_id = ?").run(doc.docId);
 			db.prepare("DELETE FROM documents WHERE doc_id = ?").run(doc.docId);
-			db.prepare("INSERT INTO documents(doc_id, source_name, source_path, sha256, byte_size, chunk_count, imported_at, kb_id, source_type, source_meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(doc.docId, doc.sourceName, doc.sourcePath, doc.sha256, doc.byteSize, doc.chunks.length, importedAt, documentKnowledgeBaseId(doc), normalizeDocumentSourceType(doc.sourceType), JSON.stringify(sanitizeSourceMeta(doc.sourceMeta)));
+			db.prepare("INSERT INTO documents(doc_id, source_name, source_path, sha256, byte_size, chunk_count, imported_at, kb_id, source_type, source_meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(doc.docId, doc.sourceName, doc.sourcePath, doc.sha256, doc.byteSize, doc.chunks.length, importedAt, documentKnowledgeBaseId(doc), normalizeDocumentSourceType(doc.sourceType), canonicalJson(sanitizeSourceMeta(doc.sourceMeta)));
 			const insert = db.prepare("INSERT INTO chunks(doc_id, ordinal, heading_path, content, content_hash, start_offset, end_offset) VALUES (?, ?, ?, ?, ?, ?, ?)");
 			for (const ch of doc.chunks) insert.run(doc.docId, ch.ordinal, ch.headingPath, ch.content, ch.contentHash, ch.start, ch.end);
 			db.exec("COMMIT;");
@@ -2001,14 +2010,24 @@ var SqliteFts5Index = class {
 		return num(this.requireDb().prepare("SELECT COUNT(*) AS n FROM chunks").get()?.n);
 	}
 	async indexHash() {
-		return sha256Hex(canonicalJson(this.requireDb().prepare("SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.content_hash AS content_hash, d.kb_id AS kb_id, d.source_type AS source_type, d.source_meta AS source_meta FROM chunks c LEFT JOIN documents d ON d.doc_id = c.doc_id ORDER BY c.doc_id ASC, c.ordinal ASC").all().map((r) => [
-			str(r.doc_id),
-			str(r.kb_id) || "general",
-			normalizeDocumentSourceType(r.source_type),
-			str(r.source_meta) || "{}",
-			num(r.ordinal),
-			str(r.content_hash)
-		])));
+		const rows = this.requireDb().prepare("SELECT d.doc_id AS doc_id, d.kb_id AS kb_id, d.source_type AS source_type, d.source_meta AS source_meta, c.ordinal AS ordinal, c.content_hash AS content_hash FROM documents d LEFT JOIN chunks c ON c.doc_id = d.doc_id ORDER BY d.doc_id ASC, c.ordinal ASC").all();
+		const docs = /* @__PURE__ */ new Map();
+		for (const r of rows) {
+			const docId = str(r.doc_id);
+			let parts = docs.get(docId);
+			if (!parts) {
+				parts = [
+					docId,
+					str(r.kb_id) || "general",
+					normalizeDocumentSourceType(r.source_type),
+					canonicalSourceMeta(r.source_meta),
+					[]
+				];
+				docs.set(docId, parts);
+			}
+			if (r.ordinal !== null && r.ordinal !== void 0) parts[4].push([num(r.ordinal), str(r.content_hash)]);
+		}
+		return sha256Hex(canonicalJson(Array.from(docs.values())));
 	}
 	async clear() {
 		const db = this.requireDb();
@@ -2492,7 +2511,13 @@ function parseComparatorToken(token) {
 			0,
 			0
 		];
-		else if (nums.length > 1 && minor > 0) upper = [
+		else if (nums.length === 1) upper = [
+			1,
+			0,
+			0,
+			0
+		];
+		else if (minor > 0 || nums.length === 2) upper = [
 			0,
 			minor + 1,
 			0,
@@ -2554,6 +2579,7 @@ function parseComparatorToken(token) {
 		const rawParts = t.split(".");
 		const wildcardIndex = rawParts.findIndex((p) => p === "x" || p === "X" || p === "*");
 		if (wildcardIndex >= 0) {
+			if (rawParts.slice(wildcardIndex).some((p) => p !== "x" && p !== "X" && p !== "*")) return;
 			const fixed = rawParts.slice(0, wildcardIndex);
 			if (fixed.some((p) => !/^\d+$/.test(p))) return void 0;
 			const nums = fixed.map((p) => Number.parseInt(p, 10));
@@ -2751,15 +2777,42 @@ function validateAppliesTo(raw) {
 		...Object.keys(out).length > 0 ? { value: out } : {}
 	};
 }
-/** 规范化 ISO 日期/时间戳为 UTC ISO 字符串；非法返回 undefined。 */
+const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+function buildUtcMs(year, month, day, hour, minute, second, millisecond) {
+	if (month < 1 || month > 12 || day < 1 || day > 31) return void 0;
+	if (hour > 23 || minute > 59 || second > 59) return void 0;
+	const d = /* @__PURE__ */ new Date(0);
+	d.setUTCFullYear(year, month - 1, day);
+	d.setUTCHours(hour, minute, second, millisecond);
+	if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day || d.getUTCHours() !== hour || d.getUTCMinutes() !== minute || d.getUTCSeconds() !== second) return;
+	return d.getTime();
+}
+/** 规范化 ISO 日期/时间戳为 UTC ISO 字符串；非法返回 undefined。无时区按 UTC 解释，避免依赖本机时区。 */
 function normalizeIsoTimestamp(raw) {
 	if (typeof raw !== "string") return void 0;
 	const trimmed = raw.trim();
 	if (!trimmed || trimmed.length > 40) return void 0;
-	if (!/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(trimmed)) return;
-	const ms = Date.parse(trimmed.includes("T") || trimmed.includes(" ") ? trimmed.replace(" ", "T") : `${trimmed}T00:00:00Z`);
-	if (!Number.isFinite(ms)) return void 0;
-	return new Date(ms).toISOString();
+	const m = ISO_TIMESTAMP_RE.exec(trimmed);
+	if (!m) return void 0;
+	const year = Number.parseInt(m[1] ?? "", 10);
+	const month = Number.parseInt(m[2] ?? "", 10);
+	const day = Number.parseInt(m[3] ?? "", 10);
+	const hasTime = m[4] !== void 0;
+	const localMs = buildUtcMs(year, month, day, hasTime ? Number.parseInt(m[4] ?? "", 10) : 0, hasTime ? Number.parseInt(m[5] ?? "", 10) : 0, hasTime && m[6] !== void 0 ? Number.parseInt(m[6], 10) : 0, hasTime && m[7] !== void 0 ? Number.parseInt(m[7].padEnd(3, "0"), 10) : 0);
+	if (localMs === void 0) return void 0;
+	let utcMs = localMs;
+	const tz = m[8];
+	if (tz && tz !== "Z") {
+		const sign = tz.startsWith("-") ? -1 : 1;
+		const digits = tz.slice(1).replace(":", "");
+		const offsetHours = Number.parseInt(digits.slice(0, 2), 10);
+		const offsetMinutes = Number.parseInt(digits.slice(2, 4), 10);
+		if (offsetHours > 23 || offsetMinutes > 59) return void 0;
+		utcMs = localMs - sign * (offsetHours * 60 + offsetMinutes) * 6e4;
+	}
+	const out = new Date(utcMs);
+	if (!Number.isFinite(utcMs) || out.getUTCFullYear() < 0 || out.getUTCFullYear() > 9999) return;
+	return out.toISOString();
 }
 /** 页面时点资格：supersededBy 优先；validUntil<=时点或 validFrom>时点不合格（坏日期 fail-open）。 */
 function evaluateEligibility(fields, asOf, nowIso = (/* @__PURE__ */ new Date()).toISOString()) {
@@ -2871,10 +2924,13 @@ function inferQueryContext(query, explicit) {
 		if (major) inferred.version = minor ? `${major}.${minor}` : major;
 		break;
 	}
-	return sanitizeQueryContext({
+	const cleanExplicit = sanitizeQueryContext(explicit);
+	const merged = {
 		...inferred,
-		...sanitizeQueryContext(explicit)
-	});
+		...cleanExplicit
+	};
+	if (cleanExplicit.language && inferred.language && cleanExplicit.language !== inferred.language && cleanExplicit.version === void 0) delete merged.version;
+	return sanitizeQueryContext(merged);
 }
 /** 提案未声明字段时沿用现有页面值，避免保存/修复操作误清适用性元数据。 */
 function mergeApplicabilityFields(patch, current) {
@@ -3367,22 +3423,39 @@ function decodeEntities$1(text) {
 		return Number.isFinite(n) && n > 0 && n <= 1114111 ? String.fromCodePoint(n) : "";
 	}).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 }
-/** 从 WordprocessingML 提取可读纯文本；保留段落换行与制表符，折叠多余空行。 */
-function wordXmlToText(xml) {
-	const token = /<w:p(?:\s[^>]*)?>|<\/w:p>|<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab(?:\s[^>]*)?\/>|<w:br(?:\s[^>]*)?\/>/g;
+/** 提取单个段落内部的文本（不含段落级换行），保留制表符与软换行。 */
+function paragraphText(inner) {
+	const token = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab(?:\s[^>]*)?\/>|<w:br(?:\s[^>]*)?\/>/g;
 	const out = [];
-	for (const m of xml.matchAll(token)) {
+	for (const m of inner.matchAll(token)) {
 		const whole = m[0];
-		if (whole.startsWith("<w:p")) continue;
-		if (whole === "</w:p>") out.push("\n");
-		else if (whole.startsWith("<w:tab")) out.push("	");
+		if (whole.startsWith("<w:tab")) out.push("	");
 		else if (whole.startsWith("<w:br")) out.push("\n");
-		else {
-			const inner = m[1] ?? "";
-			out.push(decodeEntities$1(inner.replace(/<[^>]+>/g, "")));
-		}
+		else out.push(decodeEntities$1((m[1] ?? "").replace(/<[^>]+>/g, "")));
 	}
-	return out.join("").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(/[ \t]+$/g, "")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+	return out.join("").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(/[ \t]+$/g, "")).join("\n").trim();
+}
+/** 识别 Word 内置 Heading1–Heading6 样式或大纲级别（真实样式映射仍由宿主/转换器决定）。 */
+function detectHeadingLevel(inner) {
+	const normalized = (/<w:pStyle\b[^>]*\bw:val="([^"]+)"/i.exec(inner)?.[1] ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+	const heading = /^heading\s*([1-6])$/.exec(normalized);
+	if (heading) return Number.parseInt(heading[1] ?? "0", 10);
+	const outline = /<w:outlineLvl\b[^>]*\bw:val="([0-5])"/i.exec(inner)?.[1];
+	return outline !== void 0 ? Number.parseInt(outline, 10) + 1 : 0;
+}
+/** 把 WordprocessingML 段落转为 Markdown 结构文本：保留 Heading 样式为 ATX 标题，普通段落保持纯文本。 */
+function wordXmlToStructuredText(xml) {
+	const paragraphRe = /<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>|<w:p(?:\s[^>]*)?\/>/g;
+	const paragraphs = [];
+	for (const match of xml.matchAll(paragraphRe)) {
+		const inner = match[1] ?? "";
+		if (!inner) continue;
+		const text = paragraphText(inner);
+		if (!text) continue;
+		const level = detectHeadingLevel(inner);
+		paragraphs.push(level > 0 ? `${"#".repeat(level)} ${text.replace(/\n+/g, " ")}` : text);
+	}
+	return paragraphs.join("\n");
 }
 async function extractDocxBuiltin(realPath) {
 	let buf;
@@ -3409,7 +3482,7 @@ async function extractDocxBuiltin(realPath) {
 		ok: false,
 		reason: "docx_builtin_zip_unsupported"
 	};
-	const text = wordXmlToText(xmlBuf.toString("utf8"));
+	const text = wordXmlToStructuredText(xmlBuf.toString("utf8"));
 	if (!text) return {
 		ok: false,
 		reason: "docx_builtin_empty"
@@ -4083,7 +4156,7 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 			degraded: true
 		};
 	}
-	if (vectorRequested && lane && laneUsable) try {
+	if (vectorRequested && lane && laneUsable && terms.length > 0) try {
 		const raw = await lane.search(nq.normalized, hybridLimit);
 		const allowed = await buildVectorFilter(sources, {
 			...kbIds ? { kbIds } : {},
@@ -4846,6 +4919,41 @@ function splitDocument(source, options = {}) {
 		};
 	});
 }
+// src/core/document-anchors.ts
+/**
+* 文档结构锚点（PDF 页 / DOCX 段）：把提取文本转换为可被结构感知切块识别 Markdown 锚点。
+* 职责：PDF 换页符 → `## Page N` 标题；DOCX 段落 → `¶N` 前缀（标题行保留 Markdown 标题）。
+* 边界：纯函数；不修改已有行内文本（仅去首尾空白与统一换行）；不生成空页/空段锚点。
+* 失败模式：空输入返回空串；不可解析内容按普通段落处理，不抛异常。
+* 质量属性：FR-01、UP-01、REL-04。
+*/
+/** 将 pdftotext 输出中的换页符转为 `## Page N` 标题，保持页号连续（空页跳过但页号递增）。 */
+function applyPdfPageAnchors(raw) {
+	if (!raw) return "";
+	const pages = raw.split("\f");
+	const blocks = [];
+	for (let i = 0; i < pages.length; i += 1) {
+		const body = (pages[i] ?? "").replace(/\r\n?/g, "\n").trim();
+		if (!body) continue;
+		blocks.push(`## Page ${i + 1}\n\n${body}`);
+	}
+	return blocks.join("\n\n");
+}
+/** 为 DOCX 提取文本添加段落锚点：每个非空段落编号 `¶N`，Markdown 标题行不重复加前缀但计入段号。 */
+function applyDocxParagraphAnchors(text) {
+	if (!text) return "";
+	const lines = text.replace(/\r\n?/g, "\n").split("\n");
+	const blocks = [];
+	let paragraphNo = 0;
+	for (const rawLine of lines) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		paragraphNo += 1;
+		if (/^#{1,6}\s+/.test(line)) blocks.push(line);
+		else blocks.push(`¶${paragraphNo} ${line}`);
+	}
+	return blocks.join("\n\n");
+}
 // src/engines/import-web.ts
 /**
 * 网页导入预处理：URL 校验（协议/长度/凭据/内网地址拒绝）→ 宿主 web.fetch → HTML→文本 → 受控元数据。
@@ -5349,13 +5457,13 @@ async function scanWorkspaceBaseline(guard, cwd, nowIso) {
 		scannedFiles
 	};
 }
-// src/engines/import-service.ts
+// src/engines/import-text.ts
 /**
-* 文档导入服务：路径守卫 → 读取/哈希 → 文本抽取 → 切块 → 单事务替换 → 事件。
-* 职责：幂等导入（相同 sha unchanged）、两阶段 plan/execute 供后台任务分批执行、索引版本变化。
-* 边界：文件只读允许根内普通文件；网页仅经宿主可选 webFetch（不直接联网）；docx/pdf 无提取器时显式不支持。
-* 失败模式：越界/超限/格式不支持/冲突均抛 DomainError；索引失败不写 raw 指针。
-* 质量属性：FR-01/03/04/24、UP-01、REL-01、SEC-02。
+* 文档导入的纯文本抽取与格式识别（从 import-service 拆出以控制文件规模）。
+* 职责：格式推断、JSON 扁平化、二进制启发式判定、文本格式抽取。
+* 边界：纯函数；不读写文件；二进制文件显式拒绝而非产生垃圾分块。
+* 失败模式：非法 JSON/二进制字节流抛 AW_IMPORT_UNSUPPORTED。
+* 质量属性：FR-01、FR-03、SEC-02、REL-04。
 */
 function flattenJson(value, prefix, out) {
 	if (Array.isArray(value)) value.forEach((item, i) => flattenJson(item, `${prefix}[${i}]`, out));
@@ -5364,6 +5472,15 @@ function flattenJson(value, prefix, out) {
 		const scalar = typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : JSON.stringify(value);
 		out.push(`${prefix}: ${scalar}`);
 	}
+}
+/** 判断字节流是否更像二进制文件：含 NUL，或采样中不可打印控制字节比例过高。 */
+function looksBinary(bytes) {
+	const sample = bytes.subarray(0, Math.min(bytes.length, 8192));
+	if (sample.includes(0)) return true;
+	if (sample.length === 0) return false;
+	let control = 0;
+	for (const b of sample) if (b < 32 && b !== 9 && b !== 10 && b !== 11 && b !== 12 && b !== 13) control += 1;
+	return control / sample.length > .1;
 }
 /** 按格式抽取纯文本；失败抛 AW_IMPORT_UNSUPPORTED。 */
 function extractText$1(raw, format, fileName) {
@@ -5389,6 +5506,14 @@ function detectFormat(input, fileName) {
 	if (ext === ".pdf") return "pdf";
 	return "txt";
 }
+// src/engines/import-service.ts
+/**
+* 文档导入服务：路径守卫 → 读取/哈希 → 文本抽取 → 切块 → 单事务替换 → 事件。
+* 职责：幂等导入（相同 sha unchanged）、两阶段 plan/execute 供后台任务分批执行、索引版本变化。
+* 边界：文件只读允许根内普通文件；网页仅经宿主可选 webFetch（不直接联网）；docx/pdf 无提取器时显式不支持。
+* 失败模式：越界/超限/格式不支持/冲突均抛 DomainError；索引失败不写 raw 指针。
+* 质量属性：FR-01/03/04/24、UP-01、REL-01、SEC-02。
+*/
 var ImportService = class {
 	deps;
 	version = 0;
@@ -5565,8 +5690,11 @@ var ImportService = class {
 			if (!out.ok) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.sourceName} 提取失败（${out.reason}）`, "安装 pandoc/pdftotext，或转成 md/txt 后导入");
 			const text = out.text.trim();
 			if (!text) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.sourceName} 提取结果为空`, "确认文档包含可提取文本（扫描版 PDF 不在支持范围），或转成 md/txt 后导入");
+			if (plan.format === "pdf") return applyPdfPageAnchors(text) || text;
+			if (plan.format === "docx") return applyDocxParagraphAnchors(text) || text;
 			return text;
 		}
+		if (looksBinary(plan.bytes)) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.sourceName} 看起来是二进制文件，不能按纯文本导入`, "改用文档/代码文本文件，或先转换为 md/txt 后导入");
 		return extractText$1(new TextDecoder("utf-8", { fatal: false }).decode(plan.bytes), plan.format, plan.sourceName);
 	}
 	async importDocument(input) {
@@ -6084,6 +6212,8 @@ const PAGE_TYPES$1 = [
 	"other"
 ];
 const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
+/** 会话复盘来源引用：只含会话 ID 的 16 位哈希，不暴露原始会话 ID，也不依赖证据索引。 */
+const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
 const WIKILINK_REF_RE = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
 const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function issue(errorType, pageId, detail) {
@@ -6196,6 +6326,7 @@ async function validatePageDraft(draft, options = {}) {
 	}
 	for (const target of extractWikilinks(draft.body)) if (!known.has(target)) issues.push(issue("dangling_link", pageId, `链接目标不存在 ${target}`));
 	for (const src of draft.sources) {
+		if (SESSION_REF_RE.test(src)) continue;
 		const wl = WIKILINK_REF_RE.exec(src);
 		if (wl) {
 			if (!known.has(wl[1] ?? "")) issues.push(issue("dangling_link", pageId, `sources 链接目标不存在 ${wl[1] ?? ""}`));
@@ -6544,6 +6675,7 @@ const CAPABILITIES = [
 	"preStep",
 	"sessionEvent",
 	"sessionRecords",
+	"sessionQuery",
 	"approval",
 	"jobs",
 	"settings",
@@ -6564,11 +6696,13 @@ function probeHost(ctx) {
 	const sessions = read("sessions");
 	const sessionStore = read("sessionStore");
 	const sessionRecords = read("sessionRecords");
+	const sessionQuery = read("sessionQuery");
 	const present = {
 		tools: typeof tools?.register === "function",
 		preStep: typeof c?.on === "function",
 		sessionEvent: typeof c?.on === "function",
 		sessionRecords: Boolean(typeof sessionRecords?.append === "function" || typeof sessions?.appendPluginRecord === "function" || typeof sessionStore?.appendPluginRecord === "function"),
+		sessionQuery: Boolean(typeof sessionQuery?.listSessions === "function" && typeof sessionQuery?.filterEvents === "function"),
 		approval: Boolean(approval && (typeof approval.request === "function" || typeof approval.ask === "function" || typeof approval.approve === "function")),
 		jobs: typeof read("jobs")?.start === "function",
 		settings: typeof read("settings")?.configure === "function",
@@ -9193,9 +9327,556 @@ function createProposalPublisher(deps) {
 		}
 	};
 }
+const MIN_PROBLEM_CHARS = 12;
+const MIN_SOLUTION_CHARS = 30;
+const MAX_PROBLEM_CHARS = 600;
+const MAX_SOLUTION_CHARS = 1400;
+const MIN_SHARED_TERMS = 3;
+const MIN_SIMILARITY = .45;
+const MAX_TERMS_PER_TURN = 80;
+const SESSION_HASH_RE = /^[a-f0-9]{16}$/;
+const STOP_TERMS = new Set("the and for with this that from have how what why can you are was not but use using please help error 如何 怎么 什么 可以 这个 那个 问题 使用 进行 需要 没有 我们 你们 他们 时候 出现 已经 因为 所以 但是 如果 然后 这样 以及 一个 一下 这里 那里 现在 还是 就是 不是 请问".split(" "));
+function cleanText(raw, maxChars) {
+	if (typeof raw !== "string") return "";
+	return truncateSafe(redact(sanitizeUntrusted(raw)).replace(/\s+/g, " ").trim(), maxChars, "…");
+}
+/** 生成匹配词项：ASCII 词（≥3 字符）+ CJK 二元组，过滤常见停用词，限制数量。 */
+function reviewTerms(text) {
+	const normalized = text.normalize("NFKC").toLowerCase();
+	const out = /* @__PURE__ */ new Set();
+	for (const match of normalized.matchAll(/[a-z][a-z0-9+#_-]{2,23}/g)) {
+		const word = (match[0] ?? "").replace(/[._-]+$/g, "");
+		if (word.length >= 3 && !STOP_TERMS.has(word)) out.add(word);
+	}
+	for (const match of normalized.matchAll(/[\u3400-\u9fff]+/g)) {
+		const run = match[0] ?? "";
+		for (let i = 0; i + 1 < run.length; i += 1) {
+			const bigram = run.slice(i, i + 2);
+			if (!STOP_TERMS.has(bigram)) out.add(bigram);
+		}
+	}
+	return new Set(Array.from(out).slice(0, MAX_TERMS_PER_TURN));
+}
+function similarity(a, b) {
+	if (a.size === 0 || b.size === 0) return {
+		shared: 0,
+		score: 0
+	};
+	const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+	let shared = 0;
+	for (const term of small) if (large.has(term)) shared += 1;
+	return {
+		shared,
+		score: shared / Math.sqrt(a.size * b.size)
+	};
+}
+function inferTurnApplicability(problem, solution) {
+	let ctx = inferQueryContext(problem);
+	if (!ctx.language) ctx = inferQueryContext(`${problem} ${solution}`);
+	if (!ctx.language) return void 0;
+	const check = validateAppliesTo({
+		language: ctx.language,
+		...ctx.version ? { versionRange: ctx.version } : {}
+	});
+	if (!check.ok || !check.value?.language) return void 0;
+	return {
+		language: check.value.language,
+		...ctx.version ? { version: ctx.version } : {}
+	};
+}
+function extractTurns(digest) {
+	const turns = [];
+	let pendingProblem = "";
+	let assistantParts = [];
+	const flush = () => {
+		const problem = pendingProblem;
+		const solution = cleanText(assistantParts.join(" "), MAX_SOLUTION_CHARS);
+		pendingProblem = "";
+		assistantParts = [];
+		if (problem.length < MIN_PROBLEM_CHARS || solution.length < MIN_SOLUTION_CHARS) return;
+		const applicability = inferTurnApplicability(problem, solution);
+		if (!applicability) return;
+		const terms = reviewTerms(problem);
+		if (terms.size < MIN_SHARED_TERMS) return;
+		turns.push({
+			sessionIdHash: digest.sessionIdHash,
+			problem: truncateSafe(problem, MAX_PROBLEM_CHARS, "…"),
+			solution,
+			terms,
+			language: applicability.language,
+			...applicability.version ? { version: applicability.version } : {}
+		});
+	};
+	for (const event of digest.events.slice(-40)) if (event.role === "user") {
+		flush();
+		pendingProblem = cleanText(event.text, MAX_PROBLEM_CHARS);
+	} else if (event.role === "assistant" && pendingProblem) {
+		const text = cleanText(event.text, MAX_SOLUTION_CHARS);
+		if (text) assistantParts.push(text);
+	}
+	flush();
+	return turns.slice(-6);
+}
+function solutionMarkerScore(turn) {
+	const text = turn.solution.toLowerCase();
+	const markers = [
+		"修复",
+		"解决",
+		"原因",
+		"步骤",
+		"方案",
+		"配置",
+		"改为",
+		"升级",
+		"安装",
+		"启用",
+		"fix",
+		"solution",
+		"install",
+		"upgrade",
+		"config",
+		"enable"
+	];
+	let score = 0;
+	for (const marker of markers) if (text.includes(marker)) score += 2;
+	return score + Math.min(text.length, 600) / 600;
+}
+function averageSimilarity(turns) {
+	let total = 0;
+	let count = 0;
+	for (let i = 0; i < turns.length; i += 1) for (let j = i + 1; j < turns.length; j += 1) {
+		total += similarity(turns[i].terms, turns[j].terms).score;
+		count += 1;
+	}
+	return count > 0 ? total / count : 0;
+}
+function sharedTerms(turns) {
+	if (turns.length === 0) return [];
+	const first = turns[0].terms;
+	return Array.from(first).filter((term) => turns.every((t) => t.terms.has(term))).sort();
+}
+function confidenceOf(sessionCount, avg) {
+	if (sessionCount >= 3 && avg >= .62) return "high";
+	if (sessionCount >= 3 || sessionCount >= 2 && avg >= .55) return "medium";
+	return "low";
+}
+/** 校验候选强制字段（供生成器与提案构建器复用）。 */
+function validateReviewCandidate(candidate) {
+	if (!candidate.problem.trim() || candidate.problem.trim().length < 8) return "problem_too_short";
+	if (!candidate.solution.trim() || candidate.solution.trim().length < 20) return "solution_too_short";
+	const ids = candidate.evidenceSessionIds;
+	if (ids.length < 2 || new Set(ids).size < 2) return "insufficient_evidence_sessions";
+	if (ids.some((id) => !SESSION_HASH_RE.test(id))) return "invalid_session_hash";
+	const check = validateAppliesTo(candidate.applicability);
+	if (!check.ok || !check.value || Object.keys(check.value).length === 0) return "missing_applicability";
+	if (![
+		"low",
+		"medium",
+		"high"
+	].includes(candidate.confidence)) return "invalid_confidence";
+}
+function buildCandidateFromCluster(cluster) {
+	const turns = cluster.turns;
+	if (cluster.sessionHashes.size < 2) return { reason: "insufficient_evidence_sessions" };
+	const shared = sharedTerms(turns);
+	if (shared.length < MIN_SHARED_TERMS) return { reason: "insufficient_shared_terms" };
+	const best = [...turns].sort((a, b) => solutionMarkerScore(b) - solutionMarkerScore(a) || b.solution.length - a.solution.length || (a.sessionIdHash < b.sessionIdHash ? -1 : a.sessionIdHash > b.sessionIdHash ? 1 : 0))[0];
+	const versions = new Set(turns.map((t) => t.version).filter((v) => Boolean(v)));
+	const applicability = {
+		language: cluster.language,
+		...versions.size === 1 ? { versionRange: Array.from(versions)[0] } : {}
+	};
+	const avg = averageSimilarity(turns);
+	const candidate = {
+		candidateId: sha256Hex(`${cluster.language}|${shared.slice(0, 12).join(",")}`).slice(0, 16),
+		problem: truncateSafe(best.problem, 260, "…"),
+		solution: truncateSafe(best.solution, 520, "…"),
+		applicability,
+		confidence: confidenceOf(cluster.sessionHashes.size, avg),
+		evidenceSessionIds: Array.from(cluster.sessionHashes).sort(),
+		similarity: Math.round(avg * 1e3) / 1e3,
+		sessionCount: cluster.sessionHashes.size
+	};
+	const invalid = validateReviewCandidate(candidate);
+	return invalid ? { reason: invalid } : { candidate };
+}
+/** 主入口：输入按时间倒序的会话摘要，输出确定性候选（最多 maxCandidates 条）。 */
+function buildReviewCandidates(sessions, options = {}) {
+	const maxCandidates = Math.max(1, Math.min(options.maxCandidates ?? 3, 5));
+	const rejected = [];
+	const clusters = [];
+	let turnsConsidered = 0;
+	const sortedSessions = [...sessions].filter((s) => SESSION_HASH_RE.test(s.sessionIdHash)).sort((a, b) => b.createdAt - a.createdAt || (a.sessionIdHash < b.sessionIdHash ? -1 : 1));
+	for (const session of sortedSessions) for (const turn of extractTurns(session)) {
+		turnsConsidered += 1;
+		let bestIndex = -1;
+		let bestScore = 0;
+		for (let i = 0; i < clusters.length; i += 1) {
+			const cluster = clusters[i];
+			if (cluster.language !== turn.language) continue;
+			if (cluster.sessionHashes.has(turn.sessionIdHash)) continue;
+			let score = 0;
+			for (const existing of cluster.turns) {
+				const sim = similarity(turn.terms, existing.terms);
+				if (sim.shared >= MIN_SHARED_TERMS && sim.score > score) score = sim.score;
+			}
+			if (score >= MIN_SIMILARITY && score > bestScore) {
+				bestIndex = i;
+				bestScore = score;
+			}
+		}
+		if (bestIndex >= 0) {
+			const cluster = clusters[bestIndex];
+			cluster.turns.push(turn);
+			cluster.sessionHashes.add(turn.sessionIdHash);
+		} else clusters.push({
+			language: turn.language,
+			turns: [turn],
+			sessionHashes: /* @__PURE__ */ new Set([turn.sessionIdHash])
+		});
+	}
+	const byId = /* @__PURE__ */ new Map();
+	for (const cluster of clusters) {
+		if (cluster.sessionHashes.size < 2) {
+			rejected.push({
+				reason: "single_session_cluster",
+				sessionCount: cluster.sessionHashes.size
+			});
+			continue;
+		}
+		const built = buildCandidateFromCluster(cluster);
+		if (!built.candidate) {
+			rejected.push({
+				reason: built.reason ?? "invalid_candidate",
+				sessionCount: cluster.sessionHashes.size
+			});
+			continue;
+		}
+		const candidate = built.candidate;
+		const existing = byId.get(candidate.candidateId);
+		if (!existing || candidate.sessionCount > existing.sessionCount || candidate.sessionCount === existing.sessionCount && candidate.similarity > existing.similarity) byId.set(candidate.candidateId, candidate);
+	}
+	const rank = {
+		high: 3,
+		medium: 2,
+		low: 1
+	};
+	return {
+		candidates: Array.from(byId.values()).sort((a, b) => rank[b.confidence] - rank[a.confidence] || b.sessionCount - a.sessionCount || b.similarity - a.similarity || (a.candidateId < b.candidateId ? -1 : 1)).slice(0, maxCandidates),
+		rejected,
+		turnsConsidered
+	};
+}
+// src/engines/session-review-proposal.ts
+const MAX_RELATED_PAGES = 3;
+function safeInline(raw, maxChars) {
+	return sanitizeInlineText(raw, maxChars).replace(/^(#{1,6})\s*/, (m) => m.replaceAll("#", "＃")).replace(/\[\[/g, "[ [").replace(/\]\]/g, "] ]");
+}
+function sameApplies(a, b) {
+	return (a?.language ?? "") === (b?.language ?? "") && (a?.versionRange ?? "") === (b?.versionRange ?? "") && (a?.environment ?? "") === (b?.environment ?? "");
+}
+function suggestAction(candidate, pageId, existingPages, existingProposals) {
+	const originRef = `session_review:${candidate.candidateId}`;
+	const prior = existingProposals.find((p) => p.originRef === originRef && (p.status === "pending" || p.status === "committed"));
+	if (prior) return {
+		action: "IGNORE",
+		relatedPageIds: [prior.targetPageId],
+		detail: `同源提案 ${prior.proposalId} 已存在（${prior.status}）`,
+		dedupe: true,
+		dedupeReason: "duplicate_pending_or_committed"
+	};
+	const existing = existingPages.find((p) => p.pageId === pageId);
+	if (existing) {
+		const sources = candidate.evidenceSessionIds.map((id) => `session:${id}`);
+		if (existing.sources.length === sources.length && sources.every((src) => existing.sources.includes(src)) && sameApplies(existing.appliesTo, candidate.applicability)) return {
+			action: "IGNORE",
+			relatedPageIds: [existing.pageId],
+			detail: `页面 ${existing.pageId} 已存在且来源/适用性一致`,
+			dedupe: true,
+			dedupeReason: "already_covered"
+		};
+		return {
+			action: "UPDATE",
+			relatedPageIds: [],
+			detail: `已存在同 ID 页面 ${existing.pageId}，建议人工复核后更新`,
+			dedupe: false
+		};
+	}
+	const candidateTerms = reviewTerms(candidate.problem);
+	const similar = existingPages.filter((p) => !p.supersededBy && pageKnowledgeBaseId(p) === "experience" && p.pageId !== pageId && p.appliesTo?.language === candidate.applicability.language).map((p) => {
+		const terms = reviewTerms(`${p.title} ${p.summary}`);
+		let shared = 0;
+		for (const term of terms) if (candidateTerms.has(term)) shared += 1;
+		return {
+			pageId: p.pageId,
+			shared
+		};
+	}).filter((x) => x.shared >= 2).sort((a, b) => b.shared - a.shared || (a.pageId < b.pageId ? -1 : 1)).slice(0, MAX_RELATED_PAGES);
+	if (similar.length > 0) {
+		const ids = similar.map((s) => s.pageId);
+		return {
+			action: "MERGE",
+			relatedPageIds: ids,
+			detail: `与已有经验页 ${ids.join("、")} 主题相近，建议审核合并`,
+			dedupe: false
+		};
+	}
+	return {
+		action: "NEW",
+		relatedPageIds: [],
+		detail: "未发现同源或相近经验页",
+		dedupe: false
+	};
+}
+function buildBody(candidate, sources, relatedPageIds, suggestion) {
+	const problem = safeInline(candidate.problem, 260);
+	const solution = safeInline(candidate.solution, 520);
+	const app = candidate.applicability;
+	const appLines = [
+		`- language: ${app.language}`,
+		...app.versionRange ? [`- versionRange: ${app.versionRange}`] : [],
+		...app.environment ? [`- environment: ${app.environment}`] : []
+	];
+	const relatedLines = relatedPageIds.length > 0 ? relatedPageIds.map((id) => `- [[${id}]]`) : ["- 暂无相关页面"];
+	return [
+		"## Problem",
+		problem,
+		"",
+		"## Solution",
+		solution,
+		"",
+		"## Key Facts",
+		`- 问题：${safeInline(problem, 120)}`,
+		`- 方案：${safeInline(solution, 160)}`,
+		`- 置信度：${candidate.confidence}（基于 ${candidate.sessionCount} 个已结束会话的确定性交叉引用，相似度 ${candidate.similarity.toFixed(3)}）`,
+		`- 审核建议：${suggestion.action}（${suggestion.detail}）`,
+		`- 会话证据：${sources.join("、")}`,
+		"",
+		"## Applicability",
+		...appLines,
+		"",
+		"## Related Pages",
+		...relatedLines,
+		"",
+		"## Related Sources",
+		...sources.map((src) => `- ${src}`),
+		""
+	].join("\n");
+}
+/** 构建会话复盘提案草稿；返回顺序与输入候选一致（去重跳过由调用方按 dedupe 处理）。 */
+function buildSessionReviewProposals(input) {
+	const drafts = [];
+	for (const candidate of input.candidates) {
+		if (validateReviewCandidate(candidate)) continue;
+		const pageId = `exp-${candidate.candidateId}`;
+		const suggestion = suggestAction(candidate, pageId, input.existingPages, input.existingProposals);
+		const sources = candidate.evidenceSessionIds.map((id) => `session:${id}`);
+		const problem = safeInline(candidate.problem, 260);
+		const solution = safeInline(candidate.solution, 520);
+		const title = safeInline(`会话复盘：${problem}`, 72);
+		const body = buildBody({
+			...candidate,
+			problem,
+			solution
+		}, sources, suggestion.relatedPageIds, suggestion);
+		const tags = ["session-review", candidate.applicability.language].filter((tag, i, arr) => Boolean(tag) && arr.indexOf(tag) === i);
+		const summary = safeInline(`会话复盘（${candidate.confidence}，建议 ${suggestion.action}）：${problem}`, 200);
+		const proposal = {
+			proposalId: `p-${sha256Hex(`session_review|${candidate.candidateId}|${input.nowIso}`).slice(0, 16)}`,
+			kind: "page",
+			targetPageId: pageId,
+			baseSha256: null,
+			patch: {
+				operation: "create",
+				kbId: "experience",
+				title,
+				type: "concept",
+				aliases: [],
+				tags,
+				summary,
+				body,
+				sources,
+				appliesTo: candidate.applicability
+			},
+			sources,
+			summary,
+			origin: "session_review",
+			originRef: `session_review:${candidate.candidateId}`,
+			status: "pending",
+			createdAt: input.nowIso,
+			expiresAt: input.expiresAt,
+			kbId: "experience"
+		};
+		drafts.push({
+			candidate,
+			proposal,
+			suggestion: suggestion.action,
+			relatedPageIds: suggestion.relatedPageIds,
+			suggestionDetail: suggestion.detail,
+			dedupe: suggestion.dedupe,
+			...suggestion.dedupeReason ? { dedupeReason: suggestion.dedupeReason } : {}
+		});
+	}
+	return drafts;
+}
+// src/host/session-review-service.ts
+const MAX_EVENT_TEXT_CHARS = 1600;
+const MAX_REJECTED_OUTPUT = 20;
+function clampWindow(raw) {
+	if (raw === void 0 || !Number.isFinite(raw)) return 3;
+	return Math.max(2, Math.min(20, Math.floor(raw)));
+}
+function eligibleSession(record) {
+	if (!record || typeof record !== "object") return void 0;
+	const rec = record;
+	if (rec.live === true || rec.persisted === false) return void 0;
+	const id = rec.header?.id;
+	const createdAt = rec.header?.createdAt;
+	const origin = typeof rec.header?.origin === "string" ? rec.header.origin : "";
+	if (typeof id !== "string" || !id || typeof createdAt !== "number" || !Number.isFinite(createdAt)) return;
+	if (origin.toLowerCase() === "subagent") return void 0;
+	return {
+		id,
+		createdAt
+	};
+}
+function toEvents(docs) {
+	if (!Array.isArray(docs)) return [];
+	const rows = docs.filter((doc) => Boolean(doc && typeof doc === "object")).slice().sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0));
+	const events = [];
+	for (const doc of rows) {
+		const type = doc.type;
+		const role = type === "user/message" ? "user" : type === "assistant/message" ? "assistant" : null;
+		if (!role) continue;
+		const raw = typeof doc.text === "string" ? doc.text.trim() : "";
+		if (!raw) continue;
+		events.push({
+			role,
+			text: truncateSafe(raw, MAX_EVENT_TEXT_CHARS, "…")
+		});
+	}
+	return events.slice(-14);
+}
+/** 构造会话复盘服务；任何宿主能力缺失都转为显式 degraded 结果，不影响插件其余功能。 */
+function createSessionReviewService(deps) {
+	const { config, now, wiki, proposals, logger } = deps;
+	return { async generate(opts = {}) {
+		const sessionWindow = clampWindow(opts.sessionWindow);
+		const degradedReasons = ["deterministic_only"];
+		if (config.compilation.llm.enabled) degradedReasons.push("llm_unavailable");
+		const base = {
+			available: false,
+			degradedReasons,
+			sessionWindow,
+			sessionsScanned: 0,
+			sessionsUsed: 0,
+			turnsConsidered: 0,
+			items: [],
+			skipped: [],
+			rejected: [],
+			rejectedTotal: 0
+		};
+		const service = getService(deps.ctx, "sessionQuery");
+		if (typeof service?.listSessions !== "function" || typeof service?.filterEvents !== "function") {
+			degradedReasons.push("host_session_query_missing");
+			return base;
+		}
+		base.available = true;
+		let rawSessions;
+		try {
+			rawSessions = await service.listSessions();
+		} catch (err) {
+			degradedReasons.push("session_list_failed");
+			logger?.warn?.(`anic-wiki: sessionQuery.listSessions 失败：${err instanceof Error ? err.message : String(err)}`);
+			return base;
+		}
+		if (!Array.isArray(rawSessions)) {
+			degradedReasons.push("session_list_invalid");
+			return base;
+		}
+		const eligible = rawSessions.map(eligibleSession).filter((s) => s !== void 0).sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		base.sessionsScanned = eligible.length;
+		const selected = eligible.slice(0, sessionWindow);
+		const digests = [];
+		let readFailed = false;
+		for (const session of selected) {
+			let docs;
+			try {
+				docs = await service.filterEvents(session.id, [{
+					kind: "type",
+					values: ["user/message", "assistant/message"]
+				}, {
+					kind: "surface",
+					values: ["current"]
+				}]);
+			} catch {
+				readFailed = true;
+				continue;
+			}
+			const events = toEvents(docs);
+			if (events.length === 0) continue;
+			digests.push({
+				sessionIdHash: sha256Hex(`session:${session.id}`).slice(0, 16),
+				createdAt: session.createdAt,
+				events
+			});
+		}
+		if (readFailed) degradedReasons.push("session_read_failed");
+		base.sessionsUsed = digests.length;
+		if (digests.length < 2) {
+			degradedReasons.push("insufficient_sessions");
+			return base;
+		}
+		const built = buildReviewCandidates(digests, { maxCandidates: opts.maxCandidates ?? 3 });
+		base.turnsConsidered = built.turnsConsidered;
+		base.rejected = built.rejected.slice(0, MAX_REJECTED_OUTPUT);
+		base.rejectedTotal = built.rejected.length;
+		if (built.candidates.length === 0) {
+			degradedReasons.push("no_candidates");
+			return base;
+		}
+		let existingPages = [];
+		let existingProposals = [];
+		try {
+			existingPages = await wiki.listPages();
+		} catch {
+			degradedReasons.push("pages_unavailable");
+		}
+		try {
+			existingProposals = await proposals.listAll();
+		} catch {
+			degradedReasons.push("proposals_unavailable");
+		}
+		const nowDate = now();
+		const nowIso = nowDate.toISOString();
+		const expiresAt = new Date(nowDate.getTime() + config.governance.proposalRetentionDays * 864e5).toISOString();
+		const drafts = buildSessionReviewProposals({
+			candidates: built.candidates,
+			existingPages,
+			existingProposals,
+			nowIso,
+			expiresAt
+		});
+		for (const draft of drafts) if (draft.dedupe) base.skipped.push({
+			candidateId: draft.candidate.candidateId,
+			pageId: draft.proposal.targetPageId,
+			suggestion: draft.suggestion,
+			reason: draft.dedupeReason ?? "duplicate",
+			detail: draft.suggestionDetail
+		});
+		else base.items.push({
+			candidate: draft.candidate,
+			proposal: draft.proposal,
+			suggestion: draft.suggestion,
+			relatedPageIds: draft.relatedPageIds,
+			suggestionDetail: draft.suggestionDetail
+		});
+		return base;
+	} };
+}
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.2.5";
+const PLUGIN_VERSION = "0.2.6";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -10622,7 +11303,7 @@ function buildBaselineDrift(pages, probe) {
 	};
 }
 function normalizeTopicLabel(value) {
-	return value.trim().toLowerCase().replace(/[\s_\-./]+/g, " ").replace(/[，。；：、,!?;:'"“”‘’（）()]+/g, "").trim();
+	return value.normalize("NFKC").trim().toLowerCase().replace(/[\s_\-./]+/g, " ").replace(/[，。；：、,!?;:'"“”‘’（）()]+/g, "").trim();
 }
 function appliesSignature(page) {
 	const a = page.appliesTo;
@@ -10747,6 +11428,71 @@ function buildHealthReport(pages, nowIso, baseline) {
 		...baselineDrift ? { baselineDrift } : {}
 	};
 }
+// src/tools/compile-session-review.ts
+/**
+* awiki_compile 的独立会话复盘模式（Phase 2A）：生成候选 → 保存提案 → 逐条经宿主审批。
+* 职责：参数互斥校验、调用 SessionReviewRunner、按提案队列顺序提交并汇总状态。
+* 边界：不直接写 Vault；所有写入必须走 publishProposal/Host Approval；单次最多 3 个候选。
+* 失败模式：参数非法 AW_BAD_REQUEST；提案配额/存储错误向上抛出由 guarded 映射信封。
+* 质量属性：FR-33、FR-34、FR-35、SEC-04、REL-03。
+*/
+function validateOnlySessionKeys(args) {
+	const extras = Object.keys(args).filter((k) => k !== "sessionReview" && k !== "sessionWindow");
+	if (extras.length > 0) throw new DomainError("AW_BAD_REQUEST", `sessionReview 为独立模式，不能与 ${extras.join(",")} 同时使用`, "仅传 sessionReview:true（可附 sessionWindow 2–20）");
+}
+function parseSessionWindow(args) {
+	const raw = args.sessionWindow;
+	if (raw === void 0 || raw === null) return 3;
+	if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 2 || raw > 20) throw new DomainError("AW_BAD_REQUEST", `sessionWindow 必须为 2..20 的整数`, "传入 2–20 的会话窗口，或省略使用默认 3");
+	return raw;
+}
+async function runSessionReviewCompile(rt, args, exec) {
+	validateOnlySessionKeys(args);
+	const sessionWindow = parseSessionWindow(args);
+	const result = await rt.sessionReview.generate({ sessionWindow });
+	const published = [];
+	for (const item of result.items) {
+		await rt.proposals.save(item.proposal);
+		const pub = await rt.publishProposal(item.proposal, exec);
+		published.push(toPublished(item, pub.status, pub.sha256));
+	}
+	const committed = published.filter((i) => i.status === "committed").length;
+	const pending = published.filter((i) => i.status === "pending").length;
+	const denied = published.filter((i) => i.status === "denied").length;
+	const degraded = result.degradedReasons.length > 0;
+	const data = { sessionReview: {
+		available: result.available,
+		degradedReasons: result.degradedReasons,
+		sessionWindow: result.sessionWindow,
+		sessionsScanned: result.sessionsScanned,
+		sessionsUsed: result.sessionsUsed,
+		turnsConsidered: result.turnsConsidered,
+		generated: result.items.length,
+		committed,
+		pending,
+		denied,
+		skipped: result.skipped,
+		rejected: result.rejected,
+		rejectedTotal: result.rejectedTotal,
+		items: published
+	} };
+	if (!result.available) return okEnvelope("宿主未提供 sessionQuery，已跳过会话复盘候选生成；其余编译能力不受影响。", data, true);
+	if (published.length === 0) return okEnvelope(`会话复盘未创建新提案：${result.skipped.length > 0 ? `已跳过 ${result.skipped.length} 条重复/已覆盖候选` : `未生成候选（使用 ${result.sessionsUsed}/${result.sessionsScanned} 个已结束会话，原因：${result.degradedReasons.join(",")}）`}。`, data, degraded);
+	return okEnvelope(`会话复盘生成 ${published.length} 条提案并完成审批处理：committed ${committed} / pending ${pending} / denied ${denied}。`, data, degraded);
+}
+function toPublished(item, status, sha256) {
+	const normalized = status === "unavailable" ? "pending" : status;
+	return {
+		candidateId: item.candidate.candidateId,
+		pageId: item.proposal.targetPageId,
+		proposalId: item.proposal.proposalId,
+		suggestion: item.suggestion,
+		relatedPageIds: item.relatedPageIds,
+		suggestionDetail: item.suggestionDetail,
+		status: normalized,
+		...sha256 ? { sha256 } : {}
+	};
+}
 // src/tools/compile.ts
 /**
 * awiki_compile：证据片段/摘要 → 结构化页面草稿 → 校验 → 提案 → 审批提交。
@@ -10773,6 +11519,14 @@ const COMPILE_SCHEMA = objectSchema({
 	summary: {
 		type: "string",
 		description: "补充摘要或页面主题（≤4000 字符）；可单独作为来源"
+	},
+	sessionReview: {
+		type: "boolean",
+		description: "独立模式：从最近已结束会话（宿主 sessionQuery）确定性生成跨会话复盘经验提案，经审批提交；不能与其它来源/元数据字段同用"
+	},
+	sessionWindow: {
+		type: "integer",
+		description: "会话复盘窗口：最近 N 个已结束会话（2–20，默认 3）；越界拒绝，仅与 sessionReview:true 同用"
 	},
 	title: {
 		type: "string",
@@ -10856,8 +11610,9 @@ function optStringList(obj, key, maxItems, maxLen) {
 	return out;
 }
 function createCompileTool(rt) {
-	return makeTool("awiki_compile", "把证据片段/摘要编译为带必需章节与来源引用的 Wiki 页面提案（自动关联同库相关页 k≤5）；校验通过后提交审批，失败会记入错误簿。", COMPILE_SCHEMA, (raw, exec) => guarded(async () => {
+	return makeTool("awiki_compile", "把证据片段/摘要编译为带必需章节与来源引用的 Wiki 页面提案（自动关联同库相关页 k≤5）；或传 sessionReview:true 从最近已结束会话生成跨会话复盘提案；校验通过后提交审批，失败会记入错误簿。", COMPILE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = raw === void 0 ? {} : asObject(raw);
+		if (optBool(args, "sessionReview", false)) return runSessionReviewCompile(rt, args, exec);
 		const workspaceBaseline = optBool(args, "workspaceBaseline", false);
 		let docId = optStr(args, "docId", 128);
 		let summary = optStr(args, "summary", 4e3);
@@ -11628,6 +12383,14 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		degraded: degradedNow,
 		logger
 	});
+	const sessionReview = createSessionReviewService({
+		ctx,
+		config: cfg,
+		now,
+		wiki,
+		proposals,
+		logger
+	});
 	const runtime = {
 		version: PLUGIN_VERSION,
 		config: cfg,
@@ -11645,6 +12408,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		jobs,
 		governance,
 		queue,
+		sessionReview,
 		degraded: degradedNow,
 		status,
 		publishProposal

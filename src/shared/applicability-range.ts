@@ -65,7 +65,10 @@ function parseComparatorToken(token: string): Comparator[] | undefined {
     const minor = nums[1] ?? 0;
     let upper: VersionTuple;
     if (major > 0) upper = [major + 1, 0, 0, 0];
-    else if (nums.length > 1 && minor > 0) upper = [0, minor + 1, 0, 0];
+    // 与 SemVer caret 语义对齐：^0 视为 0.x（上界 1.0.0），^0.0 视为 0.0.x（上界 0.1.0），
+    // 仅完整三段且 minor=0 的 ^0.0.x 才锁定到下一个 patch。
+    else if (nums.length === 1) upper = [1, 0, 0, 0];
+    else if (minor > 0 || nums.length === 2) upper = [0, minor + 1, 0, 0];
     else upper = [0, 0, (nums[2] ?? 0) + 1, 0];
     return [
       { op: ">=", version: lower },
@@ -98,6 +101,10 @@ function parseComparatorToken(token: string): Comparator[] | undefined {
     const rawParts = t.split(".");
     const wildcardIndex = rawParts.findIndex((p) => p === "x" || p === "X" || p === "*");
     if (wildcardIndex >= 0) {
+      // 通配符只能作为尾段出现（1.x / 1.x.x）；1.x.3 这类中间通配属于非法语法。
+      if (rawParts.slice(wildcardIndex).some((p) => p !== "x" && p !== "X" && p !== "*")) {
+        return undefined;
+      }
       const fixed = rawParts.slice(0, wildcardIndex);
       if (fixed.some((p) => !/^\d+$/.test(p))) return undefined;
       const nums = fixed.map((p) => Number.parseInt(p, 10));

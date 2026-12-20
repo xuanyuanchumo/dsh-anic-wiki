@@ -12,6 +12,7 @@ export const CAPABILITIES = [
   "preStep",
   "sessionEvent",
   "sessionRecords",
+  "sessionQuery",
   "approval",
   "jobs",
   "settings",
@@ -43,6 +44,7 @@ export function probeHost(ctx: unknown): HostProbeResult {
   const sessions = read("sessions");
   const sessionStore = read("sessionStore");
   const sessionRecords = read("sessionRecords");
+  const sessionQuery = read("sessionQuery");
   const present: Record<CapabilityName, boolean> = {
     tools: typeof tools?.register === "function",
     preStep: typeof c?.on === "function",
@@ -52,6 +54,11 @@ export function probeHost(ctx: unknown): HostProbeResult {
       typeof sessionRecords?.append === "function" ||
       typeof sessions?.appendPluginRecord === "function" ||
       typeof sessionStore?.appendPluginRecord === "function",
+    ),
+    // 只读会话语料查询：Phase 2A 会话复盘只依赖 listSessions/filterEvents，缺失时优雅跳过。
+    sessionQuery: Boolean(
+      typeof sessionQuery?.listSessions === "function" &&
+      typeof sessionQuery?.filterEvents === "function",
     ),
     approval: Boolean(
       approval &&

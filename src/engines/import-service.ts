@@ -20,6 +20,7 @@ import { DomainError } from "../contracts/errors";
 import { CHUNK_MAX_CHARS, CHUNK_MIN_CHARS } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
 import { splitDocument } from "../core/chunk";
+import { applyDocxParagraphAnchors, applyPdfPageAnchors } from "../core/document-anchors";
 import { DEFAULT_KB_ID } from "../shared/knowledge-bases";
 import type { FileGuard } from "../stores/file-guard";
 import type {
@@ -45,55 +46,9 @@ export type {
   WebFetcher,
 } from "./import-types";
 
-function flattenJson(value: unknown, prefix: string, out: string[]): void {
-  if (Array.isArray(value)) {
-    value.forEach((item, i) => flattenJson(item, `${prefix}[${i}]`, out));
-  } else if (value !== null && typeof value === "object") {
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      flattenJson(item, prefix ? `${prefix}.${key}` : key, out);
-    }
-  } else if (value !== null && value !== undefined) {
-    const scalar =
-      typeof value === "string" || typeof value === "number" || typeof value === "boolean"
-        ? String(value)
-        : JSON.stringify(value);
-    out.push(`${prefix}: ${scalar}`);
-  }
-}
+import { detectFormat, extractText, looksBinary } from "./import-text";
 
-/** 按格式抽取纯文本；失败抛 AW_IMPORT_UNSUPPORTED。 */
-export function extractText(
-  raw: string,
-  format: Exclude<ImportFormat, "auto" | "docx" | "pdf">,
-  fileName: string,
-): string {
-  if (format === "md") return raw;
-  if (format === "txt" || format === "yaml") return raw;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    const out: string[] = [];
-    flattenJson(parsed, "", out);
-    return out.join("\n");
-  } catch {
-    throw new DomainError(
-      "AW_IMPORT_UNSUPPORTED",
-      `${fileName} 不是合法 JSON`,
-      "修正 JSON 或改用 txt/md 格式导入",
-    );
-  }
-}
-
-function detectFormat(input: ImportFormat, fileName: string): Exclude<ImportFormat, "auto"> {
-  if (input !== "auto") return input;
-  const ext = path.extname(fileName).toLowerCase();
-  if (ext === ".md" || ext === ".markdown") return "md";
-  if (ext === ".txt") return "txt";
-  if (ext === ".json") return "json";
-  if (ext === ".yaml" || ext === ".yml") return "yaml";
-  if (ext === ".docx") return "docx";
-  if (ext === ".pdf") return "pdf";
-  return "txt";
-}
+export { extractText } from "./import-text";
 
 export interface ImportServiceDeps {
   index: LexicalIndex;
@@ -366,7 +321,16 @@ export class ImportService {
           "确认文档包含可提取文本（扫描版 PDF 不在支持范围），或转成 md/txt 后导入",
         );
       }
+      if (plan.format === "pdf") return applyPdfPageAnchors(text) || text;
+      if (plan.format === "docx") return applyDocxParagraphAnchors(text) || text;
       return text;
+    }
+    if (looksBinary(plan.bytes)) {
+      throw new DomainError(
+        "AW_IMPORT_UNSUPPORTED",
+        `${plan.sourceName} 看起来是二进制文件，不能按纯文本导入`,
+        "改用文档/代码文本文件，或先转换为 md/txt 后导入",
+      );
     }
     return extractText(
       new TextDecoder("utf-8", { fatal: false }).decode(plan.bytes),

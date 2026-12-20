@@ -132,25 +132,69 @@ export function validateAppliesTo(raw: unknown): AppliesToValidation {
   };
 }
 
-/** 规范化 ISO 日期/时间戳为 UTC ISO 字符串；非法返回 undefined。 */
+const ISO_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function buildUtcMs(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+  millisecond: number,
+): number | undefined {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  if (hour > 23 || minute > 59 || second > 59) return undefined;
+  const d = new Date(0);
+  d.setUTCFullYear(year, month - 1, day);
+  d.setUTCHours(hour, minute, second, millisecond);
+  // 反向核对日历字段，拦截 Date 自动滚动（如 2026-02-30、25:00）造成的非法日期被吞掉。
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() !== month - 1 ||
+    d.getUTCDate() !== day ||
+    d.getUTCHours() !== hour ||
+    d.getUTCMinutes() !== minute ||
+    d.getUTCSeconds() !== second
+  ) {
+    return undefined;
+  }
+  return d.getTime();
+}
+
+/** 规范化 ISO 日期/时间戳为 UTC ISO 字符串；非法返回 undefined。无时区按 UTC 解释，避免依赖本机时区。 */
 export function normalizeIsoTimestamp(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 40) return undefined;
-  if (
-    !/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(
-      trimmed,
-    )
-  ) {
+  const m = ISO_TIMESTAMP_RE.exec(trimmed);
+  if (!m) return undefined;
+  const year = Number.parseInt(m[1] ?? "", 10);
+  const month = Number.parseInt(m[2] ?? "", 10);
+  const day = Number.parseInt(m[3] ?? "", 10);
+  const hasTime = m[4] !== undefined;
+  const hour = hasTime ? Number.parseInt(m[4] ?? "", 10) : 0;
+  const minute = hasTime ? Number.parseInt(m[5] ?? "", 10) : 0;
+  const second = hasTime && m[6] !== undefined ? Number.parseInt(m[6], 10) : 0;
+  const millisecond = hasTime && m[7] !== undefined ? Number.parseInt(m[7].padEnd(3, "0"), 10) : 0;
+  const localMs = buildUtcMs(year, month, day, hour, minute, second, millisecond);
+  if (localMs === undefined) return undefined;
+  let utcMs = localMs;
+  const tz = m[8];
+  if (tz && tz !== "Z") {
+    const sign = tz.startsWith("-") ? -1 : 1;
+    const digits = tz.slice(1).replace(":", "");
+    const offsetHours = Number.parseInt(digits.slice(0, 2), 10);
+    const offsetMinutes = Number.parseInt(digits.slice(2, 4), 10);
+    if (offsetHours > 23 || offsetMinutes > 59) return undefined;
+    utcMs = localMs - sign * (offsetHours * 60 + offsetMinutes) * 60_000;
+  }
+  const out = new Date(utcMs);
+  if (!Number.isFinite(utcMs) || out.getUTCFullYear() < 0 || out.getUTCFullYear() > 9999) {
     return undefined;
   }
-  const ms = Date.parse(
-    trimmed.includes("T") || trimmed.includes(" ")
-      ? trimmed.replace(" ", "T")
-      : `${trimmed}T00:00:00Z`,
-  );
-  if (!Number.isFinite(ms)) return undefined;
-  return new Date(ms).toISOString();
+  return out.toISOString();
 }
 
 /** 页面时点资格：supersededBy 优先；validUntil<=时点或 validFrom>时点不合格（坏日期 fail-open）。 */
@@ -256,7 +300,17 @@ export function inferQueryContext(query: string, explicit?: QueryContext): Query
     if (major) inferred.version = minor ? `${major}.${minor}` : major;
     break;
   }
-  const merged: QueryContext = { ...inferred, ...sanitizeQueryContext(explicit) };
+  const cleanExplicit = sanitizeQueryContext(explicit);
+  const merged: QueryContext = { ...inferred, ...cleanExplicit };
+  // 显式语言覆盖推断语言时，丢弃来自另一语言的推断版本，避免“Node 20 + explicit java”误得 version=20。
+  if (
+    cleanExplicit.language &&
+    inferred.language &&
+    cleanExplicit.language !== inferred.language &&
+    cleanExplicit.version === undefined
+  ) {
+    delete merged.version;
+  }
   return sanitizeQueryContext(merged);
 }
 

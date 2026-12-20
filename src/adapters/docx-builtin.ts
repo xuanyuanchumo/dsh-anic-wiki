@@ -125,6 +125,50 @@ export function wordXmlToText(xml: string): string {
     .trim();
 }
 
+/** 提取单个段落内部的文本（不含段落级换行），保留制表符与软换行。 */
+function paragraphText(inner: string): string {
+  const token = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab(?:\s[^>]*)?\/>|<w:br(?:\s[^>]*)?\/>/g;
+  const out: string[] = [];
+  for (const m of inner.matchAll(token)) {
+    const whole = m[0];
+    if (whole.startsWith("<w:tab")) out.push("\t");
+    else if (whole.startsWith("<w:br")) out.push("\n");
+    else out.push(decodeEntities((m[1] ?? "").replace(/<[^>]+>/g, "")));
+  }
+  return out
+    .join("")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/g, ""))
+    .join("\n")
+    .trim();
+}
+
+/** 识别 Word 内置 Heading1–Heading6 样式或大纲级别（真实样式映射仍由宿主/转换器决定）。 */
+function detectHeadingLevel(inner: string): number {
+  const style = /<w:pStyle\b[^>]*\bw:val="([^"]+)"/i.exec(inner)?.[1] ?? "";
+  const normalized = style.trim().toLowerCase().replace(/\s+/g, " ");
+  const heading = /^heading\s*([1-6])$/.exec(normalized);
+  if (heading) return Number.parseInt(heading[1] ?? "0", 10);
+  const outline = /<w:outlineLvl\b[^>]*\bw:val="([0-5])"/i.exec(inner)?.[1];
+  return outline !== undefined ? Number.parseInt(outline, 10) + 1 : 0;
+}
+
+/** 把 WordprocessingML 段落转为 Markdown 结构文本：保留 Heading 样式为 ATX 标题，普通段落保持纯文本。 */
+export function wordXmlToStructuredText(xml: string): string {
+  const paragraphRe = /<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>|<w:p(?:\s[^>]*)?\/>/g;
+  const paragraphs: string[] = [];
+  for (const match of xml.matchAll(paragraphRe)) {
+    const inner = match[1] ?? "";
+    if (!inner) continue;
+    const text = paragraphText(inner);
+    if (!text) continue;
+    const level = detectHeadingLevel(inner);
+    paragraphs.push(level > 0 ? `${"#".repeat(level)} ${text.replace(/\n+/g, " ")}` : text);
+  }
+  return paragraphs.join("\n");
+}
+
 export async function extractDocxBuiltin(realPath: string): Promise<DocumentExtractResult> {
   let buf: Buffer;
   try {
@@ -138,7 +182,7 @@ export async function extractDocxBuiltin(realPath: string): Promise<DocumentExtr
   if (!target) return { ok: false, reason: "docx_builtin_missing_document_xml" };
   const xmlBuf = readEntry(buf, target);
   if (!xmlBuf) return { ok: false, reason: "docx_builtin_zip_unsupported" };
-  const text = wordXmlToText(xmlBuf.toString("utf8"));
+  const text = wordXmlToStructuredText(xmlBuf.toString("utf8"));
   if (!text) return { ok: false, reason: "docx_builtin_empty" };
   return { ok: true, text, tool: "builtin-docx" };
 }

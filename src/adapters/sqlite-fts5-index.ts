@@ -32,6 +32,16 @@ import { EVIDENCE_SCHEMA_SQL as SCHEMA, num, str, type SqlDatabase } from "./sql
 /** 当前 evidence 库结构版本：2 起 documents 增加 kb_id；3 起增加 source_type/source_meta（旧库 open() 时幂等 ALTER）。 */
 export const EVIDENCE_SCHEMA_VERSION = 3;
 
+/** 统一 source_meta 的哈希输入表示：解析旧行后按 sanitize + canonicalJson 归一，跨后端与键序一致。 */
+function canonicalSourceMeta(raw: unknown): string {
+  if (typeof raw !== "string" || raw.length === 0) return canonicalJson({});
+  try {
+    return canonicalJson(sanitizeSourceMeta(JSON.parse(raw) as unknown));
+  } catch {
+    return canonicalJson({});
+  }
+}
+
 export class SqliteFts5Index implements LexicalIndex {
   readonly kind = "sqlite-fts5" as const;
   private db: SqlDatabase | null = null;
@@ -105,7 +115,7 @@ export class SqliteFts5Index implements LexicalIndex {
         importedAt,
         documentKnowledgeBaseId(doc),
         normalizeDocumentSourceType(doc.sourceType),
-        JSON.stringify(sanitizeSourceMeta(doc.sourceMeta)),
+        canonicalJson(sanitizeSourceMeta(doc.sourceMeta)),
       );
       const insert = db.prepare(
         "INSERT INTO chunks(doc_id, ordinal, heading_path, content, content_hash, start_offset, end_offset) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -332,21 +342,28 @@ export class SqliteFts5Index implements LexicalIndex {
   async indexHash(): Promise<string> {
     const rows = this.requireDb()
       .prepare(
-        "SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.content_hash AS content_hash, d.kb_id AS kb_id, d.source_type AS source_type, d.source_meta AS source_meta FROM chunks c LEFT JOIN documents d ON d.doc_id = c.doc_id ORDER BY c.doc_id ASC, c.ordinal ASC",
+        "SELECT d.doc_id AS doc_id, d.kb_id AS kb_id, d.source_type AS source_type, d.source_meta AS source_meta, c.ordinal AS ordinal, c.content_hash AS content_hash FROM documents d LEFT JOIN chunks c ON c.doc_id = d.doc_id ORDER BY d.doc_id ASC, c.ordinal ASC",
       )
       .all();
-    return sha256Hex(
-      canonicalJson(
-        rows.map((r) => [
-          str(r.doc_id),
+    const docs = new Map<string, [string, string, string, string, unknown[]]>();
+    for (const r of rows) {
+      const docId = str(r.doc_id);
+      let parts = docs.get(docId);
+      if (!parts) {
+        parts = [
+          docId,
           str(r.kb_id) || "general",
           normalizeDocumentSourceType(r.source_type),
-          str(r.source_meta) || "{}",
-          num(r.ordinal),
-          str(r.content_hash),
-        ]),
-      ),
-    );
+          canonicalSourceMeta(r.source_meta),
+          [],
+        ];
+        docs.set(docId, parts);
+      }
+      if (r.ordinal !== null && r.ordinal !== undefined) {
+        parts[4].push([num(r.ordinal), str(r.content_hash)]);
+      }
+    }
+    return sha256Hex(canonicalJson(Array.from(docs.values())));
   }
 
   async clear(): Promise<void> {

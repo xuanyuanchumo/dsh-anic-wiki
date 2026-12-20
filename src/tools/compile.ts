@@ -13,6 +13,7 @@ import { collectBaselineAffectedPages } from "../engines/health";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optStr } from "./validate";
 import { optToolKb } from "./kb";
+import { runSessionReviewCompile } from "./compile-session-review";
 
 const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 
@@ -32,6 +33,16 @@ const COMPILE_SCHEMA = objectSchema({
     description: "用于生成页面的片段序号（0-based，最多 12 个；须与 docId 同时提供）",
   },
   summary: { type: "string", description: "补充摘要或页面主题（≤4000 字符）；可单独作为来源" },
+  sessionReview: {
+    type: "boolean",
+    description:
+      "独立模式：从最近已结束会话（宿主 sessionQuery）确定性生成跨会话复盘经验提案，经审批提交；不能与其它来源/元数据字段同用",
+  },
+  sessionWindow: {
+    type: "integer",
+    description:
+      "会话复盘窗口：最近 N 个已结束会话（2–20，默认 3）；越界拒绝，仅与 sessionReview:true 同用",
+  },
   title: { type: "string", description: "页面标题（≤80 字符）；缺省取摘要首行/证据标题/首条要点" },
   type: {
     type: "string",
@@ -115,11 +126,14 @@ function optStringList(
 export function createCompileTool(rt: ToolRuntime) {
   return makeTool(
     "awiki_compile",
-    "把证据片段/摘要编译为带必需章节与来源引用的 Wiki 页面提案（自动关联同库相关页 k≤5）；校验通过后提交审批，失败会记入错误簿。",
+    "把证据片段/摘要编译为带必需章节与来源引用的 Wiki 页面提案（自动关联同库相关页 k≤5）；或传 sessionReview:true 从最近已结束会话生成跨会话复盘提案；校验通过后提交审批，失败会记入错误簿。",
     COMPILE_SCHEMA,
     (raw, exec) =>
       guarded(async () => {
         const args = raw === undefined ? {} : asObject(raw);
+        if (optBool(args, "sessionReview", false)) {
+          return runSessionReviewCompile(rt, args, exec);
+        }
         const workspaceBaseline = optBool(args, "workspaceBaseline", false);
         let docId = optStr(args, "docId", 128);
         let summary = optStr(args, "summary", 4000);

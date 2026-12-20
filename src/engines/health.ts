@@ -125,6 +125,7 @@ function buildBaselineDrift(
 
 export function normalizeTopicLabel(value: string): string {
   return value
+    .normalize("NFKC")
     .trim()
     .toLowerCase()
     .replace(/[\s_\-./]+/g, " ")

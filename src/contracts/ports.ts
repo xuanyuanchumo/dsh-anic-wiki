@@ -159,7 +159,7 @@ export interface ProposalRecord {
   patch: PagePatch;
   sources: string[];
   summary: string;
-  origin: "capture" | "memory_save" | "compile" | "lint";
+  origin: "capture" | "memory_save" | "compile" | "lint" | "session_review";
   originRef: string;
   status: "pending" | "committed" | "denied" | "expired";
   createdAt: string;
