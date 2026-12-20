@@ -32,6 +32,7 @@ function baseServices(overrides: Record<string, unknown> = {}) {
       noteHash: "h",
       createdAt: "now",
     })),
+    listFeedback: vi.fn(async () => ({ items: [] }) as never),
     ...overrides,
   };
 }
@@ -69,25 +70,43 @@ describe("web console routes: reads", () => {
     expect(missing.status).toBe(400);
   });
 
-  it("serves settings snapshot and rejects GET on write routes", async () => {
+  it("serves settings snapshot, feedback history and rejects GET on POST-only write routes", async () => {
     const services = baseServices();
     const base = await start(services);
     const res = await fetch(`${base}/api/anic-wiki/settings`);
     expect(res.status).toBe(200);
     expect(services.settings).toHaveBeenCalledTimes(1);
 
-    for (const route of ["config", "model", "feedback"]) {
+    const history = await fetch(`${base}/api/anic-wiki/feedback?limit=999`);
+    expect(history.status).toBe(200);
+    expect(history.headers.get("cache-control")).toBe("no-store");
+    expect(services.listFeedback).toHaveBeenCalledWith(50);
+    expect(await history.json()).toEqual({ items: [] });
+
+    for (const route of ["config", "model"]) {
       const denied = await fetch(`${base}/api/anic-wiki/${route}`);
       expect(denied.status).toBe(405);
       expect(denied.headers.get("allow")).toBe("POST");
       expect(await denied.json()).toEqual({ error: "method_not_allowed" });
     }
+
+    const deleteDenied = await fetch(`${base}/api/anic-wiki/feedback`, { method: "DELETE" });
+    expect(deleteDenied.status).toBe(405);
+    expect(deleteDenied.headers.get("allow")).toBe("GET, HEAD, POST");
+    const putDenied = await fetch(`${base}/api/anic-wiki/feedback`, { method: "PUT" });
+    expect(putDenied.status).toBe(405);
+    expect(putDenied.headers.get("allow")).toBe("GET, HEAD, POST");
   });
 
   it("returns 503 when optional read services are missing", async () => {
-    const base = await start(baseServices({ kb: undefined, settings: undefined }));
+    const base = await start(
+      baseServices({ kb: undefined, settings: undefined, listFeedback: undefined }),
+    );
     expect((await fetch(`${base}/api/anic-wiki/kb?kb=general`)).status).toBe(503);
     expect((await fetch(`${base}/api/anic-wiki/settings`)).status).toBe(503);
+    const feedback = await fetch(`${base}/api/anic-wiki/feedback`);
+    expect(feedback.status).toBe(503);
+    expect(await feedback.json()).toEqual({ error: "feedback_unavailable" });
   });
 });
 
@@ -179,6 +198,17 @@ describe("web console routes: write guards", () => {
     });
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toEqual({ error: "settings_conflict" });
+
+    (services.updateConfig as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      Object.assign(new Error("in use"), { code: "kb_in_use", status: 400 }),
+    );
+    const inUse = await fetch(`${base}/api/anic-wiki/config`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(configBody),
+    });
+    expect(inUse.status).toBe(400);
+    expect(await inUse.json()).toEqual({ error: "kb_in_use" });
 
     (services.switchModel as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       Object.assign(new Error("unavailable"), { code: "model_switch_unavailable", status: 503 }),

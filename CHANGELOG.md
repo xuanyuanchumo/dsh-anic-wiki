@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.0] - 2026-12-20
+
+### Added
+
+- 2026-12-20 知识库顶部卡片、自定义知识库受控写前端、反馈历史与模型目录刷新（Issue #24，分支 `feature/ANIC-24-kb-settings-feedback-completion`）：
+  - 知识库页面：`KnowledgeBasePanel.tsx` 顶部新增 `aria-label="知识库顶部卡片"` 的 hero 卡片与 `kb-panel.module.css`，展示标题/说明、GitHub 仓库外链（`https://github.com/xuanyuanchumo/dsh-anic-wiki`）、问题反馈外链（`.../issues`，均 `target="_blank"` + `rel="noreferrer noopener"` + 内联 SVG）、版本 chip、知识库/文档/页面统计与每类显示条数选择；链接常量集中在 `src/shared/project-info.ts`（`PROJECT_NAME`/`PROJECT_REPO_SLUG`/`PROJECT_LINKS`），设置页反馈卡片共用；`Icon.tsx` 新增 `github/external/plus/trash` 线性图标；hero 统计区不使用 `role="group"`，保留唯一知识库选择组语义。
+  - 自定义知识库严格校验与原子写：新增 `src/shared/kb-validation.ts`（`validateCustomKnowledgeBaseEntry`/`validateCustomKnowledgeBaseList`，拒绝未知键、大写/内置/重复 ID、超过 16 个、label >40、description >200、控制字符与非法 `captureMode`，不静默截断）与 `src/shared/settings-kb-patch.ts`（`validateKnowledgeBasesPatch`：`custom` 整表替换并在同一 patch 内按重建后的注册表校验 `defaultWrite`/`recallScope`；移除仍被引用且未同步改写的库返回 `kb_in_use`）；`knowledge-bases.ts` 容错归一化改为 Unicode 码点安全截断；`console-service.updateConfig` 传入 live 上下文并把 `kb_in_use` 映射为 400；`web-routes.ts` 将 `kb_in_use` 加入 400 错误映射。
+  - 设置页前端：新增 `KnowledgeBaseConfigGroup.tsx`（默认写入选择、逐轮召回范围、自定义知识库列表的名称/说明/捕获模式/移除编辑，新增表单与本地严格校验、计数与上限；移除时自动回退 `defaultWrite="general"` 并过滤 `recallScope`；保存时 `buildSettingsPatch` 比较 `custom` 差异并随 patch 提交）；`SettingsConfigForm.tsx` 改用该组件；`SettingsConfigDto.knowledgeBases.items[]` 增加可选 `description?: string`（旧 Host 兼容）。
+  - 反馈历史：`FeedbackRecordDto`/`FeedbackResultDto extends FeedbackRecordDto`/`FeedbackListDto`；`ConsoleService.listFeedback(limit)` 从 `GovernanceEngine.listFeedback()` 取最近记录倒序，`limit` clamp 1..50 默认 20，仅返回 `kind/targetId/noteHash/createdAt`（绝不返回 note 原文）；`web-routes.ts` 新增只读 `GET /feedback?limit=`（缺失服务 503 `feedback_unavailable`，非 GET/HEAD 对 `/feedback` 的 405 响应 `Allow: GET, HEAD, POST`）；`runtime-ui.ts` 接线；客户端 `api.ts` 新增 `feedbackHistory`；`FeedbackCard.tsx` 展示「反馈记录」列表（`aria-label="最近反馈记录"`、kind/targetId/16 位 noteHash/时间/「本次提交」标记、与服务端历史去重最多 10 条、进程内说明）、提供刷新按钮与内联错误，提交成功后本地 prepend 当前记录，`refreshAll`/`refreshSettings` 联动刷新历史。
+  - 模型切换：`ModelSwitchCard.tsx` 新增「刷新模型目录」按钮（`Icon name="refresh"`、刷新态与禁用保护）与选中模型 `description` 展示；`SettingsPanel.tsx` 接入 `onRetry`/`loading`。
+  - 版本与脚本：`package.json`、`dsh-plugin.json`、`src/version.ts`、`src/contracts/constants.ts` 提升到 `0.2.0`；`scripts/smoke.mjs` 从 `package.json` 读取期望版本，去掉硬编码 `0.1.0`；`tests/integration/{runtime,live-settings}.test.ts` 同步真实版本断言。
+  - 测试：`settings-console.test.ts` 9 项（新增自定义 KB 原子校验与客户端 diff/本地校验）、`console-service.test.ts` 13 项（自定义 KB 增删改原子保存/引用保护/malformed 不发宿主请求，`listFeedback` 倒序/截断/不含原文）、`web-console-routes.test.ts` 6 项（GET `/feedback` 200 + limit clamp、405 `Allow: GET, HEAD, POST`、503 `feedback_unavailable`、`kb_in_use` 400）、`knowledge-settings-panel.test.tsx` 7 项（顶部卡片 GitHub/问题反馈链接、自定义 KB 增改移除保存闭环、反馈历史与模型刷新/历史错误内联）；`vp check` 207 文件 0 错误 0 告警；`pnpm exec vp test run` 44 文件 237 项通过 + 基准 1 项跳过（共 45 文件 / 238 项）；覆盖率 94.38/85.63/97.57/96.55；`dist/host.js` 334,692 B、`dist/host.d.ts` 32,335 B、`dist/client.js` 142,656 B（阈值 153,600 B）。
+  - 真机验证：隔离真实 DSH `0.3.0-rc.4` `sb-web` 沙箱 + 无头 Chrome 双探针通过——既有综合探针无回归（`ERRORS` 仅预期负向 4xx/503 资源日志、stderr 空）；Issue #24 功能探针验证顶部卡片 GitHub/问题反馈外链与 `groupCountInPanel=1`、直接 API 自定义 KB 写入（builtin ID 400 `invalid_patch`、未知引用 400 `unknown_kb`、含引用移除 400 `kb_in_use`、同 patch 清理 200）、设置页 UI 新增 `team-notes`（默认写入/校验回读/无路径泄露）→改名保存→移除回退 `general`（revision 3→4→5、`/kb?kb=team-notes` 移除后 400 `unknown_kb`）、模型目录刷新触发 1 次 `/settings` 请求、反馈提交后历史列表（1 条、`本次提交`、16 位 noteHash、原文不回显）与 `GET /feedback` 倒序脱敏结构（仅 `kind/targetId/noteHash/createdAt`，`limit=999` 200，DELETE/PUT 405 `Allow: GET, HEAD, POST`，缺自定义头 403）、宿主原生设置分区仍渲染自定义库编辑器/反馈卡/模型刷新/问题反馈外链，无 emoji、无运行时异常，见 `docs/05-测试/宿主冒烟记录.md` §2.15。
+
 ## [0.1.0] - 2026-12-20
 
 ### 发布

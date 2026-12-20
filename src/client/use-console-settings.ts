@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiApi } from "./api";
 import type {
+  FeedbackListDto,
   FeedbackRequestDto,
   FeedbackResultDto,
   ModelSwitchRequestDto,
@@ -32,6 +33,10 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
   const [settingsErr, setSettingsErr] = useState<ErrorInfo | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const settingsAbort = useRef<AbortController | null>(null);
+  const [feedbackHistory, setFeedbackHistory] = useState<FeedbackListDto | null>(null);
+  const [feedbackHistoryErr, setFeedbackHistoryErr] = useState<ErrorInfo | null>(null);
+  const [feedbackHistoryLoading, setFeedbackHistoryLoading] = useState(false);
+  const feedbackAbort = useRef<AbortController | null>(null);
 
   const loadSettings = useCallback(async () => {
     cancelController(settingsAbort);
@@ -53,6 +58,47 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
       }
     }
   }, [api, aliveRef]);
+
+  const loadFeedbackHistory = useCallback(async () => {
+    cancelController(feedbackAbort);
+    const ac = new AbortController();
+    feedbackAbort.current = ac;
+    setFeedbackHistoryLoading(true);
+    try {
+      const dto = await api.feedbackHistory(20, ac.signal);
+      if (ac.signal.aborted || !aliveRef.current) return;
+      setFeedbackHistory(dto);
+      setFeedbackHistoryErr(null);
+    } catch (err) {
+      if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
+      setFeedbackHistoryErr(toErrorInfo(err));
+    } finally {
+      if (feedbackAbort.current === ac) {
+        feedbackAbort.current = null;
+        if (aliveRef.current) setFeedbackHistoryLoading(false);
+      }
+    }
+  }, [api, aliveRef]);
+
+  // 懒加载：首次切到设置页且设置快照就绪（或失败）后读取一次反馈历史；失败不自动重试
+  useEffect(() => {
+    if (
+      tab === "settings" &&
+      !settingsLoading &&
+      feedbackHistory === null &&
+      !feedbackHistoryLoading &&
+      !feedbackHistoryErr
+    ) {
+      void loadFeedbackHistory();
+    }
+  }, [
+    tab,
+    settingsLoading,
+    feedbackHistory,
+    feedbackHistoryLoading,
+    feedbackHistoryErr,
+    loadFeedbackHistory,
+  ]);
 
   // 懒加载：首次切到设置页且无数据、无在途请求、无错误时读取快照
   useEffect(() => {
@@ -116,15 +162,24 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
     async (input: FeedbackRequestDto): Promise<MutationOutcome<FeedbackResultDto>> => {
       try {
         const res = await api.feedback(input);
+        if (aliveRef.current) {
+          setFeedbackHistory((prev) => ({
+            items: [res, ...(prev?.items ?? [])].slice(0, 20),
+          }));
+          setFeedbackHistoryErr(null);
+        }
         return { ok: true, value: res };
       } catch (err) {
         return { ok: false, err: toErrorInfo(err) };
       }
     },
-    [api],
+    [api, aliveRef],
   );
 
-  const cancelSettings = useCallback(() => cancelController(settingsAbort), []);
+  const cancelSettings = useCallback(() => {
+    cancelController(settingsAbort);
+    cancelController(feedbackAbort);
+  }, []);
 
   return {
     settingsData,
@@ -135,6 +190,11 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
     saveConfig,
     switchModel,
     submitFeedback,
+    feedbackHistory,
+    feedbackHistoryErr,
+    feedbackHistoryLoading,
+    loadFeedbackHistory,
+    retryFeedbackHistory: () => void loadFeedbackHistory(),
     cancelSettings,
   };
 }

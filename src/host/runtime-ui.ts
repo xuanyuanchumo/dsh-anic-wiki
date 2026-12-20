@@ -67,6 +67,7 @@ export function mountRuntimeUiRoutes(deps: RuntimeUiDeps): (() => void) | undefi
     updateConfig: (body) => deps.consoleService.updateConfig(body),
     switchModel: (body) => deps.consoleService.switchModel(body),
     feedback: (body) => Promise.resolve(deps.consoleService.submitFeedback(body)),
+    listFeedback: (limit) => Promise.resolve(deps.consoleService.listFeedback(limit)),
   };
   return mountReadonlyUiRoutes({
     ctx: deps.ctx,

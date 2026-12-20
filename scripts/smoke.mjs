@@ -3,8 +3,9 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { callRoute, loadHost, makeFakeCtx } from "./harness.mjs";
-import { finish, fail, ok } from "./lib.mjs";
+import { finish, fail, ok, readJson } from "./lib.mjs";
 
+const EXPECTED_VERSION = readJson("package.json").version;
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "anic-wiki-smoke-"));
 const home = path.join(tmp, "home");
 const dshHome = path.join(tmp, "dsh");
@@ -65,7 +66,7 @@ try {
   ok("awiki_read ok");
 
   const status = await callTool("awiki_status", {});
-  if (!status.ok || status.data?.version !== "0.1.0")
+  if (!status.ok || status.data?.version !== EXPECTED_VERSION)
     throw new Error(`status failed: ${status.text}`);
   if (status.data?.evidence?.chunks < 1) throw new Error("status chunks < 1");
   ok(`awiki_status chunks=${status.data.evidence.chunks} backend=${status.data.evidence.backend}`);
@@ -88,7 +89,7 @@ try {
   });
   if (statusRes.status !== 200) fail(`GET status ${statusRes.status}`);
   const parsed = JSON.parse(statusRes.body);
-  if (parsed.version !== "0.1.0") fail("UI status DTO version mismatch");
+  if (parsed.version !== EXPECTED_VERSION) fail("UI status DTO version mismatch");
   if (statusRes.headers["cache-control"] !== "no-store") fail("missing no-store header");
   const postRes = await callRoute(route, {
     method: "POST",

@@ -15,11 +15,14 @@ import type { MutationOutcome } from "../workbench-utils";
 import chrome from "./chrome.module.css";
 import panel from "./console-panel.module.css";
 import settingsPanel from "./settings-panel.module.css";
+import { Icon } from "./Icon";
 import { SETTINGS_REASON_TEXT, type InlineMessage } from "./settings-panel-shared";
 
 export interface ModelSwitchCardProps {
   settings: SettingsDto;
   onSwitchModel: (input: ModelSwitchRequestDto) => Promise<MutationOutcome>;
+  onReloadSettings?: () => void;
+  reloading?: boolean;
 }
 
 function initialEffort(settings: SettingsDto, choice: string): string {
@@ -30,7 +33,12 @@ function initialEffort(settings: SettingsDto, choice: string): string {
   );
 }
 
-export function ModelSwitchCard({ settings, onSwitchModel }: ModelSwitchCardProps) {
+export function ModelSwitchCard({
+  settings,
+  onSwitchModel,
+  onReloadSettings,
+  reloading = false,
+}: ModelSwitchCardProps) {
   const model = settings.model;
   const current = model.current;
   const baseChoice = currentModelOption(settings);
@@ -55,6 +63,12 @@ export function ModelSwitchCard({ settings, onSwitchModel }: ModelSwitchCardProp
         group.id === decodedSelection.provider &&
         group.models.some((item) => item.id === decodedSelection.model),
     );
+  const selectedModel =
+    decodedSelection === null
+      ? undefined
+      : model.groups
+          .find((group) => group.id === decodedSelection.provider)
+          ?.models.find((item) => item.id === decodedSelection.model);
   const isSameModel =
     decodedSelection !== null &&
     current !== null &&
@@ -96,7 +110,21 @@ export function ModelSwitchCard({ settings, onSwitchModel }: ModelSwitchCardProp
             的编译增强复用它，同时影响之后新建的会话；已有会话可在输入框或 /model 中单独切换。
           </p>
         </div>
-        <span className={panel.codeChip}>{model.canSwitch ? "可切换" : "只读"}</span>
+        <div className={settingsPanel.headActions}>
+          {onReloadSettings ? (
+            <button
+              type="button"
+              className={chrome.button}
+              onClick={onReloadSettings}
+              disabled={reloading || switchingModel}
+              title="重新读取宿主模型目录与默认模型（新增凭据或模型配置后使用）"
+            >
+              <Icon name="refresh" size={13} />
+              <span>{reloading ? "刷新中…" : "刷新模型目录"}</span>
+            </button>
+          ) : null}
+          <span className={panel.codeChip}>{model.canSwitch ? "可切换" : "只读"}</span>
+        </div>
       </div>
       {!model.canSwitch ? (
         <div className={panel.noticeWarn} role="status">
@@ -163,6 +191,9 @@ export function ModelSwitchCard({ settings, onSwitchModel }: ModelSwitchCardProp
                 </optgroup>
               ))}
             </select>
+            {selectedModel?.description ? (
+              <span className={settingsPanel.fieldHint}>{selectedModel.description}</span>
+            ) : null}
           </label>
           {choices.efforts.length > 0 ? (
             <label className={settingsPanel.field}>

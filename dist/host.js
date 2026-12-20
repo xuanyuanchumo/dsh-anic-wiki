@@ -49,8 +49,11 @@ const BUILTIN_KNOWLEDGE_BASES = Object.freeze([
 		captureMode: "proposal"
 	})
 ]);
-function isObj$2(v) {
+function isObj$3(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function sliceChars(text, max) {
+	return Array.from(text).slice(0, max).join("");
 }
 /** 归一化知识库 ID：trim + 小写，仅接受 kebab-case 安全段；非法返回 undefined。 */
 function normalizeKnowledgeBaseId(value) {
@@ -60,7 +63,7 @@ function normalizeKnowledgeBaseId(value) {
 }
 /** 校验自定义知识库条目；失败返回 { ok:false, reason }，不抛异常。 */
 function normalizeCustomKnowledgeBase(raw) {
-	if (!isObj$2(raw)) return {
+	if (!isObj$3(raw)) return {
 		ok: false,
 		reason: "entry_not_object"
 	};
@@ -77,8 +80,8 @@ function normalizeCustomKnowledgeBase(raw) {
 		ok: false,
 		reason: "invalid_label"
 	};
-	const label = raw.label.trim().slice(0, 40);
-	const description = typeof raw.description === "string" ? raw.description.trim().slice(0, 200) : "";
+	const label = sliceChars(raw.label.trim(), 40);
+	const description = typeof raw.description === "string" ? sliceChars(raw.description.trim(), 200) : "";
 	const mode = raw.captureMode;
 	const captureMode = mode === void 0 || mode === "proposal" ? "proposal" : mode === "off" ? "off" : "proposal";
 	if (!(mode === void 0 || mode === "proposal" || mode === "off")) return {
@@ -306,6 +309,15 @@ const UI_REFRESH_INTERVAL_MS = 5e3;
 const CHRONICLE_DIR = "chronicle/daily";
 const PROPOSALS_DIR = ".proposals";
 const ERRORBOOK_DIR = ".errorbook";
+// src/shared/guards-core.ts
+/**
+* 共享运行时守卫原语与枚举集合（Host/Client 共用，无 Node/DOM 依赖）。
+* 边界：仅类型判断与只读集合；不抛异常、不做 IO。
+* 质量属性：SEC-06、MNT-01。
+*/
+function isObj$2(v) {
+	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
 // src/shared/ui-api.ts
 /**
 * 只读 UI API 运行时守卫与查询参数解析。
@@ -2266,7 +2278,7 @@ function sanitizeInlineText(text, maxChars = 160) {
 	return truncateSafe(sanitizeUntrusted(text).replace(/\s+/g, " ").trim(), maxChars, "…");
 }
 /** 判断文本是否包含控制字符或换行（用于单行标题校验）。 */
-function hasControlChars$1(text) {
+function hasControlChars$2(text) {
 	return typeof text === "string" && SINGLE_LINE_FORBIDDEN.test(text);
 }
 /** 按 UTF-16 安全截断（不拆代理对），可选追加省略号。 */
@@ -4671,7 +4683,7 @@ async function validatePageDraft(draft, options = {}) {
 	if (Buffer.byteLength(draft.body, "utf8") > 262144) issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
 	const needsSections = draft.type !== "daily" && draft.type !== "query";
 	if (!draft.title.trim()) issues.push(issue("incomplete_page", pageId, "title 为空"));
-	else if (hasControlChars$1(draft.title)) issues.push(issue("incomplete_page", pageId, "title 含控制字符或换行"));
+	else if (hasControlChars$2(draft.title)) issues.push(issue("incomplete_page", pageId, "title 含控制字符或换行"));
 	if (!PAGE_TYPES$1.includes(draft.type)) issues.push(issue("incomplete_page", pageId, `未知页面类型 ${String(draft.type)}`));
 	if (needsSections) {
 		if (draft.sources.length === 0) issues.push(issue("incomplete_page", pageId, "sources 为空"));
@@ -5653,6 +5665,190 @@ var SessionIntegration = class {
 		}
 	}
 };
+// src/shared/kb-validation.ts
+/**
+* 自定义知识库的严格写入校验（Host 受控配置与 Client 设置表单共用，L0 纯函数）。
+* 与 knowledge-bases.ts 的容错归一化不同：写入路径不做静默修正，越界/非法字符直接返回稳定 reason。
+* 质量属性：FR-29、FR-31、SEC-03、MNT-01。
+*/
+function hasControlChars$1(text) {
+	for (const ch of text) {
+		const code = ch.codePointAt(0) ?? 0;
+		if (code < 32 || code === 127) return true;
+	}
+	return false;
+}
+/** 严格校验单条自定义知识库写入：拒绝未知键、超长截断、控制字符与内置占用。 */
+function validateCustomKnowledgeBaseEntry(raw) {
+	if (!isObj$2(raw)) return {
+		ok: false,
+		reason: "not_object"
+	};
+	if (!Object.keys(raw).every((key) => key === "id" || key === "label" || key === "description" || key === "captureMode")) return {
+		ok: false,
+		reason: "unknown_field"
+	};
+	if (typeof raw.id !== "string") return {
+		ok: false,
+		reason: "invalid_id"
+	};
+	const id = raw.id;
+	if (id !== id.trim() || id !== id.toLowerCase() || !KB_ID_PATTERN.test(id)) return {
+		ok: false,
+		reason: "invalid_id"
+	};
+	if (BUILTIN_KNOWLEDGE_BASES.some((kb) => kb.id === id)) return {
+		ok: false,
+		reason: "builtin_id"
+	};
+	if (typeof raw.label !== "string") return {
+		ok: false,
+		reason: "invalid_label"
+	};
+	const label = raw.label.trim();
+	const labelLen = Array.from(label).length;
+	if (labelLen < 1 || labelLen > 40 || hasControlChars$1(label)) return {
+		ok: false,
+		reason: "invalid_label"
+	};
+	let description = "";
+	if (raw.description !== void 0) {
+		if (typeof raw.description !== "string") return {
+			ok: false,
+			reason: "invalid_description"
+		};
+		description = raw.description.trim();
+		if (Array.from(description).length > 200 || hasControlChars$1(description)) return {
+			ok: false,
+			reason: "invalid_description"
+		};
+	}
+	let captureMode = "proposal";
+	if (raw.captureMode !== void 0) {
+		if (raw.captureMode !== "off" && raw.captureMode !== "proposal") return {
+			ok: false,
+			reason: "invalid_capture_mode"
+		};
+		captureMode = raw.captureMode;
+	}
+	return {
+		ok: true,
+		value: {
+			id,
+			label,
+			description,
+			captureMode
+		}
+	};
+}
+/** 严格校验完整自定义知识库列表：数量上限、重复 id 与逐条字段一并校验。 */
+function validateCustomKnowledgeBaseList(raw) {
+	if (!Array.isArray(raw)) return {
+		ok: false,
+		reason: "not_array"
+	};
+	if (raw.length > 16) return {
+		ok: false,
+		reason: "too_many"
+	};
+	const items = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const entry of raw) {
+		const parsed = validateCustomKnowledgeBaseEntry(entry);
+		if (!parsed.ok) return parsed;
+		if (seen.has(parsed.value.id)) return {
+			ok: false,
+			reason: "duplicate_id"
+		};
+		seen.add(parsed.value.id);
+		items.push(parsed.value);
+	}
+	return {
+		ok: true,
+		value: items
+	};
+}
+// src/shared/settings-kb-patch.ts
+function ownKeysWithin$1(obj, allowed) {
+	const set = new Set(allowed);
+	return Object.keys(obj).every((key) => set.has(key));
+}
+/**
+* 校验 knowledgeBases 子 patch：custom 提供时整表替换并重建注册表，
+* 在同一 patch 内校验 defaultWrite/recallScope 对新注册表的引用；
+* 移除仍被引用且未同步改写的自定义库返回 kb_in_use。
+*/
+function validateKnowledgeBasesPatch(raw, context) {
+	if (!isObj$2(raw) || !ownKeysWithin$1(raw, [
+		"defaultWrite",
+		"recallScope",
+		"custom"
+	])) return {
+		ok: false,
+		reason: "invalid_knowledge_bases"
+	};
+	const out = {};
+	let effectiveDescriptors = context.descriptors;
+	let customProvided = false;
+	let fields = 0;
+	if (raw.custom !== void 0) {
+		const parsedCustom = validateCustomKnowledgeBaseList(raw.custom);
+		if (!parsedCustom.ok) return {
+			ok: false,
+			reason: "invalid_custom_kb"
+		};
+		out.custom = parsedCustom.value;
+		effectiveDescriptors = buildKnowledgeBaseDescriptors(parsedCustom.value);
+		customProvided = true;
+		fields += 1;
+	}
+	const known = new Set(effectiveDescriptors.map((item) => item.id));
+	if (raw.defaultWrite !== void 0) {
+		const id = normalizeKnowledgeBaseId(raw.defaultWrite);
+		if (!id || !known.has(id)) return {
+			ok: false,
+			reason: "unknown_kb"
+		};
+		out.defaultWrite = id;
+		fields += 1;
+	} else if (customProvided) {
+		const currentDefault = normalizeKnowledgeBaseId(context.defaultWrite);
+		if (currentDefault && !known.has(currentDefault)) return {
+			ok: false,
+			reason: "kb_in_use"
+		};
+	}
+	if (raw.recallScope !== void 0) {
+		if (!Array.isArray(raw.recallScope) || raw.recallScope.length > 19) return {
+			ok: false,
+			reason: "invalid_recall_scope"
+		};
+		const scope = [];
+		for (const item of raw.recallScope) {
+			const id = normalizeKnowledgeBaseId(item);
+			if (!id || !known.has(id)) return {
+				ok: false,
+				reason: "unknown_kb"
+			};
+			if (!scope.includes(id)) scope.push(id);
+		}
+		out.recallScope = scope;
+		fields += 1;
+	} else if (customProvided) {
+		if ((context.recallScope ?? []).some((item) => {
+			const id = normalizeKnowledgeBaseId(item);
+			return id !== void 0 && !known.has(id);
+		})) return {
+			ok: false,
+			reason: "kb_in_use"
+		};
+	}
+	return {
+		ok: true,
+		value: out,
+		fields
+	};
+}
 /** JSON 写请求体硬上限（字节）。 */
 const WRITE_BODY_MAX_BYTES = 16384;
 const FEEDBACK_KIND_VALUES = [
@@ -5684,6 +5880,7 @@ function buildSettingsConfigDto(cfg, descriptors) {
 				id: kb.id,
 				kind: kb.kind,
 				label: kb.label,
+				description: kb.description,
 				builtin: kb.builtin,
 				captureMode: kb.captureMode
 			}))
@@ -5731,9 +5928,11 @@ function isIntInRange(value, min, max) {
 }
 /**
 * 校验设置页提交的局部配置 patch：只接受白名单字段，拒绝未知键、空 patch 与越界值。
+* `knowledgeBases.custom` 提供时整表替换，并在同一次 patch 内校验 defaultWrite/recallScope
+* 对新注册表的引用；移除仍被引用且未同步改写的自定义库返回 kb_in_use。
 * 返回可直接交给宿主 settings.update 的嵌套对象（仅含已提供字段）。
 */
-function validateSettingsPatch(raw, knownKbIds) {
+function validateSettingsPatch(raw, context) {
 	if (!isObj(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) return {
 		ok: false,
 		reason: "invalid_body"
@@ -5755,43 +5954,13 @@ function validateSettingsPatch(raw, knownKbIds) {
 		ok: false,
 		reason: "unknown_field"
 	};
-	const known = new Set(knownKbIds);
 	const patch = {};
 	let fields = 0;
 	if (patchRaw.knowledgeBases !== void 0) {
-		const kb = patchRaw.knowledgeBases;
-		if (!isObj(kb) || !ownKeysWithin(kb, ["defaultWrite", "recallScope"])) return {
-			ok: false,
-			reason: "invalid_knowledge_bases"
-		};
-		const out = {};
-		if (kb.defaultWrite !== void 0) {
-			const id = normalizeKnowledgeBaseId(kb.defaultWrite);
-			if (!id || !known.has(id)) return {
-				ok: false,
-				reason: "unknown_kb"
-			};
-			out.defaultWrite = id;
-			fields += 1;
-		}
-		if (kb.recallScope !== void 0) {
-			if (!Array.isArray(kb.recallScope) || kb.recallScope.length > 19) return {
-				ok: false,
-				reason: "invalid_recall_scope"
-			};
-			const scope = [];
-			for (const item of kb.recallScope) {
-				const id = normalizeKnowledgeBaseId(item);
-				if (!id || !known.has(id)) return {
-					ok: false,
-					reason: "unknown_kb"
-				};
-				if (!scope.includes(id)) scope.push(id);
-			}
-			out.recallScope = scope;
-			fields += 1;
-		}
-		if (Object.keys(out).length > 0) patch.knowledgeBases = out;
+		const kbParsed = validateKnowledgeBasesPatch(patchRaw.knowledgeBases, context);
+		if (!kbParsed.ok) return kbParsed;
+		if (Object.keys(kbParsed.value).length > 0) patch.knowledgeBases = kbParsed.value;
+		fields += kbParsed.fields;
 	}
 	if (patchRaw.compilation !== void 0) {
 		const comp = patchRaw.compilation;
@@ -6171,6 +6340,7 @@ function errorCode(err) {
 }
 const KNOWN_ERROR_STATUS = {
 	unknown_kb: 400,
+	kb_in_use: 400,
 	invalid_patch: 400,
 	bad_request: 400,
 	invalid_body: 400,
@@ -6241,9 +6411,23 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 			sendJson(res, 404, { error: "not_found" }, headOnly);
 			return;
 		}
+		if (sub === "/feedback" && (method === "GET" || headOnly)) {
+			if (!services.listFeedback) {
+				sendJson(res, 503, { error: "feedback_unavailable" }, headOnly);
+				return;
+			}
+			const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
+			try {
+				sendJson(res, 200, await services.listFeedback(limit), headOnly);
+			} catch (err) {
+				const status = mapErrorStatus(err);
+				sendJson(res, status, { error: status === 503 ? "unavailable" : errorCode(err) }, headOnly);
+			}
+			return;
+		}
 		if (WRITE_ROUTES.has(sub)) {
 			if (method !== "POST") {
-				sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: "POST" });
+				sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: sub === "/feedback" ? "GET, HEAD, POST" : "POST" });
 				return;
 			}
 			if (header(req, "x-anic-wiki-request").trim() !== "1") {
@@ -6447,7 +6631,8 @@ function mountRuntimeUiRoutes(deps) {
 			settings: () => deps.consoleService.readSettingsSnapshot(),
 			updateConfig: (body) => deps.consoleService.updateConfig(body),
 			switchModel: (body) => deps.consoleService.switchModel(body),
-			feedback: (body) => Promise.resolve(deps.consoleService.submitFeedback(body))
+			feedback: (body) => Promise.resolve(deps.consoleService.submitFeedback(body)),
+			listFeedback: (limit) => Promise.resolve(deps.consoleService.listFeedback(limit))
 		}
 	});
 }
@@ -7355,7 +7540,7 @@ function createProposalPublisher(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.1.0";
+const PLUGIN_VERSION = "0.2.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -7761,8 +7946,13 @@ var ConsoleService = class {
 		if (!isWritableDescribe(settings, found.descriptor)) throw new ConsoleError(400, "settings_readonly");
 		if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody) || !Number.isInteger(rawBody.expectedRevision) || rawBody.expectedRevision < 0) throw new ConsoleError(400, "invalid_body");
 		const expectedRevision = rawBody.expectedRevision;
-		const parsed = validateSettingsPatch(rawBody, this.descriptors().map((kb) => kb.id));
-		if (!parsed.ok) throw new ConsoleError(400, parsed.reason === "unknown_kb" ? "unknown_kb" : "invalid_patch", parsed.reason);
+		const currentKb = this.deps.config.knowledgeBases;
+		const parsed = validateSettingsPatch(rawBody, {
+			descriptors: this.descriptors(),
+			defaultWrite: currentKb.defaultWrite,
+			recallScope: currentKb.recallScope
+		});
+		if (!parsed.ok) throw new ConsoleError(400, parsed.reason === "unknown_kb" ? "unknown_kb" : parsed.reason === "kb_in_use" ? "kb_in_use" : "invalid_patch", parsed.reason);
 		try {
 			await settings.update(found.descriptor.ns, parsed.value, expectedRevision);
 		} catch (err) {
@@ -7813,6 +8003,16 @@ var ConsoleService = class {
 			noteHash: rec.noteHash,
 			createdAt: rec.createdAt
 		};
+	}
+	/** 最近反馈记录（倒序，仅类型/目标 ID/说明哈希/时间；不返回说明原文）。 */
+	listFeedback(limitRaw) {
+		const limit = Math.max(1, Math.min(MAX_DETAIL_ITEMS, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : DEFAULT_DETAIL_ITEMS));
+		return { items: this.deps.governance.listFeedback().slice(-limit).reverse().map((rec) => ({
+			kind: rec.kind,
+			targetId: clipText(rec.targetId, 200),
+			noteHash: clipText(rec.noteHash, 64),
+			createdAt: clipText(rec.createdAt, 64)
+		})).filter((rec) => rec.targetId !== "") };
 	}
 };
 function createConsoleService(deps) {

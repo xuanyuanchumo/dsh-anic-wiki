@@ -18,7 +18,11 @@ export type IconName =
   | "custom"
   | "kb"
   | "settings"
-  | "feedback";
+  | "feedback"
+  | "github"
+  | "external"
+  | "plus"
+  | "trash";
 
 const PATHS: Record<IconName, ReactNode> = {
   status: (
@@ -102,6 +106,35 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M5 5.5h14v10H9l-4 3z" />
       <path d="M8.5 9h7M8.5 12h4.5" />
+    </>
+  ),
+  github: (
+    <>
+      <circle cx="6.5" cy="5.5" r="2" />
+      <circle cx="6.5" cy="18.5" r="2" />
+      <circle cx="17.5" cy="8" r="2" />
+      <path d="M6.5 7.5v9" />
+      <path d="M8.5 5.5h4a5 5 0 0 1 5 5v5.5" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M14 5h5v5" />
+      <path d="m19 5-8.5 8.5" />
+      <path d="M18.5 13.5V19h-13V6h5.5" />
+    </>
+  ),
+  plus: (
+    <>
+      <path d="M12 5v14M5 12h14" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M5 7h14" />
+      <path d="M9.5 7V4.5h5V7" />
+      <path d="M7 7l.8 12h8.4L17 7" />
+      <path d="M10 10.5v5M14 10.5v5" />
     </>
   ),
 };

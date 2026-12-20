@@ -31,8 +31,6 @@ export const FEEDBACK_KIND_OPTIONS: ReadonlyArray<{
   { value: "misjudged", label: "误判（召回或路由不准确）" },
 ];
 
-export const GITHUB_ISSUES_URL = "https://github.com/xuanyuanchumo/dsh-anic-wiki/issues";
-
 export type InlineMessage = { kind: "ok" | "err"; text: string; fix?: string } | null;
 
 /** 按 Unicode 码点计字符长度（与宿主/共享校验一致）。 */

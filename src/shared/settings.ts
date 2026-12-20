@@ -14,12 +14,11 @@ import type {
   SettingsConfigDto,
   SettingsPatchDto,
 } from "./dto";
-import {
-  MAX_CUSTOM_KNOWLEDGE_BASES,
-  normalizeKnowledgeBaseId,
-  type KnowledgeBaseDescriptor,
-} from "./knowledge-bases";
+import { normalizeKnowledgeBaseId, type KnowledgeBaseDescriptor } from "./knowledge-bases";
+import { validateKnowledgeBasesPatch, type SettingsPatchContext } from "./settings-kb-patch";
 import { isValidMaxSearchResults, isValidRefreshIntervalMs } from "./ui-api";
+
+export type { SettingsPatchContext } from "./settings-kb-patch";
 
 /** 写路由要求的自定义请求头：跨站表单无法携带，配合同源校验抵御 CSRF。 */
 export const WRITE_REQUEST_HEADER = "x-anic-wiki-request";
@@ -64,6 +63,7 @@ export function buildSettingsConfigDto(
         id: kb.id,
         kind: kb.kind,
         label: kb.label,
+        description: kb.description,
         builtin: kb.builtin,
         captureMode: kb.captureMode,
       })),
@@ -113,11 +113,13 @@ function isIntInRange(value: unknown, min: number, max: number): value is number
 
 /**
  * 校验设置页提交的局部配置 patch：只接受白名单字段，拒绝未知键、空 patch 与越界值。
+ * `knowledgeBases.custom` 提供时整表替换，并在同一次 patch 内校验 defaultWrite/recallScope
+ * 对新注册表的引用；移除仍被引用且未同步改写的自定义库返回 kb_in_use。
  * 返回可直接交给宿主 settings.update 的嵌套对象（仅含已提供字段）。
  */
 export function validateSettingsPatch(
   raw: unknown,
-  knownKbIds: readonly string[],
+  context: SettingsPatchContext,
 ): ValidationResult<SettingsPatchDto> {
   if (!isObj(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) {
     return { ok: false, reason: "invalid_body" };
@@ -137,39 +139,14 @@ export function validateSettingsPatch(
   ) {
     return { ok: false, reason: "unknown_field" };
   }
-  const known = new Set(knownKbIds);
   const patch: SettingsPatchDto = {};
   let fields = 0;
 
   if (patchRaw.knowledgeBases !== undefined) {
-    const kb = patchRaw.knowledgeBases;
-    if (!isObj(kb) || !ownKeysWithin(kb, ["defaultWrite", "recallScope"])) {
-      return { ok: false, reason: "invalid_knowledge_bases" };
-    }
-    const out: NonNullable<SettingsPatchDto["knowledgeBases"]> = {};
-    if (kb.defaultWrite !== undefined) {
-      const id = normalizeKnowledgeBaseId(kb.defaultWrite);
-      if (!id || !known.has(id)) return { ok: false, reason: "unknown_kb" };
-      out.defaultWrite = id;
-      fields += 1;
-    }
-    if (kb.recallScope !== undefined) {
-      if (
-        !Array.isArray(kb.recallScope) ||
-        kb.recallScope.length > MAX_CUSTOM_KNOWLEDGE_BASES + 3
-      ) {
-        return { ok: false, reason: "invalid_recall_scope" };
-      }
-      const scope: string[] = [];
-      for (const item of kb.recallScope) {
-        const id = normalizeKnowledgeBaseId(item);
-        if (!id || !known.has(id)) return { ok: false, reason: "unknown_kb" };
-        if (!scope.includes(id)) scope.push(id);
-      }
-      out.recallScope = scope;
-      fields += 1;
-    }
-    if (Object.keys(out).length > 0) patch.knowledgeBases = out;
+    const kbParsed = validateKnowledgeBasesPatch(patchRaw.knowledgeBases, context);
+    if (!kbParsed.ok) return kbParsed;
+    if (Object.keys(kbParsed.value).length > 0) patch.knowledgeBases = kbParsed.value;
+    fields += kbParsed.fields;
   }
 
   if (patchRaw.compilation !== undefined) {

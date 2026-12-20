@@ -17,6 +17,7 @@ import { isKbSummary } from "./console-guards";
 import { isNum, isObj, isStr, isStrArray } from "./guards-core";
 
 export {
+  isFeedbackListDto,
   isFeedbackResultDto,
   isKnowledgeBaseDetailDto,
   isModelSwitchResultDto,

@@ -146,6 +146,15 @@ describe("knowledge base page", () => {
     expect(screen.getByText("通用知识库手册.md")).toBeTruthy();
     expect(screen.getAllByText("默认写入").length).toBeGreaterThan(0);
     expect(screen.getByText("召回范围 · 已收窄")).toBeTruthy();
+    const repoLink = screen.getByRole("link", { name: "GitHub 仓库" });
+    expect(repoLink.getAttribute("href")).toBe("https://github.com/xuanyuanchumo/dsh-anic-wiki");
+    expect(repoLink.getAttribute("target")).toBe("_blank");
+    expect(repoLink.getAttribute("rel")).toContain("noopener");
+    expect(screen.getByRole("link", { name: "问题反馈" }).getAttribute("href")).toBe(
+      "https://github.com/xuanyuanchumo/dsh-anic-wiki/issues",
+    );
+    expect(screen.getByText("版本 0.1.0")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "知识库顶部卡片" })).toBeTruthy();
     expect(urls.some((u) => u.includes("/kb?kb=general&limit=20"))).toBe(true);
 
     fireEvent.change(screen.getByLabelText("每类显示条数"), { target: { value: "50" } });
@@ -344,5 +353,169 @@ describe("settings page", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     expect(await screen.findByText("相关配置")).toBeTruthy();
     await waitFor(() => expect(screen.getByText("revision 7")).toBeTruthy());
+  });
+
+  it("manages custom knowledge bases from settings and submits an atomic config patch", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let revision = 7;
+    let custom: Array<{
+      id: string;
+      label: string;
+      description: string;
+      captureMode: "proposal" | "off";
+    }> = [];
+    let defaultWrite = "general";
+    let recallScope = ["general", "project"];
+    let settings = makeSettings();
+    const rebuild = (): void => {
+      const nextCfg = normalizeConfig({
+        knowledgeBases: { defaultWrite, recallScope, custom },
+      }).cfg;
+      const config = buildSettingsConfigDto(
+        nextCfg,
+        buildKnowledgeBaseDescriptors(nextCfg.knowledgeBases.custom),
+      );
+      settings = makeSettings({ revision, config });
+    };
+    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && url.includes("/config")) {
+        const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as {
+          expectedRevision: number;
+          patch: {
+            knowledgeBases?: {
+              custom?: typeof custom;
+              defaultWrite?: string;
+              recallScope?: string[];
+            };
+          };
+        };
+        posts.push({ url, body: body as unknown as Record<string, unknown> });
+        const kb = body.patch.knowledgeBases ?? {};
+        if (kb.custom !== undefined) custom = kb.custom;
+        if (kb.defaultWrite !== undefined) defaultWrite = kb.defaultWrite;
+        if (kb.recallScope !== undefined) recallScope = kb.recallScope;
+        revision += 1;
+        rebuild();
+        return json(settings);
+      }
+      if (url.includes("/status")) return json(statusDto);
+      if (url.includes("/settings")) return json(settings);
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} initialTab="settings" fetcher={fetcher} />);
+    expect(await screen.findByText("知识库路由与扩展")).toBeTruthy();
+    expect(
+      screen.getByText("尚未配置自定义知识库；可在下方填写 ID、名称与用途后添加。"),
+    ).toBeTruthy();
+
+    // 本地非法 ID 被拦截并显示可读错误，不产生写入请求
+    fireEvent.change(screen.getByLabelText("新知识库 ID"), { target: { value: "Bad_ID" } });
+    fireEvent.change(screen.getByLabelText("新知识库名称"), { target: { value: "坏 ID" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加自定义知识库" }));
+    expect(screen.getByRole("alert").textContent).toContain("小写 kebab-case");
+    expect(posts).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("新知识库 ID"), { target: { value: "team-notes" } });
+    fireEvent.change(screen.getByLabelText("新知识库名称"), { target: { value: "团队知识库" } });
+    fireEvent.change(screen.getByLabelText("新知识库用途说明"), {
+      target: { value: "团队协作约定" },
+    });
+    fireEvent.change(screen.getByLabelText("新知识库捕获模式"), { target: { value: "off" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加自定义知识库" }));
+    expect((screen.getByLabelText("新知识库 ID") as HTMLInputElement).value).toBe("");
+    expect(screen.getByLabelText("自定义知识库 team-notes 名称")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("默认写入知识库"), { target: { value: "team-notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    expect(await screen.findByText("配置已保存并即时生效。")).toBeTruthy();
+    expect(posts.at(-1)?.body).toEqual({
+      expectedRevision: 7,
+      patch: {
+        knowledgeBases: {
+          custom: [
+            {
+              id: "team-notes",
+              label: "团队知识库",
+              description: "团队协作约定",
+              captureMode: "off",
+            },
+          ],
+          defaultWrite: "team-notes",
+        },
+      },
+    });
+
+    // 编辑名称后保存只发送 custom 整表
+    fireEvent.change(screen.getByLabelText("自定义知识库 team-notes 名称"), {
+      target: { value: "团队手册" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts.at(-1)?.body).toEqual({
+      expectedRevision: 8,
+      patch: {
+        knowledgeBases: {
+          custom: [
+            {
+              id: "team-notes",
+              label: "团队手册",
+              description: "团队协作约定",
+              captureMode: "off",
+            },
+          ],
+        },
+      },
+    });
+
+    // 移除被默认写入引用的库时自动回退到 general，并随保存原子提交
+    fireEvent.click(screen.getByRole("button", { name: "移除自定义知识库 team-notes" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts.at(-1)?.body).toEqual({
+      expectedRevision: 9,
+      patch: { knowledgeBases: { custom: [], defaultWrite: "general" } },
+    });
+    expect(
+      await screen.findByText("尚未配置自定义知识库；可在下方填写 ID、名称与用途后添加。"),
+    ).toBeTruthy();
+  });
+
+  it("shows feedback history, refreshes the model catalog and degrades history errors inline", async () => {
+    let settingsGets = 0;
+    let feedbackGets = 0;
+    let feedbackFail = false;
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return json(statusDto);
+      if (url.includes("/settings")) {
+        settingsGets += 1;
+        return json(makeSettings());
+      }
+      if (url.includes("/feedback")) {
+        feedbackGets += 1;
+        if (feedbackFail) return json({ error: "feedback_unavailable" }, 503);
+        return json({
+          items: [
+            {
+              kind: "wrong",
+              targetId: "trace-old",
+              noteHash: "b".repeat(64),
+              createdAt: "2026-12-20T11:00:00.000Z",
+            },
+          ],
+        });
+      }
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} initialTab="settings" fetcher={fetcher} />);
+    expect(await screen.findByText("trace-old")).toBeTruthy();
+    expect(screen.getByText(/noteHash bbbbbbbbbbbbbbbb/)).toBeTruthy();
+    expect(feedbackGets).toBe(1);
+    const settingsBefore = settingsGets;
+    fireEvent.click(screen.getByRole("button", { name: "刷新模型目录" }));
+    await waitFor(() => expect(settingsGets).toBeGreaterThan(settingsBefore));
+
+    feedbackFail = true;
+    fireEvent.click(screen.getByRole("button", { name: "刷新记录" }));
+    expect(await screen.findByText("错误 AW_STORE_UNAVAILABLE")).toBeTruthy();
+    await waitFor(() => expect(feedbackGets).toBeGreaterThanOrEqual(2));
   });
 });

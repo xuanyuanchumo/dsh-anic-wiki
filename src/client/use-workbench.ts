@@ -268,8 +268,12 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     if (tab === "kb" || kbState.kbDetail !== null) {
       tasks.push(kbState.loadKbDetail(kbState.selectedKbId, kbState.kbLimit));
     }
-    if (tab === "settings" || consoleState.settingsData !== null)
+    if (tab === "settings" || consoleState.settingsData !== null) {
       tasks.push(consoleState.loadSettings());
+      if (tab === "settings" || consoleState.feedbackHistory !== null) {
+        tasks.push(consoleState.loadFeedbackHistory());
+      }
+    }
     if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
       tasks.push(runSearch(undefined, { query: lastQuery, limit: searchLimit }));
     }
@@ -318,6 +322,10 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     saveConfig: consoleState.saveConfig,
     switchModel: consoleState.switchModel,
     submitFeedback: consoleState.submitFeedback,
+    feedbackHistory: consoleState.feedbackHistory,
+    feedbackHistoryErr: consoleState.feedbackHistoryErr,
+    feedbackHistoryLoading: consoleState.feedbackHistoryLoading,
+    retryFeedbackHistory: consoleState.retryFeedbackHistory,
     retryStatus: () => void loadStatus(true),
     retrySearch: () => void runSearch(undefined, { query: lastQuery || query, limit: searchLimit }),
     recall,

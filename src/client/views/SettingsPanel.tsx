@@ -5,6 +5,7 @@
  * 质量属性：FR-31、SEC-03、REL-05、RD-04、MNT-01。
  */
 import type {
+  FeedbackListDto,
   FeedbackRequestDto,
   FeedbackResultDto,
   ModelSwitchRequestDto,
@@ -31,6 +32,10 @@ export interface SettingsPanelProps {
   onSaveConfig: (patch: SettingsPatchDto) => Promise<MutationOutcome>;
   onSwitchModel: (input: ModelSwitchRequestDto) => Promise<MutationOutcome>;
   onSubmitFeedback: (input: FeedbackRequestDto) => Promise<MutationOutcome<FeedbackResultDto>>;
+  feedbackHistory?: FeedbackListDto | null;
+  feedbackHistoryErr?: ErrorInfo | null;
+  feedbackHistoryLoading?: boolean;
+  onRefreshFeedbackHistory?: () => void;
 }
 
 export function SettingsPanel(props: SettingsPanelProps) {
@@ -43,6 +48,10 @@ export function SettingsPanel(props: SettingsPanelProps) {
     onSaveConfig,
     onSwitchModel,
     onSubmitFeedback,
+    feedbackHistory = null,
+    feedbackHistoryErr = null,
+    feedbackHistoryLoading = false,
+    onRefreshFeedbackHistory,
   } = props;
 
   if (!settings) {
@@ -99,8 +108,19 @@ export function SettingsPanel(props: SettingsPanelProps) {
       </div>
 
       <SettingsConfigForm settings={settings} onSaveConfig={onSaveConfig} />
-      <ModelSwitchCard settings={settings} onSwitchModel={onSwitchModel} />
-      <FeedbackCard onSubmitFeedback={onSubmitFeedback} />
+      <ModelSwitchCard
+        settings={settings}
+        onSwitchModel={onSwitchModel}
+        onReloadSettings={onRetry}
+        reloading={loading}
+      />
+      <FeedbackCard
+        onSubmitFeedback={onSubmitFeedback}
+        history={feedbackHistory}
+        {...(feedbackHistoryErr ? { historyErr: feedbackHistoryErr } : {})}
+        historyLoading={feedbackHistoryLoading}
+        {...(onRefreshFeedbackHistory ? { onRefreshHistory: onRefreshFeedbackHistory } : {})}
+      />
     </div>
   );
 }

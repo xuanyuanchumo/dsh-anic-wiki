@@ -63,7 +63,11 @@ describe("settings pure validation", () => {
           ui: { maxSearchResults: 8, refreshIntervalMs: 500 },
         },
       },
-      descriptors.map((kb) => kb.id),
+      {
+        descriptors,
+        defaultWrite: "project",
+        recallScope: ["general", "project"],
+      },
     );
     expect(ok.ok).toBe(true);
     if (ok.ok) {
@@ -91,10 +95,11 @@ describe("settings pure validation", () => {
     ];
     for (const raw of cases) {
       expect(
-        validateSettingsPatch(
-          raw,
-          descriptors.map((kb) => kb.id),
-        ).ok,
+        validateSettingsPatch(raw, {
+          descriptors,
+          defaultWrite: "project",
+          recallScope: ["general", "project"],
+        }).ok,
       ).toBe(false);
     }
   });
@@ -122,6 +127,100 @@ describe("settings pure validation", () => {
       { kind: "wrong", targetId: "doc", extra: true },
     ]) {
       expect(validateFeedbackRequest(raw).ok).toBe(false);
+    }
+  });
+
+  it("validates custom knowledge-base patches and rejects dangling references atomically", () => {
+    const ctx = {
+      descriptors,
+      defaultWrite: "project",
+      recallScope: ["general", "project"],
+    };
+    const added = validateSettingsPatch(
+      {
+        expectedRevision: 3,
+        patch: {
+          knowledgeBases: {
+            custom: [
+              {
+                id: "team-notes",
+                label: "团队知识库",
+                description: "协作约定",
+                captureMode: "off",
+              },
+            ],
+            defaultWrite: "team-notes",
+            recallScope: ["general", "team-notes"],
+          },
+        },
+      },
+      ctx,
+    );
+    expect(added.ok).toBe(true);
+    if (added.ok) {
+      expect(added.value.knowledgeBases?.custom).toEqual([
+        { id: "team-notes", label: "团队知识库", description: "协作约定", captureMode: "off" },
+      ]);
+      expect(added.value.knowledgeBases?.defaultWrite).toBe("team-notes");
+      expect(added.value.knowledgeBases?.recallScope).toEqual(["general", "team-notes"]);
+    }
+
+    // 删除仍被默认写入指向的自定义库且未同步改写默认写入 -> kb_in_use
+    const keepDefault = validateSettingsPatch(
+      { expectedRevision: 3, patch: { knowledgeBases: { custom: [] } } },
+      { descriptors, defaultWrite: "ops-runbook", recallScope: ["general", "project"] },
+    );
+    expect(keepDefault).toEqual({ ok: false, reason: "kb_in_use" });
+
+    // 删除仍被召回范围引用的自定义库且未同步改写范围 -> kb_in_use
+    const keepScope = validateSettingsPatch(
+      { expectedRevision: 3, patch: { knowledgeBases: { custom: [] } } },
+      { descriptors, defaultWrite: "project", recallScope: ["general", "ops-runbook"] },
+    );
+    expect(keepScope).toEqual({ ok: false, reason: "kb_in_use" });
+
+    const removed = validateSettingsPatch(
+      {
+        expectedRevision: 3,
+        patch: {
+          knowledgeBases: { custom: [], defaultWrite: "general", recallScope: ["general"] },
+        },
+      },
+      { descriptors, defaultWrite: "ops-runbook", recallScope: ["general", "ops-runbook"] },
+    );
+    expect(removed).toEqual({
+      ok: true,
+      value: {
+        knowledgeBases: { custom: [], defaultWrite: "general", recallScope: ["general"] },
+      },
+    });
+
+    // 新引用必须在同一次 patch 重建后的注册表内
+    const unknownRef = validateSettingsPatch(
+      {
+        expectedRevision: 3,
+        patch: { knowledgeBases: { custom: [], defaultWrite: "ops-runbook" } },
+      },
+      ctx,
+    );
+    expect(unknownRef).toEqual({ ok: false, reason: "unknown_kb" });
+
+    for (const custom of [
+      [{ id: "general", label: "占用", description: "", captureMode: "proposal" }],
+      [{ id: "Team", label: "大写", description: "", captureMode: "proposal" }],
+      [{ id: "team", label: "a".repeat(41), description: "", captureMode: "proposal" }],
+      [{ id: "team", label: "换\n行", description: "", captureMode: "proposal" }],
+      [{ id: "team", label: "名", description: "x".repeat(201), captureMode: "proposal" }],
+      [{ id: "team", label: "名", description: "", captureMode: "auto" }],
+      [{ id: "team", label: "名", description: "", extra: 1 }],
+      [
+        { id: "team", label: "一", description: "" },
+        { id: "team", label: "二", description: "" },
+      ],
+    ]) {
+      expect(
+        validateSettingsPatch({ expectedRevision: 3, patch: { knowledgeBases: { custom } } }, ctx),
+      ).toEqual({ ok: false, reason: "invalid_custom_kb" });
     }
   });
 
@@ -176,6 +275,65 @@ describe("settings client form diff", () => {
     ).toBe(false);
     expect(buildSettingsPatch({ ...draft, defaultWrite: "missing" }, configDto).ok).toBe(false);
     expect(buildSettingsPatch({ ...draft, proposalMaxCount: 0 }, configDto).ok).toBe(false);
+  });
+
+  it("diffs custom knowledge bases and validates add/remove drafts locally", () => {
+    const draft = draftFromSettingsConfig(configDto);
+    expect(draft.custom).toEqual([
+      { id: "ops-runbook", label: "运维手册", description: "值班经验", captureMode: "proposal" },
+    ]);
+    const nextCustom = [
+      ...draft.custom,
+      { id: "team-notes", label: "团队知识库", description: "", captureMode: "off" as const },
+    ];
+    expect(
+      buildSettingsPatch({ ...draft, custom: nextCustom, defaultWrite: "team-notes" }, configDto),
+    ).toEqual({
+      ok: true,
+      patch: { knowledgeBases: { custom: nextCustom, defaultWrite: "team-notes" } },
+    });
+    expect(
+      buildSettingsPatch(
+        { ...draft, custom: [], defaultWrite: "general", recallScope: ["general"] },
+        configDto,
+      ),
+    ).toEqual({
+      ok: true,
+      patch: {
+        knowledgeBases: { custom: [], defaultWrite: "general", recallScope: ["general"] },
+      },
+    });
+
+    const duplicate = buildSettingsPatch(
+      {
+        ...draft,
+        custom: [
+          ...draft.custom,
+          { id: "ops-runbook", label: "重复", description: "", captureMode: "proposal" },
+        ],
+      },
+      configDto,
+    );
+    expect(duplicate.ok).toBe(false);
+    if (!duplicate.ok) expect(duplicate.reason).toContain("不能重复");
+    const builtin = buildSettingsPatch(
+      {
+        ...draft,
+        custom: [{ id: "general", label: "坏", description: "", captureMode: "proposal" }],
+      },
+      configDto,
+    );
+    expect(builtin.ok).toBe(false);
+    if (!builtin.ok) expect(builtin.reason).toContain("内置");
+    const emptyLabel = buildSettingsPatch(
+      { ...draft, custom: [{ id: "team", label: " ", description: "", captureMode: "proposal" }] },
+      configDto,
+    );
+    expect(emptyLabel.ok).toBe(false);
+    // 移除自定义库但默认写入仍指向它时必须本地拦截
+    expect(
+      buildSettingsPatch({ ...draft, custom: [], defaultWrite: "ops-runbook" }, configDto).ok,
+    ).toBe(false);
   });
 
   it("encodes/decodes model options losslessly and resolves effort choices", () => {
