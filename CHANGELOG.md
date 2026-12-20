@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 发布
 
-- 2026-12-20 分支 `feature/ANIC-28-compile-kb-closure`（Issue #28，LLM Wiki 编译与知识库闭环）提交并创建 PR（`Closes #28`），以 rebase 合并 `main` 后完成门禁、隔离沙箱/真机回归、文档提交与 annotated tag `v0.2.2` / GitHub Release 发布（发布明细见本段后续补充）。
+- 2026-12-20 分支 `feature/ANIC-28-compile-kb-closure`（Issue #28，LLM Wiki 编译与知识库闭环）提交 `daf2681` 经 PR #29（`Closes #28`）以 rebase 合并为 `main` `511960d`；合并后 `main` 上 `pnpm run verify` 17 道门禁全绿且 `pnpm run smoke:git-install` 通过（`ok git-hosted install @511960d skipped build scripts and shipped prebuilt dist`）；在 `511960d` 上创建 annotated tag `v0.2.2` 并发布 [GitHub Release v0.2.2](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.2.2)，资产 `dsh-anic-wiki-0.2.2.tgz`（197,628 B，SHA-256 `b41733344850b82d578e50af8249265a7aeb8bd145e679ed2f9209ce8dbdf598`）与 `SHA256SUMS`；全新隔离 `DSH_HOME`/`ANIC_WIKI_HOME` 的 `sb-verify` profile 执行 `dsh plugin add github:xuanyuanchumo/dsh-anic-wiki#v0.2.2` 成功（`+ dsh-anic-wiki 0.2.2`、`dist/` 三件套一致、`--dump-config` 含 3 处 `dsh-anic-wiki`）；`CI`（main `511960d`）success、`Publish` skipped（未配置 `NPM_PUBLISH_ENABLED`），npm 暂未发布。
 
 ### Fixed
 
