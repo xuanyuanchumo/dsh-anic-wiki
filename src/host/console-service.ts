@@ -1,0 +1,340 @@
+/**
+ * 知识库详情 / 设置 / 模型切换 / 反馈 的 Host 应用服务。
+ * 职责：为同源 HTTP 路由提供受控读写用例；配置与默认模型写入委派宿主 settings / agentDefaultModel 官方服务。
+ * 边界：不直接读写宿主配置文件；不返回 sourcePath/密钥/模型凭据；不触达 Vault 内容写入。
+ * 失败模式：统一抛 ConsoleError（带 code/status），由路由映射 JSON；宿主能力缺失按降级返回或 503。
+ * 质量属性：FR-28、FR-31、SEC-01/03、COMPAT-02、EXT-03、REL-05。
+ */
+import type { AnicWikiConfig } from "../contracts/config";
+import type { LexicalIndex } from "../contracts/ports";
+import type { GovernanceEngine } from "../engines/governance";
+import type {
+  FeedbackResultDto,
+  KnowledgeBaseDetailDto,
+  KnowledgeBaseDocumentItemDto,
+  KnowledgeBasePageItemDto,
+  ModelCurrentDto,
+  ModelSwitchResultDto,
+  PageTypeDto,
+  SettingsDto,
+} from "../shared/dto";
+import {
+  buildKnowledgeBaseSummaries,
+  documentKnowledgeBaseId,
+  normalizeKnowledgeBaseId,
+  pageKnowledgeBaseId,
+  type KnowledgeBaseDescriptor,
+} from "../shared/knowledge-bases";
+import {
+  buildSettingsConfigDto,
+  validateFeedbackRequest,
+  validateModelSwitchRequest,
+  validateSettingsPatch,
+} from "../shared/settings";
+import { getService, type HostLogger } from "./ctx-get";
+import { readModelSettings, sameSelection, sanitizeSelection } from "./console-model";
+import { findNamespace, isWritableDescribe, readSettingsService } from "./console-ns";
+import type { WikiStoreLike } from "./status-types";
+
+const MAX_DETAIL_ITEMS = 50;
+const DEFAULT_DETAIL_ITEMS = 20;
+const MAX_TITLE_CHARS = 200;
+const MAX_SUMMARY_CHARS = 300;
+const MAX_NAME_CHARS = 200;
+const PAGE_TYPES = new Set<PageTypeDto>([
+  "entity",
+  "concept",
+  "comparison",
+  "project",
+  "query",
+  "daily",
+  "other",
+]);
+
+export class ConsoleError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly reason?: string,
+  ) {
+    super(reason ?? code);
+    this.name = "ConsoleError";
+  }
+}
+
+export interface ConsoleServiceDeps {
+  ctx: unknown;
+  config: AnicWikiConfig;
+  descriptors: () => readonly KnowledgeBaseDescriptor[];
+  index: Pick<LexicalIndex, "listDocuments">;
+  wiki: WikiStoreLike;
+  governance: GovernanceEngine;
+  degraded: () => string[];
+  logger?: HostLogger;
+}
+
+function clipText(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isControl =
+      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
+    out += isControl ? " " : ch;
+    if (out.length >= max * 2) break;
+  }
+  return out.trim().slice(0, max);
+}
+
+function asPageType(value: unknown): PageTypeDto {
+  return typeof value === "string" && PAGE_TYPES.has(value as PageTypeDto)
+    ? (value as PageTypeDto)
+    : "other";
+}
+
+function asFiniteInt(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : fallback;
+}
+
+export class ConsoleService {
+  constructor(private readonly deps: ConsoleServiceDeps) {}
+
+  private descriptors(): readonly KnowledgeBaseDescriptor[] {
+    try {
+      const list = this.deps.descriptors();
+      if (list.length > 0) return list;
+    } catch {
+      /* 回退空列表 */
+    }
+    return [];
+  }
+
+  async getKnowledgeBaseDetail(
+    kbIdRaw: unknown,
+    limitRaw: number,
+  ): Promise<KnowledgeBaseDetailDto> {
+    const descriptors = this.descriptors();
+    const kbId = normalizeKnowledgeBaseId(kbIdRaw);
+    const descriptor = kbId ? descriptors.find((kb) => kb.id === kbId) : undefined;
+    if (!descriptor) throw new ConsoleError(400, "unknown_kb");
+    const limit = Math.max(
+      1,
+      Math.min(
+        MAX_DETAIL_ITEMS,
+        Number.isFinite(limitRaw) ? Math.floor(limitRaw) : DEFAULT_DETAIL_ITEMS,
+      ),
+    );
+    const [docList, pageList] = await Promise.all([
+      this.deps.index.listDocuments().catch(() => []),
+      this.deps.wiki.listPages().catch(() => [] as unknown[]),
+    ]);
+    const docsInKb = docList.filter((doc) => documentKnowledgeBaseId(doc) === descriptor.id);
+    const pagesInKb = pageList
+      .map((page) => page as Record<string, unknown>)
+      .filter(
+        (page) =>
+          pageKnowledgeBaseId({
+            type: typeof page.type === "string" ? page.type : "other",
+            ...(typeof page.kbId === "string" ? { kbId: page.kbId } : {}),
+          }) === descriptor.id,
+      );
+    const summaries = buildKnowledgeBaseSummaries(
+      descriptors,
+      { [descriptor.id]: docsInKb.length },
+      { [descriptor.id]: pagesInKb.length },
+    );
+    const summary = summaries.find((item) => item.id === descriptor.id) ?? summaries[0];
+    if (!summary) throw new ConsoleError(400, "unknown_kb");
+
+    const pages: KnowledgeBasePageItemDto[] = pagesInKb
+      .map((page) => ({
+        pageId: clipText(page.pageId, 200),
+        title: clipText(page.title, MAX_TITLE_CHARS) || clipText(page.pageId, MAX_TITLE_CHARS),
+        type: asPageType(page.type),
+        summary: clipText(page.summary, MAX_SUMMARY_CHARS),
+        updated: clipText(page.updated, 64),
+        sources: Array.isArray(page.sources) ? Math.min(page.sources.length, 9999) : 0,
+      }))
+      .filter((page) => page.pageId !== "")
+      .sort((a, b) =>
+        a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.pageId.localeCompare(b.pageId),
+      );
+    const documents: KnowledgeBaseDocumentItemDto[] = docsInKb
+      .map((doc) => ({
+        docId: clipText(doc.docId, 200),
+        sourceName: clipText(doc.sourceName, MAX_NAME_CHARS) || "未命名文档",
+        chunkCount: asFiniteInt(doc.chunkCount),
+        importedAt: clipText(doc.importedAt, 64),
+      }))
+      .filter((doc) => doc.docId !== "")
+      .sort((a, b) =>
+        a.importedAt < b.importedAt
+          ? 1
+          : a.importedAt > b.importedAt
+            ? -1
+            : a.docId.localeCompare(b.docId),
+      );
+
+    const configuredDefault = normalizeKnowledgeBaseId(
+      this.deps.config.knowledgeBases.defaultWrite,
+    );
+    const scope = this.deps.config.knowledgeBases.recallScope ?? [];
+    const recallScopeAll = scope.length === 0;
+    return {
+      kb: summary,
+      isDefaultWrite: configuredDefault === descriptor.id,
+      inRecallScope: recallScopeAll || scope.includes(descriptor.id),
+      recallScopeAll,
+      pages: pages.slice(0, limit),
+      documents: documents.slice(0, limit),
+      truncated: pages.length > limit || documents.length > limit,
+      degraded: Array.from(new Set(this.deps.degraded())),
+    };
+  }
+
+  async readSettingsSnapshot(): Promise<SettingsDto> {
+    const settings = readSettingsService(this.deps.ctx);
+    const found = findNamespace(settings);
+    const writable = found.descriptor ? isWritableDescribe(settings, found.descriptor) : false;
+    const editable = found.reason === "ok" && writable;
+    return {
+      editable,
+      settingsReason: editable ? "ok" : found.reason === "ok" ? "settings_readonly" : found.reason,
+      ...(found.descriptor ? { revision: found.descriptor.revision as number } : {}),
+      degraded: Array.from(new Set(this.deps.degraded())),
+      config: buildSettingsConfigDto(this.deps.config, this.descriptors()),
+      model: await readModelSettings(this.deps.ctx),
+    };
+  }
+
+  async updateConfig(rawBody: unknown): Promise<SettingsDto> {
+    const settings = readSettingsService(this.deps.ctx);
+    if (
+      !settings ||
+      typeof settings.update !== "function" ||
+      typeof settings.describe !== "function"
+    ) {
+      throw new ConsoleError(503, "settings_unavailable");
+    }
+    const found = findNamespace(settings);
+    if (found.reason === "settings_unavailable")
+      throw new ConsoleError(503, "settings_unavailable");
+    if (found.reason !== "ok" || !found.descriptor) {
+      throw new ConsoleError(
+        400,
+        found.reason === "namespace_missing" ? "settings_unavailable" : found.reason,
+      );
+    }
+    if (!isWritableDescribe(settings, found.descriptor)) {
+      throw new ConsoleError(400, "settings_readonly");
+    }
+    if (
+      !rawBody ||
+      typeof rawBody !== "object" ||
+      Array.isArray(rawBody) ||
+      !Number.isInteger((rawBody as Record<string, unknown>).expectedRevision) ||
+      ((rawBody as Record<string, unknown>).expectedRevision as number) < 0
+    ) {
+      throw new ConsoleError(400, "invalid_body");
+    }
+    const expectedRevision = (rawBody as Record<string, unknown>).expectedRevision as number;
+    const parsed = validateSettingsPatch(
+      rawBody,
+      this.descriptors().map((kb) => kb.id),
+    );
+    if (!parsed.ok) {
+      throw new ConsoleError(
+        400,
+        parsed.reason === "unknown_kb" ? "unknown_kb" : "invalid_patch",
+        parsed.reason,
+      );
+    }
+    try {
+      await settings.update(found.descriptor.ns, parsed.value, expectedRevision);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === "SETTINGS_CONFLICT") throw new ConsoleError(409, "settings_conflict");
+      const message = err instanceof Error ? err.message : String(err);
+      this.deps.logger?.warn?.(`anic-wiki: 配置更新被宿主拒绝：${message.slice(0, 160)}`);
+      throw new ConsoleError(400, "settings_rejected", message.slice(0, 160));
+    }
+    return this.readSettingsSnapshot();
+  }
+
+  async switchModel(rawBody: unknown): Promise<ModelSwitchResultDto> {
+    const parsed = validateModelSwitchRequest(rawBody);
+    if (!parsed.ok)
+      throw new ConsoleError(
+        400,
+        parsed.reason === "invalid_body" ? "invalid_body" : "model_unknown",
+        parsed.reason,
+      );
+    const defaultModel = getService(this.deps.ctx, "agentDefaultModel");
+    if (!defaultModel || typeof defaultModel.saveSelection !== "function") {
+      throw new ConsoleError(503, "model_switch_unavailable");
+    }
+    const modelSettings = await readModelSettings(this.deps.ctx);
+    const group = modelSettings.groups.find((item) => item.id === parsed.value.provider);
+    const model = group?.models.find((item) => item.id === parsed.value.model);
+    if (!group || !model) {
+      throw new ConsoleError(
+        400,
+        modelSettings.groups.length === 0 ? "model_unavailable" : "model_unknown",
+      );
+    }
+    let reasoningEffort = parsed.value.reasoningEffort;
+    if (reasoningEffort !== undefined) {
+      if (!model.reasoningEfforts.some((effort) => effort.id === reasoningEffort)) {
+        throw new ConsoleError(400, "model_unknown", "invalid_reasoning_effort");
+      }
+    } else if (model.defaultReasoningEffort !== undefined) {
+      reasoningEffort = model.defaultReasoningEffort;
+    }
+    const desired: ModelCurrentDto = {
+      provider: group.id,
+      model: model.id,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+    };
+    try {
+      await defaultModel.saveSelection(desired);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.deps.logger?.warn?.(`anic-wiki: 默认模型保存失败：${message.slice(0, 160)}`);
+      throw new ConsoleError(503, "model_switch_unavailable");
+    }
+    const after = sanitizeSelection(defaultModel.currentSelection?.());
+    if (!after || !sameSelection(after, desired)) {
+      throw new ConsoleError(503, "model_switch_unavailable");
+    }
+    return { current: after };
+  }
+
+  submitFeedback(rawBody: unknown): FeedbackResultDto {
+    const parsed = validateFeedbackRequest(rawBody);
+    if (!parsed.ok) {
+      throw new ConsoleError(
+        400,
+        parsed.reason === "invalid_body" ? "invalid_body" : "bad_request",
+        parsed.reason,
+      );
+    }
+    const rec = this.deps.governance.recordFeedback(
+      parsed.value.kind,
+      parsed.value.targetId,
+      parsed.value.note ?? "",
+    );
+    return {
+      recorded: true,
+      kind: rec.kind,
+      targetId: rec.targetId,
+      noteHash: rec.noteHash,
+      createdAt: rec.createdAt,
+    };
+  }
+}
+
+export function createConsoleService(deps: ConsoleServiceDeps): ConsoleService {
+  return new ConsoleService(deps);
+}

@@ -6,11 +6,17 @@ import { describe, expect, it } from "vite-plus/test";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-const cssFiles = [
-  "src/client/views/status-panel.module.css",
-  "src/client/views/chrome.module.css",
-  "src/client/workbench.module.css",
-].map((rel) => readFileSync(path.resolve(process.cwd(), rel), "utf8"));
+function collectClientCss(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectClientCss(full));
+    else if (entry.name.endsWith(".module.css")) out.push(full);
+  }
+  return out.sort();
+}
+const cssPaths = collectClientCss(path.resolve(process.cwd(), "src/client"));
+const cssFiles = cssPaths.map((file) => readFileSync(file, "utf8"));
 const css = cssFiles.join("\n");
 
 const KNOWN_TOKENS = new Set([
@@ -67,10 +73,13 @@ describe("workbench.module.css DSH theme and web UI contract", () => {
       .filter((m): m is RegExpMatchArray => m !== null);
     expect(reducedBlocks.length).toBeGreaterThanOrEqual(2);
     for (const reduced of reducedBlocks) expect(reduced[1]).not.toContain("*");
-    const workbenchReduced = cssFiles[2]!.match(
+    const workbenchCss =
+      cssFiles[cssPaths.findIndex((file) => file.endsWith("workbench.module.css"))]!;
+    const workbenchReduced = workbenchCss.match(
       /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/,
     );
     expect(workbenchReduced?.[1]).toContain(".root button");
+    expect(cssPaths.some((file) => file.endsWith("console-panel.module.css"))).toBe(true);
   });
 
   it("forbids emoji glyphs and symbol-font icons in client source files", () => {

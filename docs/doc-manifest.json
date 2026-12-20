@@ -191,6 +191,13 @@
       "title": "ADR-007 多知识库分型与无表情现代前端",
       "status": "current",
       "version": "0.2.0"
+    },
+    {
+      "id": "adr-008",
+      "path": "docs/07-决策/ADR-008-受控设置与宿主设置分区.md",
+      "title": "ADR-008 受控设置、默认模型切换与宿主设置分区",
+      "status": "current",
+      "version": "0.2.0"
     }
   ]
 }

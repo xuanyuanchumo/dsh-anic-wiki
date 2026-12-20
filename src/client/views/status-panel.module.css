@@ -135,6 +135,12 @@
   color: var(--dsw-alias-label-primary, #1f2328);
   font-size: 12px;
 }
+.kbActionRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .kbAction {
   display: inline-flex;
   align-items: center;

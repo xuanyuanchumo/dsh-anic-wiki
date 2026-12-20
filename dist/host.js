@@ -49,7 +49,7 @@ const BUILTIN_KNOWLEDGE_BASES = Object.freeze([
 		captureMode: "proposal"
 	})
 ]);
-function isObj$1(v) {
+function isObj$2(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 /** 归一化知识库 ID：trim + 小写，仅接受 kebab-case 安全段；非法返回 undefined。 */
@@ -60,7 +60,7 @@ function normalizeKnowledgeBaseId(value) {
 }
 /** 校验自定义知识库条目；失败返回 { ok:false, reason }，不抛异常。 */
 function normalizeCustomKnowledgeBase(raw) {
-	if (!isObj$1(raw)) return {
+	if (!isObj$2(raw)) return {
 		ok: false,
 		reason: "entry_not_object"
 	};
@@ -342,7 +342,7 @@ function parseIntParam(raw, fallback, max) {
 	return Math.min(n, Math.max(1, Math.floor(max)));
 }
 // src/config-normalize.ts
-function isObj(v) {
+function isObj$1(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 /** 解包 DSH Schemastery volatile 引用（.get()）；普通值原样返回。 */
@@ -362,7 +362,7 @@ function unwrap(v) {
 }
 function obj(v) {
 	const u = unwrap(v);
-	return isObj(u) ? u : {};
+	return isObj$1(u) ? u : {};
 }
 function num$1(v, fallback, min, max, degraded, key) {
 	const value = unwrap(v);
@@ -925,7 +925,7 @@ var FileGuard = class {
 			await handle.sync();
 			await handle.close();
 			handle = void 0;
-			await promises.rename(tmp, abs);
+			await this.renameWithRetry(tmp, abs);
 			try {
 				const dirHandle = await promises.open(dir, "r");
 				await dirHandle.sync().catch(() => void 0);
@@ -936,6 +936,20 @@ var FileGuard = class {
 			await promises.rm(tmp, { force: true }).catch(() => void 0);
 			throw err;
 		}
+	}
+	/** Windows 上杀毒/并发读取可能瞬时占用目标文件：rename 遇 EPERM/EACCES/EBUSY 短暂退避重试（≤4 次）。 */
+	async renameWithRetry(tmp, abs) {
+		let lastErr;
+		for (let attempt = 0; attempt < 4; attempt += 1) try {
+			await promises.rename(tmp, abs);
+			return;
+		} catch (err) {
+			lastErr = err;
+			const code = err.code;
+			if (!(code === "EPERM" || code === "EACCES" || code === "EBUSY") || attempt === 3) break;
+			await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+		}
+		throw lastErr;
 	}
 	/** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
 	async remove(file) {
@@ -2252,7 +2266,7 @@ function sanitizeInlineText(text, maxChars = 160) {
 	return truncateSafe(sanitizeUntrusted(text).replace(/\s+/g, " ").trim(), maxChars, "…");
 }
 /** 判断文本是否包含控制字符或换行（用于单行标题校验）。 */
-function hasControlChars(text) {
+function hasControlChars$1(text) {
 	return typeof text === "string" && SINGLE_LINE_FORBIDDEN.test(text);
 }
 /** 按 UTF-16 安全截断（不拆代理对），可选追加省略号。 */
@@ -2285,7 +2299,7 @@ function truncateHeadTail(text, limit) {
 * 失败模式：baseSha256 不匹配抛 AW_WRITE_CONFLICT；超限抛 AW_WRITE_TOO_LARGE；索引重建失败不回滚已落盘页面。
 * 质量属性：UP-06、UP-07、REL-03、REL-06、SEC-04。
 */
-const PAGE_TYPES$1 = [
+const PAGE_TYPES$2 = [
 	"entity",
 	"concept",
 	"comparison",
@@ -2324,7 +2338,7 @@ function asStringArray(v) {
 	return [];
 }
 function asType(v) {
-	return PAGE_TYPES$1.includes(String(v)) ? v : "other";
+	return PAGE_TYPES$2.includes(String(v)) ? v : "other";
 }
 function pageIdFromFile(file, data) {
 	if (typeof data.pageId === "string" && /^[a-z0-9][a-z0-9-_]{0,63}$/.test(data.pageId)) return data.pageId;
@@ -4454,7 +4468,9 @@ var CaptureQueue = class {
 		const item = await this.deps.queue.claim(now.getTime());
 		if (!item) return false;
 		try {
-			if (await this.deps.proposals.findByOriginRef(item.key)) {
+			const existingProposal = await this.deps.proposals.findByOriginRef(item.key);
+			if (existingProposal) {
+				if (existingProposal.status === "pending" && this.deps.onProposal) await this.deps.onProposal(existingProposal);
 				await this.deps.queue.complete(item.key);
 				this.emit({
 					type: "capture",
@@ -4626,7 +4642,7 @@ async function reviewCompiledDraft(args) {
 	};
 }
 // src/engines/compiler-validation.ts
-const PAGE_TYPES = [
+const PAGE_TYPES$1 = [
 	"entity",
 	"concept",
 	"comparison",
@@ -4655,8 +4671,8 @@ async function validatePageDraft(draft, options = {}) {
 	if (Buffer.byteLength(draft.body, "utf8") > 262144) issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
 	const needsSections = draft.type !== "daily" && draft.type !== "query";
 	if (!draft.title.trim()) issues.push(issue("incomplete_page", pageId, "title 为空"));
-	else if (hasControlChars(draft.title)) issues.push(issue("incomplete_page", pageId, "title 含控制字符或换行"));
-	if (!PAGE_TYPES.includes(draft.type)) issues.push(issue("incomplete_page", pageId, `未知页面类型 ${String(draft.type)}`));
+	else if (hasControlChars$1(draft.title)) issues.push(issue("incomplete_page", pageId, "title 含控制字符或换行"));
+	if (!PAGE_TYPES$1.includes(draft.type)) issues.push(issue("incomplete_page", pageId, `未知页面类型 ${String(draft.type)}`));
 	if (needsSections) {
 		if (draft.sources.length === 0) issues.push(issue("incomplete_page", pageId, "sources 为空"));
 		for (const section of [
@@ -5637,6 +5653,408 @@ var SessionIntegration = class {
 		}
 	}
 };
+/** JSON 写请求体硬上限（字节）。 */
+const WRITE_BODY_MAX_BYTES = 16384;
+const FEEDBACK_KIND_VALUES = [
+	"wrong",
+	"missing",
+	"stale",
+	"misjudged"
+];
+function isObj(v) {
+	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function ownKeysWithin(raw, allowed) {
+	return Object.keys(raw).every((key) => allowed.includes(key));
+}
+/** 从生效配置与注册表构建设置页需要的安全投影（全部为可序列化原语）。 */
+function buildSettingsConfigDto(cfg, descriptors) {
+	const known = new Set(descriptors.map((kb) => kb.id));
+	const defaultWrite = normalizeKnowledgeBaseId(cfg.knowledgeBases.defaultWrite) && known.has(normalizeKnowledgeBaseId(cfg.knowledgeBases.defaultWrite)) ? normalizeKnowledgeBaseId(cfg.knowledgeBases.defaultWrite) : "general";
+	const recallScope = [];
+	for (const rawId of cfg.knowledgeBases.recallScope ?? []) {
+		const id = normalizeKnowledgeBaseId(rawId);
+		if (id && known.has(id) && !recallScope.includes(id)) recallScope.push(id);
+	}
+	return {
+		knowledgeBases: {
+			defaultWrite,
+			recallScope,
+			items: descriptors.map((kb) => ({
+				id: kb.id,
+				kind: kb.kind,
+				label: kb.label,
+				builtin: kb.builtin,
+				captureMode: kb.captureMode
+			}))
+		},
+		compilation: {
+			autoCaptureMode: cfg.compilation.autoCapture.mode,
+			llmEnabled: cfg.compilation.llm.enabled
+		},
+		recall: {
+			enabled: cfg.recall.enabled,
+			route: cfg.recall.route,
+			deadlineMs: cfg.recall.deadlineMs,
+			maxTokens: cfg.recall.maxTokens,
+			evidenceMaxTokens: cfg.recall.evidenceMaxTokens,
+			wikiMaxTokens: cfg.recall.wikiMaxTokens,
+			topK: cfg.recall.topK,
+			wikiTopK: cfg.recall.wikiTopK,
+			snapshotMaxTokens: cfg.recall.snapshotMaxTokens
+		},
+		governance: {
+			approvalRequired: cfg.governance.approvalRequired,
+			proposalRetentionDays: cfg.governance.proposalRetentionDays,
+			proposalMaxCount: cfg.governance.proposalMaxCount
+		},
+		observability: {
+			enabled: cfg.observability.enabled,
+			retentionDays: cfg.observability.retentionDays
+		},
+		audit: { sessionRecords: cfg.audit.sessionRecords },
+		ui: {
+			enabled: cfg.ui.enabled,
+			routePrefix: cfg.ui.routePrefix,
+			maxSearchResults: cfg.ui.maxSearchResults,
+			refreshIntervalMs: cfg.ui.refreshIntervalMs
+		},
+		evidence: {
+			maxSourceBytes: cfg.evidence.maxSourceBytes,
+			vectorEnabled: cfg.evidence.vector.enabled
+		},
+		compat: { legacyToolNames: cfg.compat.legacyToolNames }
+	};
+}
+function isIntInRange(value, min, max) {
+	return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+/**
+* 校验设置页提交的局部配置 patch：只接受白名单字段，拒绝未知键、空 patch 与越界值。
+* 返回可直接交给宿主 settings.update 的嵌套对象（仅含已提供字段）。
+*/
+function validateSettingsPatch(raw, knownKbIds) {
+	if (!isObj(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) return {
+		ok: false,
+		reason: "invalid_body"
+	};
+	const patchRaw = raw.patch;
+	if (!isObj(patchRaw)) return {
+		ok: false,
+		reason: "invalid_patch"
+	};
+	if (!ownKeysWithin(patchRaw, [
+		"knowledgeBases",
+		"compilation",
+		"recall",
+		"governance",
+		"observability",
+		"audit",
+		"ui"
+	])) return {
+		ok: false,
+		reason: "unknown_field"
+	};
+	const known = new Set(knownKbIds);
+	const patch = {};
+	let fields = 0;
+	if (patchRaw.knowledgeBases !== void 0) {
+		const kb = patchRaw.knowledgeBases;
+		if (!isObj(kb) || !ownKeysWithin(kb, ["defaultWrite", "recallScope"])) return {
+			ok: false,
+			reason: "invalid_knowledge_bases"
+		};
+		const out = {};
+		if (kb.defaultWrite !== void 0) {
+			const id = normalizeKnowledgeBaseId(kb.defaultWrite);
+			if (!id || !known.has(id)) return {
+				ok: false,
+				reason: "unknown_kb"
+			};
+			out.defaultWrite = id;
+			fields += 1;
+		}
+		if (kb.recallScope !== void 0) {
+			if (!Array.isArray(kb.recallScope) || kb.recallScope.length > 19) return {
+				ok: false,
+				reason: "invalid_recall_scope"
+			};
+			const scope = [];
+			for (const item of kb.recallScope) {
+				const id = normalizeKnowledgeBaseId(item);
+				if (!id || !known.has(id)) return {
+					ok: false,
+					reason: "unknown_kb"
+				};
+				if (!scope.includes(id)) scope.push(id);
+			}
+			out.recallScope = scope;
+			fields += 1;
+		}
+		if (Object.keys(out).length > 0) patch.knowledgeBases = out;
+	}
+	if (patchRaw.compilation !== void 0) {
+		const comp = patchRaw.compilation;
+		if (!isObj(comp) || !ownKeysWithin(comp, ["autoCapture", "llm"])) return {
+			ok: false,
+			reason: "invalid_compilation"
+		};
+		const out = {};
+		if (comp.autoCapture !== void 0) {
+			if (!isObj(comp.autoCapture) || !ownKeysWithin(comp.autoCapture, ["mode"])) return {
+				ok: false,
+				reason: "invalid_auto_capture"
+			};
+			const mode = comp.autoCapture.mode;
+			if (mode === void 0) {} else if (mode === "off" || mode === "proposal") {
+				out.autoCapture = { mode };
+				fields += 1;
+			} else return {
+				ok: false,
+				reason: "invalid_capture_mode"
+			};
+		}
+		if (comp.llm !== void 0) {
+			if (!isObj(comp.llm) || !ownKeysWithin(comp.llm, ["enabled"]) || typeof comp.llm.enabled !== "boolean") return {
+				ok: false,
+				reason: "invalid_llm_enabled"
+			};
+			out.llm = { enabled: comp.llm.enabled };
+			fields += 1;
+		}
+		if (Object.keys(out).length > 0) patch.compilation = out;
+	}
+	if (patchRaw.recall !== void 0) {
+		const recall = patchRaw.recall;
+		if (!isObj(recall) || !ownKeysWithin(recall, [
+			"enabled",
+			"route",
+			"topK",
+			"wikiTopK"
+		])) return {
+			ok: false,
+			reason: "invalid_recall"
+		};
+		const out = {};
+		if (recall.enabled !== void 0) {
+			if (typeof recall.enabled !== "boolean") return {
+				ok: false,
+				reason: "invalid_recall_enabled"
+			};
+			out.enabled = recall.enabled;
+			fields += 1;
+		}
+		if (recall.route !== void 0) {
+			const route = recall.route;
+			if (route !== "auto" && route !== "evidence" && route !== "wiki" && route !== "both") return {
+				ok: false,
+				reason: "invalid_recall_route"
+			};
+			out.route = route;
+			fields += 1;
+		}
+		if (recall.topK !== void 0) {
+			if (!isIntInRange(recall.topK, 1, 10)) return {
+				ok: false,
+				reason: "invalid_top_k"
+			};
+			out.topK = recall.topK;
+			fields += 1;
+		}
+		if (recall.wikiTopK !== void 0) {
+			if (!isIntInRange(recall.wikiTopK, 1, 10)) return {
+				ok: false,
+				reason: "invalid_wiki_top_k"
+			};
+			out.wikiTopK = recall.wikiTopK;
+			fields += 1;
+		}
+		if (Object.keys(out).length > 0) patch.recall = out;
+	}
+	if (patchRaw.governance !== void 0) {
+		const gov = patchRaw.governance;
+		if (!isObj(gov) || !ownKeysWithin(gov, ["proposalRetentionDays", "proposalMaxCount"])) return {
+			ok: false,
+			reason: "invalid_governance"
+		};
+		const out = {};
+		if (gov.proposalRetentionDays !== void 0) {
+			if (!isIntInRange(gov.proposalRetentionDays, 1, 365)) return {
+				ok: false,
+				reason: "invalid_proposal_retention"
+			};
+			out.proposalRetentionDays = gov.proposalRetentionDays;
+			fields += 1;
+		}
+		if (gov.proposalMaxCount !== void 0) {
+			if (!isIntInRange(gov.proposalMaxCount, 1, 500)) return {
+				ok: false,
+				reason: "invalid_proposal_max"
+			};
+			out.proposalMaxCount = gov.proposalMaxCount;
+			fields += 1;
+		}
+		if (Object.keys(out).length > 0) patch.governance = out;
+	}
+	if (patchRaw.observability !== void 0) {
+		const obs = patchRaw.observability;
+		if (!isObj(obs) || !ownKeysWithin(obs, ["enabled", "retentionDays"])) return {
+			ok: false,
+			reason: "invalid_observability"
+		};
+		const out = {};
+		if (obs.enabled !== void 0) {
+			if (typeof obs.enabled !== "boolean") return {
+				ok: false,
+				reason: "invalid_observability_enabled"
+			};
+			out.enabled = obs.enabled;
+			fields += 1;
+		}
+		if (obs.retentionDays !== void 0) {
+			if (!isIntInRange(obs.retentionDays, 1, 365)) return {
+				ok: false,
+				reason: "invalid_observability_retention"
+			};
+			out.retentionDays = obs.retentionDays;
+			fields += 1;
+		}
+		if (Object.keys(out).length > 0) patch.observability = out;
+	}
+	if (patchRaw.audit !== void 0) {
+		const audit = patchRaw.audit;
+		if (!isObj(audit) || !ownKeysWithin(audit, ["sessionRecords"]) || typeof audit.sessionRecords !== "boolean") return {
+			ok: false,
+			reason: "invalid_audit"
+		};
+		patch.audit = { sessionRecords: audit.sessionRecords };
+		fields += 1;
+	}
+	if (patchRaw.ui !== void 0) {
+		const ui = patchRaw.ui;
+		if (!isObj(ui) || !ownKeysWithin(ui, ["maxSearchResults", "refreshIntervalMs"])) return {
+			ok: false,
+			reason: "invalid_ui"
+		};
+		const out = {};
+		if (ui.maxSearchResults !== void 0) {
+			if (!isValidMaxSearchResults(ui.maxSearchResults)) return {
+				ok: false,
+				reason: "invalid_max_search_results"
+			};
+			out.maxSearchResults = ui.maxSearchResults;
+			fields += 1;
+		}
+		if (ui.refreshIntervalMs !== void 0) {
+			if (!isValidRefreshIntervalMs(ui.refreshIntervalMs)) return {
+				ok: false,
+				reason: "invalid_refresh_interval"
+			};
+			out.refreshIntervalMs = ui.refreshIntervalMs;
+			fields += 1;
+		}
+		if (Object.keys(out).length > 0) patch.ui = out;
+	}
+	if (fields === 0) return {
+		ok: false,
+		reason: "empty_patch"
+	};
+	return {
+		ok: true,
+		value: patch
+	};
+}
+/** 目标 ID 禁止任何 C0/DEL 控制字符，防止日志/显示注入。 */
+function hasControlChars(text) {
+	for (const ch of text) {
+		const code = ch.codePointAt(0) ?? 0;
+		if (code < 32 || code === 127) return true;
+	}
+	return false;
+}
+/** 校验反馈提交：kind 枚举、targetId 1–200 可见字符、note ≤500 可见字符。 */
+function validateFeedbackRequest(raw) {
+	if (!isObj(raw) || !ownKeysWithin(raw, [
+		"kind",
+		"targetId",
+		"note"
+	])) return {
+		ok: false,
+		reason: "invalid_body"
+	};
+	const kind = raw.kind;
+	if (typeof kind !== "string" || !FEEDBACK_KIND_VALUES.includes(kind)) return {
+		ok: false,
+		reason: "invalid_kind"
+	};
+	if (typeof raw.targetId !== "string") return {
+		ok: false,
+		reason: "invalid_target"
+	};
+	const targetId = raw.targetId.trim();
+	const targetLen = Array.from(targetId).length;
+	if (targetLen < 1 || targetLen > 200 || hasControlChars(targetId)) return {
+		ok: false,
+		reason: "invalid_target"
+	};
+	let note = "";
+	if (raw.note !== void 0) {
+		if (typeof raw.note !== "string") return {
+			ok: false,
+			reason: "invalid_note"
+		};
+		note = raw.note.trim();
+		if (Array.from(note).length > 500) return {
+			ok: false,
+			reason: "note_too_long"
+		};
+	}
+	return {
+		ok: true,
+		value: {
+			kind,
+			targetId,
+			...note ? { note } : {}
+		}
+	};
+}
+const MODEL_ID_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
+/** 校验模型切换入参：provider/model/reasoningEffort 仅接受安全标识字符。 */
+function validateModelSwitchRequest(raw) {
+	if (!isObj(raw) || !ownKeysWithin(raw, [
+		"provider",
+		"model",
+		"reasoningEffort"
+	])) return {
+		ok: false,
+		reason: "invalid_body"
+	};
+	const { provider, model } = raw;
+	if (typeof provider !== "string" || !MODEL_ID_RE.test(provider)) return {
+		ok: false,
+		reason: "invalid_provider"
+	};
+	if (typeof model !== "string" || !MODEL_ID_RE.test(model)) return {
+		ok: false,
+		reason: "invalid_model"
+	};
+	let reasoningEffort;
+	if (raw.reasoningEffort !== void 0) {
+		if (typeof raw.reasoningEffort !== "string" || !MODEL_ID_RE.test(raw.reasoningEffort)) return {
+			ok: false,
+			reason: "invalid_reasoning_effort"
+		};
+		reasoningEffort = raw.reasoningEffort;
+	}
+	return {
+		ok: true,
+		value: {
+			provider,
+			model,
+			...reasoningEffort ? { reasoningEffort } : {}
+		}
+	};
+}
 // src/host/web-routes.ts
 const SECURITY_HEADERS = {
 	"Cache-Control": "no-store",
@@ -5644,10 +6062,16 @@ const SECURITY_HEADERS = {
 	"Referrer-Policy": "no-referrer",
 	"Content-Type": "application/json; charset=utf-8"
 };
-function sendJson(res, status, body, headOnly = false) {
+const WRITE_ROUTES = /* @__PURE__ */ new Set([
+	"/config",
+	"/model",
+	"/feedback"
+]);
+function sendJson(res, status, body, headOnly = false, extraHeaders = {}) {
 	const text = JSON.stringify(body);
 	res.statusCode = status;
 	for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+	for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
 	res.end(headOnly ? "" : text);
 }
 function header(req, name) {
@@ -5675,15 +6099,128 @@ function isCrossSite(req) {
 	}
 	return false;
 }
+/** 读取有上限的 JSON 请求体：超出上限立即 413，解析失败 400，不缓存原文。 */
+async function readJsonBody(req, maxBytes) {
+	if (!header(req, "content-type").trim().toLowerCase().startsWith("application/json")) return {
+		ok: false,
+		status: 415,
+		code: "unsupported_media_type"
+	};
+	const contentLength = header(req, "content-length").trim();
+	if (contentLength) {
+		const n = Number(contentLength);
+		if (!Number.isFinite(n) || n < 0) return {
+			ok: false,
+			status: 400,
+			code: "bad_request"
+		};
+		if (n > maxBytes) {
+			req.resume();
+			return {
+				ok: false,
+				status: 413,
+				code: "payload_too_large"
+			};
+		}
+	}
+	const chunks = [];
+	let size = 0;
+	try {
+		for await (const raw of req) {
+			const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw));
+			size += chunk.length;
+			if (size > maxBytes) {
+				req.resume();
+				return {
+					ok: false,
+					status: 413,
+					code: "payload_too_large"
+				};
+			}
+			chunks.push(chunk);
+		}
+	} catch {
+		return {
+			ok: false,
+			status: 400,
+			code: "bad_request"
+		};
+	}
+	const text = Buffer.concat(chunks).toString("utf8");
+	if (!text.trim()) return {
+		ok: false,
+		status: 400,
+		code: "empty_body"
+	};
+	try {
+		return {
+			ok: true,
+			value: JSON.parse(text)
+		};
+	} catch {
+		return {
+			ok: false,
+			status: 400,
+			code: "invalid_json"
+		};
+	}
+}
+function errorCode(err) {
+	const code = err?.code;
+	return typeof code === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(code) ? code : "unavailable";
+}
+const KNOWN_ERROR_STATUS = {
+	unknown_kb: 400,
+	invalid_patch: 400,
+	bad_request: 400,
+	invalid_body: 400,
+	invalid_json: 400,
+	empty_body: 400,
+	empty_patch: 400,
+	settings_rejected: 400,
+	settings_readonly: 403,
+	settings_conflict: 409,
+	model_unknown: 400,
+	model_switch_unavailable: 503,
+	model_unavailable: 503,
+	settings_unavailable: 503,
+	feedback_unavailable: 503
+};
+function mapErrorStatus(err) {
+	const code = errorCode(err);
+	const mapped = KNOWN_ERROR_STATUS[code];
+	if (mapped !== void 0) return mapped;
+	const status = err?.status;
+	if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) return status;
+	if (code === "AW_BAD_REQUEST") return 400;
+	if (code === "AW_NOT_FOUND") return 404;
+	return 503;
+}
 function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PREFIX, knownKbIds = () => BUILTIN_KNOWLEDGE_BASES.map((kb) => kb.id)) {
 	const prefix = normalizeRoutePrefix(routePrefix) ?? "/api/anic-wiki";
+	const readKnownKbIds = () => {
+		try {
+			const known = knownKbIds();
+			if (known.length > 0) return known;
+		} catch {}
+		return BUILTIN_KNOWLEDGE_BASES.map((item) => item.id);
+	};
+	const parseKnownKb = (raw) => {
+		const trimmed = raw.trim();
+		if (!trimmed || trimmed.toLowerCase() === "all") return { specified: false };
+		const normalized = normalizeKnowledgeBaseId(trimmed);
+		if (!normalized || !readKnownKbIds().includes(normalized)) return {
+			specified: true,
+			invalid: true
+		};
+		return {
+			specified: true,
+			kb: normalized
+		};
+	};
 	return async (req, res) => {
 		const method = (req.method ?? "GET").toUpperCase();
 		const headOnly = method === "HEAD";
-		if (method !== "GET" && !headOnly) {
-			sendJson(res, 405, { error: "method_not_allowed" });
-			return;
-		}
 		if (isCrossSite(req)) {
 			sendJson(res, 403, { error: "forbidden_origin" }, headOnly);
 			return;
@@ -5704,6 +6241,52 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 			sendJson(res, 404, { error: "not_found" }, headOnly);
 			return;
 		}
+		if (WRITE_ROUTES.has(sub)) {
+			if (method !== "POST") {
+				sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: "POST" });
+				return;
+			}
+			if (header(req, "x-anic-wiki-request").trim() !== "1") {
+				sendJson(res, 403, { error: "forbidden_write" });
+				return;
+			}
+			const body = await readJsonBody(req, WRITE_BODY_MAX_BYTES);
+			if (!body.ok) {
+				sendJson(res, body.status, { error: body.code });
+				return;
+			}
+			try {
+				if (sub === "/config") {
+					if (!services.updateConfig) {
+						sendJson(res, 503, { error: "settings_unavailable" });
+						return;
+					}
+					sendJson(res, 200, await services.updateConfig(body.value));
+					return;
+				}
+				if (sub === "/model") {
+					if (!services.switchModel) {
+						sendJson(res, 503, { error: "model_switch_unavailable" });
+						return;
+					}
+					sendJson(res, 200, await services.switchModel(body.value));
+					return;
+				}
+				if (!services.feedback) {
+					sendJson(res, 503, { error: "feedback_unavailable" });
+					return;
+				}
+				sendJson(res, 200, await services.feedback(body.value));
+				return;
+			} catch (err) {
+				sendJson(res, mapErrorStatus(err), { error: errorCode(err) });
+				return;
+			}
+		}
+		if (method !== "GET" && !headOnly) {
+			sendJson(res, 405, { error: "method_not_allowed" }, false, { Allow: "GET, HEAD" });
+			return;
+		}
 		try {
 			if (sub === "/status") {
 				sendJson(res, 200, await services.status(), headOnly);
@@ -5720,23 +6303,12 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 					return;
 				}
 				const limit = parseIntParam(url.searchParams.get("limit"), 5, 10);
-				const rawKb = (url.searchParams.get("kb") ?? "").trim();
-				let kb;
-				if (rawKb && rawKb.toLowerCase() !== "all") {
-					const normalized = normalizeKnowledgeBaseId(rawKb);
-					let known = [];
-					try {
-						known = knownKbIds();
-					} catch {
-						known = BUILTIN_KNOWLEDGE_BASES.map((item) => item.id);
-					}
-					if (!normalized || !known.includes(normalized)) {
-						sendJson(res, 400, { error: "unknown_kb" }, headOnly);
-						return;
-					}
-					kb = normalized;
+				const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+				if (parsedKb.invalid) {
+					sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+					return;
 				}
-				sendJson(res, 200, await services.search(rawQ, limit, kb), headOnly);
+				sendJson(res, 200, await services.search(rawQ, limit, parsedKb.kb), headOnly);
 				return;
 			}
 			if (sub === "/recall") {
@@ -5749,15 +6321,33 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 				sendJson(res, 200, await services.proposals(limit), headOnly);
 				return;
 			}
-			sendJson(res, 404, { error: "not_found" }, headOnly);
-		} catch (err) {
-			const code = err?.code;
-			if (code === "AW_BAD_REQUEST") {
-				sendJson(res, 400, { error: "bad_request" }, headOnly);
+			if (sub === "/kb") {
+				const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+				if (!parsedKb.kb || parsedKb.invalid) {
+					sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+					return;
+				}
+				if (!services.kb) {
+					sendJson(res, 503, { error: "unavailable" }, headOnly);
+					return;
+				}
+				const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
+				sendJson(res, 200, await services.kb(parsedKb.kb, limit), headOnly);
 				return;
 			}
-			if (code === "AW_NOT_FOUND") {
-				sendJson(res, 404, { error: "not_found" }, headOnly);
+			if (sub === "/settings") {
+				if (!services.settings) {
+					sendJson(res, 503, { error: "unavailable" }, headOnly);
+					return;
+				}
+				sendJson(res, 200, await services.settings(), headOnly);
+				return;
+			}
+			sendJson(res, 404, { error: "not_found" }, headOnly);
+		} catch (err) {
+			const status = mapErrorStatus(err);
+			if (status === 400 || status === 404) {
+				sendJson(res, status, { error: status === 404 ? "not_found" : "bad_request" }, headOnly);
 				return;
 			}
 			sendJson(res, 503, { error: "unavailable" }, headOnly);
@@ -5776,7 +6366,7 @@ function registerWebRoutes(webServer, handler, logger, routePrefix = ROUTE_PREFI
 		});
 		return typeof d === "function" ? d : () => void 0;
 	} catch (err) {
-		logger?.warn?.(`anic-wiki: 只读 Web 路由注册失败：${err instanceof Error ? err.message : String(err)}`);
+		logger?.warn?.(`anic-wiki: Web API 路由注册失败：${err instanceof Error ? err.message : String(err)}`);
 		return () => void 0;
 	}
 }
@@ -5810,6 +6400,56 @@ function mountReadonlyUiRoutes(opts) {
 		} catch {}
 		unmount();
 	};
+}
+// src/host/runtime-ui.ts
+/**
+* 运行期 Web UI 路由挂载装配：把只读查询与受控设置服务注入同源 HTTP 路由。
+* 职责：webServer 存在时挂载 /api/anic-wiki/*，返回清理函数；缺失时静默跳过。
+* 边界：不直接实现路由读写逻辑（见 web-routes.ts / console-service.ts）。
+* 失败模式：webServer 缺失或挂载抛错只记录告警，不阻塞插件激活。
+* 质量属性：FR-28、FR-31、COMPAT-02、REL-05、MNT-01。
+*/
+/** 挂载只读 + 受控写 UI 路由；返回 disposer 或 undefined（无 webServer/未挂载）。 */
+function mountRuntimeUiRoutes(deps) {
+	let webServer;
+	try {
+		webServer = getService(deps.ctx, "webServer");
+	} catch {
+		return;
+	}
+	if (!webServer) return void 0;
+	return mountReadonlyUiRoutes({
+		ctx: deps.ctx,
+		webServer,
+		logger: deps.logger,
+		prefix: deps.routePrefix,
+		enabled: deps.enabled,
+		knownKbIds: deps.knownKbIds,
+		services: {
+			status: () => deps.status(),
+			search: async (query, limit, kb) => {
+				return (await deps.recall.searchEvidence(query, {
+					topK: Math.min(limit, deps.maxSearchResults()),
+					mode: "auto",
+					...kb ? { kbIds: [kb] } : {}
+				})).dto;
+			},
+			recall: async (limit) => ({ items: deps.recall.listTraces(Math.max(1, Math.min(limit, 10))) }),
+			proposals: async (limit) => {
+				const all = await deps.proposals.listAll();
+				return {
+					items: await deps.proposals.metadataForUi(limit, all),
+					truncated: all.length > limit,
+					degraded: []
+				};
+			},
+			kb: (kbId, limit) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit),
+			settings: () => deps.consoleService.readSettingsSnapshot(),
+			updateConfig: (body) => deps.consoleService.updateConfig(body),
+			switchModel: (body) => deps.consoleService.switchModel(body),
+			feedback: (body) => Promise.resolve(deps.consoleService.submitFeedback(body))
+		}
+	});
 }
 // src/host/settings-adapter.ts
 /**
@@ -6080,7 +6720,7 @@ function startQueueWorker(deps) {
 }
 // src/host/llm-adapter.ts
 const LLM_TIMEOUT_MS = 2e4;
-const MAX_SUMMARY_CHARS = 200;
+const MAX_SUMMARY_CHARS$1 = 200;
 const MAX_FACT_CHARS = 180;
 const MAX_DETAIL_CHARS = 240;
 function asString(value) {
@@ -6213,7 +6853,7 @@ var HostLlmAdapter = class {
 		};
 		const payload = {
 			title: cleanInline(request.title, 80),
-			summary: cleanInline(request.summary, MAX_SUMMARY_CHARS),
+			summary: cleanInline(request.summary, MAX_SUMMARY_CHARS$1),
 			facts: request.facts.map((f) => cleanInline(f, MAX_FACT_CHARS)),
 			sources: request.sources.slice(0, 24),
 			relatedPageIds: request.relatedPageIds.slice(0, 12)
@@ -6240,7 +6880,7 @@ var HostLlmAdapter = class {
 			ok: false,
 			reason: "invalid_shape"
 		};
-		const summary = typeof summaryRaw === "string" ? cleanInline(summaryRaw, MAX_SUMMARY_CHARS) : "";
+		const summary = typeof summaryRaw === "string" ? cleanInline(summaryRaw, MAX_SUMMARY_CHARS$1) : "";
 		let facts;
 		if (parsed.facts !== void 0) {
 			if (!Array.isArray(parsed.facts) || parsed.facts.some((f) => typeof f !== "string") || parsed.facts.length !== payload.facts.length) return {
@@ -6629,6 +7269,24 @@ function createObservabilityRuntime(opts) {
 // src/host/publisher.ts
 function createProposalPublisher(deps) {
 	const { approval, proposals, wiki, now, emit } = deps;
+	/** 状态回写短暂重试（Windows 原子 rename 遇瞬时占用）；仍失败则记 error 事件，不回滚已提交页面。 */
+	const markStatus = async (proposalId, status) => {
+		let lastErr;
+		for (let attempt = 0; attempt < 3; attempt += 1) try {
+			await proposals.updateStatus(proposalId, status);
+			return;
+		} catch (err) {
+			lastErr = err;
+			if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+		}
+		emit({
+			ts: now().toISOString(),
+			type: "error",
+			scope: "proposal_status",
+			code: lastErr?.code ?? "AW_INTERNAL",
+			proposalId
+		});
+	};
 	return async (proposal, hostExec) => {
 		const outcome = await approval.request({
 			proposalId: proposal.proposalId,
@@ -6653,7 +7311,7 @@ function createProposalPublisher(deps) {
 			};
 		}
 		if (outcome === "denied") {
-			await proposals.updateStatus(proposal.proposalId, "denied").catch(() => void 0);
+			await markStatus(proposal.proposalId, "denied");
 			emit({
 				ts: now().toISOString(),
 				type: "approval",
@@ -6668,7 +7326,7 @@ function createProposalPublisher(deps) {
 		}
 		try {
 			const committed = await wiki.commit(proposal, now().toISOString());
-			await proposals.updateStatus(proposal.proposalId, "committed").catch(() => void 0);
+			await markStatus(proposal.proposalId, "committed");
 			emit({
 				ts: now().toISOString(),
 				type: "approval",
@@ -6784,6 +7442,381 @@ function createStatusProvider(deps) {
 			}
 		};
 	};
+}
+// src/host/console-model.ts
+const MAX_NAME_CHARS$1 = 200;
+/** 清理单行文本并截断（去除控制字符、折叠首尾空白），为空返回 undefined。 */
+function field(value, max = MAX_NAME_CHARS$1) {
+	if (typeof value !== "string") return void 0;
+	let out = "";
+	for (const ch of value) {
+		const code = ch.codePointAt(0) ?? 0;
+		out += code < 32 && code !== 9 && code !== 10 && code !== 13 || code === 127 ? " " : ch;
+		if (out.length >= max * 2) break;
+	}
+	const text = out.trim().slice(0, max);
+	return text ? text : void 0;
+}
+function sameSelection(a, b) {
+	return a.provider === b.provider && a.model === b.model && (a.reasoningEffort ?? void 0) === (b.reasoningEffort ?? void 0);
+}
+function sanitizeSelection(raw) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const rec = raw;
+	const provider = field(rec.provider, 128);
+	const model = field(rec.model, 128);
+	if (!provider || !model) return null;
+	const reasoningEffort = field(rec.reasoningEffort, 128);
+	return {
+		provider,
+		model,
+		...reasoningEffort ? { reasoningEffort } : {}
+	};
+}
+function parseModelEntry(rawModel) {
+	if (!rawModel || typeof rawModel !== "object") return null;
+	const model = rawModel;
+	const modelId = field(model.id, 128);
+	const modelName = field(model.name, MAX_NAME_CHARS$1);
+	if (!modelId || !modelName) return null;
+	const reasoning = model.reasoning && typeof model.reasoning === "object" ? model.reasoning : void 0;
+	const efforts = [];
+	if (reasoning && Array.isArray(reasoning.efforts)) for (const rawEffort of reasoning.efforts) {
+		if (!rawEffort || typeof rawEffort !== "object") continue;
+		const effort = rawEffort;
+		const effortId = field(effort.id, 64);
+		const effortName = field(effort.name, 120);
+		if (effortId && effortName) efforts.push({
+			id: effortId,
+			name: effortName
+		});
+	}
+	const defaultEffort = field(reasoning?.defaultEffort, 64);
+	const description = field(model.description, 500);
+	return {
+		id: modelId,
+		name: modelName,
+		...description ? { description } : {},
+		reasoningEfforts: efforts,
+		...defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}
+	};
+}
+function parseCatalog(rawCatalog) {
+	const groups = [];
+	const failures = [];
+	if (!rawCatalog || typeof rawCatalog !== "object") return {
+		groups,
+		failures
+	};
+	const rec = rawCatalog;
+	if (Array.isArray(rec.groups)) for (const rawGroup of rec.groups) {
+		if (!rawGroup || typeof rawGroup !== "object") continue;
+		const group = rawGroup;
+		const id = field(group.id, 128);
+		const name = field(group.name, MAX_NAME_CHARS$1);
+		if (!id || !name || !Array.isArray(group.models)) continue;
+		const models = group.models.map(parseModelEntry).filter((m) => m !== null);
+		if (models.length > 0) groups.push({
+			id,
+			name,
+			models
+		});
+	}
+	if (Array.isArray(rec.failures)) for (const rawFailure of rec.failures) {
+		if (!rawFailure || typeof rawFailure !== "object") continue;
+		const failure = rawFailure;
+		const id = field(failure.id, 128);
+		const name = field(failure.name, MAX_NAME_CHARS$1);
+		const message = field(failure.message, 300) ?? "模型目录加载失败";
+		if (id && name) failures.push({
+			id,
+			name,
+			message
+		});
+	}
+	return {
+		groups: groups.slice(0, 32),
+		failures: failures.slice(0, 16)
+	};
+}
+/** 读取宿主默认模型与可用模型目录；能力缺失/目录为空时诚实降级。 */
+async function readModelSettings(ctx) {
+	const defaultModel = getService(ctx, "agentDefaultModel");
+	const current = sanitizeSelection(defaultModel?.currentSelection?.());
+	const canSwitch = Boolean(defaultModel && typeof defaultModel.saveSelection === "function");
+	const controller = getService(ctx, "modelController");
+	let rawCatalog;
+	if (controller && typeof controller.catalog === "function") try {
+		rawCatalog = await controller.catalog();
+	} catch {
+		rawCatalog = void 0;
+	}
+	const { groups, failures } = parseCatalog(rawCatalog);
+	return {
+		canSwitch,
+		reason: canSwitch ? "ok" : "model_switch_unavailable",
+		current,
+		groups,
+		failures
+	};
+}
+// src/host/console-ns.ts
+/**
+* 宿主设置命名空间发现与可写性判断（受控设置服务协作模块）。
+* 职责：从 settings.describe({redactSecrets:true}) 中识别本插件命名空间并判断部署可写性。
+* 边界：只读 describe；不打印/返回配置值或凭据，不修改宿主设置。
+* 失败模式：服务缺失/describe 抛错返回 settings_unavailable；找不到命名空间返回 namespace_missing。
+* 质量属性：FR-31、COMPAT-02、SEC-03。
+*/
+/** 宿主 settings.describe 中匹配本插件命名空间：优先 id 含 anic-wiki，其次按可辨识配置形状。 */
+function looksLikeAnicWikiValue(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const rec = value;
+	return typeof rec.compilation === "object" && rec.compilation !== null && typeof rec.knowledgeBases === "object" && rec.knowledgeBases !== null && typeof rec.recall === "object" && rec.recall !== null && typeof rec.governance === "object" && rec.governance !== null && typeof rec.ui === "object" && rec.ui !== null;
+}
+function readSettingsService(ctx) {
+	return getService(ctx, "settings");
+}
+function findNamespace(settings) {
+	if (!settings) return {
+		writable: false,
+		reason: "settings_unavailable"
+	};
+	let described;
+	try {
+		if (typeof settings.describe !== "function") return {
+			writable: false,
+			reason: "settings_unavailable"
+		};
+		described = settings.describe({ redactSecrets: true });
+	} catch {
+		return {
+			writable: false,
+			reason: "settings_unavailable"
+		};
+	}
+	if (!Array.isArray(described)) return {
+		writable: false,
+		reason: "namespace_missing"
+	};
+	const candidates = described.filter((item) => {
+		if (!item || typeof item !== "object") return false;
+		const rec = item;
+		return (typeof rec.ns === "string" ? rec.ns.toLowerCase() : "").includes("anic-wiki") || looksLikeAnicWikiValue(rec.value);
+	});
+	if (candidates.length === 0) return {
+		writable: false,
+		reason: "namespace_missing"
+	};
+	const descriptor = candidates.find((item) => item.ns === "dsh-anic-wiki") ?? candidates[0];
+	if (!descriptor || typeof descriptor.ns !== "string" || typeof descriptor.revision !== "number") return {
+		writable: false,
+		reason: "namespace_missing"
+	};
+	if (typeof settings.update !== "function") return {
+		descriptor,
+		writable: false,
+		reason: "settings_unavailable"
+	};
+	if (described.length === 0) return {
+		descriptor,
+		writable: false,
+		reason: "settings_readonly"
+	};
+	return {
+		descriptor,
+		writable: true,
+		reason: "ok"
+	};
+}
+/** 从宿主 settings 描述符的可写性信号判断（不暴露内部路径）。 */
+function isWritableDescribe(settings, descriptor) {
+	try {
+		const anySettings = settings;
+		if (typeof anySettings.writable === "boolean" && !anySettings.writable) return false;
+		if (descriptor && descriptor.writable === false) return false;
+		return true;
+	} catch {
+		return false;
+	}
+}
+// src/host/console-service.ts
+const MAX_DETAIL_ITEMS = 50;
+const DEFAULT_DETAIL_ITEMS = 20;
+const MAX_TITLE_CHARS = 200;
+const MAX_SUMMARY_CHARS = 300;
+const MAX_NAME_CHARS = 200;
+const PAGE_TYPES = /* @__PURE__ */ new Set([
+	"entity",
+	"concept",
+	"comparison",
+	"project",
+	"query",
+	"daily",
+	"other"
+]);
+var ConsoleError = class extends Error {
+	status;
+	code;
+	reason;
+	constructor(status, code, reason) {
+		super(reason ?? code);
+		this.status = status;
+		this.code = code;
+		this.reason = reason;
+		this.name = "ConsoleError";
+	}
+};
+function clipText(value, max) {
+	if (typeof value !== "string") return "";
+	let out = "";
+	for (const ch of value) {
+		const code = ch.codePointAt(0) ?? 0;
+		out += code < 32 && code !== 9 && code !== 10 && code !== 13 || code === 127 ? " " : ch;
+		if (out.length >= max * 2) break;
+	}
+	return out.trim().slice(0, max);
+}
+function asPageType(value) {
+	return typeof value === "string" && PAGE_TYPES.has(value) ? value : "other";
+}
+function asFiniteInt(value, fallback = 0) {
+	return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
+}
+var ConsoleService = class {
+	deps;
+	constructor(deps) {
+		this.deps = deps;
+	}
+	descriptors() {
+		try {
+			const list = this.deps.descriptors();
+			if (list.length > 0) return list;
+		} catch {}
+		return [];
+	}
+	async getKnowledgeBaseDetail(kbIdRaw, limitRaw) {
+		const descriptors = this.descriptors();
+		const kbId = normalizeKnowledgeBaseId(kbIdRaw);
+		const descriptor = kbId ? descriptors.find((kb) => kb.id === kbId) : void 0;
+		if (!descriptor) throw new ConsoleError(400, "unknown_kb");
+		const limit = Math.max(1, Math.min(MAX_DETAIL_ITEMS, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : DEFAULT_DETAIL_ITEMS));
+		const [docList, pageList] = await Promise.all([this.deps.index.listDocuments().catch(() => []), this.deps.wiki.listPages().catch(() => [])]);
+		const docsInKb = docList.filter((doc) => documentKnowledgeBaseId(doc) === descriptor.id);
+		const pagesInKb = pageList.map((page) => page).filter((page) => pageKnowledgeBaseId({
+			type: typeof page.type === "string" ? page.type : "other",
+			...typeof page.kbId === "string" ? { kbId: page.kbId } : {}
+		}) === descriptor.id);
+		const summaries = buildKnowledgeBaseSummaries(descriptors, { [descriptor.id]: docsInKb.length }, { [descriptor.id]: pagesInKb.length });
+		const summary = summaries.find((item) => item.id === descriptor.id) ?? summaries[0];
+		if (!summary) throw new ConsoleError(400, "unknown_kb");
+		const pages = pagesInKb.map((page) => ({
+			pageId: clipText(page.pageId, 200),
+			title: clipText(page.title, MAX_TITLE_CHARS) || clipText(page.pageId, MAX_TITLE_CHARS),
+			type: asPageType(page.type),
+			summary: clipText(page.summary, MAX_SUMMARY_CHARS),
+			updated: clipText(page.updated, 64),
+			sources: Array.isArray(page.sources) ? Math.min(page.sources.length, 9999) : 0
+		})).filter((page) => page.pageId !== "").sort((a, b) => a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.pageId.localeCompare(b.pageId));
+		const documents = docsInKb.map((doc) => ({
+			docId: clipText(doc.docId, 200),
+			sourceName: clipText(doc.sourceName, MAX_NAME_CHARS) || "未命名文档",
+			chunkCount: asFiniteInt(doc.chunkCount),
+			importedAt: clipText(doc.importedAt, 64)
+		})).filter((doc) => doc.docId !== "").sort((a, b) => a.importedAt < b.importedAt ? 1 : a.importedAt > b.importedAt ? -1 : a.docId.localeCompare(b.docId));
+		const configuredDefault = normalizeKnowledgeBaseId(this.deps.config.knowledgeBases.defaultWrite);
+		const scope = this.deps.config.knowledgeBases.recallScope ?? [];
+		const recallScopeAll = scope.length === 0;
+		return {
+			kb: summary,
+			isDefaultWrite: configuredDefault === descriptor.id,
+			inRecallScope: recallScopeAll || scope.includes(descriptor.id),
+			recallScopeAll,
+			pages: pages.slice(0, limit),
+			documents: documents.slice(0, limit),
+			truncated: pages.length > limit || documents.length > limit,
+			degraded: Array.from(new Set(this.deps.degraded()))
+		};
+	}
+	async readSettingsSnapshot() {
+		const settings = readSettingsService(this.deps.ctx);
+		const found = findNamespace(settings);
+		const writable = found.descriptor ? isWritableDescribe(settings, found.descriptor) : false;
+		const editable = found.reason === "ok" && writable;
+		return {
+			editable,
+			settingsReason: editable ? "ok" : found.reason === "ok" ? "settings_readonly" : found.reason,
+			...found.descriptor ? { revision: found.descriptor.revision } : {},
+			degraded: Array.from(new Set(this.deps.degraded())),
+			config: buildSettingsConfigDto(this.deps.config, this.descriptors()),
+			model: await readModelSettings(this.deps.ctx)
+		};
+	}
+	async updateConfig(rawBody) {
+		const settings = readSettingsService(this.deps.ctx);
+		if (!settings || typeof settings.update !== "function" || typeof settings.describe !== "function") throw new ConsoleError(503, "settings_unavailable");
+		const found = findNamespace(settings);
+		if (found.reason === "settings_unavailable") throw new ConsoleError(503, "settings_unavailable");
+		if (found.reason !== "ok" || !found.descriptor) throw new ConsoleError(400, found.reason === "namespace_missing" ? "settings_unavailable" : found.reason);
+		if (!isWritableDescribe(settings, found.descriptor)) throw new ConsoleError(400, "settings_readonly");
+		if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody) || !Number.isInteger(rawBody.expectedRevision) || rawBody.expectedRevision < 0) throw new ConsoleError(400, "invalid_body");
+		const expectedRevision = rawBody.expectedRevision;
+		const parsed = validateSettingsPatch(rawBody, this.descriptors().map((kb) => kb.id));
+		if (!parsed.ok) throw new ConsoleError(400, parsed.reason === "unknown_kb" ? "unknown_kb" : "invalid_patch", parsed.reason);
+		try {
+			await settings.update(found.descriptor.ns, parsed.value, expectedRevision);
+		} catch (err) {
+			if (err?.code === "SETTINGS_CONFLICT") throw new ConsoleError(409, "settings_conflict");
+			const message = err instanceof Error ? err.message : String(err);
+			this.deps.logger?.warn?.(`anic-wiki: 配置更新被宿主拒绝：${message.slice(0, 160)}`);
+			throw new ConsoleError(400, "settings_rejected", message.slice(0, 160));
+		}
+		return this.readSettingsSnapshot();
+	}
+	async switchModel(rawBody) {
+		const parsed = validateModelSwitchRequest(rawBody);
+		if (!parsed.ok) throw new ConsoleError(400, parsed.reason === "invalid_body" ? "invalid_body" : "model_unknown", parsed.reason);
+		const defaultModel = getService(this.deps.ctx, "agentDefaultModel");
+		if (!defaultModel || typeof defaultModel.saveSelection !== "function") throw new ConsoleError(503, "model_switch_unavailable");
+		const modelSettings = await readModelSettings(this.deps.ctx);
+		const group = modelSettings.groups.find((item) => item.id === parsed.value.provider);
+		const model = group?.models.find((item) => item.id === parsed.value.model);
+		if (!group || !model) throw new ConsoleError(400, modelSettings.groups.length === 0 ? "model_unavailable" : "model_unknown");
+		let reasoningEffort = parsed.value.reasoningEffort;
+		if (reasoningEffort !== void 0) {
+			if (!model.reasoningEfforts.some((effort) => effort.id === reasoningEffort)) throw new ConsoleError(400, "model_unknown", "invalid_reasoning_effort");
+		} else if (model.defaultReasoningEffort !== void 0) reasoningEffort = model.defaultReasoningEffort;
+		const desired = {
+			provider: group.id,
+			model: model.id,
+			...reasoningEffort ? { reasoningEffort } : {}
+		};
+		try {
+			await defaultModel.saveSelection(desired);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			this.deps.logger?.warn?.(`anic-wiki: 默认模型保存失败：${message.slice(0, 160)}`);
+			throw new ConsoleError(503, "model_switch_unavailable");
+		}
+		const after = sanitizeSelection(defaultModel.currentSelection?.());
+		if (!after || !sameSelection(after, desired)) throw new ConsoleError(503, "model_switch_unavailable");
+		return { current: after };
+	}
+	submitFeedback(rawBody) {
+		const parsed = validateFeedbackRequest(rawBody);
+		if (!parsed.ok) throw new ConsoleError(400, parsed.reason === "invalid_body" ? "invalid_body" : "bad_request", parsed.reason);
+		const rec = this.deps.governance.recordFeedback(parsed.value.kind, parsed.value.targetId, parsed.value.note ?? "");
+		return {
+			recorded: true,
+			kind: rec.kind,
+			targetId: rec.targetId,
+			noteHash: rec.noteHash,
+			createdAt: rec.createdAt
+		};
+	}
+};
+function createConsoleService(deps) {
+	return new ConsoleService(deps);
 }
 // src/host/session-records.ts
 /**
@@ -8175,6 +9208,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 				await publishProposal(proposal);
 			} catch (err) {
 				logger.warn?.(`anic-wiki: 捕获提案提交失败：${err instanceof Error ? err.message : String(err)}`);
+				throw err;
 			}
 		}
 	});
@@ -8207,6 +9241,16 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		hostVersion: () => hostVersion(ctx),
 		tools: () => ({ ...toolStats }),
 		knowledgeBases: kbDescriptors
+	});
+	const consoleService = createConsoleService({
+		ctx,
+		config: cfg,
+		descriptors: kbDescriptors,
+		index,
+		wiki,
+		governance,
+		degraded: degradedNow,
+		logger
 	});
 	const runtime = {
 		version: PLUGIN_VERSION,
@@ -8273,36 +9317,19 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 	} catch (err) {
 		logger.warn?.(`anic-wiki: systemPrompt.context 注册失败：${err instanceof Error ? err.message : String(err)}`);
 	}
-	if (probe.present.webServer) {
-		const webServer = getService(ctx, "webServer");
-		if (webServer) disposers.push(mountReadonlyUiRoutes({
-			ctx,
-			webServer,
-			logger,
-			prefix: () => cfg.ui.routePrefix,
-			enabled: () => cfg.ui.enabled,
-			knownKbIds: () => kbDescriptors().map((kb) => kb.id),
-			services: {
-				status,
-				search: async (query, limit, kb) => {
-					return (await recall.searchEvidence(query, {
-						topK: Math.min(limit, cfg.ui.maxSearchResults),
-						mode: "auto",
-						...kb ? { kbIds: [kb] } : {}
-					})).dto;
-				},
-				recall: async (limit) => ({ items: recall.listTraces(Math.max(1, Math.min(limit, 10))) }),
-				proposals: async (limit) => {
-					const all = await proposals.listAll();
-					return {
-						items: await proposals.metadataForUi(limit, all),
-						truncated: all.length > limit,
-						degraded: []
-					};
-				}
-			}
-		}));
-	}
+	const uiDisposer = mountRuntimeUiRoutes({
+		ctx,
+		logger,
+		routePrefix: () => cfg.ui.routePrefix,
+		enabled: () => cfg.ui.enabled,
+		knownKbIds: () => kbDescriptors().map((kb) => kb.id),
+		status,
+		maxSearchResults: () => cfg.ui.maxSearchResults,
+		recall,
+		proposals,
+		consoleService
+	});
+	if (uiDisposer) disposers.push(uiDisposer);
 	const cleanup = async () => {
 		await session.dispose().catch(() => void 0);
 		await worker.stop().catch(() => void 0);

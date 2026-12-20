@@ -1,30 +1,32 @@
 /**
  * 工作台数据/生命周期控制器 Hook：状态、检索、召回、提案的加载、取消与轮询。
  * 职责：同源只读 API 调用、AbortController 取消过期请求、状态后台刷新合并、懒加载、上限热更新重跑。
- * 边界：不渲染 UI、不访问 DOM 结构；可注入 fetcher/prefix 用于测试；不 import node:*。
+ * 边界：不渲染 UI、不访问 DOM 结构；知识库详情与设置页状态由 useKbDetail / useConsoleSettings 协作；
+ * 可注入 fetcher/prefix 用于测试；不 import node:*。
  * 失败模式：错误归一为 {code, fix}，保留上次成功数据；卸载/重建中止全部在途请求且不再 setState。
  * 质量属性：FR-28、SEC-06、REL-05、MNT-01、PERF-03。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createUiApi, resolveUiPrefix, type UiFetcher } from "./api";
-import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
+import type { ProposalDto, RecallTraceDto, SearchResultDto } from "../shared/dto";
 import { MAX_QUERY_CHARS, UI_REFRESH_INTERVAL_MS } from "../contracts/constants";
 import { isValidRefreshIntervalMs } from "../shared/ui-api";
 import type { ErrorInfo } from "./views/ErrorBox";
 import type { WorkbenchTabId } from "./views/WorkbenchChrome";
-import { clampMaxResults, clockNow, isAbort, toErrorInfo } from "./workbench-utils";
+import { cancelController, clampMaxResults, isAbort, toErrorInfo } from "./workbench-utils";
+import { useKbDetail } from "./use-kb-detail";
+import { useConsoleSettings } from "./use-console-settings";
+import { useStatusPoll } from "./use-status-poll";
+
+export type { MutationOutcome } from "./workbench-utils";
 
 export interface WorkbenchDataProps {
   prefix?: string;
   refreshIntervalMs?: number;
   maxSearchResults?: number;
   fetcher?: UiFetcher;
-}
-
-function cancelController(ref: { current: AbortController | null }): void {
-  const ac = ref.current;
-  ref.current = null;
-  ac?.abort();
+  /** 初始页签；宿主设置分区直接打开“设置”。 */
+  initialTab?: WorkbenchTabId;
 }
 
 export function useWorkbench(props: WorkbenchDataProps = {}) {
@@ -37,15 +39,11 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     [props.prefix, props.fetcher],
   );
   const aliveRef = useRef(true);
-  const [tab, setTab] = useState<WorkbenchTabId>("status");
-
-  const [status, setStatus] = useState<StatusDto | null>(null);
-  const [statusErr, setStatusErr] = useState<ErrorInfo | null>(null);
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [statusUpdatedAt, setStatusUpdatedAt] = useState<string | null>(null);
+  const [tab, setTab] = useState<WorkbenchTabId>(props.initialTab ?? "status");
   const [manualRefreshing, setManualRefreshing] = useState(false);
-  const statusAbort = useRef<AbortController | null>(null);
-  const statusInFlight = useRef(false);
+  const statusPoll = useStatusPoll({ api, aliveRef, refreshMs });
+  const { status, statusErr, statusLoading, statusUpdatedAt, loadStatus, cancelStatus } =
+    statusPoll;
 
   const [query, setQuery] = useState("");
   const [searchLimit, setSearchLimit] = useState(() => Math.min(5, maxResults));
@@ -75,33 +73,16 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
   const [proposalKbFilter, setProposalKbFilter] = useState("all");
   const proposalAbort = useRef<AbortController | null>(null);
 
-  const loadStatus = useCallback(
-    async (showLoading = true) => {
-      if (!showLoading && statusInFlight.current) return;
-      cancelController(statusAbort);
-      const ac = new AbortController();
-      statusAbort.current = ac;
-      statusInFlight.current = true;
-      if (showLoading) setStatusLoading(true);
-      try {
-        const dto = await api.status(ac.signal);
-        if (ac.signal.aborted || !aliveRef.current) return;
-        setStatus(dto);
-        setStatusErr(null);
-        setStatusUpdatedAt(clockNow());
-      } catch (err) {
-        if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
-        setStatusErr(toErrorInfo(err));
-      } finally {
-        if (statusAbort.current === ac) {
-          statusAbort.current = null;
-          statusInFlight.current = false;
-          if (aliveRef.current) setStatusLoading(false);
-        }
-      }
-    },
-    [api],
-  );
+  const refreshStatusSilently = useCallback(() => {
+    void loadStatus(false);
+  }, [loadStatus]);
+  const kbState = useKbDetail({ api, aliveRef, tab, setTab, status });
+  const consoleState = useConsoleSettings({
+    api,
+    aliveRef,
+    tab,
+    onConfigSaved: refreshStatusSilently,
+  });
 
   const loadRecall = useCallback(
     async (limit: number = recallLimit) => {
@@ -151,68 +132,32 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     [api, proposalLimit],
   );
 
+  const { cancelKb } = kbState;
+  const { cancelSettings } = consoleState;
+
   // 挂载/卸载生命周期：卸载时中止全部在途请求并将控制器归零，避免在卸载后更新状态
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
-      cancelController(statusAbort);
-      statusInFlight.current = false;
+      cancelStatus();
       cancelController(searchAbort);
       cancelController(recallAbort);
       cancelController(proposalAbort);
+      cancelKb();
+      cancelSettings();
     };
-  }, []);
+  }, [cancelKb, cancelSettings, cancelStatus]);
 
-  // 初始状态加载（api 身份变化时重新加载）；与轮询/可见性监听分离，避免调刷新间隔打断检索
-  useEffect(() => {
-    void loadStatus(true);
-    return () => {
-      cancelController(statusAbort);
-      statusInFlight.current = false;
-    };
-  }, [loadStatus]);
-
-  // 周期刷新仅状态，页面隐藏时跳过；在途时合并后台请求，防止慢接口 + 短间隔形成请求风暴
-  useEffect(() => {
-    if (refreshMs <= 0) return undefined;
-    const onVisible = (): void => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        void loadStatus(false);
-      }
-    };
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      void loadStatus(false);
-    }, refreshMs);
-    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-      document.addEventListener("visibilitychange", onVisible);
-    }
-    return () => {
-      clearInterval(timer);
-      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
-        document.removeEventListener("visibilitychange", onVisible);
-      }
-    };
-  }, [loadStatus, refreshMs]);
-
-  // 懒加载：仅在首次切到对应页签且无数据、无在途请求、无错误时触发
+  // 懒加载：召回/提案仅在首次切到对应页签且无数据、无在途请求、无错误时触发
   useEffect(() => {
     if (tab === "recall" && recall === null && !recallLoading && !recallErr) void loadRecall();
     if (tab === "proposals" && proposals === null && !proposalLoading && !proposalErr) {
       void loadProposals();
     }
-  }, [
-    tab,
-    recall,
-    recallLoading,
-    recallErr,
-    proposals,
-    proposalLoading,
-    proposalErr,
-    loadRecall,
-    loadProposals,
-  ]);
+    // 依赖中仅放触发所需状态，函数引用变化由内部参数约束范围
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, recall, recallLoading, recallErr, proposals, proposalLoading, proposalErr]);
 
   const runSearch = (
     e?: FormEvent,
@@ -320,6 +265,11 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     const tasks: Array<Promise<unknown>> = [loadStatus(true)];
     if (tab === "recall" || recall !== null) tasks.push(loadRecall());
     if (tab === "proposals" || proposals !== null) tasks.push(loadProposals());
+    if (tab === "kb" || kbState.kbDetail !== null) {
+      tasks.push(kbState.loadKbDetail(kbState.selectedKbId, kbState.kbLimit));
+    }
+    if (tab === "settings" || consoleState.settingsData !== null)
+      tasks.push(consoleState.loadSettings());
     if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
       tasks.push(runSearch(undefined, { query: lastQuery, limit: searchLimit }));
     }
@@ -352,6 +302,22 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     searchInKb,
     runSearch,
     changeSearchLimit,
+    selectedKbId: kbState.selectedKbId,
+    kbDetail: kbState.kbDetail,
+    kbErr: kbState.kbErr,
+    kbLoading: kbState.kbLoading,
+    kbLimit: kbState.kbLimit,
+    openKbPage: kbState.openKbPage,
+    selectKb: kbState.selectKb,
+    changeKbLimit: kbState.changeKbLimit,
+    retryKb: kbState.retryKb,
+    settingsData: consoleState.settingsData,
+    settingsErr: consoleState.settingsErr,
+    settingsLoading: consoleState.settingsLoading,
+    retrySettings: consoleState.retrySettings,
+    saveConfig: consoleState.saveConfig,
+    switchModel: consoleState.switchModel,
+    submitFeedback: consoleState.submitFeedback,
     retryStatus: () => void loadStatus(true),
     retrySearch: () => void runSearch(undefined, { query: lastQuery || query, limit: searchLimit }),
     recall,

@@ -7,6 +7,8 @@ import { createElement, useSyncExternalStore, type ComponentType } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import {
   AnicWikiMainPanel,
+  AnicWikiSettingsIcon,
+  AnicWikiSettingsSection,
   AnicWikiSidebarIcon,
   apply,
   inject,
@@ -14,6 +16,9 @@ import {
   PANEL_LABEL,
   PANEL_ORDER,
   PLUGIN_ID,
+  SETTINGS_SECTION_ID,
+  SETTINGS_SECTION_LABEL,
+  SETTINGS_SECTION_ORDER,
   type ClientPluginContext,
 } from "../../src/client/index";
 import type { ClientViewOptions } from "../../src/client/options";
@@ -128,15 +133,32 @@ function HookHost(props: {
 describe("left sidebar panel slot contract", () => {
   it("registers main + sidebar.panellist with one matching id and stable components", () => {
     const selectPanel = vi.fn();
-    const host = makeSlotsHost(["conversation.view", "main", "sidebar.panellist"], { selectPanel });
+    const host = makeSlotsHost(
+      [
+        "conversation.view",
+        "main",
+        "sidebar.panellist",
+        "settings.section",
+        "settings.section.icon",
+      ],
+      { selectPanel },
+    );
     const cleanup = apply(host.ctx, {});
     expect(inject).toEqual(["slots"]);
     expect(PLUGIN_ID).toBe("dsh-anic-wiki");
-    expect(host.injectCalls).toEqual(["conversation.view", "main", "sidebar.panellist"]);
+    expect(host.injectCalls).toEqual([
+      "conversation.view",
+      "main",
+      "sidebar.panellist",
+      "settings.section",
+      "settings.section.icon",
+    ]);
     expect(host.entries.map((e) => e.slot)).toEqual([
       "conversation.view",
       "main",
       "sidebar.panellist",
+      "settings.section",
+      "settings.section.icon",
     ]);
     const main = host.bySlot("main")!;
     expect(main.entry).toMatchObject({ name: "main", key: PANEL_ID });
@@ -161,6 +183,27 @@ describe("left sidebar panel slot contract", () => {
     expect((row.entry.label as () => string)()).toBe(PANEL_LABEL);
     expect(row.component).toBe(AnicWikiSidebarIcon);
     expect(row.entry).not.toHaveProperty("inject");
+
+    const section = host.bySlot("settings.section")!;
+    expect(section.entry).toMatchObject({
+      name: "settings.section",
+      id: SETTINGS_SECTION_ID,
+      order: SETTINGS_SECTION_ORDER,
+    });
+    expect((section.entry.label as () => string)()).toBe(SETTINGS_SECTION_LABEL);
+    expect(section.component).toBe(AnicWikiSettingsSection);
+    const settingsInjected = (
+      section.entry.inject as () => { hooks: { viewOptions: ViewOptionsSourceLike } }
+    )();
+    expect(settingsInjected.hooks.viewOptions.getSnapshot()).toEqual(
+      injected.hooks.viewOptions.getSnapshot(),
+    );
+    const icon = host.bySlot("settings.section.icon")!;
+    expect(icon.entry).toMatchObject({
+      name: "settings.section.icon",
+      id: SETTINGS_SECTION_ID,
+    });
+    expect(icon.component).toBe(AnicWikiSettingsIcon);
     expect(() => cleanup?.()).not.toThrow();
   });
 

@@ -241,6 +241,11 @@ export class CaptureQueue {
     try {
       const existingProposal = await this.deps.proposals.findByOriginRef(item.key);
       if (existingProposal) {
+        // 上次提交失败后队列条目会重试：对仍 pending 的既有提案重新走一次审批/提交；
+        // 已提交/已拒绝或审批不可用后队列已完成的情况不重复发布。
+        if (existingProposal.status === "pending" && this.deps.onProposal) {
+          await this.deps.onProposal(existingProposal);
+        }
         await this.deps.queue.complete(item.key);
         this.emit({ type: "capture", outcome: "duplicate", reason: "proposal_exists" });
         return true;

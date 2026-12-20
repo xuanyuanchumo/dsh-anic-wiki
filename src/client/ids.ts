@@ -11,3 +11,7 @@ export const VIEW_ORDER = 60;
 export const PANEL_ID = "dsh-anic-wiki";
 export const PANEL_LABEL = "Anic Wiki 知识库";
 export const PANEL_ORDER = 70;
+/** DSH 官方设置面板与插件页的 Anic Wiki 设置分区 id（settings.section / settings.section.icon 共用）。 */
+export const SETTINGS_SECTION_ID = "anic-wiki";
+export const SETTINGS_SECTION_LABEL = "Anic Wiki 知识库设置";
+export const SETTINGS_SECTION_ORDER = 80;

@@ -26,6 +26,26 @@ export type ProposalPublisher = (
 
 export function createProposalPublisher(deps: PublisherDeps): ProposalPublisher {
   const { approval, proposals, wiki, now, emit } = deps;
+  /** 状态回写短暂重试（Windows 原子 rename 遇瞬时占用）；仍失败则记 error 事件，不回滚已提交页面。 */
+  const markStatus = async (proposalId: string, status: "denied" | "committed"): Promise<void> => {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await proposals.updateStatus(proposalId, status);
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+      }
+    }
+    emit({
+      ts: now().toISOString(),
+      type: "error",
+      scope: "proposal_status",
+      code: (lastErr as { code?: string } | null)?.code ?? "AW_INTERNAL",
+      proposalId,
+    });
+  };
   return async (proposal, hostExec) => {
     const outcome = await approval.request(
       {
@@ -53,7 +73,7 @@ export function createProposalPublisher(deps: PublisherDeps): ProposalPublisher 
       };
     }
     if (outcome === "denied") {
-      await proposals.updateStatus(proposal.proposalId, "denied").catch(() => undefined);
+      await markStatus(proposal.proposalId, "denied");
       emit({
         ts: now().toISOString(),
         type: "approval",
@@ -64,7 +84,7 @@ export function createProposalPublisher(deps: PublisherDeps): ProposalPublisher 
     }
     try {
       const committed = await wiki.commit(proposal, now().toISOString());
-      await proposals.updateStatus(proposal.proposalId, "committed").catch(() => undefined);
+      await markStatus(proposal.proposalId, "committed");
       emit({
         ts: now().toISOString(),
         type: "approval",

@@ -364,6 +364,8 @@ declare class FileGuard {
   atomicWrite(file: string, content: string | Uint8Array, options?: {
     maxBytes?: number;
   }): Promise<void>;
+  /** Windows 上杀毒/并发读取可能瞬时占用目标文件：rename 遇 EPERM/EACCES/EBUSY 短暂退避重试（≤4 次）。 */
+  private renameWithRetry;
   /** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
   remove(file: string): Promise<void>;
   /** 递归删除受管目录（仅观测目录等内部清理）；拒绝符号链接目录。 */

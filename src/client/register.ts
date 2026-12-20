@@ -6,31 +6,30 @@
  */
 import type { ComponentType } from "react";
 import { createClientViewOptionsSource } from "./options";
-import { PANEL_ID, PANEL_LABEL, PANEL_ORDER, VIEW_ID, VIEW_ORDER, VIEW_TITLE } from "./ids";
-import { AnicWikiMainPanel, AnicWikiSidebarIcon, AnicWikiSlotView } from "./surfaces";
+import {
+  PANEL_ID,
+  PANEL_LABEL,
+  PANEL_ORDER,
+  SETTINGS_SECTION_ID,
+  SETTINGS_SECTION_LABEL,
+  SETTINGS_SECTION_ORDER,
+  VIEW_ID,
+  VIEW_ORDER,
+  VIEW_TITLE,
+} from "./ids";
+import {
+  AnicWikiMainPanel,
+  AnicWikiSettingsIcon,
+  AnicWikiSettingsSection,
+  AnicWikiSidebarIcon,
+  AnicWikiSlotView,
+} from "./surfaces";
 
-/** DSH 客户端 Cordis 服务依赖；layout 作为可选服务经 ctx.get 读取，缺失时不阻断。 */
-export const inject = ["slots"] as const;
+import { captureDisposer, disposeAll, errorText, warn, type MaybeDisposer } from "./register-utils";
+import type { ClientLayoutService, ClientPluginContext } from "./types";
 
-export interface ClientSlotsService {
-  inject?(slot: string, factory: () => unknown): unknown;
-  register?(entry: Record<string, unknown>, component: ComponentType<never>): unknown;
-}
-
-export interface ClientLayoutService {
-  selectPanel?(panelId: string | null): void;
-}
-
-export interface ClientPluginContext {
-  slots?: ClientSlotsService;
-  layout?: ClientLayoutService;
-  effect?(fn: () => unknown, label?: string): unknown;
-  logger?: { warn?(message: string): void };
-  get?(name: string): unknown;
-  [key: string]: unknown;
-}
-
-type MaybeDisposer = (() => void) | null | undefined;
+export { inject } from "./types";
+export type { ClientLayoutService, ClientPluginContext, ClientSlotsService } from "./types";
 
 export interface ClientViewConfig {
   ui?: {
@@ -48,22 +47,6 @@ export interface ClientViewConfig {
 interface RegistrationResult {
   ok: boolean;
   dispose?: MaybeDisposer;
-}
-
-function warn(ctx: ClientPluginContext, message: string): void {
-  try {
-    ctx.logger?.warn?.(message);
-  } catch {
-    /* 日志失败不影响 UI 降级 */
-  }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function captureDisposer(value: unknown): MaybeDisposer {
-  return typeof value === "function" ? (value as () => void) : undefined;
 }
 
 function resolveLayout(ctx: ClientPluginContext): ClientLayoutService | undefined {
@@ -257,14 +240,7 @@ export function registerGlobalPanel(
         closed = true;
         unmountSidebar();
         releaseMainEntry();
-        for (const d of [mainInjectDispose, sidebarInjectDispose]) {
-          if (!d) continue;
-          try {
-            d();
-          } catch {
-            /* 忽略重复清理 */
-          }
-        }
+        disposeAll([mainInjectDispose, sidebarInjectDispose]);
         source.dispose();
       };
     } else {
@@ -297,6 +273,58 @@ export function registerGlobalPanel(
 }
 
 /**
+ * DSH 官方设置面板分区注册：settings.section（内容）+ settings.section.icon（导航图标）。
+ * 两个槽位共用 id=anic-wiki；内容分区初始打开“设置”页。若宿主未声明设置槽位，slots.inject 不触发，
+ * 不影响会话页签/侧栏入口；任一注册异常仅 WARN，不阻断其他槽位。
+ */
+export function registerSettingsSection(
+  ctx: ClientPluginContext,
+  config?: unknown,
+): RegistrationResult {
+  const source = createClientViewOptionsSource(config);
+  const sectionEntry: Record<string, unknown> = {
+    name: "settings.section",
+    id: SETTINGS_SECTION_ID,
+    order: SETTINGS_SECTION_ORDER,
+    label: () => SETTINGS_SECTION_LABEL,
+    inject: () => ({ hooks: { viewOptions: source } }),
+  };
+  const iconEntry: Record<string, unknown> = {
+    name: "settings.section.icon",
+    id: SETTINGS_SECTION_ID,
+    order: SETTINGS_SECTION_ORDER,
+    label: () => VIEW_TITLE,
+  };
+  const sectionResult = registerSlotEntry(
+    ctx,
+    sectionEntry,
+    AnicWikiSettingsSection as ComponentType<never>,
+  );
+  const iconResult = registerSlotEntry(
+    ctx,
+    iconEntry,
+    AnicWikiSettingsIcon as ComponentType<never>,
+  );
+  const disposers = [sectionResult.dispose, iconResult.dispose].filter(
+    (d): d is () => void => typeof d === "function",
+  );
+  if (disposers.length === 0) {
+    source.dispose();
+    return { ok: false };
+  }
+  let disposed = false;
+  return {
+    ok: true,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      disposeAll(disposers.reverse());
+      source.dispose();
+    },
+  };
+}
+
+/**
  * Cordis 客户端插件主体：由真实 DSH 客户端模块加载器调用。
  * 返回幂等清理函数（注销宿主注册并释放配置观测源；slots.inject 的清理由宿主 fiber 管理）。
  */
@@ -306,11 +334,15 @@ export function apply(
 ): (() => void) | undefined {
   const viewResult = registerRealView(ctx, config);
   const panelResult = registerGlobalPanel(ctx, config);
+  const settingsResult = registerSettingsSection(ctx, config);
   if (!viewResult.ok) warn(ctx, "anic-wiki: 未发现可用的 conversation.view 插槽，会话页签不显示");
   if (!panelResult.ok) {
     warn(ctx, "anic-wiki: 未发现可用的 main/sidebar.panellist 插槽，左侧栏入口不显示");
   }
-  const disposers = [viewResult.dispose, panelResult.dispose].filter(
+  if (!settingsResult.ok) {
+    warn(ctx, "anic-wiki: 未发现可用的 settings.section 插槽，宿主设置分区不显示");
+  }
+  const disposers = [viewResult.dispose, panelResult.dispose, settingsResult.dispose].filter(
     (d): d is () => void => typeof d === "function",
   );
   if (disposers.length === 0) return undefined;
@@ -318,13 +350,7 @@ export function apply(
   const cleanup = (): void => {
     if (disposed) return;
     disposed = true;
-    for (const d of disposers.reverse()) {
-      try {
-        d();
-      } catch {
-        /* 清理失败不阻断其余清理 */
-      }
-    }
+    disposeAll(disposers.reverse());
   };
   if (typeof ctx.effect === "function") {
     try {

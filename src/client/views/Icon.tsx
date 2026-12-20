@@ -16,7 +16,9 @@ export type IconName =
   | "experience"
   | "project"
   | "custom"
-  | "kb";
+  | "kb"
+  | "settings"
+  | "feedback";
 
 const PATHS: Record<IconName, ReactNode> = {
   status: (
@@ -86,6 +88,20 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M12 4 4.5 8v8L12 20l7.5-4V8z" />
       <path d="M4.5 8 12 12l7.5-4M12 12v8" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="8" cy="17" r="2" />
+      <circle cx="10" cy="12" r="2" />
+    </>
+  ),
+  feedback: (
+    <>
+      <path d="M5 5.5h14v10H9l-4 3z" />
+      <path d="M8.5 9h7M8.5 12h4.5" />
     </>
   ),
 };

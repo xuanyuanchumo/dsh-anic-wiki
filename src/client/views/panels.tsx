@@ -4,6 +4,8 @@
  */
 export { ErrorBox, type ErrorInfo } from "./ErrorBox";
 export { StatusPanel, type StatusPanelProps } from "./StatusPanel";
+export { KnowledgeBasePanel, type KnowledgeBasePanelProps } from "./KnowledgeBasePanel";
+export { SettingsPanel, type SettingsPanelProps } from "./SettingsPanel";
 export { SearchPanel, type SearchPanelProps } from "./SearchPanel";
 export { RecallPanel, type RecallPanelProps } from "./RecallPanel";
 export { ProposalsPanel, type ProposalsPanelProps } from "./ProposalsPanel";

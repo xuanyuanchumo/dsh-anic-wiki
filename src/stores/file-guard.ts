@@ -197,7 +197,7 @@ export class FileGuard {
       await handle.sync();
       await handle.close();
       handle = undefined;
-      await fs.rename(tmp, abs);
+      await this.renameWithRetry(tmp, abs);
       try {
         const dirHandle = await fs.open(dir, "r");
         await dirHandle.sync().catch(() => undefined);
@@ -210,6 +210,24 @@ export class FileGuard {
       await fs.rm(tmp, { force: true }).catch(() => undefined);
       throw err;
     }
+  }
+
+  /** Windows 上杀毒/并发读取可能瞬时占用目标文件：rename 遇 EPERM/EACCES/EBUSY 短暂退避重试（≤4 次）。 */
+  private async renameWithRetry(tmp: string, abs: string): Promise<void> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        await fs.rename(tmp, abs);
+        return;
+      } catch (err) {
+        lastErr = err;
+        const code = (err as NodeJS.ErrnoException).code;
+        const transient = code === "EPERM" || code === "EACCES" || code === "EBUSY";
+        if (!transient || attempt === 3) break;
+        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+      }
+    }
+    throw lastErr;
   }
 
   /** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
