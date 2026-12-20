@@ -1510,6 +1510,20 @@ var ErrorBookStore = class {
 		if (entry.stage !== "verify_close") throw new DomainError("AW_BAD_REQUEST", "仅 verify_close 阶段可关闭", "先推进到 verify_close");
 		return this.advance(errorId, "closed", void 0, nowIso);
 	}
+	/** 复验通过：沿合法五阶段顺序推进至 verify_close 并关闭（已关闭条目直接返回）。 */
+	resolve(errorId, constraint, nowIso) {
+		let entry = this.require(errorId);
+		if (entry.stage === "closed") return { ...entry };
+		const fallback = constraint?.trim() || "复核通过：问题不再出现";
+		const step = (to, text) => {
+			if (ERROR_STAGES.indexOf(entry.stage) < ERROR_STAGES.indexOf(to)) entry = this.advance(errorId, to, text, nowIso);
+		};
+		step("attribute");
+		step("constrain", constraint?.trim() || entry.constraint.trim() || fallback);
+		step("inject");
+		step("verify_close", entry.constraint.trim() || fallback);
+		return this.close(errorId, nowIso);
+	}
 	/** 等待所有排队中的持久化写入完成；写入失败时抛出最近一次错误。 */
 	async flush() {
 		while (this.pending) await this.persistChain;
@@ -4576,11 +4590,12 @@ async function applyLlmEnhancement(args) {
 		degraded: true,
 		reason
 	});
-	if (!args.requested || args.llmEnabled !== true) return {
+	if (!args.requested) return {
 		summary: args.summary,
 		facts: args.facts,
 		degraded: false
 	};
+	if (args.llmEnabled !== true) return fallback("llm_disabled");
 	const llm = args.llm;
 	if (!llm?.available) return fallback("llm_unavailable");
 	const enhanced = await llm.enhanceCompile({
@@ -4653,6 +4668,128 @@ async function reviewCompiledDraft(args) {
 		suggestions
 	};
 }
+/** 证据引用格式：docId#chunkId[@contentHash16]；非法/缺失哈希时省略 @ 后缀。 */
+function formatEvidenceRef(evidence) {
+	const base = `${evidence.docId}#${evidence.chunkId}`;
+	const hash = evidence.contentHash;
+	return hash && /^[a-f0-9]{16,}$/i.test(hash) ? `${base}@${hash.slice(0, 16).toLowerCase()}` : base;
+}
+/** 正文引用格式（展示/反查契约固定为 docId#chunkId，不携带哈希后缀）。 */
+function formatCitationRef(evidence) {
+	return `${evidence.docId}#${evidence.chunkId}`;
+}
+function hasSubstance(text) {
+	return text.replace(/[\p{P}\p{S}\s]/gu, "").length >= 2;
+}
+function cleanFact(text) {
+	return truncateSafe(sanitizeUntrusted(text.replace(/\s+/g, " ").trim()), 180, "…");
+}
+function splitLine(line) {
+	let cleaned = line.trim();
+	if (!cleaned) return [];
+	if (cleaned.startsWith("```")) return [];
+	if (/^#{1,6}\s+/.test(cleaned)) return [];
+	if (/^\|?[\s:|-]+\|?$/.test(cleaned)) return [];
+	cleaned = cleaned.replace(/^(?:[-*+]|\d+[.)])\s+/, "").trim();
+	if (!cleaned) return [];
+	return cleaned.split(/(?<=[。！？!?；;])\s*/u).map((part) => part.trim()).filter(hasSubstance);
+}
+function candidateFacts(content) {
+	const out = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const line of content.replace(/\r\n?/g, "\n").split("\n")) for (const sentence of splitLine(line)) {
+		const fact = cleanFact(sentence);
+		if (!fact || seen.has(fact)) continue;
+		seen.add(fact);
+		out.push(fact);
+	}
+	if (out.length === 0) {
+		const fallback = cleanFact(content.replace(/\r\n?/g, "\n").split("\n").filter((line) => !/^\s*#{1,6}\s+/.test(line) && !line.trim().startsWith("```")).join(" "));
+		if (fallback && hasSubstance(fallback)) out.push(fallback);
+	}
+	return out;
+}
+/**
+* 确定性要点抽取：按轮转顺序从各片段取句（保证每个片段先贡献一条），总计 ≤12 条；
+* 每条要点携带来源对象，供 LLM 等长回填后仍按位恢复 `[kb:docId#chunkId]` 引用。
+*/
+function extractEvidenceFacts(evidence, summary) {
+	const buckets = evidence.map((item) => candidateFacts(item.content).map((text) => ({
+		text,
+		source: item
+	})));
+	const entries = [];
+	const seen = /* @__PURE__ */ new Set();
+	let round = 0;
+	let progressed = true;
+	while (entries.length < 12 && progressed && round < 64) {
+		progressed = false;
+		for (let i = 0; i < buckets.length && entries.length < 12; i += 1) {
+			const candidate = buckets[i]?.[round];
+			if (!candidate) continue;
+			progressed = true;
+			if (seen.has(candidate.text)) continue;
+			seen.add(candidate.text);
+			entries.push(candidate);
+		}
+		round += 1;
+	}
+	if (entries.length === 0 && summary.trim()) {
+		const text = truncateSafe(sanitizeUntrusted(summary.replace(/\s+/g, " ").trim()), 240, "…");
+		if (text) entries.push({
+			text,
+			source: null
+		});
+	}
+	return {
+		entries,
+		facts: entries.map((entry) => entry.text),
+		sources: entries.map((entry) => entry.source)
+	};
+}
+/** 从证据 headingPath 取最末级标题，作为缺省标题/摘要的确定性来源。 */
+function deriveHeadingTitle(evidence) {
+	for (const item of evidence) {
+		const parts = (item.headingPath ?? "").split(">").map((part) => part.trim().replace(/^H[1-6]\s+/i, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+		const leaf = parts[parts.length - 1];
+		if (!leaf) continue;
+		const title = truncateSafe(sanitizeUntrusted(leaf), 80, "…").trim();
+		if (title) return title;
+	}
+}
+function selectRelatedPages(input) {
+	const max = Math.max(0, Math.min(5, Math.floor(input.max ?? 5)));
+	if (max === 0) return [];
+	const byId = new Map(input.pages.map((page) => [page.pageId, page]));
+	const chosen = [];
+	const add = (pageId) => {
+		if (chosen.length >= max) return;
+		if (pageId === input.excludePageId || chosen.includes(pageId)) return;
+		if (!byId.has(pageId)) return;
+		chosen.push(pageId);
+	};
+	for (const pageId of input.explicitPageIds ?? []) add(pageId);
+	if (chosen.length >= max) return chosen;
+	const terms = queryTerms(normalizeQuery(input.query).normalized);
+	if (terms.length === 0) return chosen;
+	const candidates = input.pages.filter((page) => page.pageId !== input.excludePageId && !chosen.includes(page.pageId) && pageKnowledgeBaseId(page) === input.kbId);
+	if (candidates.length === 0) return chosen;
+	const fields = candidates.map((page) => ({
+		pageId: page.pageId,
+		title: page.title,
+		aliases: page.aliases,
+		tags: page.tags,
+		summary: page.summary,
+		body: page.body
+	}));
+	const stats = buildCorpusStats(fields, terms);
+	const ranked = fields.map((field) => ({
+		pageId: field.pageId,
+		score: keywordScore(field, terms, stats)
+	})).filter((item) => item.score > 0).sort((a, b) => b.score - a.score || a.pageId.localeCompare(b.pageId));
+	for (const item of ranked) add(item.pageId);
+	return chosen;
+}
 // src/engines/compiler-validation.ts
 const PAGE_TYPES$1 = [
 	"entity",
@@ -4665,7 +4802,7 @@ const PAGE_TYPES$1 = [
 ];
 const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 const WIKILINK_REF_RE = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
-const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function issue(errorType, pageId, detail) {
 	return {
 		errorType,
@@ -4678,7 +4815,7 @@ function issue(errorType, pageId, detail) {
 async function validatePageDraft(draft, options = {}) {
 	const issues = [];
 	const pageId = draft.pageId;
-	if (!PAGE_ID_RE$1.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
+	if (!PAGE_ID_RE$2.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
 	if (draft.kbId !== void 0 && !KB_ID_PATTERN.test(draft.kbId)) issues.push(issue("malformed_ref", pageId, "kbId 非法"));
 	if (Buffer.byteLength(draft.body, "utf8") > 262144) issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
 	const needsSections = draft.type !== "daily" && draft.type !== "query";
@@ -4741,24 +4878,50 @@ var CompilerEngine = class {
 		const raw = this.deps.llmEnabled;
 		return typeof raw === "function" ? raw() === true : raw === true;
 	}
+	sourceChecker() {
+		const index = this.deps.index;
+		if (!index) return void 0;
+		return async (docId, chunkId, expectedHash) => {
+			const chunk = await index.getChunk(docId, chunkId);
+			if (!chunk) return false;
+			return !expectedHash || chunk.contentHash.slice(0, 16) === expectedHash.toLowerCase();
+		};
+	}
 	async compile(input) {
 		const now = this.deps.now();
 		const pages = await this.deps.wiki.listPages();
-		let summary = sanitizeUntrusted(input.summary ?? "").trim();
-		const title = truncateSafe(sanitizeInlineText(input.title ?? summary.split("\n")[0] ?? "", 160) || "Untitled Page", 80, "…");
+		const rawSummary = sanitizeUntrusted(input.summary ?? "").trim();
 		const evidence = (input.evidence ?? []).slice(0, 12);
-		const refs = evidence.map((e) => `${e.docId}#${e.chunkId}${e.contentHash && /^[a-f0-9]{16,}$/i.test(e.contentHash) ? `@${e.contentHash.slice(0, 16).toLowerCase()}` : ""}`);
-		let factTexts = evidence.map((e) => truncateSafe(sanitizeUntrusted(e.content.replace(/\s+/g, " ").trim()), 180, "…"));
-		if (factTexts.length === 0 && summary) factTexts.push(truncateSafe(summary.replace(/\s+/g, " "), 240, "…"));
-		const type = input.type ?? (evidence.length > 0 ? "concept" : "other");
+		const refs = evidence.map(formatEvidenceRef);
+		const extracted = extractEvidenceFacts(evidence, rawSummary);
+		let factTexts = [...extracted.facts];
+		const factSources = [...extracted.sources];
+		let summary = rawSummary;
+		if (!summary && factTexts[0]) summary = factTexts[0];
+		const explicitTitle = truncateSafe(sanitizeInlineText(input.title ?? "", 160), 80, "…");
+		const summaryTitle = truncateSafe(sanitizeInlineText(rawSummary.split(/\r?\n/)[0] ?? "", 160), 80, "…");
+		const factTitle = truncateSafe(sanitizeInlineText(factTexts[0] ?? "", 160), 80, "…");
+		const title = explicitTitle || summaryTitle || deriveHeadingTitle(evidence) || factTitle || "Untitled Page";
+		const type = input.type ?? (evidence.length > 0 ? "concept" : rawSummary || factTexts.length > 0 ? "query" : "other");
 		const configuredDefault = normalizeKnowledgeBaseId(this.deps.defaultKbId?.());
 		const requestedKb = normalizeKnowledgeBaseId(input.kbId);
 		const baseSlug = slugTitle(title);
 		let pageId = input.targetPageId ?? baseSlug;
 		if (!input.targetPageId) pageId = resolveAutoCompilePageId(baseSlug, requestedKb ?? configuredDefault ?? inferLegacyKnowledgeBaseId(type), pages);
 		const existing = pages.find((p) => p.pageId === pageId);
-		const related = (input.relatedPageIds ?? []).filter((id) => pages.some((p) => p.pageId === id) && id !== pageId);
 		const kbId = requestedKb ?? (existing ? pageKnowledgeBaseId(existing) : configuredDefault ?? inferLegacyKnowledgeBaseId(type));
+		const related = selectRelatedPages({
+			pages,
+			kbId,
+			excludePageId: pageId,
+			query: [
+				title,
+				summary,
+				...factTexts
+			].join(" "),
+			...input.relatedPageIds ? { explicitPageIds: input.relatedPageIds } : {},
+			max: 5
+		});
 		const llmRequestedAllowed = this.llmEnabled();
 		const enhanced = await applyLlmEnhancement({
 			llm: this.deps.llm,
@@ -4771,14 +4934,14 @@ var CompilerEngine = class {
 			relatedPageIds: related
 		});
 		summary = enhanced.summary;
-		factTexts = enhanced.facts;
+		factTexts = [...enhanced.facts];
 		let degraded = enhanced.degraded;
 		let llmReason = enhanced.reason;
 		const llmRequested = input.useLlm === true && llmRequestedAllowed;
-		if (evidence.length === 0 && factTexts.length === 1 && summary) factTexts[0] = truncateSafe(summary.replace(/\s+/g, " "), 240, "…");
+		if (evidence.length === 0 && factTexts.length > 0 && summary) factTexts[0] = truncateSafe(summary.replace(/\s+/g, " "), 240, "…");
 		const facts = factTexts.map((text, index) => {
-			const e = evidence[index];
-			return e ? `- ${text} [kb:${e.docId}#${e.chunkId}]` : `- ${text}`;
+			const source = factSources[index];
+			return source ? `- ${text} [kb:${formatCitationRef(source)}]` : `- ${text}`;
 		});
 		const body = [
 			"## Key Facts",
@@ -4803,9 +4966,11 @@ var CompilerEngine = class {
 			sources: refs
 		};
 		const indexContent = await this.deps.wiki.readIndex();
+		const checkSource = this.sourceChecker();
 		const filtered = (await validatePageDraft(draft, {
 			allPageIds: pages.map((p) => p.pageId),
 			...indexContent !== void 0 ? { indexContent } : {},
+			...checkSource ? { checkSource } : {},
 			baseSha256: existing?.sha256 ?? null,
 			currentSha256: existing?.sha256 ?? null
 		})).filter((e) => e.errorType !== "index_inconsistent");
@@ -4817,6 +4982,7 @@ var CompilerEngine = class {
 					ok: false,
 					errors: filtered
 				},
+				relatedPageIds: related,
 				...degraded ? { degraded: true } : {},
 				...llmReason ? { llmReason } : {}
 			};
@@ -4824,7 +4990,8 @@ var CompilerEngine = class {
 		const created = now.toISOString();
 		let llmSuggestions = [];
 		if (llmRequested && !degraded) {
-			const relatedPages = pages.filter((p) => p.pageId !== pageId).slice(0, 8).map((p) => ({
+			const byId = new Map(pages.map((p) => [p.pageId, p]));
+			const relatedPages = related.map((id) => byId.get(id)).filter((p) => Boolean(p)).map((p) => ({
 				pageId: p.pageId,
 				summary: p.summary || p.title
 			}));
@@ -4878,6 +5045,7 @@ var CompilerEngine = class {
 				ok: true,
 				errors: []
 			},
+			relatedPageIds: related,
 			...degraded ? { degraded: true } : {},
 			...llmReason ? { llmReason } : {},
 			...llmSuggestions.length > 0 ? { llmSuggestions } : {}
@@ -4886,7 +5054,8 @@ var CompilerEngine = class {
 	/** 读取索引中的证据片段并编译（供 awiki_compile 使用）。 */
 	async compileFromChunks(input) {
 		const evidence = [];
-		for (const chunkId of input.chunkIds.slice(0, 12)) {
+		const ids = Array.from(new Set(input.chunkIds)).slice(0, 12);
+		for (const chunkId of ids) {
 			const chunk = await input.wikiIndex.getChunk(input.docId, chunkId);
 			if (chunk) evidence.push({
 				docId: input.docId,
@@ -4900,6 +5069,11 @@ var CompilerEngine = class {
 		return this.compile({
 			...input.summary ? { summary: input.summary } : {},
 			...input.targetPageId ? { targetPageId: input.targetPageId } : {},
+			...input.title ? { title: input.title } : {},
+			...input.type ? { type: input.type } : {},
+			...input.aliases ? { aliases: input.aliases } : {},
+			...input.tags ? { tags: input.tags } : {},
+			...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {},
 			...input.useLlm ? { useLlm: true } : {},
 			...input.kbId ? { kbId: input.kbId } : {},
 			evidence
@@ -6950,10 +7124,12 @@ var HostLlmAdapter = class {
 			if (!raw || typeof raw !== "object") return void 0;
 			const provider = asString(raw.provider);
 			const model = asString(raw.model);
+			const reasoningEffort = asString(raw.reasoningEffort);
 			if (!provider || !model) return void 0;
 			return {
 				provider,
-				model
+				model,
+				...reasoningEffort ? { reasoningEffort } : {}
 			};
 		} catch {
 			return;
@@ -6982,6 +7158,7 @@ var HostLlmAdapter = class {
 			const stream = llm.stream({
 				provider: selection.provider,
 				model: selection.model,
+				...selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {},
 				system: request.system,
 				messages: [{
 					role: "user",
@@ -7001,18 +7178,41 @@ var HostLlmAdapter = class {
 			};
 			let deltas = "";
 			const blocks = [];
+			let finishKind;
+			let failureCode;
 			for await (const raw of stream) {
 				if (!raw || typeof raw !== "object") continue;
 				if (raw.type === "text-delta" && typeof raw.text === "string") deltas += raw.text;
 				else if (raw.type === "block-end") {
 					const block = raw.block;
 					if (block?.type === "text" && typeof block.text === "string") blocks.push(block.text);
+				} else if (raw.type === "finish") {
+					const reasonRaw = raw.reason;
+					if (typeof reasonRaw === "string") finishKind = reasonRaw;
+					else if (reasonRaw && typeof reasonRaw === "object") {
+						const reason = reasonRaw;
+						if (typeof reason.kind === "string") finishKind = reason.kind;
+						const failure = reason.failure;
+						if (typeof failure?.code === "string" && failure.code.trim()) failureCode = failure.code.trim();
+					}
 				}
 			}
+			if (timedOut) return {
+				ok: false,
+				reason: "timeout"
+			};
+			if (finishKind === "aborted") return {
+				ok: false,
+				reason: "llm_aborted"
+			};
+			if (finishKind === "error") return {
+				ok: false,
+				reason: `llm_error:${cleanInline(failureCode ?? "UNKNOWN", 80)}`
+			};
 			const text = (deltas || blocks.join("")).trim();
 			if (!text) return {
 				ok: false,
-				reason: timedOut ? "timeout" : "empty_response"
+				reason: "empty_response"
 			};
 			return {
 				ok: true,
@@ -7540,7 +7740,7 @@ function createProposalPublisher(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.2.1";
+const PLUGIN_VERSION = "0.2.2";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -8607,7 +8807,7 @@ const MEMORY_SAVE_SCHEMA = objectSchema({
 		description: "目标知识库 ID（缺省使用 defaultWrite；旧编年史仅在同库时续写）"
 	}
 }, ["content"]);
-const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function createMemorySaveTool(rt) {
 	return makeTool("awiki_memory_save", "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（按知识库隔离，general 保持 daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。", MEMORY_SAVE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = asObject(raw);
@@ -8656,7 +8856,7 @@ function createMemorySaveTool(rt) {
 		} else {
 			const pageId = optStr(args, "pageId", 64);
 			if (!pageId) throw new DomainError("AW_BAD_REQUEST", "target=page 时必须提供 pageId", "提供已存在的 pageId 或改用 target=chronicle");
-			if (!PAGE_ID_RE.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageId}`, "使用 kebab-case 页面 ID");
+			if (!PAGE_ID_RE$1.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageId}`, "使用 kebab-case 页面 ID");
 			targetPageId = pageId;
 			existingRecord = await rt.wiki.getPage(pageId);
 			if (!existingRecord) throw new DomainError("AW_BAD_REQUEST", `页面不存在：${pageId}`, "先用 awiki_compile 创建页面，或改用 target=chronicle");
@@ -8775,29 +8975,54 @@ function createExplainTool(rt) {
 }
 // src/tools/compile.ts
 /**
-* awiki_compile：证据片段 → 结构化页面草稿 → 校验 → 提案 → 审批提交。
-* 职责：支持按 chunkIds 或摘要编译；校验失败记录 ErrorBook 并返回结构化错误。
-* 边界：不绕过审批；不自动写入未校验页面。
-* 失败模式：校验失败 AW_BAD_REQUEST；审批拒绝/待审 NOT_APPROVED。
-* 质量属性：FR-12、UP-02、REL-06。
+* awiki_compile：证据片段/摘要 → 结构化页面草稿 → 校验 → 提案 → 审批提交。
+* 职责：校验输入与元数据、解析 docId/chunkIds/summary、调用编译器自动选页与 LLM 增强、提交审批。
+* 边界：不绕过审批；不自动写入未校验页面；单次最多 12 个片段，不静默截断超限输入。
+* 失败模式：非法输入/校验失败 AW_BAD_REQUEST；文档或片段缺失 AW_NOT_FOUND；审批拒绝/待审 NOT_APPROVED。
+* 质量属性：FR-12、FR-15、UP-02、REL-06。
 */
+const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const COMPILE_SCHEMA = objectSchema({
 	docId: {
 		type: "string",
-		description: "证据文档 ID（≤128 字符，与 chunkIds 搭配）"
+		description: "证据文档 ID（≤128 字符）；省略 chunkIds 时编译该文档前 12 个片段"
 	},
 	chunkIds: {
 		type: "array",
 		items: { type: "integer" },
-		description: "用于生成页面的片段序号（0-based，最多 12 个）"
+		description: "用于生成页面的片段序号（0-based，最多 12 个；须与 docId 同时提供）"
 	},
 	summary: {
 		type: "string",
-		description: "补充摘要或页面主题（≤4000 字符）"
+		description: "补充摘要或页面主题（≤4000 字符）；可单独作为来源"
+	},
+	title: {
+		type: "string",
+		description: "页面标题（≤80 字符）；缺省取摘要首行/证据标题/首条要点"
+	},
+	type: {
+		type: "string",
+		enum: [...PAGE_TYPES$1],
+		description: "页面类型；缺省有证据为 concept，仅摘要为 query"
+	},
+	aliases: {
+		type: "array",
+		items: { type: "string" },
+		description: "页面别名（最多 20 项，每项 ≤80 字符）"
+	},
+	tags: {
+		type: "array",
+		items: { type: "string" },
+		description: "页面标签（最多 20 项，每项 ≤80 字符）"
+	},
+	relatedPageIds: {
+		type: "array",
+		items: { type: "string" },
+		description: "显式关联页面 ID（最多 5 项，与自动选页合并，同库自动选页 k≤5）"
 	},
 	targetPageId: {
 		type: "string",
-		description: "目标页面 ID（kebab-case，≤64 字符）；缺省按摘要生成"
+		description: "目标页面 ID（kebab-case，≤64 字符）；缺省按标题生成并做同库消歧"
 	},
 	useLlm: {
 		type: "boolean",
@@ -8808,47 +9033,79 @@ const COMPILE_SCHEMA = objectSchema({
 		description: "目标知识库 ID（缺省保留现有归属，新页取 defaultWrite）"
 	}
 });
+function optStringList(obj, key, maxItems, maxLen) {
+	const raw = obj[key];
+	if (raw === void 0 || raw === null) return void 0;
+	if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) throw new DomainError("AW_BAD_REQUEST", `${key} 必须为字符串数组`, `传入字符串数组 ${key}`);
+	if (raw.length > maxItems) throw new DomainError("AW_BAD_REQUEST", `${key} 最多 ${maxItems} 项`, `缩减 ${key} 到 ${maxItems} 项以内`);
+	const out = [];
+	for (const item of raw) {
+		const trimmed = item.trim();
+		if (!trimmed) continue;
+		if (trimmed.length > maxLen) throw new DomainError("AW_BAD_REQUEST", `${key} 单项超过最大长度 ${maxLen}`, `缩短 ${key} 单项到 ${maxLen} 字符以内`);
+		if (!out.includes(trimmed)) out.push(trimmed);
+	}
+	return out;
+}
 function createCompileTool(rt) {
-	return makeTool("awiki_compile", "把证据片段/摘要编译为带必需章节与来源引用的 Wiki 页面提案；校验通过后提交审批，失败会记入错误簿。", COMPILE_SCHEMA, (raw, exec) => guarded(async () => {
+	return makeTool("awiki_compile", "把证据片段/摘要编译为带必需章节与来源引用的 Wiki 页面提案（自动关联同库相关页 k≤5）；校验通过后提交审批，失败会记入错误簿。", COMPILE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = raw === void 0 ? {} : asObject(raw);
 		const docId = optStr(args, "docId", 128);
-		const chunkIdsRaw = args.chunkIds;
+		const rawChunkIds = args.chunkIds;
 		let chunkIds;
-		if (chunkIdsRaw !== void 0) {
-			if (!Array.isArray(chunkIdsRaw) || chunkIdsRaw.some((x) => typeof x !== "number" || !Number.isInteger(x) || x < 0)) throw new DomainError("AW_BAD_REQUEST", "chunkIds 必须为非负整数数组", "从 awiki_search 返回的 chunkId 中选取");
-			chunkIds = chunkIdsRaw.slice(0, 12);
+		if (rawChunkIds !== void 0 && rawChunkIds !== null) {
+			if (!Array.isArray(rawChunkIds) || rawChunkIds.some((x) => typeof x !== "number" || !Number.isInteger(x) || x < 0)) throw new DomainError("AW_BAD_REQUEST", "chunkIds 必须为非负整数数组", "从 awiki_search 返回的 chunkId 中选取");
+			if (!docId) throw new DomainError("AW_BAD_REQUEST", "提供 chunkIds 时必须同时提供 docId", "补充 docId，或改用 summary 摘要编译");
+			if (rawChunkIds.length > 12) throw new DomainError("AW_BAD_REQUEST", "chunkIds 单次最多 12 个", "减少证据片段或分多次编译");
+			if (rawChunkIds.length > 0) chunkIds = Array.from(new Set(rawChunkIds));
 		}
 		const summary = optStr(args, "summary", 4e3);
+		if (!docId && !summary) throw new DomainError("AW_BAD_REQUEST", "awiki_compile 需要至少一个来源：docId、docId+chunkIds 或 summary", "提供 docId（可附 chunkIds）或 summary");
+		if (docId && (!chunkIds || chunkIds.length === 0)) {
+			const chunks = await rt.index.listChunks(docId);
+			if (chunks.length === 0) throw new DomainError("AW_NOT_FOUND", `未找到文档或其证据片段：${docId}`, "先调用 awiki_search 或 awiki_import 确认 docId");
+			chunkIds = chunks.slice(0, 12).map((chunk) => chunk.chunkId);
+		}
 		const targetPageId = optStr(args, "targetPageId", 64);
+		const title = optStr(args, "title", 80);
+		const typeRaw = optStr(args, "type", 32);
+		if (typeRaw !== void 0 && !PAGE_TYPES$1.includes(typeRaw)) throw new DomainError("AW_BAD_REQUEST", `未知页面类型：${typeRaw}`, `使用 ${PAGE_TYPES$1.join("/")} 之一`);
+		const aliases = optStringList(args, "aliases", 20, 80);
+		const tags = optStringList(args, "tags", 20, 80);
+		const relatedPageIds = optStringList(args, "relatedPageIds", 5, 64);
+		if (relatedPageIds?.some((id) => !PAGE_ID_RE.test(id))) throw new DomainError("AW_BAD_REQUEST", "relatedPageIds 含非法页面 ID", "使用 kebab-case 页面 ID（≤64 字符）");
 		const useLlm = optBool(args, "useLlm", false);
 		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		let degraded = false;
 		if (useLlm && !rt.config.compilation.llm.enabled) degraded = true;
-		let result;
-		if (docId && chunkIds && chunkIds.length > 0) result = await rt.compiler.compileFromChunks({
-			docId,
-			chunkIds,
+		const common = {
 			...summary ? { summary } : {},
 			...targetPageId ? { targetPageId } : {},
-			...useLlm ? { useLlm: true } : {},
-			...kb ? { kbId: kb } : {},
-			wikiIndex: { getChunk: (d, c) => rt.index.getChunk(d, c) }
-		});
-		else result = await rt.compiler.compile({
-			...summary ? { summary } : {},
-			...targetPageId ? { targetPageId } : {},
+			...title ? { title } : {},
+			...typeRaw ? { type: typeRaw } : {},
+			...aliases ? { aliases } : {},
+			...tags ? { tags } : {},
+			...relatedPageIds ? { relatedPageIds } : {},
 			...useLlm ? { useLlm: true } : {},
 			...kb ? { kbId: kb } : {}
-		});
+		};
+		const result = docId && chunkIds && chunkIds.length > 0 ? await rt.compiler.compileFromChunks({
+			docId,
+			chunkIds,
+			...common,
+			wikiIndex: { getChunk: (d, c) => rt.index.getChunk(d, c) }
+		}) : await rt.compiler.compile(common);
 		if (result.degraded) degraded = true;
 		const llmMeta = {
 			...result.llmReason ? { llmReason: result.llmReason } : {},
 			...result.llmSuggestions && result.llmSuggestions.length > 0 ? { llmSuggestions: result.llmSuggestions } : {}
 		};
+		const relatedMeta = { relatedPageIds: result.relatedPageIds ?? [] };
 		if (!result.ok || !result.proposal) {
 			const first = result.validation.errors[0];
 			return failEnvelope("AW_BAD_REQUEST", `编译校验失败（${result.validation.errors.length} 项）：${first ? `${first.errorType} ${first.detail}` : "未知原因"}；已记入错误簿。`, "根据 data.validation.errors 修正输入（补充来源/章节/有效链接）后重试", {
 				validation: result.validation,
+				...relatedMeta,
 				...llmMeta
 			}, degraded);
 		}
@@ -8862,6 +9119,7 @@ function createCompileTool(rt) {
 			status: pub.status,
 			sha256: pub.sha256,
 			validation: result.validation,
+			...relatedMeta,
 			...llmMeta
 		}, degraded);
 		return failEnvelope("NOT_APPROVED", pub.status === "denied" ? `编译提案 ${proposal.proposalId} 被审批拒绝，未写入 ${proposal.targetPageId}。` : `编译提案 ${proposal.proposalId} 已保存待审（${pub.status}），尚未写入 ${proposal.targetPageId}。`, pub.status === "denied" ? "调整页面内容后重新编译" : "在宿主审批界面通过该提案，或稍后重试提交", {
@@ -8871,11 +9129,20 @@ function createCompileTool(rt) {
 			kbId: proposal.kbId ?? proposal.patch.kbId,
 			status: pub.status,
 			validation: result.validation,
+			...relatedMeta,
 			...llmMeta
 		}, degraded);
 	}));
 }
 // src/engines/lint.ts
+const DETERMINISTIC_ERROR_TYPES = /* @__PURE__ */ new Set([
+	"incomplete_page",
+	"dangling_link",
+	"malformed_ref",
+	"unseen_overwrite",
+	"index_inconsistent",
+	"stale_source"
+]);
 async function lintVault(input) {
 	const pages = await input.wiki.listPages();
 	const pageIds = pages.map((p) => p.pageId);
@@ -8910,7 +9177,7 @@ async function lintVault(input) {
 				errorType: "index_inconsistent",
 				pageId: page.pageId,
 				detail,
-				errorId: sha256Hex(`${page.pageId}|${detail}`).slice(0, 12)
+				errorId: errorIdOf("index_inconsistent", page.pageId, detail)
 			});
 		}
 	}
@@ -8921,7 +9188,7 @@ async function lintVault(input) {
 			errorType: "index_inconsistent",
 			pageId: "index",
 			detail,
-			errorId: sha256Hex(`index|${detail}`).slice(0, 12)
+			errorId: errorIdOf("index_inconsistent", "index", detail)
 		});
 	} else if (indexContent !== void 0) {
 		for (const pageId of pageIds) if (!indexSet.has(pageId)) {
@@ -8930,12 +9197,25 @@ async function lintVault(input) {
 				errorType: "index_inconsistent",
 				pageId: "index",
 				detail,
-				errorId: sha256Hex(`index|${detail}`).slice(0, 12)
+				errorId: errorIdOf("index_inconsistent", "index", detail)
 			});
 		}
 	}
 	const nowIso = input.now().toISOString();
-	if (input.errorBook) for (const iss of issues) input.errorBook.add(iss.errorType, iss.pageId, iss.detail, nowIso);
+	if (input.errorBook) {
+		const activeIds = /* @__PURE__ */ new Set();
+		for (const iss of issues) {
+			input.errorBook.add(iss.errorType, iss.pageId, iss.detail, nowIso);
+			activeIds.add(errorIdOf(iss.errorType, iss.pageId, iss.detail));
+		}
+		for (const entry of input.errorBook.open()) {
+			if (!DETERMINISTIC_ERROR_TYPES.has(entry.errorType)) continue;
+			if (activeIds.has(entry.errorId)) continue;
+			try {
+				input.errorBook.resolve(entry.errorId, "复核通过：awiki_lint 不再报告该问题", nowIso);
+			} catch {}
+		}
+	}
 	const staleSourceCount = issues.filter((i) => i.errorType === "stale_source").length;
 	return {
 		ok: issues.length === 0,
@@ -8989,7 +9269,7 @@ function createLintTool(rt) {
 		const lines = issues.length ? issues.slice(0, 20).map((i) => `- ${i.errorType} [${i.pageId}] ${i.detail} (${i.errorId})`) : ["- 无问题"];
 		let fixInfo;
 		if (fix && issues.length > 0) {
-			const candidate = issues.find((i) => i.errorType === "incomplete_page" && i.detail.startsWith("缺少必需章节") && candidatePageId(issues, i.pageId));
+			const candidate = issues.find((i) => i.errorType === "incomplete_page" && i.detail.startsWith("缺少必需章节"));
 			const target = candidate?.pageId ? await rt.wiki.getPage(candidate.pageId) : void 0;
 			if (target) {
 				const missing = REQUIRED_SECTIONS.filter((s) => !target.body.includes(s));
@@ -9021,6 +9301,8 @@ function createLintTool(rt) {
 					expiresAt: new Date(now.getTime() + 6048e5).toISOString()
 				};
 				await rt.proposals.save(proposal);
+				const constraint = `补齐必需章节：${missing.join(", ")}`;
+				for (const issue of issues) if (issue.errorType === "incomplete_page" && issue.pageId === target.pageId && issue.detail.startsWith("缺少必需章节")) rt.errorBook.openConstraint(issue.errorId, constraint, nowIso);
 				const pub = await rt.publishProposal(proposal, exec);
 				fixInfo = {
 					proposalId: proposal.proposalId,
@@ -9035,9 +9317,6 @@ function createLintTool(rt) {
 			...fixInfo ? { fix: fixInfo } : {}
 		}, !report.ok);
 	}));
-}
-function candidatePageId(issues, pageId) {
-	return issues.some((i) => i.errorType === "incomplete_page" && i.pageId === pageId && i.detail.startsWith("缺少必需章节"));
 }
 // src/tools/feedback.ts
 /**
@@ -9356,13 +9635,15 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		now,
 		idFactory
 	});
+	const llm = createLlmAdapter(ctx, logger);
 	const compiler = new CompilerEngine({
 		wiki,
 		proposals,
 		errorBook,
+		index,
 		now,
 		idFactory,
-		llm: createLlmAdapter(ctx, logger),
+		llm,
 		llmEnabled: () => cfg.compilation.llm.enabled,
 		defaultKbId: () => cfg.knowledgeBases.defaultWrite
 	});

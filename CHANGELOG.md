@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.2] - 2026-12-20
+
+### 发布
+
+- 2026-12-20 分支 `feature/ANIC-28-compile-kb-closure`（Issue #28，LLM Wiki 编译与知识库闭环）提交并创建 PR（`Closes #28`），以 rebase 合并 `main` 后完成门禁、隔离沙箱/真机回归、文档提交与 annotated tag `v0.2.2` / GitHub Release 发布（发布明细见本段后续补充）。
+
+### Fixed
+
+- 2026-12-20 补齐 LLM Wiki 编译与知识库闭环（Issue #28，分支 `feature/ANIC-28-compile-kb-closure`）：
+  - 输入来源与降级：`awiki_compile` 显式校验至少一个来源；仅 `docId` 自动取该文档前 12 个片段；`chunkIds` 必须搭配 `docId`、1–12 个、去重保序、超限拒绝（不再静默截断），未知 `docId` 返回 `AW_NOT_FOUND`；仅 `summary` 单源缺省 `type=query`（有证据缺省 `concept`），无摘要时用首条要点兜底摘要；新增可选 `title/type/aliases/tags/relatedPageIds`，显式 `title/type/aliases/tags` 净化截断，标题按 显式 `title` → 摘要首行 → 证据 `headingPath` 末级标题 → 首条要点 → `Untitled Page` 推导。
+  - 确定性要点抽取与选页：新增 `src/engines/compiler-facts.ts`（按行/列表/句读拆条，轮转取条 ≤12、单条 ≤180 字符、摘要兜底 ≤240 字符；正文引用统一 `[kb:docId#chunkId]`，`sources[]` 采用 `docId#chunkId@contentHash16`）与 `src/engines/compiler-select.ts`（复用 `page-score`/`tokenize` 同库结构化打分，显式 `relatedPageIds` 优先、排除目标自身、自动候选不跨库、k≤5）；LLM 审稿仅接收实际选中的关联页，不再使用 Vault 前 8 页。
+  - 编译期来源校验与 Error Book 闭环：`CompilerEngine` 注入 `EvidenceIndex`，经 `validatePageDraft` 的 `checkSource` 在提案前拦截 `stale_source`（写 Error Book 并返回 `AW_BAD_REQUEST`）；`index_inconsistent` 口径明确为提交后由 `awiki_lint` 复核，`lint.ts` 与 `ErrorBookStore` 共用 `errorIdOf`；新增 `ErrorBookStore.resolve()`（沿合法阶段推进至 `closed`、幂等、closed 不可迁移）；`lintVault` 每次复验自动关闭不再出现的确定性条目（`llm_content`/`llm_consistency` 建议保持 open）；`awiki_lint(fix=true)` 为同页每个缺章条目调用 `openConstraint` 并仅生成补章占位提案，自动修复范围不再声称删死链/改引用/重建索引。
+  - DSH 官方 LLM 契约对齐：`HostLlmAdapter` 读取并透传 `agentDefaultModel.currentSelection()` 的 `reasoningEffort`；识别终止 `finish.reason.kind` 为 `error`/`aborted` 时按失败回退（即使已有部分文本也不当成功，映射 `llm_error:<code>`/`llm_aborted`，本地超时保持 `timeout`）；`useLlm=true` 且配置禁用时引擎与工具统一 `degraded:true` + `llmReason:"llm_disabled"`；`purpose:"anic-wiki-compile"` 运行时透传，不引入 `@deepseek-ai/dsh-llm` 类型依赖以保持宿主版本上界开放。
+  - 工具与文档：`awiki_compile` 工具 schema/说明同步（`measure-schemas` 440 tokens / 总预算 1600）；`awiki_lint` 返回语义同步；新增 `tests/unit/compiler-closure.test.ts`（11 项）与 `tests/integration/compile-closure.test.ts`（3 项），调整 `compiler-llm`/`llm-adapter`/`engines-recall-compiler`/`llm-host` 回归；文档集（版本 0.2.2，28 份）同步 SRS FR-15/FR-16、UC-07、核心算法 §8.1–8.3/§9、数学模型 §9.1–9.2、宿主契约 §3/§9.2、数据存储 §6、研究卷 02/05、测试矩阵、追溯矩阵、开发指南、README 与 CHANGELOG。
+  - 版本与验证：包轨与文档轨同步提升至 `0.2.2`；`pnpm run verify` 17 道门禁全绿（47 测试文件 257 项通过 + 基准 1 项跳过，共 48 文件 / 258 项；覆盖率 94.37 statements / 85.48 branches / 97.81 functions / 96.84 lines；`vp check` 231 文件格式化通过、212 文件 0 lint/type 告警；`dist/host.js` 346,602 B、`dist/host.d.ts` 32,896 B、`dist/client.js` 143,298 B）；隔离沙箱与真机回归结果见 `docs/05-测试/宿主冒烟记录.md`。
+
 ## [0.2.1] - 2026-12-20
 
 ### 发布

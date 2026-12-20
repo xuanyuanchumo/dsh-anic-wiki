@@ -1,12 +1,13 @@
 /**
  * 确定性编译与 5 类校验器（数学模型 §9.1）。
- * 职责：从证据/摘要生成页面提案；调用 compiler-validation 校验并产出可批准提案。
+ * 职责：从证据/摘要生成页面提案；自动选页（k≤5）、抽取要点、校验并产出可批准提案。
  * 边界：默认不调用 LLM；校验失败不产生可批准提案；不直接写 Vault。
  * 失败模式：校验不通过返回 errors 并写入 Error Book（若注入）；无静默通过。
  * 质量属性：FR-13/15/16、UP-07、REL-04、SEC-06。
  */
 import type {
   DraftLlmSuggestion,
+  LexicalIndex,
   LlmEnhancer,
   PageRecord,
   ProposalRecord,
@@ -28,6 +29,15 @@ import {
   reviewCompiledDraft,
   slugTitle,
 } from "./compiler-llm";
+import {
+  deriveHeadingTitle,
+  extractEvidenceFacts,
+  formatCitationRef,
+  formatEvidenceRef,
+  MAX_SUMMARY_FACT_CHARS,
+  type CompileEvidence,
+} from "./compiler-facts";
+import { SELECT_PAGES_MAX, selectRelatedPages } from "./compiler-select";
 import {
   PAGE_TYPES,
   renderPageMarkdown,
@@ -55,13 +65,7 @@ function cleanLabels(values: string[] | undefined, maxItems = 20): string[] {
 
 export interface CompileInput {
   summary?: string;
-  evidence?: Array<{
-    docId: string;
-    chunkId: number;
-    content: string;
-    headingPath?: string;
-    contentHash?: string;
-  }>;
+  evidence?: CompileEvidence[];
   targetPageId?: string;
   title?: string;
   type?: PageRecord["type"];
@@ -78,6 +82,7 @@ export interface CompileResult {
   ok: boolean;
   proposal?: ProposalRecord;
   validation: { ok: boolean; errors: ValidationIssue[] };
+  relatedPageIds?: string[];
   degraded?: boolean;
   llmReason?: string;
   llmSuggestions?: DraftLlmSuggestion[];
@@ -89,6 +94,8 @@ export interface CompilerDeps {
   errorBook?: ErrorBookStore;
   now: () => Date;
   idFactory: (prefix: string) => string;
+  /** 可选证据索引：编译期校验来源存在性/内容哈希一致性（stale_source）。 */
+  index?: Pick<LexicalIndex, "getChunk">;
   /** 可选宿主 LLM 增强端口（默认缺省 = 纯确定性编译）。 */
   llm?: LlmEnhancer;
   /** 配置门控 compilation.llm.enabled（默认 false）；函数形式用于 volatile 即时读取。 */
@@ -103,26 +110,42 @@ export class CompilerEngine {
     const raw = this.deps.llmEnabled;
     return typeof raw === "function" ? raw() === true : raw === true;
   }
+
+  private sourceChecker():
+    | ((docId: string, chunkId: number, expectedHash?: string) => Promise<boolean>)
+    | undefined {
+    const index = this.deps.index;
+    if (!index) return undefined;
+    return async (docId, chunkId, expectedHash) => {
+      const chunk = await index.getChunk(docId, chunkId);
+      if (!chunk) return false;
+      return !expectedHash || chunk.contentHash.slice(0, 16) === expectedHash.toLowerCase();
+    };
+  }
+
   async compile(input: CompileInput): Promise<CompileResult> {
     const now = this.deps.now();
     const pages = await this.deps.wiki.listPages();
-    let summary = sanitizeUntrusted(input.summary ?? "").trim();
-    const title = truncateSafe(
-      sanitizeInlineText(input.title ?? summary.split("\n")[0] ?? "", 160) || "Untitled Page",
+    const rawSummary = sanitizeUntrusted(input.summary ?? "").trim();
+    const evidence = (input.evidence ?? []).slice(0, 12);
+    const refs = evidence.map(formatEvidenceRef);
+    const extracted = extractEvidenceFacts(evidence, rawSummary);
+    let factTexts = [...extracted.facts];
+    const factSources = [...extracted.sources];
+    let summary = rawSummary;
+    if (!summary && factTexts[0]) summary = factTexts[0];
+    const explicitTitle = truncateSafe(sanitizeInlineText(input.title ?? "", 160), 80, "…");
+    const summaryTitle = truncateSafe(
+      sanitizeInlineText(rawSummary.split(/\r?\n/)[0] ?? "", 160),
       80,
       "…",
     );
-    const evidence = (input.evidence ?? []).slice(0, 12);
-    const refs = evidence.map(
-      (e) =>
-        `${e.docId}#${e.chunkId}${e.contentHash && /^[a-f0-9]{16,}$/i.test(e.contentHash) ? `@${e.contentHash.slice(0, 16).toLowerCase()}` : ""}`,
-    );
-    let factTexts = evidence.map((e) =>
-      truncateSafe(sanitizeUntrusted(e.content.replace(/\s+/g, " ").trim()), 180, "…"),
-    );
-    if (factTexts.length === 0 && summary)
-      factTexts.push(truncateSafe(summary.replace(/\s+/g, " "), 240, "…"));
-    const type = input.type ?? (evidence.length > 0 ? "concept" : "other");
+    const factTitle = truncateSafe(sanitizeInlineText(factTexts[0] ?? "", 160), 80, "…");
+    const title =
+      explicitTitle || summaryTitle || deriveHeadingTitle(evidence) || factTitle || "Untitled Page";
+    const type =
+      input.type ??
+      (evidence.length > 0 ? "concept" : rawSummary || factTexts.length > 0 ? "query" : "other");
     const configuredDefault = normalizeKnowledgeBaseId(this.deps.defaultKbId?.());
     const requestedKb = normalizeKnowledgeBaseId(input.kbId);
     const baseSlug = slugTitle(title);
@@ -132,14 +155,19 @@ export class CompilerEngine {
       pageId = resolveAutoCompilePageId(baseSlug, desiredKb, pages);
     }
     const existing = pages.find((p) => p.pageId === pageId);
-    const related = (input.relatedPageIds ?? []).filter(
-      (id) => pages.some((p) => p.pageId === id) && id !== pageId,
-    );
     const kbId =
       requestedKb ??
       (existing
         ? pageKnowledgeBaseId(existing)
         : (configuredDefault ?? inferLegacyKnowledgeBaseId(type)));
+    const related = selectRelatedPages({
+      pages,
+      kbId,
+      excludePageId: pageId,
+      query: [title, summary, ...factTexts].join(" "),
+      ...(input.relatedPageIds ? { explicitPageIds: input.relatedPageIds } : {}),
+      max: SELECT_PAGES_MAX,
+    });
 
     const llmRequestedAllowed = this.llmEnabled();
     const enhanced = await applyLlmEnhancement({
@@ -153,15 +181,16 @@ export class CompilerEngine {
       relatedPageIds: related,
     });
     summary = enhanced.summary;
-    factTexts = enhanced.facts;
+    factTexts = [...enhanced.facts];
     let degraded = enhanced.degraded;
     let llmReason = enhanced.reason;
     const llmRequested = input.useLlm === true && llmRequestedAllowed;
-    if (evidence.length === 0 && factTexts.length === 1 && summary)
-      factTexts[0] = truncateSafe(summary.replace(/\s+/g, " "), 240, "…");
+    if (evidence.length === 0 && factTexts.length > 0 && summary) {
+      factTexts[0] = truncateSafe(summary.replace(/\s+/g, " "), MAX_SUMMARY_FACT_CHARS, "…");
+    }
     const facts = factTexts.map((text, index) => {
-      const e = evidence[index];
-      return e ? `- ${text} [kb:${e.docId}#${e.chunkId}]` : `- ${text}`;
+      const source = factSources[index];
+      return source ? `- ${text} [kb:${formatCitationRef(source)}]` : `- ${text}`;
     });
     const body = [
       "## Key Facts",
@@ -186,12 +215,15 @@ export class CompilerEngine {
       sources: refs,
     };
     const indexContent = await this.deps.wiki.readIndex();
+    const checkSource = this.sourceChecker();
     const errors = await validatePageDraft(draft, {
       allPageIds: pages.map((p) => p.pageId),
       ...(indexContent !== undefined ? { indexContent } : {}),
+      ...(checkSource ? { checkSource } : {}),
       baseSha256: existing?.sha256 ?? null,
       currentSha256: existing?.sha256 ?? null,
     });
+    // 受管 index.md 在原子提交时重建；编译阶段只保留内容/来源/链接类校验（索引一致性由 awiki_lint 复核）。
     const filtered = errors.filter((e) => e.errorType !== "index_inconsistent");
     if (filtered.length > 0) {
       if (this.deps.errorBook) {
@@ -202,6 +234,7 @@ export class CompilerEngine {
       return {
         ok: false,
         validation: { ok: false, errors: filtered },
+        relatedPageIds: related,
         ...(degraded ? { degraded: true } : {}),
         ...(llmReason ? { llmReason } : {}),
       };
@@ -209,9 +242,10 @@ export class CompilerEngine {
     const created = now.toISOString();
     let llmSuggestions: DraftLlmSuggestion[] = [];
     if (llmRequested && !degraded) {
-      const relatedPages = pages
-        .filter((p) => p.pageId !== pageId)
-        .slice(0, 8)
+      const byId = new Map(pages.map((p) => [p.pageId, p]));
+      const relatedPages = related
+        .map((id) => byId.get(id))
+        .filter((p): p is PageRecord => Boolean(p))
         .map((p) => ({ pageId: p.pageId, summary: p.summary || p.title }));
       const review = await reviewCompiledDraft({
         llm: this.deps.llm,
@@ -260,6 +294,7 @@ export class CompilerEngine {
       ok: true,
       proposal,
       validation: { ok: true, errors: [] },
+      relatedPageIds: related,
       ...(degraded ? { degraded: true } : {}),
       ...(llmReason ? { llmReason } : {}),
       ...(llmSuggestions.length > 0 ? { llmSuggestions } : {}),
@@ -272,6 +307,11 @@ export class CompilerEngine {
     chunkIds: number[];
     summary?: string;
     targetPageId?: string;
+    title?: string;
+    type?: PageRecord["type"];
+    aliases?: string[];
+    tags?: string[];
+    relatedPageIds?: string[];
     useLlm?: boolean;
     kbId?: string;
     wikiIndex: {
@@ -281,8 +321,9 @@ export class CompilerEngine {
       ) => Promise<{ content: string; contentHash: string; headingPath: string } | undefined>;
     };
   }): Promise<CompileResult> {
-    const evidence: NonNullable<CompileInput["evidence"]> = [];
-    for (const chunkId of input.chunkIds.slice(0, 12)) {
+    const evidence: CompileEvidence[] = [];
+    const ids = Array.from(new Set(input.chunkIds)).slice(0, 12);
+    for (const chunkId of ids) {
       const chunk = await input.wikiIndex.getChunk(input.docId, chunkId);
       if (chunk)
         evidence.push({
@@ -303,6 +344,11 @@ export class CompilerEngine {
     return this.compile({
       ...(input.summary ? { summary: input.summary } : {}),
       ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.type ? { type: input.type } : {}),
+      ...(input.aliases ? { aliases: input.aliases } : {}),
+      ...(input.tags ? { tags: input.tags } : {}),
+      ...(input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}),
       ...(input.useLlm ? { useLlm: true } : {}),
       ...(input.kbId ? { kbId: input.kbId } : {}),
       evidence,

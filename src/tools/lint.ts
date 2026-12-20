@@ -52,10 +52,7 @@ export function createLintTool(rt: ToolRuntime) {
         let fixInfo: { proposalId?: string; status?: string; pageId?: string } | undefined;
         if (fix && issues.length > 0) {
           const candidate = issues.find(
-            (i) =>
-              i.errorType === "incomplete_page" &&
-              i.detail.startsWith("缺少必需章节") &&
-              candidatePageId(issues, i.pageId),
+            (i) => i.errorType === "incomplete_page" && i.detail.startsWith("缺少必需章节"),
           );
           const target = candidate?.pageId ? await rt.wiki.getPage(candidate.pageId) : undefined;
           if (target) {
@@ -90,6 +87,16 @@ export function createLintTool(rt: ToolRuntime) {
               expiresAt: new Date(now.getTime() + PROPOSAL_TTL_DAYS * 86_400_000).toISOString(),
             };
             await rt.proposals.save(proposal);
+            const constraint = `补齐必需章节：${missing.join(", ")}`;
+            for (const issue of issues) {
+              if (
+                issue.errorType === "incomplete_page" &&
+                issue.pageId === target.pageId &&
+                issue.detail.startsWith("缺少必需章节")
+              ) {
+                rt.errorBook.openConstraint(issue.errorId, constraint, nowIso);
+              }
+            }
             const pub = await rt.publishProposal(proposal, exec);
             fixInfo = {
               proposalId: proposal.proposalId,
@@ -106,17 +113,5 @@ export function createLintTool(rt: ToolRuntime) {
         const text = `Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${fixText}`;
         return okEnvelope(text, { ...report, ...(fixInfo ? { fix: fixInfo } : {}) }, !report.ok);
       }),
-  );
-}
-
-function candidatePageId(
-  issues: Array<{ errorType: string; pageId: string; detail: string }>,
-  pageId: string,
-): boolean {
-  return issues.some(
-    (i) =>
-      i.errorType === "incomplete_page" &&
-      i.pageId === pageId &&
-      i.detail.startsWith("缺少必需章节"),
   );
 }

@@ -866,6 +866,8 @@ declare class ErrorBookStore {
   openConstraint(errorId: string, constraint: string, nowIso: string): ErrorBookEntry;
   /** 复验通过：verify_close -> closed。 */
   close(errorId: string, nowIso: string): ErrorBookEntry;
+  /** 复验通过：沿合法五阶段顺序推进至 verify_close 并关闭（已关闭条目直接返回）。 */
+  resolve(errorId: string, constraint: string | undefined, nowIso: string): ErrorBookEntry;
   /** 等待所有排队中的持久化写入完成；写入失败时抛出最近一次错误。 */
   flush(): Promise<void>;
   private require;
@@ -877,6 +879,13 @@ declare class ErrorBookStore {
   open(): ErrorBookEntry[];
   openCount(): number;
 }
+interface CompileEvidence {
+  docId: string;
+  chunkId: number;
+  content: string;
+  headingPath?: string;
+  contentHash?: string;
+}
 interface ValidationIssue {
   errorType: "incomplete_page" | "dangling_link" | "malformed_ref" | "unseen_overwrite" | "index_inconsistent" | "stale_source";
   pageId: string;
@@ -885,13 +894,7 @@ interface ValidationIssue {
 }
 interface CompileInput {
   summary?: string;
-  evidence?: Array<{
-    docId: string;
-    chunkId: number;
-    content: string;
-    headingPath?: string;
-    contentHash?: string;
-  }>;
+  evidence?: CompileEvidence[];
   targetPageId?: string;
   title?: string;
   type?: PageRecord["type"];
@@ -910,6 +913,7 @@ interface CompileResult {
     ok: boolean;
     errors: ValidationIssue[];
   };
+  relatedPageIds?: string[];
   degraded?: boolean;
   llmReason?: string;
   llmSuggestions?: DraftLlmSuggestion[];
@@ -920,6 +924,8 @@ interface CompilerDeps {
   errorBook?: ErrorBookStore;
   now: () => Date;
   idFactory: (prefix: string) => string;
+  /** 可选证据索引：编译期校验来源存在性/内容哈希一致性（stale_source）。 */
+  index?: Pick<LexicalIndex, "getChunk">;
   /** 可选宿主 LLM 增强端口（默认缺省 = 纯确定性编译）。 */
   llm?: LlmEnhancer;
   /** 配置门控 compilation.llm.enabled（默认 false）；函数形式用于 volatile 即时读取。 */
@@ -931,6 +937,7 @@ declare class CompilerEngine {
   private readonly deps;
   constructor(deps: CompilerDeps);
   private llmEnabled;
+  private sourceChecker;
   compile(input: CompileInput): Promise<CompileResult>;
   /** 读取索引中的证据片段并编译（供 awiki_compile 使用）。 */
   compileFromChunks(input: {
@@ -938,6 +945,11 @@ declare class CompilerEngine {
     chunkIds: number[];
     summary?: string;
     targetPageId?: string;
+    title?: string;
+    type?: PageRecord["type"];
+    aliases?: string[];
+    tags?: string[];
+    relatedPageIds?: string[];
     useLlm?: boolean;
     kbId?: string;
     wikiIndex: {

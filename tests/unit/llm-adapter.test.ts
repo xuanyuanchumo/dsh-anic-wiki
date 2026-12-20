@@ -14,7 +14,10 @@ interface FakeCall {
   options: Record<string, any>;
 }
 
-function makeAdapter(handler?: (options: Record<string, any>) => AsyncIterable<unknown>) {
+function makeAdapter(
+  handler?: (options: Record<string, any>) => AsyncIterable<unknown>,
+  selection: Record<string, unknown> = { provider: "fake-provider", model: "fake-model" },
+) {
   const calls: FakeCall[] = [];
   const logs: string[] = [];
   const logger: HostLogger = { warn: (m) => logs.push(m) };
@@ -27,7 +30,7 @@ function makeAdapter(handler?: (options: Record<string, any>) => AsyncIterable<u
       },
     },
     agentDefaultModel: {
-      currentSelection: () => ({ provider: "fake-provider", model: "fake-model" }),
+      currentSelection: () => selection,
     },
   };
   const adapter = createLlmAdapter({ get: (name: string) => services[name] }, logger);
@@ -125,6 +128,54 @@ describe("host llm adapter", () => {
     const errRes = await broken.adapter.complete({ system: "s", user: "u" });
     expect(errRes).toEqual({ ok: false, reason: "stream_error:provider boom" });
     expect(broken.logs[0]).toContain("回退确定性");
+
+    // 官方 GenerateOptions.reasoningEffort 透传
+    const withEffort = makeAdapter(
+      () =>
+        chunks([
+          { type: "text-delta", index: 0, text: "ok" },
+          { type: "finish", reason: { kind: "stop" } },
+        ]),
+      { provider: "fake-provider", model: "fake-model", reasoningEffort: "high" },
+    );
+    expect(withEffort.adapter.selection()).toEqual({
+      provider: "fake-provider",
+      model: "fake-model",
+      reasoningEffort: "high",
+    });
+    const effortRes = await withEffort.adapter.complete({ system: "s", user: "u" });
+    expect(effortRes.ok).toBe(true);
+    expect(withEffort.calls[0]?.options.reasoningEffort).toBe("high");
+
+    // 终止 finish error/aborted 即使已有部分文本也不可当成功响应
+    const errored = makeAdapter(() =>
+      chunks([
+        { type: "text-delta", index: 0, text: "partial" },
+        {
+          type: "finish",
+          reason: { kind: "error", failure: { code: "CONTEXT_WINDOW_EXCEEDED" } },
+        },
+      ]),
+    );
+    expect(await errored.adapter.complete({ system: "s", user: "u" })).toEqual({
+      ok: false,
+      reason: "llm_error:CONTEXT_WINDOW_EXCEEDED",
+    });
+    const aborted = makeAdapter(() =>
+      chunks([
+        { type: "text-delta", index: 0, text: "partial" },
+        { type: "finish", reason: { kind: "aborted" } },
+      ]),
+    );
+    expect(await aborted.adapter.complete({ system: "s", user: "u" })).toEqual({
+      ok: false,
+      reason: "llm_aborted",
+    });
+    const unknownError = makeAdapter(() => chunks([{ type: "finish", reason: { kind: "error" } }]));
+    expect(await unknownError.adapter.complete({ system: "s", user: "u" })).toEqual({
+      ok: false,
+      reason: "llm_error:UNKNOWN",
+    });
   });
 
   it("parses strict JSON enhancement with untrusted-data boundary and sanitization", async () => {
