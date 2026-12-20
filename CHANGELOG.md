@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.1] - 2026-12-20
+
+### Fixed
+
+- 2026-12-20 修复模型切换报参数无效与设置页底部说明文案遮挡（Issue #26，分支 `bugfix/ANIC-26-model-switch-footer-layout`）：
+  - 构建包装器：`build/plugins/dsh-client-loader.ts#wrapClientBundle` 不再对打包后的 `entry.code` 逐行添加行首缩进，原样嵌入 Vite/Oxc 产物；此前逐行缩进会把压缩器输出的跨行模板字符串（`` `${e}\n      ${t}` `` 与 `indexOf("\n      ")`）注入字面量，使 `<option>` 值与解码后的模型 ID 带 6 个前导空格，被客户端 `validateModelSwitchRequest` 判为 `AW_BAD_REQUEST`「模型参数无效（从模型目录中选择可用模型）」。新增 `tests/client/client-loader.test.ts` 多行模板字面量保真回归。
+  - 模型选项与推理强度：`src/client/settings-form.ts` 的 `encodeModelOption` 改用 `JSON.stringify([provider, model])`、`decodeModelOption` 严格 `JSON.parse` 并校验二元非空字符串数组（无换行/空白，避免 HTML `<option>` 文本规范化与打包改写）；`src/client/views/ModelSwitchCard.tsx` 仅在所选模型与当前模型相同时沿用当前有效 `reasoningEffort`，跨模型优先目标模型有效 `defaultEffort`，无有效默认时提供「提供方默认」选项并在提交时省略 `reasoningEffort`（由宿主按模型默认策略处理），`isSameModel` 按当前有效档位或有效默认档位比较，两个 `<select>` 增加 `aria-label="模型"`/`"推理强度"`。新增 `tests/client/model-switch-card.test.tsx`（5 项）并更新 `tests/unit/settings-console.test.ts` 编码/解码断言。
+  - 设置页布局：`src/client/workbench.module.css` 为 `.panel` 设置 `flex: 0 0 auto` 保留自然高度并由根容器滚动、`.subtle` 设置 `flex: 0 0 auto`、顶部间距、分隔线与 `overflow-wrap: anywhere`；修复 `.panel` 作为纵向 flex 子项被压缩（`flex-shrink: 1` + `min-height: 0`）后表单内容溢出可见、紧随其后的 footer 被排到视口底部并覆盖字段的问题。
+  - 版本与验证：包轨与文档轨同步提升至 `0.2.1`；定向 4 文件 23 项通过，`pnpm run verify` 17 道门禁全绿（45 测试文件 243 项通过 + 基准 1 项跳过，共 46 文件 / 244 项；覆盖率 94.38/85.63/97.57/96.55；`vp check` 227 文件格式化通过、208 文件 0 lint/type 告警；`dist/host.js` 334,692 B、`dist/host.d.ts` 32,335 B、`dist/client.js` 143,298 B）；真实桌面 profile 副本隔离沙箱无头 Chrome 复验：设置页最大滚动 `overlap=false`/`footerVisible=true`/底部留白 30px，UI 切换 `deepseek-account/deepseek-flash`（`high`）与 `deepseek-web/deepseek-reasoner`（`high`）成功并持久化到沙箱 `cordis.patch.yml`，`ERRORS=[]`（详见 `docs/05-测试/宿主冒烟记录.md` §2.16）。
+
 ## [0.2.0] - 2026-12-20
 
 ### 发布

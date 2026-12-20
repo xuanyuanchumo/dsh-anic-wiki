@@ -207,15 +207,32 @@ export function buildSettingsPatch(draft: SettingsDraft, cfg: SettingsConfigDto)
   return { ok: true, patch };
 }
 
-/** 模型选择值编码：provider/model 用换行分隔避免与 id 中斜杠/冒号冲突。 */
+/**
+ * 模型选择值编码：用 JSON 二元组避免 ID 中斜杠/冒号/换行/空白与 HTML option 值规范化冲突，
+ * 也避免构建期对模板字符串的文本改写影响编码结果。
+ */
 export function encodeModelOption(provider: string, model: string): string {
-  return `${provider}\n${model}`;
+  return JSON.stringify([provider, model]);
 }
 
 export function decodeModelOption(value: string): { provider: string; model: string } | null {
-  const index = value.indexOf("\n");
-  if (index <= 0 || index === value.length - 1) return null;
-  return { provider: value.slice(0, index), model: value.slice(index + 1) };
+  if (!value) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === "string" &&
+      typeof parsed[1] === "string" &&
+      parsed[0].length > 0 &&
+      parsed[1].length > 0
+    ) {
+      return { provider: parsed[0], model: parsed[1] };
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 /** 从 SettingsDto 取得当前模型编码；未配置时返回空字符串。 */

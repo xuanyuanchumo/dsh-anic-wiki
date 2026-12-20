@@ -29,14 +29,22 @@
   padding: calc(22px + var(--dsh-frame-top-clearance, 0px)) clamp(16px, 4vw, 36px) 30px;
 }
 .subtle {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
   color: var(--dsw-alias-label-secondary, #57606a);
   font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 .panel {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
+  /* 面板必须保留自然高度：根容器负责滚动，避免被 flex 压缩后内容溢出并盖住 footer。 */
+  flex: 0 0 auto;
 }
 .banner {
   padding: 9px 12px;

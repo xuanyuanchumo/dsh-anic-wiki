@@ -25,12 +25,25 @@ export interface ModelSwitchCardProps {
   reloading?: boolean;
 }
 
+/** 仅在目标模型声明了该档位时返回它；空串表示不显式指定（沿用提供方默认）。 */
+function validEffort(choices: ReturnType<typeof modelChoices>, effort: string | undefined): string {
+  return effort && choices.efforts.some((item) => item.id === effort) ? effort : "";
+}
+
 function initialEffort(settings: SettingsDto, choice: string): string {
   const choices = modelChoices(settings, choice);
   if (choices.efforts.length === 0) return "";
-  return (
-    settings.model.current?.reasoningEffort ?? choices.defaultEffort ?? choices.efforts[0]?.id ?? ""
-  );
+  const decoded = decodeModelOption(choice);
+  const current = settings.model.current;
+  const sameCurrent =
+    decoded !== null &&
+    current !== null &&
+    decoded.provider === current.provider &&
+    decoded.model === current.model;
+  // 仅同一模型沿用当前有效档位；切换到其他模型时不得携带目标模型不支持的 effort。
+  const currentEffort = sameCurrent ? validEffort(choices, current?.reasoningEffort) : "";
+  if (currentEffort) return currentEffort;
+  return validEffort(choices, choices.defaultEffort);
 }
 
 export function ModelSwitchCard({
@@ -69,14 +82,15 @@ export function ModelSwitchCard({
       : model.groups
           .find((group) => group.id === decodedSelection.provider)
           ?.models.find((item) => item.id === decodedSelection.model);
+  const defaultEffort = validEffort(choices, choices.defaultEffort);
+  const hasDefaultEffort = defaultEffort !== "";
+  const normalizedCurrentEffort = validEffort(choices, current?.reasoningEffort) || defaultEffort;
   const isSameModel =
     decodedSelection !== null &&
     current !== null &&
     decodedSelection.provider === current.provider &&
     decodedSelection.model === current.model &&
-    (choices.efforts.length > 1
-      ? (current.reasoningEffort ?? choices.defaultEffort ?? "") === modelEffort
-      : true);
+    normalizedCurrentEffort === modelEffort;
 
   const handleSwitchModel = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
@@ -159,6 +173,7 @@ export function ModelSwitchCard({
             <span className={settingsPanel.label}>模型</span>
             <select
               className={panel.select}
+              aria-label="模型"
               value={modelChoice}
               disabled={!model.canSwitch || switchingModel}
               onChange={(e) => {
@@ -200,6 +215,7 @@ export function ModelSwitchCard({
               <span className={settingsPanel.label}>推理强度</span>
               <select
                 className={panel.select}
+                aria-label="推理强度"
                 value={modelEffort}
                 disabled={!model.canSwitch || switchingModel}
                 onChange={(e) => {
@@ -207,12 +223,18 @@ export function ModelSwitchCard({
                   setModelMsg(null);
                 }}
               >
+                {!hasDefaultEffort ? <option value="">提供方默认</option> : null}
                 {choices.efforts.map((effort) => (
                   <option key={effort.id} value={effort.id}>
                     {effort.name}
                   </option>
                 ))}
               </select>
+              {!hasDefaultEffort ? (
+                <span className={settingsPanel.fieldHint}>
+                  不指定推理强度，由提供方按模型默认策略处理。
+                </span>
+              ) : null}
             </label>
           ) : null}
           <div className={settingsPanel.formActions}>

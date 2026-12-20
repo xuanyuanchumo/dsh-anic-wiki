@@ -338,9 +338,18 @@ describe("settings client form diff", () => {
 
   it("encodes/decodes model options losslessly and resolves effort choices", () => {
     const value = encodeModelOption("provider/a:b", "model/x:y");
+    expect(value).toBe('["provider/a:b","model/x:y"]');
+    expect(value).not.toMatch(/\s/);
     expect(decodeModelOption(value)).toEqual({ provider: "provider/a:b", model: "model/x:y" });
+    expect(decodeModelOption(encodeModelOption("p", "model with space"))).toEqual({
+      provider: "p",
+      model: "model with space",
+    });
     expect(decodeModelOption("")).toBeNull();
     expect(decodeModelOption("no-separator")).toBeNull();
+    expect(decodeModelOption('["p"]')).toBeNull();
+    expect(decodeModelOption('["p",""]')).toBeNull();
+    expect(decodeModelOption('{"provider":"p","model":"m"}')).toBeNull();
     const settings: SettingsDto = {
       editable: true,
       settingsReason: "ok",
