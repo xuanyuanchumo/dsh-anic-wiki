@@ -55,12 +55,15 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
   const [searchErr, setSearchErr] = useState<ErrorInfo | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const searchAbort = useRef<AbortController | null>(null);
+  /** 上次成功结果对应的检索范围，用于切换范围后阻止展示带新标签的陈旧结果。 */
+  const searchResultScopeRef = useRef("all");
 
   const [recall, setRecall] = useState<RecallTraceDto | null>(null);
   const [recallErr, setRecallErr] = useState<ErrorInfo | null>(null);
   const [recallLoading, setRecallLoading] = useState(false);
   const [recallLimit, setRecallLimit] = useState(5);
   const [routeFilter, setRouteFilter] = useState("all");
+  const [recallKbFilter, setRecallKbFilter] = useState("all");
   const recallAbort = useRef<AbortController | null>(null);
 
   const [proposals, setProposals] = useState<ProposalDto | null>(null);
@@ -69,6 +72,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
   const [proposalLimit, setProposalLimit] = useState(20);
   const [statusFilter, setStatusFilter] = useState("all");
   const [kindFilter, setKindFilter] = useState("all");
+  const [proposalKbFilter, setProposalKbFilter] = useState("all");
   const proposalAbort = useRef<AbortController | null>(null);
 
   const loadStatus = useCallback(
@@ -224,6 +228,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
       setSearchLoading(false);
       setSearchErr({ code: "AW_BAD_REQUEST", text, fix });
       setSearchResult(null);
+      searchResultScopeRef.current = "";
       setLastQuery("");
       return Promise.resolve();
     };
@@ -237,14 +242,15 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     searchAbort.current = ac;
     setSearchLoading(true);
     setSearchErr(null);
-    if (q !== lastQuery) {
-      setLastQuery(q);
-      setSearchResult(null);
-    }
+    if (q !== lastQuery) setLastQuery(q);
+    if (q !== lastQuery || scope !== searchResultScopeRef.current) setSearchResult(null);
     return api
       .search(q, limit, ac.signal, kb)
       .then((dto) => {
-        if (!ac.signal.aborted && aliveRef.current) setSearchResult(dto);
+        if (!ac.signal.aborted && aliveRef.current) {
+          searchResultScopeRef.current = scope;
+          setSearchResult(dto);
+        }
       })
       .catch((err: unknown) => {
         if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
@@ -355,6 +361,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     changeRecallLimit,
     routeFilter,
     setRouteFilter,
+    recallKbFilter,
+    setRecallKbFilter,
     retryRecall: () => void loadRecall(),
     proposals,
     proposalErr,
@@ -365,6 +373,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     setStatusFilter,
     kindFilter,
     setKindFilter,
+    proposalKbFilter,
+    setProposalKbFilter,
     retryProposals: () => void loadProposals(),
     refreshAll,
   };

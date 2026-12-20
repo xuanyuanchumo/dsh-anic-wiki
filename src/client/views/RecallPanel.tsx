@@ -19,6 +19,9 @@ export interface RecallPanelProps {
   onLimitChange: (limit: number) => void;
   routeFilter: string;
   onRouteFilterChange: (route: string) => void;
+  kbFilter?: string;
+  kbOptions?: ReadonlyArray<{ id: string; label: string }>;
+  onKbFilterChange?: (kb: string) => void;
   onRetry: () => void;
 }
 
@@ -33,10 +36,20 @@ export function RecallPanel(props: RecallPanelProps) {
     onLimitChange,
     routeFilter,
     onRouteFilterChange,
+    kbFilter = "all",
+    kbOptions = [],
+    onKbFilterChange,
     onRetry,
   } = props;
   const all = recall?.items ?? [];
-  const items = routeFilter === "all" ? all : all.filter((it) => it.route === routeFilter);
+  const items = all.filter(
+    (it) =>
+      (routeFilter === "all" || it.route === routeFilter) &&
+      (kbFilter === "all" ||
+        !it.kbScope ||
+        it.kbScope.length === 0 ||
+        it.kbScope.includes(kbFilter)),
+  );
   return (
     <div
       className={styles.panel}
@@ -76,6 +89,24 @@ export function RecallPanel(props: RecallPanelProps) {
             <option value="none">无召回</option>
           </select>
         </label>
+        {onKbFilterChange && kbOptions.length > 0 ? (
+          <label className={styles.field}>
+            <span className={styles.subtle}>知识库</span>
+            <select
+              className={styles.select}
+              aria-label="按知识库筛选召回"
+              value={kbFilter}
+              onChange={(e) => onKbFilterChange(e.target.value)}
+            >
+              <option value="all">全部</option>
+              {kbOptions.map((kb) => (
+                <option key={kb.id} value={kb.id}>
+                  {kb.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <button type="button" className={chrome.button} onClick={onRetry} disabled={loading}>
           {loading ? "加载中…" : "刷新召回"}
         </button>

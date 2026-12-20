@@ -553,6 +553,12 @@ interface StatusDto {
   };
   /** 多知识库注册表与计数摘要；旧 Host 可缺省，客户端回退内置三类。 */
   knowledgeBases?: KnowledgeBaseSummaryDto[];
+  /** 当前生效的默认写入与逐轮召回范围摘要；旧 Host 可缺省。 */
+  knowledgeBaseConfig?: {
+    defaultWrite: string;
+    /** 空数组表示全部知识库。 */
+    recallScope: string[];
+  };
 }
 type IntentRoute = "evidence" | "wiki" | "both" | "none";
 interface IntentFeatures {
@@ -892,7 +898,7 @@ interface CompileInput {
   relatedPageIds?: string[];
   /** 是否请求宿主 LLM 增强（默认 false；仅在 llmEnabled 且 llm 端口可用时生效）。 */
   useLlm?: boolean;
-  /** 目标知识库；缺省保留现有页面归属，新页面取 defaultKbId。 */
+  /** 目标知识库；缺省保留现有页面归属，新页面取 defaultKbId；自动 slug 跨库冲突时追加 kbId 限定。 */
   kbId?: string;
 }
 interface CompileResult {
@@ -1018,6 +1024,7 @@ declare class ImportService {
     path: string;
     format?: ImportFormat;
     replace?: boolean;
+    kbId?: string;
   }): Promise<ImportResult>;
   private emit;
 }

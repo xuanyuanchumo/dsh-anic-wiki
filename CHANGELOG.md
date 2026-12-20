@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 2026-12-20 多知识库隔离、编译加固与前端状态闭环（Issue #18，分支 `feature/ANIC-18-kb-isolation-hardening`）：
+  - 编年史隔离：`src/shared/knowledge-bases.ts` 新增 `legacyDailyPageId`/`qualifiedDailyPageId`/`dailyPageIdFor`/`resolveDailyPageTarget` 与 `dailyFileStem`/`isDailyFileStem`；`general` 与旧 `daily-YYYY-MM-DD` 页面保持兼容，自定义库首建与旧页属于其他库时使用 `daily-<kbId>-YYYY-MM-DD`；`CaptureQueue.processNext`、`awiki_memory_save` 统一按 `defaultWrite`/显式 `kb` 解析目标页，`VaultFsStore` 将限定页面落盘到 `chronicle/daily/<kbId>-<date>.md` 并可回读/列举/追加。
+  - 编译隔离与加固：`resolveAutoCompilePageId` 对自动生成的 slug 做跨库冲突消歧（`<slug>-<kbId>`，再次冲突使用确定性哈希后缀），显式 `targetPageId` 保留迁移语义；`compile` 净化单行标题、`aliases`/`tags` 列表（≤20 项、≤80 字符、去重），`validatePageDraft` 增加 `kbId` 格式与标题控制字符校验；`VaultFsStore`/`MemoryWikiStore` 统一单行净化页面标题与受管 `index.md` 行。
+  - 引擎与契约：`MemoryLexicalIndex` 词频编码显式截断到 63（`tfH * 64 + tfC` 的 6 位字段上限，修复出现 64+ 次时向另一字段进位）；`ImportService.importDocument` 输入类型补齐 `kbId`；`searchEvidenceHybrid` 将 `kbIds=[]` 与 `undefined` 统一为全部知识库（低层索引仍保持 `[]` 无结果）。
+  - 前端状态与筛选：`StatusDto` 增加可选 `knowledgeBaseConfig: {defaultWrite, recallScope}`（旧 Host 可缺省），状态页展示默认写入/逐轮召回摘要与卡片「默认写入」「召回范围」徽标；召回与提案面板新增按知识库筛选下拉；切换知识库范围导致检索失败时清除旧范围结果，避免陈旧结果配新范围标签。
+  - 测试与文档：补充 `knowledge-bases.test.ts`（11 项）、`knowledge-bases-storage.test.ts`（7 项）、`engines-capture-import.test.ts`（7 项）、`engines-recall-compiler.test.ts`（8 项）、`workbench-knowledge-bases.test.tsx`（5 项）与 `knowledge-bases-flow.test.ts` 断言；同步研究 06、ADR-007、FR-29、UC-14、数据存储、总体架构、宿主契约、核心算法、数学模型、测试计划、开发指南、发布清单、README/CHANGELOG 与宿主冒烟记录 §2.13。
+
 - 2026-12-20 自动捕获知识库路由与捕获模式闭环及知识库卡片检索联动（Issue #16，分支 `feature/ANIC-16-capture-kb-routing`）：
   - 自动捕获：`src/shared/knowledge-bases.ts` 新增 `resolveCaptureTarget(descriptors, defaultWrite)`（非法/未知回退 `{general, proposal}`）；`SessionIntegration.enqueueAndNotify` 每次 `turn/end` 读取 live `knowledgeBases.defaultWrite` 并向 `CaptureQueue.enqueueTurn` 传入 `{kbId, kbCaptureMode}`；`skipReason` 顺序调整为全局 `mode=off` → 目标库 `captureMode=off`（`skipped:kb_capture_off`）→ `memory_save_called` → 其他；`QueueItem.kbId` 持久化并由 `QueueStore.normalizeItem` 校验归一化（旧条目缺省回落 `general`）；`buildDailyProposal` 同时写入提案根 `kbId` 与 `patch.kbId`，审批提交后的每日页面归属同一库；`capture` 事件与 `capture-decision` 记录携带 `kbId`。
   - 前端体验：状态页知识库卡片新增「在检索中筛选」按钮（`useWorkbench.searchInKb(kbId)` 切到检索页并带入 `kbFilter`，已有检索按新范围重跑），`StatusPanel` 新增 `onSearchKb` 可选 prop；`SearchPanel` 空结果同时展示「当前知识库范围：…」。

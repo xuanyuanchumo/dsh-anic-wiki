@@ -39,6 +39,7 @@ function makePage(pageId: string, overrides: Partial<PageRecord> = {}): PageReco
   const body = overrides.body ?? "## Key Facts\n\n- 事实\n";
   return {
     pageId,
+    ...(overrides.kbId !== undefined ? { kbId: overrides.kbId } : {}),
     title: overrides.title ?? pageId,
     type: overrides.type ?? "concept",
     aliases: overrides.aliases ?? [],
@@ -141,6 +142,7 @@ describe("capture queue", () => {
     const scoped = buildDailyProposal({ ...item, kbId: "ops" }, NOW, null);
     expect(scoped.kbId).toBe("ops");
     expect(scoped.patch.kbId).toBe("ops");
+    expect(scoped.targetPageId).toBe("daily-ops-2026-12-17");
     const append = buildDailyProposal(item, NOW, "sha-old");
     expect(append.patch.operation).toBe("append");
     expect(append.baseSha256).toBe("sha-old");
@@ -217,6 +219,75 @@ describe("capture queue", () => {
     });
     expect(await dupQueue.processNext()).toBe(true);
     expect(events.some((e) => e.reason === "proposal_exists")).toBe(true);
+  });
+
+  it("isolates daily capture targets across knowledge bases sharing a date", async () => {
+    const dir = await tempDir();
+    const guard = new FileGuard([dir]);
+    const queue = new QueueStore(path.join(dir, "queue.json"), guard);
+    await queue.load(NOW.toISOString());
+    const saved: ProposalRecord[] = [];
+    const pages = new Map<string, PageRecord>([
+      [
+        "daily-2026-12-17",
+        makePage("daily-2026-12-17", {
+          type: "daily",
+          kbId: "general",
+          sha256: "legacy-sha",
+        }),
+      ],
+    ]);
+    const cq = new CaptureQueue({
+      queue,
+      proposals: {
+        findByOriginRef: async () => undefined,
+        save: async (p: ProposalRecord) => {
+          saved.push(p);
+        },
+      } as unknown as ProposalStore,
+      wiki: {
+        kind: "memory",
+        getPage: async (id: string) => pages.get(id),
+      } as unknown as WikiStore,
+      now,
+    });
+    const enqueue = (sessionId: string, kbId: string) =>
+      cq.enqueueTurn({
+        sessionId,
+        sessionHash: "hash",
+        turn: 1,
+        seq: 1,
+        userText: "我们决定记住这个跨知识库编年史隔离方案并长期保留",
+        assistantText: "好的",
+        kbId,
+      });
+    await enqueue("sess-ops-1", "ops");
+    expect(await cq.drain(5)).toBe(1);
+    expect(saved[0]?.targetPageId).toBe("daily-ops-2026-12-17");
+    expect(saved[0]?.baseSha256).toBeNull();
+    expect(saved[0]?.patch.operation).toBe("create");
+    expect(saved[0]?.kbId).toBe("ops");
+
+    pages.set(
+      "daily-ops-2026-12-17",
+      makePage("daily-ops-2026-12-17", {
+        type: "daily",
+        kbId: "ops",
+        sha256: "ops-sha",
+      }),
+    );
+    await enqueue("sess-ops-2", "ops");
+    await cq.drain(5);
+    expect(saved[1]?.targetPageId).toBe("daily-ops-2026-12-17");
+    expect(saved[1]?.baseSha256).toBe("ops-sha");
+    expect(saved[1]?.patch.operation).toBe("append");
+
+    await enqueue("sess-general-1", "general");
+    await cq.drain(5);
+    expect(saved[2]?.targetPageId).toBe("daily-2026-12-17");
+    expect(saved[2]?.baseSha256).toBe("legacy-sha");
+    expect(saved[2]?.patch.operation).toBe("append");
+    expect(saved[2]?.kbId).toBe("general");
   });
 
   it("handles queue full and worker retry/dead states", async () => {
@@ -356,6 +427,14 @@ describe("import service", () => {
     const yml = path.join(dir, "a.yml");
     await fs.writeFile(yml, "k: v\n", "utf8");
     expect((await svc.importDocument({ path: yml })).outcome).toBe("imported");
+    const expFile = path.join(dir, "exp.md");
+    await fs.writeFile(expFile, "# 经验\n\n## 结论\n\n经验文档内容。\n", "utf8");
+    const expImported = await svc.importDocument({ path: expFile, kbId: "experience" });
+    expect(expImported.kbId).toBe("experience");
+    expect((await index.getDocument(expImported.docId))?.kbId).toBe("experience");
+    await expect(svc.importDocument({ path: expFile, kbId: "ghost" })).rejects.toMatchObject({
+      code: "AW_BAD_REQUEST",
+    });
     index.close();
 
     const tinyDir = await tempDir();

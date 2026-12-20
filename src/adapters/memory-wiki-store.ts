@@ -9,6 +9,7 @@ import type { PageRecord, ProposalRecord, WikiStore } from "../contracts/ports";
 import { DomainError } from "../contracts/errors";
 import { MAX_PAGE_BYTES } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
+import { sanitizeInlineText } from "../core/sanitize";
 import {
   inferLegacyKnowledgeBaseId,
   normalizeKnowledgeBaseId,
@@ -74,7 +75,9 @@ export class MemoryWikiStore implements WikiStore {
     const page: Omit<PageRecord, "sha256"> = {
       pageId: proposal.targetPageId,
       kbId,
-      title: patch.title || current?.title || proposal.targetPageId,
+      title:
+        sanitizeInlineText(patch.title || current?.title || proposal.targetPageId, 160) ||
+        proposal.targetPageId,
       type: patch.type || current?.type || "other",
       aliases: patch.aliases.length ? patch.aliases : (current?.aliases ?? []),
       tags: patch.tags.length ? patch.tags : (current?.tags ?? []),
@@ -94,7 +97,10 @@ export class MemoryWikiStore implements WikiStore {
     this.index = [
       "# Anic Wiki Index",
       "",
-      ...pages.map((p) => `- [[${p.pageId}]] ${p.title} (${p.type})`),
+      ...pages.map((p) => {
+        const title = sanitizeInlineText(p.title, 120) || p.pageId;
+        return `- [[${p.pageId}]] ${title} (${p.type})`;
+      }),
       "",
     ].join("\n");
     return { pageId: page.pageId, sha256 };

@@ -11,8 +11,11 @@ import { DomainError } from "../contracts/errors";
 import { CHRONICLE_DIR, MAX_PAGE_BYTES } from "../contracts/constants";
 import { parseFrontmatter, serializeFrontmatter } from "../core/frontmatter";
 import { canonicalJson, sha256Hex } from "../core/hash";
+import { sanitizeInlineText } from "../core/sanitize";
 import {
+  dailyFileStem,
   inferLegacyKnowledgeBaseId,
+  isDailyFileStem,
   normalizeKnowledgeBaseId,
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
@@ -69,7 +72,7 @@ function pageIdFromFile(file: string, data: Record<string, unknown>): string {
     return data.pageId;
   const base = path.basename(file, ".md");
   if (base === "index") return "index";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(base)) return `daily-${base}`;
+  if (isDailyFileStem(base)) return `daily-${base}`;
   return (
     base
       .toLowerCase()
@@ -169,17 +172,13 @@ export class VaultFsStore implements WikiStore {
     return run;
   }
 
-  private dailyPattern(documentId: string): boolean {
-    return /^daily-\d{4}-\d{2}-\d{2}$/.test(documentId);
-  }
-
   /** 返回 pageId 可能所在的路径（按类型目录→其他类型目录→根目录），用于兼容上游四层布局。 */
   private pageFileCandidates(pageId: string, type?: PageRecord["type"]): string[] {
-    if (this.dailyPattern(pageId)) {
-      const date = pageId.slice(6);
+    const dailyStem = dailyFileStem(pageId);
+    if (dailyStem !== undefined) {
       return [
-        this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), date),
-        this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_ROOT_DIR), date),
+        this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), dailyStem),
+        this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_ROOT_DIR), dailyStem),
       ];
     }
     const dirs: string[] = [];
@@ -278,7 +277,10 @@ export class VaultFsStore implements WikiStore {
   }
 
   private renderIndexLines(pages: PageRecord[]): string[] {
-    return pages.map((p) => `- [[${p.pageId}]] ${p.title} (${p.type})`);
+    return pages.map((p) => {
+      const title = sanitizeInlineText(p.title, 120) || p.pageId;
+      return `- [[${p.pageId}]] ${title} (${p.type})`;
+    });
   }
 
   private async rebuildIndexUnlocked(): Promise<void> {
@@ -309,14 +311,12 @@ export class VaultFsStore implements WikiStore {
   async rebuildIndex(): Promise<void> {
     return this.enqueue(() => this.rebuildIndexUnlocked());
   }
-
   async commit(
     proposal: ProposalRecord,
     nowIso: string,
   ): Promise<{ pageId: string; sha256: string }> {
     return this.enqueue(() => this.commitUnlocked(proposal, nowIso));
   }
-
   private async commitUnlocked(
     proposal: ProposalRecord,
     nowIso: string,
@@ -350,7 +350,7 @@ export class VaultFsStore implements WikiStore {
     const page: Omit<PageRecord, "sha256"> = {
       pageId: target,
       kbId,
-      title: patch.title || current?.title || target,
+      title: sanitizeInlineText(patch.title || current?.title || target, 160) || target,
       type: patch.type || current?.type || "other",
       aliases: patch.aliases.length ? patch.aliases : (current?.aliases ?? []),
       tags: patch.tags.length ? patch.tags : (current?.tags ?? []),
@@ -374,10 +374,10 @@ export class VaultFsStore implements WikiStore {
     }
     return { pageId: target, sha256: sha256Hex(markdown) };
   }
-
   private targetFileForNew(pageId: string, type: PageRecord["type"]): string {
-    if (this.dailyPattern(pageId)) {
-      return this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), pageId.slice(6));
+    const dailyStem = dailyFileStem(pageId);
+    if (dailyStem !== undefined) {
+      return this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), dailyStem);
     }
     const dir = TYPE_DIRS[type];
     if (dir) return this.guard.resolvePagePath(path.join(this.vaultDir, dir), pageId);

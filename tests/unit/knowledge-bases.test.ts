@@ -8,16 +8,23 @@ import {
   MAX_CUSTOM_KNOWLEDGE_BASES,
   buildKnowledgeBaseDescriptors,
   buildKnowledgeBaseSummaries,
+  dailyFileStem,
+  dailyPageIdFor,
   defaultKnowledgeBaseSummaries,
   documentKnowledgeBaseId,
   inferLegacyKnowledgeBaseId,
+  isDailyFileStem,
+  isDailyPageId,
   isKnownKnowledgeBaseId,
+  legacyDailyPageId,
   normalizeCustomKnowledgeBase,
   normalizeCustomKnowledgeBaseList,
   normalizeKnowledgeBaseId,
   normalizeKnowledgeBaseScope,
   pageKnowledgeBaseId,
+  qualifiedDailyPageId,
   resolveCaptureTarget,
+  resolveDailyPageTarget,
 } from "../../src/shared/knowledge-bases";
 import { createLiveConfig, normalizeConfig } from "../../src/config-normalize";
 
@@ -138,6 +145,70 @@ describe("knowledge-base domain model", () => {
       "experience",
       "project",
     ]);
+  });
+
+  it("resolves daily chronicle page IDs per knowledge base with legacy compatibility", () => {
+    const date = "2026-12-20";
+    expect(legacyDailyPageId(date)).toBe("daily-2026-12-20");
+    expect(dailyPageIdFor("general", date)).toBe("daily-2026-12-20");
+    expect(dailyPageIdFor("ops", date)).toBe("daily-ops-2026-12-20");
+    expect(qualifiedDailyPageId("general", date)).toBe("daily-general-2026-12-20");
+    expect(isDailyPageId("daily-2026-12-20")).toBe(true);
+    expect(isDailyPageId("daily-ops-2026-12-20")).toBe(true);
+    expect(isDailyPageId("daily-ops")).toBe(false);
+    expect(dailyFileStem("daily-2026-12-20")).toBe("2026-12-20");
+    expect(dailyFileStem("daily-ops-2026-12-20")).toBe("ops-2026-12-20");
+    expect(dailyFileStem("ops-page")).toBeUndefined();
+    expect(isDailyFileStem("2026-12-20")).toBe(true);
+    expect(isDailyFileStem("ops-2026-12-20")).toBe(true);
+    expect(isDailyFileStem("ops-page")).toBe(false);
+
+    expect(
+      resolveDailyPageTarget({ kbId: "general", date, qualifiedExists: false, legacy: null }),
+    ).toMatchObject({ pageId: "daily-2026-12-20", legacyConflict: false });
+    expect(
+      resolveDailyPageTarget({ kbId: "ops", date, qualifiedExists: false, legacy: null }),
+    ).toMatchObject({ pageId: "daily-ops-2026-12-20", legacyConflict: false });
+    expect(
+      resolveDailyPageTarget({
+        kbId: "general",
+        date,
+        qualifiedExists: false,
+        legacy: { type: "daily" },
+      }),
+    ).toMatchObject({ pageId: "daily-2026-12-20", legacyConflict: false });
+    expect(
+      resolveDailyPageTarget({
+        kbId: "ops",
+        date,
+        qualifiedExists: false,
+        legacy: { type: "daily", kbId: "general" },
+      }),
+    ).toMatchObject({ pageId: "daily-ops-2026-12-20", legacyConflict: true });
+    expect(
+      resolveDailyPageTarget({
+        kbId: "ops",
+        date,
+        qualifiedExists: false,
+        legacy: { type: "daily", kbId: "ops" },
+      }),
+    ).toMatchObject({ pageId: "daily-2026-12-20", legacyConflict: false });
+    expect(
+      resolveDailyPageTarget({
+        kbId: "ops",
+        date,
+        qualifiedExists: true,
+        legacy: { type: "daily", kbId: "ops" },
+      }),
+    ).toMatchObject({ pageId: "daily-ops-2026-12-20", legacyConflict: false });
+    expect(
+      resolveDailyPageTarget({
+        kbId: "general",
+        date,
+        qualifiedExists: false,
+        legacy: { type: "daily", kbId: "project" },
+      }),
+    ).toMatchObject({ pageId: "daily-general-2026-12-20", legacyConflict: true });
   });
 
   it("resolves auto-capture target and capture mode from defaultWrite", () => {

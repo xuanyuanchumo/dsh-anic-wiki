@@ -96,6 +96,12 @@ export interface StatusDto {
   };
   /** 多知识库注册表与计数摘要；旧 Host 可缺省，客户端回退内置三类。 */
   knowledgeBases?: KnowledgeBaseSummaryDto[];
+  /** 当前生效的默认写入与逐轮召回范围摘要；旧 Host 可缺省。 */
+  knowledgeBaseConfig?: {
+    defaultWrite: string;
+    /** 空数组表示全部知识库。 */
+    recallScope: string[];
+  };
 }
 
 export const UI_ROUTES = {

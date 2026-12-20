@@ -110,6 +110,9 @@ export function Workbench(props: WorkbenchProps = {}) {
             onLimitChange={wb.changeRecallLimit}
             routeFilter={wb.routeFilter}
             onRouteFilterChange={wb.setRouteFilter}
+            kbFilter={wb.recallKbFilter}
+            kbOptions={kbOptions}
+            onKbFilterChange={wb.setRecallKbFilter}
             onRetry={wb.retryRecall}
           />
         ) : null}
@@ -126,6 +129,9 @@ export function Workbench(props: WorkbenchProps = {}) {
             onStatusFilterChange={wb.setStatusFilter}
             kindFilter={wb.kindFilter}
             onKindFilterChange={wb.setKindFilter}
+            kbFilter={wb.proposalKbFilter}
+            kbOptions={kbOptions}
+            onKbFilterChange={wb.setProposalKbFilter}
             onRetry={wb.retryProposals}
           />
         ) : null}

@@ -10,8 +10,9 @@ import { MAX_PAGE_BYTES } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
 import { extractWikilinks } from "../core/graph";
 import { serializeFrontmatter } from "../core/frontmatter";
+import { hasControlChars } from "../core/sanitize";
 import { errorIdOf } from "../stores/errorbook-store";
-import { inferLegacyKnowledgeBaseId } from "../shared/knowledge-bases";
+import { inferLegacyKnowledgeBaseId, KB_ID_PATTERN } from "../shared/knowledge-bases";
 
 export const PAGE_TYPES = [
   "entity",
@@ -109,10 +110,14 @@ export async function validatePageDraft(
   const issues: ValidationIssue[] = [];
   const pageId = draft.pageId;
   if (!PAGE_ID_RE.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
+  if (draft.kbId !== undefined && !KB_ID_PATTERN.test(draft.kbId))
+    issues.push(issue("malformed_ref", pageId, "kbId 非法"));
   if (Buffer.byteLength(draft.body, "utf8") > MAX_PAGE_BYTES)
     issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
   const needsSections = draft.type !== "daily" && draft.type !== "query";
   if (!draft.title.trim()) issues.push(issue("incomplete_page", pageId, "title 为空"));
+  else if (hasControlChars(draft.title))
+    issues.push(issue("incomplete_page", pageId, "title 含控制字符或换行"));
   if (!PAGE_TYPES.includes(draft.type))
     issues.push(issue("incomplete_page", pageId, `未知页面类型 ${String(draft.type)}`));
   if (needsSections) {

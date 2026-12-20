@@ -22,7 +22,7 @@ export interface EvidenceSearchOptions {
   topK?: number;
   docId?: string;
   mode?: "auto" | "lexical" | "hybrid";
-  /** 限定知识库范围；undefined 表示全部，空数组表示无结果。 */
+  /** 限定知识库范围；undefined 或空数组表示全部知识库（空数组在低层索引表示无结果）。 */
   kbIds?: string[];
 }
 
@@ -48,10 +48,9 @@ function toDto(raw: RawChunk, terms: string[], score: number): SearchItemDto {
 
 async function buildKbFilter(
   sources: EvidenceSearchSources,
-  options: EvidenceSearchOptions,
+  kbIds: string[] | undefined,
   hits: Array<{ docId: string }>,
 ): Promise<(docId: string) => boolean> {
-  const kbIds = options.kbIds;
   if (kbIds === undefined) return () => true;
   if (kbIds.length === 0) return () => false;
   const allowed = new Set(kbIds);
@@ -74,6 +73,8 @@ export async function searchEvidenceHybrid(
 ): Promise<{ dto: SearchResultDto; degraded: boolean }> {
   const topK = Math.max(1, Math.min(options.topK ?? 5, 10));
   const mode = options.mode ?? "auto";
+  // 对外契约统一：空数组与 undefined 均表示全部知识库；低层索引仍保持“空数组=无结果”。
+  const kbIds = options.kbIds !== undefined && options.kbIds.length > 0 ? options.kbIds : undefined;
   const nq = normalizeQuery(query);
   const terms = queryTerms(nq.normalized);
   const vectorRequested =
@@ -89,7 +90,7 @@ export async function searchEvidenceHybrid(
           query: nq.normalized,
           topK: lexicalLimit,
           ...(options.docId ? { docId: options.docId } : {}),
-          ...(options.kbIds !== undefined ? { kbIds: options.kbIds } : {}),
+          ...(kbIds ? { kbIds } : {}),
         });
 
   let vectorHits: Array<{ docId: string; chunkId: number; score: number }> = [];
@@ -107,7 +108,7 @@ export async function searchEvidenceHybrid(
   if (vectorRequested && lane && laneUsable) {
     try {
       const raw = await lane.search(nq.normalized, hybridLimit);
-      const kbAllowed = await buildKbFilter(sources, options, raw);
+      const kbAllowed = await buildKbFilter(sources, kbIds, raw);
       vectorHits = raw
         .filter(
           (h) =>

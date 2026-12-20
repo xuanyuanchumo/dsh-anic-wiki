@@ -228,6 +228,23 @@ describe("knowledge-base end-to-end flow", () => {
     const savedPageId = (saved.data as { pageId: string }).pageId;
     expect((saved.data as { kbId: string }).kbId).toBe("experience");
     expect((await runtime.wiki.getPage(savedPageId))?.kbId).toBe("experience");
+    expect(savedPageId).toBe("daily-experience-2026-12-20");
+
+    // 旧版通用库编年史页面存在时，defaultWrite=ops 的缺省保存仍写入运维库限定页面
+    const legacyGeneral = await exec("awiki_memory_save", {
+      content: "通用库历史编年史记录。",
+      kb: "general",
+    });
+    expect(legacyGeneral.ok).toBe(true);
+    expect((legacyGeneral.data as { pageId: string }).pageId).toBe("daily-2026-12-20");
+    const defaultSave = await exec("awiki_memory_save", {
+      content: "默认写入运维库，不应混入通用库历史日页。",
+    });
+    expect(defaultSave.ok).toBe(true);
+    expect((defaultSave.data as { pageId: string }).pageId).toBe("daily-ops-2026-12-20");
+    expect((defaultSave.data as { kbId: string }).kbId).toBe("ops");
+    expect((await runtime.wiki.getPage("daily-2026-12-20"))?.body).not.toContain("默认写入运维库");
+    expect((await runtime.wiki.getPage("daily-ops-2026-12-20"))?.kbId).toBe("ops");
 
     const mExp = await exec("awiki_memory_search", {
       query: "经验页面",
@@ -266,8 +283,12 @@ describe("knowledge-base end-to-end flow", () => {
     expect(kbSummaries.map((k) => k.id)).toEqual(["general", "experience", "project", "ops"]);
     expect(kbSummaries.find((k) => k.id === "experience")?.documents).toBe(2);
     expect(kbSummaries.find((k) => k.id === "project")?.documents).toBe(1);
-    expect(kbSummaries.find((k) => k.id === "ops")?.pages).toBe(1);
+    expect(kbSummaries.find((k) => k.id === "ops")?.pages).toBe(2);
     expect(kbSummaries.find((k) => k.id === "general")?.documents).toBe(0);
+    expect(
+      (status.data as { knowledgeBaseConfig: { defaultWrite: string; recallScope: string[] } })
+        .knowledgeBaseConfig,
+    ).toEqual({ defaultWrite: "ops", recallScope: ["experience"] });
 
     const route = routes[0]!;
     const headers = { host: "localhost:3080" };
@@ -279,6 +300,7 @@ describe("knowledge-base end-to-end flow", () => {
     expect(rStatus.status).toBe(200);
     const statusBody = JSON.parse(rStatus.body) as {
       knowledgeBases: Array<{ id: string; label: string }>;
+      knowledgeBaseConfig: { defaultWrite: string; recallScope: string[] };
     };
     expect(statusBody.knowledgeBases.map((k) => k.id)).toEqual([
       "general",
@@ -287,6 +309,10 @@ describe("knowledge-base end-to-end flow", () => {
       "ops",
     ]);
     expect(statusBody.knowledgeBases[3]?.label).toBe("运维库");
+    expect(statusBody.knowledgeBaseConfig).toEqual({
+      defaultWrite: "ops",
+      recallScope: ["experience"],
+    });
 
     const q = encodeURIComponent("共享词");
     const rExp = await callRoute(route, {
@@ -386,6 +412,7 @@ describe("knowledge-base end-to-end flow", () => {
     expect(captureProposal?.status).toBe("committed");
     expect(captureProposal?.kbId).toBe("ops");
     expect(captureProposal?.patch.kbId).toBe("ops");
+    expect(captureProposal?.targetPageId).toBe("daily-ops-2026-12-20");
     const daily = await runtime.wiki.getPage(captureProposal!.targetPageId);
     expect(daily?.kbId).toBe("ops");
     expect(daily?.body).toContain("双平面架构");
