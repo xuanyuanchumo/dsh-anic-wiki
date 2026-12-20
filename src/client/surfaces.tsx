@@ -43,13 +43,35 @@ export function AnicWikiSlotView({
   return <Workbench {...resolved} surface="conversation" />;
 }
 
-/** 左侧栏全局面板的稳定模块级组件：复用只读工作台并适配主面板布局与返回动作。 */
+export interface AnicWikiSettingsSectionProps extends AnicWikiSlotViewProps {
+  /** 由 DSH settings.section owner 注入：关闭原生设置面板。 */
+  close?: (() => void) | undefined;
+}
+
+/** 左侧栏全局面板的稳定模块级组件：复用工作台并适配主面板布局与返回动作。 */
 export function AnicWikiMainPanel({
   useViewOptions = useFallbackViewOptions,
   closePanel,
 }: AnicWikiMainPanelProps = {}): ReturnType<typeof Workbench> {
   const resolved = useViewOptions(selectAllViewOptions);
   return <Workbench {...resolved} surface="main" onBack={closePanel} />;
+}
+
+/** DSH 原生设置面板 / 插件页的 Anic Wiki 设置分区：直接打开工作台“设置”页。 */
+export function AnicWikiSettingsSection({
+  useViewOptions = useFallbackViewOptions,
+  close,
+}: AnicWikiSettingsSectionProps = {}): ReturnType<typeof Workbench> {
+  const resolved = useViewOptions(selectAllViewOptions);
+  return <Workbench {...resolved} surface="settings" initialTab="settings" onBack={close} />;
+}
+
+/** settings.section.icon 槽位组件：复用侧栏图标，接收 owner props {size, active}。 */
+export function AnicWikiSettingsIcon({
+  size = 18,
+  active = false,
+}: AnicWikiSidebarIconProps): ReactElement {
+  return <AnicWikiSidebarIcon size={size} active={active} />;
 }
 
 /** 左侧栏与“更多”菜单共享的面板图标；仅装饰性 SVG，交互由宿主行按钮负责。 */

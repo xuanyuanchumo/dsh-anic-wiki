@@ -12,29 +12,16 @@ import {
   UI_MAX_SEARCH_RESULTS,
   UI_MIN_REFRESH_INTERVAL_MS,
 } from "../contracts/constants";
-import type {
-  KnowledgeBaseSummaryDto,
-  ProposalDto,
-  RecallTraceDto,
-  SearchResultDto,
-  StatusDto,
-} from "./dto";
+import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto, UiRoute } from "./dto";
+import { isKbSummary } from "./console-guards";
+import { isNum, isObj, isStr, isStrArray } from "./guards-core";
 
-function isObj(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
-function isStr(v: unknown): v is string {
-  return typeof v === "string";
-}
-
-function isNum(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v);
-}
-
-function isStrArray(v: unknown): v is string[] {
-  return Array.isArray(v) && v.every(isStr);
-}
+export {
+  isFeedbackResultDto,
+  isKnowledgeBaseDetailDto,
+  isModelSwitchResultDto,
+  isSettingsDto,
+} from "./console-guards";
 
 const RECALL_ROUTES = new Set(["evidence", "wiki", "both", "none"]);
 const DROPPED_PLANES = new Set(["wiki", "evidence", "both"]);
@@ -42,24 +29,6 @@ const PROPOSAL_KINDS = new Set(["chronicle", "page", "repair"]);
 const PROPOSAL_STATUSES = new Set(["pending", "committed", "denied", "expired"]);
 const EVIDENCE_BACKENDS = new Set(["sqlite-fts5", "memory", "unavailable"]);
 const VAULT_MODES = new Set(["fs", "memory", "unavailable"]);
-const KB_KINDS = new Set(["general", "experience", "project", "custom"]);
-const KB_CAPTURE_MODES = new Set(["off", "proposal"]);
-
-function isKbSummary(v: unknown): v is KnowledgeBaseSummaryDto {
-  if (!isObj(v)) return false;
-  return (
-    isStr(v.id) &&
-    isStr(v.kind) &&
-    KB_KINDS.has(v.kind) &&
-    isStr(v.label) &&
-    isStr(v.description) &&
-    typeof v.builtin === "boolean" &&
-    isStr(v.captureMode) &&
-    KB_CAPTURE_MODES.has(v.captureMode) &&
-    isNum(v.documents) &&
-    isNum(v.pages)
-  );
-}
 
 export function isSearchResultDto(v: unknown): v is SearchResultDto {
   if (!isObj(v) || !Array.isArray(v.items) || typeof v.truncated !== "boolean") return false;
@@ -223,10 +192,10 @@ export function parseQueryParam(raw: string | null): string | null {
   return q;
 }
 
-/** 构造同源只读 URL（不拼接任何外部基址）。 */
+/** 构造同源 URL（不拼接任何外部基址）；读取与写入共用相对路径前缀。 */
 export function buildUiUrl(
   prefix: string,
-  route: "status" | "search" | "recall" | "proposals",
+  route: UiRoute,
   params: Record<string, string | number | undefined> = {},
 ): string {
   const base = normalizeRoutePrefix(prefix) ?? ROUTE_PREFIX;

@@ -8,10 +8,9 @@
 import os from "node:os";
 import path from "node:path";
 import { createLiveConfig, schemaState, type AnicWikiConfig } from "../config";
-import { ERRORBOOK_DIR, UI_MAX_RECALL_TRACES } from "../contracts/constants";
+import { ERRORBOOK_DIR } from "../contracts/constants";
 import type { ActivityEvent } from "../contracts/events";
 import type { VectorLane } from "../contracts/ports";
-import type { ProposalDto } from "../shared/dto";
 import { buildKnowledgeBaseDescriptors } from "../shared/knowledge-bases";
 import { sha256Hex } from "../core/hash";
 import { FileGuard } from "../stores/file-guard";
@@ -38,7 +37,7 @@ import {
 } from "./host-adapter";
 import { ApprovalAdapter } from "./approval-adapter";
 import { SessionIntegration } from "./session-integration";
-import { mountReadonlyUiRoutes } from "./ui-routes-mount";
+import { mountRuntimeUiRoutes } from "./runtime-ui";
 import { configureSettings } from "./settings-adapter";
 import { createJobsAdapter } from "./jobs-adapter";
 import { startQueueWorker } from "./queue-worker";
@@ -46,6 +45,7 @@ import { createLlmAdapter } from "./llm-adapter";
 import { createObservabilityRuntime } from "./observability-runtime";
 import { createProposalPublisher } from "./publisher";
 import { createStatusProvider } from "./status";
+import { createConsoleService } from "./console-service";
 import { defaultSaveSessionRecord, hostVersion } from "./session-records";
 import { buildTools, registerTools } from "../tools";
 import { PLUGIN_VERSION } from "../version";
@@ -208,6 +208,8 @@ export async function createRuntime(
         logger.warn?.(
           `anic-wiki: 捕获提案提交失败：${err instanceof Error ? err.message : String(err)}`,
         );
+        // 交回 CaptureQueue 记为失败并由队列 worker 重试，避免提案永久停留在 pending。
+        throw err;
       }
     },
   });
@@ -242,6 +244,17 @@ export async function createRuntime(
     hostVersion: () => hostVersion(ctx),
     tools: () => ({ ...toolStats }),
     knowledgeBases: kbDescriptors,
+  });
+
+  const consoleService = createConsoleService({
+    ctx,
+    config: cfg,
+    descriptors: kbDescriptors,
+    index,
+    wiki,
+    governance,
+    degraded: degradedNow,
+    logger,
   });
 
   const runtime: ToolRuntime = {
@@ -334,40 +347,19 @@ export async function createRuntime(
     }
   }
 
-  if (probe.present.webServer) {
-    const webServer = getService(ctx, "webServer");
-    if (webServer) {
-      disposers.push(
-        mountReadonlyUiRoutes({
-          ctx,
-          webServer,
-          logger,
-          prefix: () => cfg.ui.routePrefix,
-          enabled: () => cfg.ui.enabled,
-          knownKbIds: () => kbDescriptors().map((kb) => kb.id),
-          services: {
-            status,
-            search: async (query, limit, kb) => {
-              const res = await recall.searchEvidence(query, {
-                topK: Math.min(limit, cfg.ui.maxSearchResults),
-                mode: "auto",
-                ...(kb ? { kbIds: [kb] } : {}),
-              });
-              return res.dto;
-            },
-            recall: async (limit) => ({
-              items: recall.listTraces(Math.max(1, Math.min(limit, UI_MAX_RECALL_TRACES))),
-            }),
-            proposals: async (limit): Promise<ProposalDto> => {
-              const all = await proposals.listAll();
-              const items = await proposals.metadataForUi(limit, all);
-              return { items, truncated: all.length > limit, degraded: [] };
-            },
-          },
-        }),
-      );
-    }
-  }
+  const uiDisposer = mountRuntimeUiRoutes({
+    ctx,
+    logger,
+    routePrefix: () => cfg.ui.routePrefix,
+    enabled: () => cfg.ui.enabled,
+    knownKbIds: () => kbDescriptors().map((kb) => kb.id),
+    status,
+    maxSearchResults: () => cfg.ui.maxSearchResults,
+    recall,
+    proposals,
+    consoleService,
+  });
+  if (uiDisposer) disposers.push(uiDisposer);
 
   // 宿主卸载释放由 index.apply 返回的清理函数（Cordis effect）负责；直接调用 createRuntime 的调用方使用 handle.dispose。
   const cleanup = async (): Promise<void> => {

@@ -29,6 +29,8 @@ export interface StatusPanelProps {
   onRetry: () => void;
   /** 从知识库卡片直达检索页并带入该知识库范围。 */
   onSearchKb?: (kbId: string) => void;
+  /** 从知识库卡片打开独立知识库页。 */
+  onOpenKb?: (kbId: string) => void;
 }
 
 function healthWarnings(status: StatusDto): string[] {
@@ -45,7 +47,16 @@ function healthWarnings(status: StatusDto): string[] {
 }
 
 export function StatusPanel(props: StatusPanelProps) {
-  const { idPrefix = "awiki", status, err, loading, updatedAt, onRetry, onSearchKb } = props;
+  const {
+    idPrefix = "awiki",
+    status,
+    err,
+    loading,
+    updatedAt,
+    onRetry,
+    onSearchKb,
+    onOpenKb,
+  } = props;
   const warnings = status ? healthWarnings(status) : [];
   const knowledgeBases = status?.knowledgeBases ?? defaultKnowledgeBaseSummaries();
   const kbConfig = status?.knowledgeBaseConfig;
@@ -130,16 +141,31 @@ export function StatusPanel(props: StatusPanelProps) {
                 </span>
                 <span>{kb.captureMode === "proposal" ? "提案式捕获" : "仅手动"}</span>
               </div>
-              {onSearchKb ? (
-                <button
-                  type="button"
-                  className={kbStyles.kbAction}
-                  onClick={() => onSearchKb(kb.id)}
-                  aria-label={`在${kb.label}中检索`}
-                >
-                  <Icon name="search" size={12} />
-                  <span>在检索中筛选</span>
-                </button>
+              {onOpenKb || onSearchKb ? (
+                <div className={kbStyles.kbActionRow}>
+                  {onOpenKb ? (
+                    <button
+                      type="button"
+                      className={kbStyles.kbAction}
+                      onClick={() => onOpenKb(kb.id)}
+                      aria-label={`查看${kb.label}知识库详情`}
+                    >
+                      <Icon name="kb" size={12} />
+                      <span>查看知识库</span>
+                    </button>
+                  ) : null}
+                  {onSearchKb ? (
+                    <button
+                      type="button"
+                      className={kbStyles.kbAction}
+                      onClick={() => onSearchKb(kb.id)}
+                      aria-label={`在${kb.label}中检索`}
+                    >
+                      <Icon name="search" size={12} />
+                      <span>在检索中筛选</span>
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </article>
           ))}

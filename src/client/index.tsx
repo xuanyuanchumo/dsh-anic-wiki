@@ -20,20 +20,36 @@ export {
   PANEL_ORDER,
   PLUGIN_ID,
   PLUGIN_NAME,
+  SETTINGS_SECTION_ID,
+  SETTINGS_SECTION_LABEL,
+  SETTINGS_SECTION_ORDER,
   VIEW_ID,
   VIEW_ORDER,
   VIEW_TITLE,
 } from "./ids";
-export { apply, inject, registerGlobalPanel, registerRealView } from "./register";
+export {
+  apply,
+  inject,
+  registerGlobalPanel,
+  registerRealView,
+  registerSettingsSection,
+} from "./register";
 export type {
   ClientLayoutService,
   ClientPluginContext,
   ClientSlotsService,
   ClientViewConfig,
 } from "./register";
-export { AnicWikiMainPanel, AnicWikiSidebarIcon, AnicWikiSlotView } from "./surfaces";
+export {
+  AnicWikiMainPanel,
+  AnicWikiSettingsIcon,
+  AnicWikiSettingsSection,
+  AnicWikiSidebarIcon,
+  AnicWikiSlotView,
+} from "./surfaces";
 export type {
   AnicWikiMainPanelProps,
+  AnicWikiSettingsSectionProps,
   AnicWikiSidebarIconProps,
   AnicWikiSlotViewProps,
   ClientViewOptionsHook,

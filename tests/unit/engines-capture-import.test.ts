@@ -210,14 +210,41 @@ describe("capture queue", () => {
     // 已存在同 originRef 提案：直接 complete 并记录 duplicate
     const secondKey = originRefOf("sess", 2, 2);
     await queue.add({ ...itemFor(secondKey, 2), userText: base.userText });
-    const dupQueue = new CaptureQueue({
+    const republished: ProposalRecord[] = [];
+    const retryQueue = new CaptureQueue({
       queue,
-      proposals: { findByOriginRef: async () => makeProposal() } as unknown as ProposalStore,
+      proposals: {
+        findByOriginRef: async () => ({ ...makeProposal(), status: "pending" }),
+      } as unknown as ProposalStore,
       wiki,
       now,
       emit: (e) => events.push(e as unknown as Record<string, unknown>),
+      onProposal: async (p) => {
+        republished.push(p);
+      },
+    });
+    expect(await retryQueue.processNext()).toBe(true);
+    expect(republished).toHaveLength(1);
+    expect(republished[0]?.status).toBe("pending");
+
+    // 已提交提案不重复发布，直接 complete 并记录 duplicate
+    const thirdKey = originRefOf("sess", 3, 3);
+    await queue.add({ ...itemFor(thirdKey, 3), userText: base.userText });
+    let committedRetried = 0;
+    const dupQueue = new CaptureQueue({
+      queue,
+      proposals: {
+        findByOriginRef: async () => ({ ...makeProposal(), status: "committed" }),
+      } as unknown as ProposalStore,
+      wiki,
+      now,
+      emit: (e) => events.push(e as unknown as Record<string, unknown>),
+      onProposal: async () => {
+        committedRetried += 1;
+      },
     });
     expect(await dupQueue.processNext()).toBe(true);
+    expect(committedRetried).toBe(0);
     expect(events.some((e) => e.reason === "proposal_exists")).toBe(true);
   });
 

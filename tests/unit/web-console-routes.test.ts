@@ -1,0 +1,235 @@
+/**
+ * Web UI 路由单测：知识库/设置读取、受控写入（同源头、JSON、上限、方法、错误映射）。
+ */
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createUiHandler, type UiDataServices } from "../../src/host/web-routes";
+
+let server: Server | undefined;
+
+afterEach(async () => {
+  if (server) {
+    await new Promise<void>((resolve) => server!.close(() => resolve()));
+    server = undefined;
+  }
+});
+
+function baseServices(overrides: Record<string, unknown> = {}) {
+  return {
+    status: vi.fn(async () => ({ ok: "status" }) as never),
+    search: vi.fn(async () => ({ items: [] }) as never),
+    recall: vi.fn(async () => ({ items: [] }) as never),
+    proposals: vi.fn(async () => ({ items: [] }) as never),
+    kb: vi.fn(async () => ({ kb: { id: "general" } }) as never),
+    settings: vi.fn(async () => ({ editable: true, settingsReason: "ok" }) as never),
+    updateConfig: vi.fn(async () => ({ editable: true, settingsReason: "ok" }) as never),
+    switchModel: vi.fn(async () => ({ current: { provider: "p", model: "m" } }) as never),
+    feedback: vi.fn(async () => ({
+      recorded: true,
+      kind: "wrong",
+      targetId: "t",
+      noteHash: "h",
+      createdAt: "now",
+    })),
+    ...overrides,
+  };
+}
+
+async function start(services: unknown, prefix = "/api/anic-wiki"): Promise<string> {
+  const handler = createUiHandler(services as UiDataServices, () => true, prefix);
+  server = createServer((req, res) => {
+    void handler(req, res);
+  });
+  await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server!.address() as AddressInfo).port;
+  return `http://127.0.0.1:${port}`;
+}
+
+const WRITE_HEADERS = {
+  "content-type": "application/json",
+  "x-anic-wiki-request": "1",
+};
+
+describe("web console routes: reads", () => {
+  it("serves kb detail with normalized kb and clamped limit", async () => {
+    const services = baseServices();
+    const base = await start(services);
+    const res = await fetch(`${base}/api/anic-wiki/kb?kb=general&limit=999`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(services.kb).toHaveBeenCalledWith("general", 50);
+
+    const unknown = await fetch(`${base}/api/anic-wiki/kb?kb=nope`);
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toEqual({ error: "unknown_kb" });
+
+    const missing = await fetch(`${base}/api/anic-wiki/kb`);
+    expect(missing.status).toBe(400);
+  });
+
+  it("serves settings snapshot and rejects GET on write routes", async () => {
+    const services = baseServices();
+    const base = await start(services);
+    const res = await fetch(`${base}/api/anic-wiki/settings`);
+    expect(res.status).toBe(200);
+    expect(services.settings).toHaveBeenCalledTimes(1);
+
+    for (const route of ["config", "model", "feedback"]) {
+      const denied = await fetch(`${base}/api/anic-wiki/${route}`);
+      expect(denied.status).toBe(405);
+      expect(denied.headers.get("allow")).toBe("POST");
+      expect(await denied.json()).toEqual({ error: "method_not_allowed" });
+    }
+  });
+
+  it("returns 503 when optional read services are missing", async () => {
+    const base = await start(baseServices({ kb: undefined, settings: undefined }));
+    expect((await fetch(`${base}/api/anic-wiki/kb?kb=general`)).status).toBe(503);
+    expect((await fetch(`${base}/api/anic-wiki/settings`)).status).toBe(503);
+  });
+});
+
+describe("web console routes: write guards", () => {
+  it("requires custom write header, JSON content type and non-cross-site origin", async () => {
+    const services = baseServices();
+    const base = await start(services);
+    const url = `${base}/api/anic-wiki/config`;
+
+    const noHeader = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: 1, patch: { recall: { topK: 2 } } }),
+    });
+    expect(noHeader.status).toBe(403);
+    expect(await noHeader.json()).toEqual({ error: "forbidden_write" });
+
+    const badType = await fetch(url, {
+      method: "POST",
+      headers: { ...WRITE_HEADERS, "content-type": "text/plain" },
+      body: "{}",
+    });
+    expect(badType.status).toBe(415);
+
+    const badJson = await fetch(url, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: "{not-json",
+    });
+    expect(badJson.status).toBe(400);
+    expect(await badJson.json()).toEqual({ error: "invalid_json" });
+
+    const crossSite = await fetch(url, {
+      method: "POST",
+      headers: { ...WRITE_HEADERS, origin: "https://evil.example" },
+      body: JSON.stringify({ expectedRevision: 1, patch: {} }),
+    });
+    expect(crossSite.status).toBe(403);
+    expect(await crossSite.json()).toEqual({ error: "forbidden_origin" });
+
+    const tooBig = await fetch(url, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify({ expectedRevision: 1, patch: { x: "a".repeat(17 * 1024) } }),
+    });
+    expect(tooBig.status).toBe(413);
+    expect(await tooBig.json()).toEqual({ error: "payload_too_large" });
+    expect(services.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it("forwards config, model and feedback writes and maps service errors", async () => {
+    const services = baseServices();
+    const base = await start(services);
+    const configBody = { expectedRevision: 2, patch: { recall: { enabled: false } } };
+    const configRes = await fetch(`${base}/api/anic-wiki/config`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(configBody),
+    });
+    expect(configRes.status).toBe(200);
+    expect(services.updateConfig).toHaveBeenCalledWith(configBody);
+
+    const modelBody = { provider: "p", model: "m", reasoningEffort: "high" };
+    const modelRes = await fetch(`${base}/api/anic-wiki/model`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(modelBody),
+    });
+    expect(modelRes.status).toBe(200);
+    expect(await modelRes.json()).toEqual({ current: { provider: "p", model: "m" } });
+    expect(services.switchModel).toHaveBeenCalledWith(modelBody);
+
+    const fbBody = { kind: "wrong", targetId: "trace-1" };
+    const fbRes = await fetch(`${base}/api/anic-wiki/feedback`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(fbBody),
+    });
+    expect(fbRes.status).toBe(200);
+    expect(services.feedback).toHaveBeenCalledWith(fbBody);
+
+    (services.updateConfig as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      Object.assign(new Error("conflict"), { code: "settings_conflict", status: 409 }),
+    );
+    const conflict = await fetch(`${base}/api/anic-wiki/config`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(configBody),
+    });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: "settings_conflict" });
+
+    (services.switchModel as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      Object.assign(new Error("unavailable"), { code: "model_switch_unavailable", status: 503 }),
+    );
+    const unavailable = await fetch(`${base}/api/anic-wiki/model`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(modelBody),
+    });
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toEqual({ error: "model_switch_unavailable" });
+
+    (services.feedback as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("unexpected boom"),
+    );
+    const unexpected = await fetch(`${base}/api/anic-wiki/feedback`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(fbBody),
+    });
+    expect(unexpected.status).toBe(503);
+    expect(await unexpected.json()).toEqual({ error: "unavailable" });
+  });
+
+  it("rejects an empty write body and reports missing write services as 503", async () => {
+    const services = baseServices({
+      updateConfig: undefined,
+      switchModel: undefined,
+      feedback: undefined,
+    });
+    const base = await start(services);
+    const empty = await fetch(`${base}/api/anic-wiki/config`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: "",
+    });
+    expect(empty.status).toBe(400);
+    expect(await empty.json()).toEqual({ error: "empty_body" });
+
+    for (const [route, expected] of [
+      ["config", "settings_unavailable"],
+      ["model", "model_switch_unavailable"],
+      ["feedback", "feedback_unavailable"],
+    ] as const) {
+      const res = await fetch(`${base}/api/anic-wiki/${route}`, {
+        method: "POST",
+        headers: WRITE_HEADERS,
+        body: JSON.stringify({ ok: true }),
+      });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: expected });
+    }
+  });
+});

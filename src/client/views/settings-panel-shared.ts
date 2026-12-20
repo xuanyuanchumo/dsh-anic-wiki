@@ -1,0 +1,41 @@
+/**
+ * 设置页共享常量与展示类型（配置表单 / 模型切换 / 反馈入口 / 页面容器共用）。
+ * 边界：仅只读常量、错误原因文案与本地消息类型；不发起请求。
+ * 质量属性：FR-31、RD-04、MNT-01。
+ */
+import type { FeedbackRequestDto } from "../../shared/dto";
+
+export const SETTINGS_REASON_TEXT: Readonly<Record<string, string>> = {
+  ok: "",
+  settings_unavailable: "宿主设置服务不可用（DSH settings 未加载或版本不匹配）。",
+  namespace_missing: "未在宿主设置中找到 Anic Wiki 的配置命名空间，无法保存修改。",
+  settings_readonly: "当前部署的插件配置为只读，无法从界面保存修改。",
+  model_switch_unavailable:
+    "宿主默认模型切换不可用（缺少 agentDefaultModel.saveSelection 或模型目录）。",
+};
+
+export const RECALL_ROUTE_OPTIONS = [
+  { value: "auto", label: "自动（按问题选择证据/Wiki）" },
+  { value: "evidence", label: "仅证据检索" },
+  { value: "wiki", label: "仅 Wiki 页面" },
+  { value: "both", label: "证据 + Wiki" },
+] as const;
+
+export const FEEDBACK_KIND_OPTIONS: ReadonlyArray<{
+  value: FeedbackRequestDto["kind"];
+  label: string;
+}> = [
+  { value: "wrong", label: "错误（答案/引用有误）" },
+  { value: "missing", label: "缺失（缺少关键资料）" },
+  { value: "stale", label: "过时（内容需要更新）" },
+  { value: "misjudged", label: "误判（召回或路由不准确）" },
+];
+
+export const GITHUB_ISSUES_URL = "https://github.com/xuanyuanchumo/dsh-anic-wiki/issues";
+
+export type InlineMessage = { kind: "ok" | "err"; text: string; fix?: string } | null;
+
+/** 按 Unicode 码点计字符长度（与宿主/共享校验一致）。 */
+export function charLen(text: string): number {
+  return Array.from(text).length;
+}

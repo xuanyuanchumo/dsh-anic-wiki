@@ -1,8 +1,8 @@
 /**
- * Anic Wiki 只读工作台：状态 / 证据检索 / 最近召回 / 提案清单四个页签。
+ * Anic Wiki 工作台：状态 / 知识库 / 检索 / 召回 / 提案 / 设置 六个页签。
  * 职责：渲染加载态、空态、错误态（code+fix）、降级态；键盘可切换页签；数据与生命周期由 useWorkbench 管理。
- * 边界：只调用 UiApi 的同源只读 GET；无写入/审批/删除按钮（仅本地复制引用）；不 import node:*。
- * 质量属性：FR-28、SEC-06、REL-05、MNT-01、RD-04。
+ * 边界：内容视图读取同源 GET；设置仅经受控写路由修改白名单配置/默认模型/知识反馈；仍无内容写入、审批或删除按钮。
+ * 质量属性：FR-28、FR-29、FR-31、SEC-06、REL-05、MNT-01、RD-04。
  */
 import { useId } from "react";
 import styles from "./workbench.module.css";
@@ -14,6 +14,8 @@ import {
   StatusPanel,
   type ErrorInfo,
 } from "./views/panels";
+import { KnowledgeBasePanel } from "./views/KnowledgeBasePanel";
+import { SettingsPanel } from "./views/SettingsPanel";
 import { WorkbenchHeader, WorkbenchTabs } from "./views/WorkbenchChrome";
 import { defaultKnowledgeBaseSummaries } from "../shared/knowledge-bases";
 import { useWorkbench, type WorkbenchDataProps } from "./use-workbench";
@@ -22,14 +24,15 @@ export type { WorkbenchSurface };
 export type { ErrorInfo };
 
 export interface WorkbenchProps extends WorkbenchDataProps {
-  /** conversation：会话页签（预留 composer 空间）；main：左侧栏入口打开的全局面板。 */
+  /** conversation：会话页签（预留 composer 空间）；main：左侧栏入口打开的全局面板；settings：宿主设置分区。 */
   surface?: WorkbenchSurface;
-  /** 全局面板的“返回会话”动作；仅 main 表面显示。 */
+  /** 全局面板“返回会话”/宿主设置分区“关闭设置”动作。 */
   onBack?: (() => void) | undefined;
 }
 
 const RECALL_LIMIT_OPTIONS = [5, 10];
 const PROPOSAL_LIMIT_OPTIONS = [20, 50];
+const KB_LIMIT_OPTIONS = [20, 50];
 
 export function Workbench(props: WorkbenchProps = {}) {
   const surface = props.surface ?? "conversation";
@@ -48,7 +51,11 @@ export function Workbench(props: WorkbenchProps = {}) {
       data-conversation-composer-overlay={surface === "conversation" ? "" : undefined}
     >
       <section
-        className={surface === "main" ? `${styles.root} ${styles.rootMain}` : styles.root}
+        className={
+          surface === "main" || surface === "settings"
+            ? `${styles.root} ${styles.rootMain}`
+            : styles.root
+        }
         aria-label="Anic Wiki 工作台"
         aria-busy={wb.manualRefreshing}
       >
@@ -78,6 +85,24 @@ export function Workbench(props: WorkbenchProps = {}) {
             updatedAt={wb.statusUpdatedAt}
             onRetry={wb.retryStatus}
             onSearchKb={wb.searchInKb}
+            onOpenKb={wb.openKbPage}
+          />
+        ) : null}
+        {wb.tab === "kb" ? (
+          <KnowledgeBasePanel
+            idPrefix={idPrefix}
+            status={wb.status}
+            selectedKbId={wb.selectedKbId}
+            detail={wb.kbDetail}
+            limit={wb.kbLimit}
+            limitOptions={KB_LIMIT_OPTIONS}
+            loading={wb.kbLoading}
+            err={wb.kbErr}
+            onSelectKb={wb.selectKb}
+            onLimitChange={wb.changeKbLimit}
+            onRetry={wb.retryKb}
+            onSearchKb={wb.searchInKb}
+            onOpenSettings={() => wb.setTab("settings")}
           />
         ) : null}
         {wb.tab === "search" ? (
@@ -135,9 +160,21 @@ export function Workbench(props: WorkbenchProps = {}) {
             onRetry={wb.retryProposals}
           />
         ) : null}
+        {wb.tab === "settings" ? (
+          <SettingsPanel
+            idPrefix={idPrefix}
+            settings={wb.settingsData}
+            err={wb.settingsErr}
+            loading={wb.settingsLoading}
+            onRetry={wb.retrySettings}
+            onSaveConfig={wb.saveConfig}
+            onSwitchModel={wb.switchModel}
+            onSubmitFeedback={wb.submitFeedback}
+          />
+        ) : null}
 
         <footer className={styles.subtle}>
-          只读视图：不提供写入、审批或删除操作；写入请通过工具与宿主审批通道。
+          知识库读写分离：页面/文档/提案内容仅查看，写入与审批仍经工具和宿主审批通道；设置仅通过宿主配置、默认模型与知识治理反馈服务受控修改。
         </footer>
       </section>
     </div>

@@ -311,15 +311,17 @@ describe("Workbench features", () => {
     expect(tabs[1]!.tabIndex).toBe(-1);
     tabs[0]!.focus();
     fireEvent.keyDown(tablist, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "知识库" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "知识库" }));
+    fireEvent.keyDown(tablist, { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "检索" }).getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "检索" }));
     fireEvent.keyDown(tablist, { key: "End" });
-    expect(screen.getByRole("tab", { name: "提案" }).getAttribute("aria-selected")).toBe("true");
-    expect(await screen.findByText("暂无提案。")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "设置" }).getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(tablist, { key: "Home" });
     expect(screen.getByRole("tab", { name: "状态" }).getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(tablist, { key: "ArrowLeft" });
-    expect(screen.getByRole("tab", { name: "提案" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "设置" }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("wires search limit, marks matched terms, copies citation and reloads on limit change", async () => {

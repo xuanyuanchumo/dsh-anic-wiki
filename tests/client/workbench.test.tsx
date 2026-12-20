@@ -8,6 +8,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { Workbench } from "../../src/client/workbench";
 import {
   activate,
+  AnicWikiSettingsSection,
   AnicWikiSlotView,
   apply,
   deactivate,
@@ -90,9 +91,17 @@ describe("Workbench", () => {
     expect(screen.getByText("宿主 0.3.0")).toBeTruthy();
     expect(screen.getByText("宿主降级：sqlite")).toBeTruthy();
     const buttonLabels = screen.getAllByRole("button").map((b) => b.textContent ?? "");
-    expect(buttonLabels).toEqual(["刷新", "在检索中筛选", "在检索中筛选", "在检索中筛选"]);
+    expect(buttonLabels).toEqual([
+      "刷新",
+      "查看知识库",
+      "在检索中筛选",
+      "查看知识库",
+      "在检索中筛选",
+      "查看知识库",
+      "在检索中筛选",
+    ]);
     const tabLabels = screen.getAllByRole("tab").map((b) => b.textContent ?? "");
-    expect(tabLabels).toEqual(["状态", "检索", "召回", "提案"]);
+    expect(tabLabels).toEqual(["状态", "知识库", "检索", "召回", "提案", "设置"]);
   });
 
   it("shows structured error code and fix on 503 without stack", async () => {
@@ -172,13 +181,27 @@ describe("client Cordis plugin contract", () => {
       ui: { routePrefix: "/api/custom-kb", refreshIntervalMs: 0, maxSearchResults: 3 },
     });
     expect(inject).toEqual(["slots"]);
-    expect(slotsInject).toHaveBeenCalledTimes(3);
+    expect(slotsInject).toHaveBeenCalledTimes(5);
     expect(slotsInject.mock.calls.map((c) => c[0])).toEqual([
       "conversation.view",
       "main",
       "sidebar.panellist",
+      "settings.section",
+      "settings.section.icon",
     ]);
-    expect(register).toHaveBeenCalledTimes(3);
+    expect(register).toHaveBeenCalledTimes(5);
+    const settingsEntry = register.mock.calls.find(
+      (c) => (c[0] as Record<string, unknown>).name === "settings.section",
+    )![0] as Record<string, unknown>;
+    expect(settingsEntry).toMatchObject({ name: "settings.section", id: "anic-wiki" });
+    const settingsComponent = register.mock.calls.find(
+      (c) => (c[0] as Record<string, unknown>).name === "settings.section",
+    )![1];
+    expect(settingsComponent).toBe(AnicWikiSettingsSection);
+    const settingsIconEntry = register.mock.calls.find(
+      (c) => (c[0] as Record<string, unknown>).name === "settings.section.icon",
+    )![0] as Record<string, unknown>;
+    expect(settingsIconEntry).toMatchObject({ name: "settings.section.icon", id: "anic-wiki" });
     const viewCall = register.mock.calls.find(
       (c) => (c[0] as Record<string, unknown>).name === "conversation.view",
     )!;

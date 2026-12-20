@@ -7,16 +7,18 @@ import { useRef, type KeyboardEvent } from "react";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import { Icon, type IconName } from "./Icon";
-export type WorkbenchTabId = "status" | "search" | "recall" | "proposals";
-/** conversation：会话页签（预留 composer 空间）；main：左侧栏入口打开的全局面板。 */
-export type WorkbenchSurface = "conversation" | "main";
+export type WorkbenchTabId = "status" | "kb" | "search" | "recall" | "proposals" | "settings";
+/** conversation：会话页签（预留 composer 空间）；main：左侧栏入口打开的全局面板；settings：宿主设置分区。 */
+export type WorkbenchSurface = "conversation" | "main" | "settings";
 
 export const WORKBENCH_TABS: ReadonlyArray<{ id: WorkbenchTabId; label: string; icon: IconName }> =
   [
     { id: "status", label: "状态", icon: "status" },
+    { id: "kb", label: "知识库", icon: "kb" },
     { id: "search", label: "检索", icon: "search" },
     { id: "recall", label: "召回", icon: "recall" },
     { id: "proposals", label: "提案", icon: "proposals" },
+    { id: "settings", label: "设置", icon: "settings" },
   ];
 
 export function WorkbenchHeader(props: {
@@ -29,9 +31,13 @@ export function WorkbenchHeader(props: {
 }) {
   const { prefix, updatedAt, refreshing, onRefresh, surface = "conversation", onBack } = props;
   const isMain = surface === "main";
-  const TitleTag = isMain ? "h1" : "h2";
+  const isSettings = surface === "settings";
+  const TitleTag = isMain || isSettings ? "h1" : "h2";
+  const badge = isMain ? "全局面板" : isSettings ? "宿主设置" : "会话页签";
   return (
-    <header className={isMain ? `${chrome.header} ${chrome.headerMain}` : chrome.header}>
+    <header
+      className={isMain || isSettings ? `${chrome.header} ${chrome.headerMain}` : chrome.header}
+    >
       <div className={chrome.titleRow}>
         <span className={chrome.titleMark} aria-hidden="true">
           <Icon name="kb" size={17} />
@@ -39,19 +45,19 @@ export function WorkbenchHeader(props: {
         <div className={chrome.titleBlock}>
           <div className={chrome.titleLine}>
             <TitleTag className={chrome.title}>Anic Wiki / 知识库</TitleTag>
-            <span className={chrome.surfaceBadge}>{isMain ? "全局面板" : "会话页签"}</span>
+            <span className={chrome.surfaceBadge}>{badge}</span>
           </div>
           <div className={styles.subtle}>
-            只读工作台 · 同源接口 {prefix}
+            知识库工作台 · 同源接口 {prefix}
             {updatedAt ? ` · 状态更新 ${updatedAt}` : ""}
           </div>
         </div>
       </div>
       <div className={chrome.headerActions}>
-        {isMain && onBack ? (
+        {surface !== "conversation" && onBack ? (
           <button type="button" className={chrome.buttonGhost} onClick={onBack}>
             <Icon name="back" size={14} className={chrome.buttonIcon} />
-            <span>返回会话</span>
+            <span>{isSettings ? "关闭设置" : "返回会话"}</span>
           </button>
         ) : null}
         <button type="button" className={chrome.button} onClick={onRefresh} disabled={refreshing}>

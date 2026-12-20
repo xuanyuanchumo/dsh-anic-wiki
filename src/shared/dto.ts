@@ -5,7 +5,7 @@
  * 失败模式：N/A。
  * 质量属性：FR-28、MNT-01。
  */
-import type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
+import type { KnowledgeBaseKind, KnowledgeBaseSummaryDto } from "./knowledge-bases";
 
 export type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
 
@@ -104,13 +104,188 @@ export interface StatusDto {
   };
 }
 
+export type PageTypeDto =
+  | "entity"
+  | "concept"
+  | "comparison"
+  | "project"
+  | "query"
+  | "daily"
+  | "other";
+
+export interface KnowledgeBasePageItemDto {
+  pageId: string;
+  title: string;
+  type: PageTypeDto;
+  summary: string;
+  updated: string;
+  sources: number;
+}
+
+export interface KnowledgeBaseDocumentItemDto {
+  docId: string;
+  sourceName: string;
+  chunkCount: number;
+  importedAt: string;
+}
+
+/** 单个知识库详情（/kb?kb=...）：不暴露 sourcePath 等本地路径。 */
+export interface KnowledgeBaseDetailDto {
+  kb: KnowledgeBaseSummaryDto;
+  isDefaultWrite: boolean;
+  inRecallScope: boolean;
+  recallScopeAll: boolean;
+  pages: KnowledgeBasePageItemDto[];
+  documents: KnowledgeBaseDocumentItemDto[];
+  truncated: boolean;
+  degraded: string[];
+}
+
+export type RecallRouteSetting = "auto" | "evidence" | "wiki" | "both";
+export type CaptureModeSetting = "off" | "proposal";
+
+export interface SettingsConfigDto {
+  knowledgeBases: {
+    defaultWrite: string;
+    recallScope: string[];
+    items: Array<{
+      id: string;
+      kind: KnowledgeBaseKind;
+      label: string;
+      builtin: boolean;
+      captureMode: CaptureModeSetting;
+    }>;
+  };
+  compilation: {
+    autoCaptureMode: CaptureModeSetting;
+    llmEnabled: boolean;
+  };
+  recall: {
+    enabled: boolean;
+    route: RecallRouteSetting;
+    deadlineMs: number;
+    maxTokens: number;
+    evidenceMaxTokens: number;
+    wikiMaxTokens: number;
+    topK: number;
+    wikiTopK: number;
+    snapshotMaxTokens: number;
+  };
+  governance: {
+    approvalRequired: boolean;
+    proposalRetentionDays: number;
+    proposalMaxCount: number;
+  };
+  observability: { enabled: boolean; retentionDays: number };
+  audit: { sessionRecords: boolean };
+  ui: {
+    enabled: boolean;
+    routePrefix: string;
+    maxSearchResults: number;
+    refreshIntervalMs: number;
+  };
+  evidence: { maxSourceBytes: number; vectorEnabled: boolean };
+  compat: { legacyToolNames: boolean };
+}
+
+export interface ModelReasoningEffortDto {
+  id: string;
+  name: string;
+}
+
+export interface ModelOptionDto {
+  id: string;
+  name: string;
+  description?: string;
+  reasoningEfforts: ModelReasoningEffortDto[];
+  defaultReasoningEffort?: string;
+}
+
+export interface ModelGroupDto {
+  id: string;
+  name: string;
+  models: ModelOptionDto[];
+}
+
+export interface ModelFailureDto {
+  id: string;
+  name: string;
+  message: string;
+}
+
+export interface ModelCurrentDto {
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+}
+
+export interface ModelSettingsDto {
+  /** 宿主 agentDefaultModel.saveSelection 可写入时为 true。 */
+  canSwitch: boolean;
+  reason: string;
+  current: ModelCurrentDto | null;
+  groups: ModelGroupDto[];
+  failures: ModelFailureDto[];
+}
+
+export interface SettingsDto {
+  /** 宿主 settings 服务可写入当前插件命名空间时为 true。 */
+  editable: boolean;
+  settingsReason: string;
+  revision?: number;
+  degraded: string[];
+  config: SettingsConfigDto;
+  model: ModelSettingsDto;
+}
+
+export interface SettingsPatchDto {
+  knowledgeBases?: { defaultWrite?: string; recallScope?: string[] };
+  compilation?: { autoCapture?: { mode?: CaptureModeSetting }; llm?: { enabled?: boolean } };
+  recall?: { enabled?: boolean; route?: RecallRouteSetting; topK?: number; wikiTopK?: number };
+  governance?: { proposalRetentionDays?: number; proposalMaxCount?: number };
+  observability?: { enabled?: boolean; retentionDays?: number };
+  audit?: { sessionRecords?: boolean };
+  ui?: { maxSearchResults?: number; refreshIntervalMs?: number };
+}
+
+export interface FeedbackRequestDto {
+  kind: "wrong" | "missing" | "stale" | "misjudged";
+  targetId: string;
+  note?: string;
+}
+
+export interface FeedbackResultDto {
+  recorded: true;
+  kind: FeedbackRequestDto["kind"];
+  targetId: string;
+  noteHash: string;
+  createdAt: string;
+}
+
+export interface ModelSwitchRequestDto {
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+}
+
+export interface ModelSwitchResultDto {
+  current: ModelCurrentDto;
+}
+
 export const UI_ROUTES = {
   status: "/status",
   search: "/search",
   recall: "/recall",
   proposals: "/proposals",
+  kb: "/kb",
+  settings: "/settings",
+  config: "/config",
+  model: "/model",
+  feedback: "/feedback",
 } as const;
 
+export type UiReadRoute = "status" | "search" | "recall" | "proposals" | "kb" | "settings";
+export type UiWriteRoute = "config" | "model" | "feedback";
 export type UiRoute = keyof typeof UI_ROUTES;
 
 export interface UiApiErrorDto {

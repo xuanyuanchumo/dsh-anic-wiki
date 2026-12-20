@@ -1,9 +1,9 @@
 /**
- * 只读 Web UI API 路由（/api/anic-wiki/*），仅供工作台使用。
- * 职责：GET/HEAD 查询 status/search/recall/proposals，输出 dto.ts 紧凑 JSON，带 Cache-Control: no-store。
- * 边界：严格只读；Origin/second-site 跨站拒绝；白名单参数；错误统一 JSON（不含栈/绝对路径）。
- * 失败模式：服务缺失 503；未知子路由 404；非 GET/HEAD 405；跨站 403。
- * 质量属性：SEC-01/03、OBS-05、COMPAT-02、EXT-03。
+ * Web UI API 路由（/api/anic-wiki/*）：读取知识库视图 + 受控写入设置/模型/反馈。
+ * 职责：GET/HEAD status/search/recall/proposals/kb/settings；POST config/model/feedback（同源头、JSON 上限、白名单校验）。
+ * 边界：内容写入/审批/删除仍不暴露；Origin/second-site 跨站拒绝；写入要求自定义头；错误统一 JSON（不含栈/绝对路径）。
+ * 失败模式：服务缺失 503；未知子路由 404；方法不符 405；跨站 403；过大请求体 413。
+ * 质量属性：SEC-01/03、OBS-05、COMPAT-02、EXT-03、FR-28、FR-31。
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
@@ -13,8 +13,22 @@ import {
   UI_MAX_RECALL_TRACES,
   UI_MAX_SEARCH_RESULTS,
 } from "../contracts/constants";
-import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
+import type {
+  FeedbackResultDto,
+  KnowledgeBaseDetailDto,
+  ModelSwitchResultDto,
+  ProposalDto,
+  RecallTraceDto,
+  SearchResultDto,
+  SettingsDto,
+  StatusDto,
+} from "../shared/dto";
 import { normalizeRoutePrefix, parseIntParam } from "../shared/ui-api";
+import {
+  WRITE_BODY_MAX_BYTES,
+  WRITE_REQUEST_HEADER,
+  WRITE_REQUEST_HEADER_VALUE,
+} from "../shared/settings";
 import { BUILTIN_KNOWLEDGE_BASES, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
 
 export interface UiDataServices {
@@ -22,6 +36,16 @@ export interface UiDataServices {
   search(query: string, limit: number, kb?: string): Promise<SearchResultDto>;
   recall(limit: number): Promise<RecallTraceDto>;
   proposals(limit: number): Promise<ProposalDto>;
+  /** 单知识库详情（页面/文档清单，不暴露本地路径）；缺失时返回 503。 */
+  kb?(kbId: string, limit: number): Promise<KnowledgeBaseDetailDto>;
+  /** 生效配置 + 模型目录/默认模型 + 可写性；缺失时返回 503。 */
+  settings?(): Promise<SettingsDto>;
+  /** 受控配置写入：body 为 { expectedRevision, patch }，委派宿主 settings 服务。 */
+  updateConfig?(body: unknown): Promise<SettingsDto>;
+  /** 默认模型切换：body 为 { provider, model, reasoningEffort? }，委派宿主 agentDefaultModel。 */
+  switchModel?(body: unknown): Promise<ModelSwitchResultDto>;
+  /** 知识治理反馈：只记录 noteHash，不保存原文。 */
+  feedback?(body: unknown): Promise<FeedbackResultDto>;
 }
 
 export type UiHandler = (
@@ -37,10 +61,19 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Content-Type": "application/json; charset=utf-8",
 };
 
-function sendJson(res: ServerResponse, status: number, body: unknown, headOnly = false): void {
+const WRITE_ROUTES = new Set(["/config", "/model", "/feedback"]);
+
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headOnly = false,
+  extraHeaders: Record<string, string> = {},
+): void {
   const text = JSON.stringify(body);
   res.statusCode = status;
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
   res.end(headOnly ? "" : text);
 }
 
@@ -72,6 +105,83 @@ export function isCrossSite(req: IncomingMessage): boolean {
   return false;
 }
 
+type BodyResult = { ok: true; value: unknown } | { ok: false; status: number; code: string };
+
+/** 读取有上限的 JSON 请求体：超出上限立即 413，解析失败 400，不缓存原文。 */
+async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<BodyResult> {
+  const contentType = header(req, "content-type").trim().toLowerCase();
+  if (!contentType.startsWith("application/json")) {
+    return { ok: false, status: 415, code: "unsupported_media_type" };
+  }
+  const contentLength = header(req, "content-length").trim();
+  if (contentLength) {
+    const n = Number(contentLength);
+    if (!Number.isFinite(n) || n < 0) return { ok: false, status: 400, code: "bad_request" };
+    if (n > maxBytes) {
+      req.resume();
+      return { ok: false, status: 413, code: "payload_too_large" };
+    }
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const raw of req) {
+      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw));
+      size += chunk.length;
+      if (size > maxBytes) {
+        req.resume();
+        return { ok: false, status: 413, code: "payload_too_large" };
+      }
+      chunks.push(chunk);
+    }
+  } catch {
+    return { ok: false, status: 400, code: "bad_request" };
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (!text.trim()) return { ok: false, status: 400, code: "empty_body" };
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    return { ok: false, status: 400, code: "invalid_json" };
+  }
+}
+
+function errorCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(code) ? code : "unavailable";
+}
+
+const KNOWN_ERROR_STATUS: Readonly<Record<string, number>> = {
+  unknown_kb: 400,
+  invalid_patch: 400,
+  bad_request: 400,
+  invalid_body: 400,
+  invalid_json: 400,
+  empty_body: 400,
+  empty_patch: 400,
+  settings_rejected: 400,
+  settings_readonly: 403,
+  settings_conflict: 409,
+  model_unknown: 400,
+  model_switch_unavailable: 503,
+  model_unavailable: 503,
+  settings_unavailable: 503,
+  feedback_unavailable: 503,
+};
+
+function mapErrorStatus(err: unknown): number {
+  const code = errorCode(err);
+  const mapped = KNOWN_ERROR_STATUS[code];
+  if (mapped !== undefined) return mapped;
+  const status = (err as { status?: unknown } | null)?.status;
+  if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) {
+    return status;
+  }
+  if (code === "AW_BAD_REQUEST") return 400;
+  if (code === "AW_NOT_FOUND") return 404;
+  return 503;
+}
+
 export function createUiHandler(
   services: UiDataServices,
   enabled: () => boolean = () => true,
@@ -79,13 +189,27 @@ export function createUiHandler(
   knownKbIds: () => readonly string[] = () => BUILTIN_KNOWLEDGE_BASES.map((kb) => kb.id),
 ): UiHandler {
   const prefix = normalizeRoutePrefix(routePrefix) ?? ROUTE_PREFIX;
+  const readKnownKbIds = (): readonly string[] => {
+    try {
+      const known = knownKbIds();
+      if (known.length > 0) return known;
+    } catch {
+      /* 回退内置三类 */
+    }
+    return BUILTIN_KNOWLEDGE_BASES.map((item) => item.id);
+  };
+  const parseKnownKb = (raw: string): { specified: boolean; kb?: string; invalid?: boolean } => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.toLowerCase() === "all") return { specified: false };
+    const normalized = normalizeKnowledgeBaseId(trimmed);
+    if (!normalized || !readKnownKbIds().includes(normalized))
+      return { specified: true, invalid: true };
+    return { specified: true, kb: normalized };
+  };
+
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = (req.method ?? "GET").toUpperCase();
     const headOnly = method === "HEAD";
-    if (method !== "GET" && !headOnly) {
-      sendJson(res, 405, { error: "method_not_allowed" });
-      return;
-    }
     if (isCrossSite(req)) {
       sendJson(res, 403, { error: "forbidden_origin" }, headOnly);
       return;
@@ -106,6 +230,54 @@ export function createUiHandler(
       sendJson(res, 404, { error: "not_found" }, headOnly);
       return;
     }
+
+    if (WRITE_ROUTES.has(sub)) {
+      if (method !== "POST") {
+        sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: "POST" });
+        return;
+      }
+      if (header(req, WRITE_REQUEST_HEADER).trim() !== WRITE_REQUEST_HEADER_VALUE) {
+        sendJson(res, 403, { error: "forbidden_write" });
+        return;
+      }
+      const body = await readJsonBody(req, WRITE_BODY_MAX_BYTES);
+      if (!body.ok) {
+        sendJson(res, body.status, { error: body.code });
+        return;
+      }
+      try {
+        if (sub === "/config") {
+          if (!services.updateConfig) {
+            sendJson(res, 503, { error: "settings_unavailable" });
+            return;
+          }
+          sendJson(res, 200, await services.updateConfig(body.value));
+          return;
+        }
+        if (sub === "/model") {
+          if (!services.switchModel) {
+            sendJson(res, 503, { error: "model_switch_unavailable" });
+            return;
+          }
+          sendJson(res, 200, await services.switchModel(body.value));
+          return;
+        }
+        if (!services.feedback) {
+          sendJson(res, 503, { error: "feedback_unavailable" });
+          return;
+        }
+        sendJson(res, 200, await services.feedback(body.value));
+        return;
+      } catch (err) {
+        sendJson(res, mapErrorStatus(err), { error: errorCode(err) });
+        return;
+      }
+    }
+
+    if (method !== "GET" && !headOnly) {
+      sendJson(res, 405, { error: "method_not_allowed" }, false, { Allow: "GET, HEAD" });
+      return;
+    }
     try {
       if (sub === "/status") {
         sendJson(res, 200, await services.status(), headOnly);
@@ -122,23 +294,12 @@ export function createUiHandler(
           return;
         }
         const limit = parseIntParam(url.searchParams.get("limit"), 5, UI_MAX_SEARCH_RESULTS);
-        const rawKb = (url.searchParams.get("kb") ?? "").trim();
-        let kb: string | undefined;
-        if (rawKb && rawKb.toLowerCase() !== "all") {
-          const normalized = normalizeKnowledgeBaseId(rawKb);
-          let known: readonly string[] = [];
-          try {
-            known = knownKbIds();
-          } catch {
-            known = BUILTIN_KNOWLEDGE_BASES.map((item) => item.id);
-          }
-          if (!normalized || !known.includes(normalized)) {
-            sendJson(res, 400, { error: "unknown_kb" }, headOnly);
-            return;
-          }
-          kb = normalized;
+        const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+        if (parsedKb.invalid) {
+          sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+          return;
         }
-        sendJson(res, 200, await services.search(rawQ, limit, kb), headOnly);
+        sendJson(res, 200, await services.search(rawQ, limit, parsedKb.kb), headOnly);
         return;
       }
       if (sub === "/recall") {
@@ -151,15 +312,33 @@ export function createUiHandler(
         sendJson(res, 200, await services.proposals(limit), headOnly);
         return;
       }
-      sendJson(res, 404, { error: "not_found" }, headOnly);
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if (code === "AW_BAD_REQUEST") {
-        sendJson(res, 400, { error: "bad_request" }, headOnly);
+      if (sub === "/kb") {
+        const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+        if (!parsedKb.kb || parsedKb.invalid) {
+          sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+          return;
+        }
+        if (!services.kb) {
+          sendJson(res, 503, { error: "unavailable" }, headOnly);
+          return;
+        }
+        const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
+        sendJson(res, 200, await services.kb(parsedKb.kb, limit), headOnly);
         return;
       }
-      if (code === "AW_NOT_FOUND") {
-        sendJson(res, 404, { error: "not_found" }, headOnly);
+      if (sub === "/settings") {
+        if (!services.settings) {
+          sendJson(res, 503, { error: "unavailable" }, headOnly);
+          return;
+        }
+        sendJson(res, 200, await services.settings(), headOnly);
+        return;
+      }
+      sendJson(res, 404, { error: "not_found" }, headOnly);
+    } catch (err) {
+      const status = mapErrorStatus(err);
+      if (status === 400 || status === 404) {
+        sendJson(res, status, { error: status === 404 ? "not_found" : "bad_request" }, headOnly);
         return;
       }
       sendJson(res, 503, { error: "unavailable" }, headOnly);
@@ -181,7 +360,7 @@ export function registerWebRoutes(
     return typeof d === "function" ? (d as () => void) : () => undefined;
   } catch (err) {
     logger?.warn?.(
-      `anic-wiki: 只读 Web 路由注册失败：${err instanceof Error ? err.message : String(err)}`,
+      `anic-wiki: Web API 路由注册失败：${err instanceof Error ? err.message : String(err)}`,
     );
     return () => undefined;
   }
