@@ -48,6 +48,8 @@ import { createProposalPublisher } from "./publisher";
 import { createSessionReviewService } from "./session-review-service";
 import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
+import { createHealthLoader } from "./console-health";
+import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
 import { defaultSaveSessionRecord, hostVersion } from "./session-records";
 import { buildTools, registerTools } from "../tools";
 import { PLUGIN_VERSION } from "../version";
@@ -221,7 +223,6 @@ export async function createRuntime(
       }
     },
   });
-
   const worker = startQueueWorker({
     queue,
     queueStore,
@@ -229,7 +230,6 @@ export async function createRuntime(
     logger,
     jobs,
   });
-
   const uiState = (): { enabled: boolean; reason: string } => {
     const enabled = cfg.ui.enabled && probe.present.webServer;
     const reason = !cfg.ui.enabled
@@ -253,7 +253,6 @@ export async function createRuntime(
     tools: () => ({ ...toolStats }),
     knowledgeBases: kbDescriptors,
   });
-
   const consoleService = createConsoleService({
     ctx,
     config: cfg,
@@ -261,13 +260,17 @@ export async function createRuntime(
     index,
     wiki,
     governance,
+    health: createHealthLoader({
+      listPages: () => wiki.listPages(),
+      now,
+      probeBaseline: () => probeWorkspaceBaseline(importer, index),
+      degraded: degradedNow,
+    }),
     degraded: degradedNow,
     logger,
   });
-
   const srOpts = { ctx, config: cfg, now, wiki, proposals, logger };
   const sessionReview = createSessionReviewService(srOpts);
-
   const runtime: ToolRuntime = {
     version: PLUGIN_VERSION,
     config: cfg,
@@ -290,7 +293,6 @@ export async function createRuntime(
     status,
     publishProposal,
   };
-
   const saveRecord = options.saveSessionRecord ?? defaultSaveSessionRecord;
   const session = new SessionIntegration({
     version: PLUGIN_VERSION,
@@ -308,7 +310,6 @@ export async function createRuntime(
     proposalCount: () => proposals.pendingCount(),
     saveSessionRecord: saveRecord,
   });
-
   const disposers: Array<() => void> = [];
   const settingsResult = configureSettings(ctx, logger);
   if (settingsResult.configured) disposers.push(settingsResult.dispose);
@@ -324,7 +325,6 @@ export async function createRuntime(
     }),
   );
   disposers.push(registerCommands(ctx, runtime, logger));
-
   const preStepDispose = safeOn(
     ctx,
     "agent/pre-step",

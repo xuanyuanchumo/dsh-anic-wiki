@@ -134,6 +134,22 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     void loadPageDetail(selectedKbId, pageId);
   };
 
+  /** 从健康巡检等跨视图入口打开指定知识库的只读页面：同步切换知识库并加载页面。 */
+  const openPageInKb = (kbId: string, pageId: string): void => {
+    setTab("kb");
+    if (kbId !== selectedKbId || kbDetail?.kb.id !== kbId) {
+      setSelectedKbId(kbId);
+      setKbDetail(null);
+      setKbErr(null);
+      void loadKbDetail(kbId, kbLimit);
+    }
+    cancelController(pageAbort);
+    setSelectedPageId(pageId);
+    setPageDetail(null);
+    setPageErr(null);
+    void loadPageDetail(kbId, pageId);
+  };
+
   const retryPage = (): void => {
     if (selectedPageId) void loadPageDetail(selectedKbId, selectedPageId);
   };
@@ -178,6 +194,7 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     pageErr,
     pageLoading,
     openPage,
+    openPageInKb,
     closePage,
     retryPage,
     reloadPage,

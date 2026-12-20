@@ -57,6 +57,13 @@ describe("web URL validation", () => {
       "http://[fd12:3456::1]/x",
       "http://[ff02::1]/x",
       "http://[::]/x",
+      "http://[64:ff9b:1::a00:1]/x",
+      "http://[100::1]/x",
+      "http://[2001:2::1]/x",
+      "http://[2001:10::1]/x",
+      "http://[2001:20::1]/x",
+      "http://[3fff::1]/x",
+      "http://[3fff:fff:ffff::1]/x",
       "http://198.18.0.1/x",
       "http://192.0.2.1/x",
       "http://192.88.99.1/x",
@@ -126,6 +133,22 @@ describe("htmlToText and prepareWebDocument", () => {
     expect(out.text).not.toContain("alert(1)");
     expect(out.text).not.toContain("color:red");
     expect(out.text).not.toContain("no");
+  });
+
+  it("drops unclosed hidden tags instead of leaking script or style text", () => {
+    const script = htmlToText(
+      "<p>开头可见</p><script>const leaked = 'SECRET_SCRIPT';<p>脚本后</p>",
+    );
+    expect(script.text).toBe("开头可见");
+    expect(script.text).not.toContain("SECRET_SCRIPT");
+    const style = htmlToText(
+      "<head><title>A &amp; B</title></head><body><p>正文</p></body><style>.x{color:red}",
+    );
+    expect(style.title).toBe("A & B");
+    expect(style.text).toBe("正文");
+    expect(style.text).not.toContain("color:red");
+    const svg = htmlToText("<p>前</p><svg><text>SVG_LEAK</text>");
+    expect(svg.text).toBe("前");
   });
 
   it("prepares a web document with metadata via a host fetcher", async () => {

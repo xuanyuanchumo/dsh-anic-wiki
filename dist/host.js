@@ -5028,7 +5028,7 @@ function parseIPv6Groups(raw) {
 function ipv4FromGroups(hi, lo) {
 	return ((hi & 65535) << 16 | lo & 65535) >>> 0;
 }
-/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/文档/本地/组播。 */
+/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/特殊用途/本地/组播。 */
 function isBlockedIPv6(groups) {
 	const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
 	if (groups.every((g) => g === 0)) return true;
@@ -5036,8 +5036,15 @@ function isBlockedIPv6(groups) {
 	if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isNonPublicIPv4(embedded);
 	if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 65535) return isNonPublicIPv4(embedded);
 	if (g0 === 100 && g1 === 65435 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isNonPublicIPv4(embedded);
+	if (g0 === 100 && g1 === 65435 && g2 === 1 && g3 === 0) return true;
 	if (g0 === 8194) return isNonPublicIPv4(ipv4FromGroups(g1, g2));
-	if (g0 === 8193 && (g1 === 0 || g1 === 3512)) return true;
+	if (g0 === 8193) {
+		if (g1 === 0 || g1 === 3512) return true;
+		if (g1 === 2 && g2 === 0) return true;
+		if ((g1 & 65520) === 16 || (g1 & 65520) === 32) return true;
+	}
+	if (g0 === 256 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+	if (g0 === 16383 && (g1 & 61440) === 0) return true;
 	if ((g0 & 65472) === 65152 || (g0 & 65472) === 65216) return true;
 	if ((g0 & 65024) === 64512) return true;
 	if ((g0 & 65280) === 65280) return true;
@@ -5103,7 +5110,7 @@ function decodeEntities(text) {
 /** 确定性 HTML→文本：取 <title>，去 script/style 等，块级标签转行，解常见实体，压缩空白。 */
 function htmlToText(html) {
 	const title = decodeEntities((/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim() || void 0;
-	let body = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ").replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ").replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " ").replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ").replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, " ");
+	let body = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<script\b[^>]*>[\s\S]*?(?:<\/script>|$)/gi, " ").replace(/<style\b[^>]*>[\s\S]*?(?:<\/style>|$)/gi, " ").replace(/<noscript\b[^>]*>[\s\S]*?(?:<\/noscript>|$)/gi, " ").replace(/<template\b[^>]*>[\s\S]*?(?:<\/template>|$)/gi, " ").replace(/<svg\b[^>]*>[\s\S]*?(?:<\/svg>|$)/gi, " ").replace(/<head\b[^>]*>[\s\S]*?(?:<\/head>|$)/gi, " ");
 	body = body.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|li|tr|h[1-6]|section|article|header|footer|blockquote|pre|table|ul|ol)>/gi, "\n").replace(/<[^>]+>/g, " ");
 	body = decodeEntities(body).replace(/[ \t\f\v]+/g, " ").split(/\r?\n/).map((line) => line.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 	return title ? {
@@ -8045,7 +8052,8 @@ const KNOWN_ERROR_STATUS = {
 	model_switch_unavailable: 503,
 	model_unavailable: 503,
 	settings_unavailable: 503,
-	feedback_unavailable: 503
+	feedback_unavailable: 503,
+	health_unavailable: 503
 };
 function mapErrorStatus(err) {
 	const code = errorCode(err);
@@ -8202,6 +8210,19 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 				sendJson(res, 200, await services.proposals(limit), headOnly);
 				return;
 			}
+			if (sub === "/health") {
+				const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+				if (parsedKb.invalid) {
+					sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+					return;
+				}
+				if (!services.health) {
+					sendJson(res, 503, { error: "health_unavailable" }, headOnly);
+					return;
+				}
+				sendJson(res, 200, await services.health(parsedKb.kb), headOnly);
+				return;
+			}
 			if (sub === "/kb/page") {
 				const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
 				if (!parsedKb.kb || parsedKb.invalid) {
@@ -8347,6 +8368,7 @@ function mountRuntimeUiRoutes(deps) {
 			},
 			kb: (kbId, limit) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit),
 			kbPage: (kbId, pageId) => deps.consoleService.getKnowledgeBasePageDetail(kbId, pageId),
+			health: (kbId) => deps.consoleService.getHealthOverview(kbId),
 			settings: () => deps.consoleService.readSettingsSnapshot(),
 			updateConfig: (body) => deps.consoleService.updateConfig(body),
 			switchModel: (body) => deps.consoleService.switchModel(body),
@@ -9734,7 +9756,8 @@ function eligibleSession(record) {
 	const createdAt = rec.header?.createdAt;
 	const origin = typeof rec.header?.origin === "string" ? rec.header.origin : "";
 	if (typeof id !== "string" || !id || typeof createdAt !== "number" || !Number.isFinite(createdAt)) return;
-	if (origin.toLowerCase() === "subagent") return void 0;
+	const originLower = origin.toLowerCase();
+	if (originLower === "subagent" || originLower === "side") return void 0;
 	return {
 		id,
 		createdAt
@@ -9876,7 +9899,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.2.6";
+const PLUGIN_VERSION = "0.2.7";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -10356,6 +10379,15 @@ var ConsoleService = class {
 		}) !== descriptor.id) throw new ConsoleError(404, "page_not_found");
 		return projectPageDetail(page, descriptor.id, pageId, this.deps.degraded());
 	}
+	/** 只读健康巡检总览（/health?kb=）：缺少提供者 503；未知知识库 400 unknown_kb。 */
+	async getHealthOverview(kbIdRaw) {
+		const raw = typeof kbIdRaw === "string" ? kbIdRaw.trim().toLowerCase() : "";
+		const scoped = raw !== "" && raw !== "all";
+		const scope = scoped ? normalizeKnowledgeBaseId(raw) : void 0;
+		if (scoped && (!scope || !this.descriptors().some((kb) => kb.id === scope))) throw new ConsoleError(400, "unknown_kb");
+		if (!this.deps.health) throw new ConsoleError(503, "health_unavailable");
+		return await this.deps.health(scope);
+	}
 	async readSettingsSnapshot() {
 		const settings = readSettingsService(this.deps.ctx);
 		const found = findNamespace(settings);
@@ -10450,6 +10482,250 @@ var ConsoleService = class {
 };
 function createConsoleService(deps) {
 	return new ConsoleService(deps);
+}
+// src/engines/health.ts
+const MAX_CONFLICT_PAIRS = 10;
+const MAX_MISSING = 20;
+const MAX_STALE = 20;
+const MAX_BASELINE_PAGES = 20;
+/** 收集 sources 引用指定工作区基线文档的未取代页面（去重、排序、限额）。 */
+function collectBaselineAffectedPages(pages, docId, max = MAX_BASELINE_PAGES) {
+	const prefix = `${docId}#`;
+	const ids = /* @__PURE__ */ new Set();
+	for (const page of pages) {
+		if (page.supersededBy) continue;
+		if (page.sources.some((s) => s === docId || s.startsWith(prefix))) ids.add(page.pageId);
+	}
+	return Array.from(ids).sort().slice(0, Math.max(0, max));
+}
+function buildBaselineDrift(pages, probe) {
+	if (!probe || !probe.docId) return void 0;
+	const indexed = probe.indexedWorkspaceHash;
+	const state = indexed === void 0 ? "not_imported" : indexed === probe.currentWorkspaceHash ? "unchanged" : "changed";
+	const affectedPageIds = state === "changed" ? collectBaselineAffectedPages(pages, probe.docId) : [];
+	const current = probe.currentWorkspaceHash.slice(0, 12);
+	const detail = state === "changed" ? `工作区基线已变化（${(indexed ?? "").slice(0, 12)} → ${current}），${affectedPageIds.length} 个页面仍引用旧基线，建议重新运行 awiki_compile({workspaceBaseline:true}) 并复核` : state === "not_imported" ? "工作区基线尚未导入证据索引，可运行 awiki_compile({workspaceBaseline:true}) 生成项目事实基线" : "工作区基线与证据索引一致";
+	return {
+		docId: probe.docId,
+		...probe.workspaceName ? { workspaceName: probe.workspaceName } : {},
+		state,
+		currentWorkspaceHash: probe.currentWorkspaceHash,
+		...indexed !== void 0 ? { indexedWorkspaceHash: indexed } : {},
+		affectedPageIds,
+		detail
+	};
+}
+function normalizeTopicLabel(value) {
+	return value.normalize("NFKC").trim().toLowerCase().replace(/[\s_\-./]+/g, " ").replace(/[，。；：、,!?;:'"“”‘’（）()]+/g, "").trim();
+}
+function appliesSignature(page) {
+	const a = page.appliesTo;
+	return [
+		a?.language?.trim().toLowerCase() ?? "",
+		a?.versionRange?.trim() ?? "",
+		a?.environment?.trim().toLowerCase() ?? ""
+	].join("|");
+}
+function describeApplies(page) {
+	const a = page.appliesTo;
+	if (!a) return "未声明";
+	const parts = [
+		a.language ? `language=${a.language}` : "",
+		a.versionRange ? `versionRange=${a.versionRange}` : "",
+		a.environment ? `environment=${a.environment}` : ""
+	].filter(Boolean);
+	return parts.length > 0 ? parts.join(", ") : "未声明";
+}
+function isTopicConflict(a, b) {
+	const keysA = /* @__PURE__ */ new Set();
+	const titleA = normalizeTopicLabel(a.title);
+	if (titleA) keysA.add(titleA);
+	for (const alias of a.aliases) {
+		const n = normalizeTopicLabel(alias);
+		if (n) keysA.add(n);
+	}
+	if (keysA.size === 0) return false;
+	const candidatesB = [b.title, ...b.aliases];
+	for (const raw of candidatesB) {
+		const n = normalizeTopicLabel(raw);
+		if (n && keysA.has(n)) return true;
+	}
+	return false;
+}
+/** 确定性巡检：同库页面按 pageId 排序后成对比较；限额避免大库输出膨胀。 */
+function buildHealthReport(pages, nowIso, baseline) {
+	const nowMs = Date.parse(nowIso);
+	const validNowMs = Number.isFinite(nowMs);
+	const sorted = [...pages].sort((x, y) => `${pageKnowledgeBaseId(x)}\u0000${x.pageId}`.localeCompare(`${pageKnowledgeBaseId(y)}\u0000${y.pageId}`));
+	const conflictCandidates = [];
+	let pairCount = 0;
+	for (let i = 0; i < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; i += 1) {
+		const a = sorted[i];
+		if (a.supersededBy) continue;
+		const kbA = pageKnowledgeBaseId(a);
+		for (let j = i + 1; j < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; j += 1) {
+			const b = sorted[j];
+			if (b.supersededBy) continue;
+			if (pageKnowledgeBaseId(b) !== kbA) continue;
+			if (a.pageId === b.pageId) continue;
+			if (!isTopicConflict(a, b)) continue;
+			const hasA = Boolean(a.appliesTo && Object.keys(a.appliesTo).length > 0);
+			const hasB = Boolean(b.appliesTo && Object.keys(b.appliesTo).length > 0);
+			const varies = hasA && hasB && appliesSignature(a) !== appliesSignature(b);
+			const kind = varies ? "version_variant" : "duplicate_topic";
+			const detail = varies ? `同主题但适用性声明不同（${describeApplies(a)}；${describeApplies(b)}），可能为版本/环境变体，建议人工裁决` : "同库出现重复主题页面，建议人工合并或标注取代关系";
+			conflictCandidates.push({
+				kbId: kbA,
+				pageIds: [a.pageId, b.pageId],
+				titles: [a.title, b.title],
+				kind,
+				detail
+			});
+			pairCount += 1;
+			if (pairCount >= MAX_CONFLICT_PAIRS) break;
+		}
+	}
+	const missingApplicability = [];
+	for (const page of sorted) {
+		if (missingApplicability.length >= MAX_MISSING) break;
+		if (page.supersededBy) continue;
+		const kbId = pageKnowledgeBaseId(page);
+		if (kbId !== "experience" && kbId !== "project") continue;
+		if (page.type === "daily" || page.type === "query") continue;
+		if (!isApplicabilityMissing(page.appliesTo)) continue;
+		missingApplicability.push({
+			kbId,
+			pageId: page.pageId,
+			title: page.title,
+			type: page.type,
+			detail: `建议补充 appliesTo（language/versionRange/environment），降低多版本召回混淆风险`
+		});
+	}
+	const staleCandidates = [];
+	const staleThresholdMs = 15552e6;
+	for (const page of sorted) {
+		if (staleCandidates.length >= MAX_STALE) break;
+		if (page.supersededBy) continue;
+		const kbId = pageKnowledgeBaseId(page);
+		const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
+		if (validNowMs && Number.isFinite(untilMs) && untilMs <= nowMs) {
+			staleCandidates.push({
+				kbId,
+				pageId: page.pageId,
+				title: page.title,
+				reason: "valid_until_expired",
+				detail: `validUntil ${page.validUntil} 已过期，建议人工确认是否标记 supersededBy 或更新有效期`
+			});
+			continue;
+		}
+		const updatedMs = Date.parse(page.updated);
+		if (validNowMs && Number.isFinite(updatedMs) && nowMs - updatedMs >= staleThresholdMs) staleCandidates.push({
+			kbId,
+			pageId: page.pageId,
+			title: page.title,
+			reason: "inactive_long",
+			detail: `超过 180 天未更新（updated ${page.updated}），建议复核是否仍有效或补充标签`
+		});
+	}
+	const baselineDrift = buildBaselineDrift(sorted, baseline);
+	return {
+		generatedAt: nowIso,
+		conflictCandidates,
+		missingApplicability,
+		staleCandidates,
+		summary: {
+			conflicts: conflictCandidates.length,
+			missingApplicability: missingApplicability.length,
+			stale: staleCandidates.length
+		},
+		...baselineDrift ? { baselineDrift } : {}
+	};
+}
+const MAX_HEALTH_ITEMS = 20;
+function safeIsoNow(now) {
+	try {
+		const value = now();
+		const ms = value instanceof Date ? value.getTime() : NaN;
+		if (Number.isFinite(ms)) return value.toISOString();
+	} catch {}
+	return (/* @__PURE__ */ new Date()).toISOString();
+}
+/** 纯投影：把引擎 HealthReport 映射为客户端 DTO（按 kb 范围先过滤页面再巡检）。 */
+function buildHealthOverview(input) {
+	const kbId = input.kbId;
+	const report = buildHealthReport(kbId ? input.pages.filter((page) => pageKnowledgeBaseId(page) === kbId) : input.pages, safeIsoNow(input.now), input.baseline);
+	const drift = report.baselineDrift;
+	return {
+		kb: kbId ?? "all",
+		generatedAt: report.generatedAt,
+		summary: { ...report.summary },
+		conflictCandidates: report.conflictCandidates.slice(0, MAX_HEALTH_ITEMS).map((item) => ({
+			kbId: item.kbId,
+			pageIds: [clipText(item.pageIds[0], 64), clipText(item.pageIds[1], 64)],
+			titles: [clipText(item.titles[0], 160), clipText(item.titles[1], 160)],
+			kind: item.kind,
+			detail: clipText(item.detail, 260)
+		})),
+		missingApplicability: report.missingApplicability.slice(0, MAX_HEALTH_ITEMS).map((item) => ({
+			kbId: item.kbId,
+			pageId: clipText(item.pageId, 64),
+			title: clipText(item.title, 160),
+			type: asPageType(item.type),
+			detail: clipText(item.detail, 260)
+		})),
+		staleCandidates: report.staleCandidates.slice(0, MAX_HEALTH_ITEMS).map((item) => ({
+			kbId: item.kbId,
+			pageId: clipText(item.pageId, 64),
+			title: clipText(item.title, 160),
+			reason: item.reason,
+			detail: clipText(item.detail, 260)
+		})),
+		baselineDrift: drift ? {
+			state: drift.state,
+			...drift.workspaceName ? { workspaceName: clipText(drift.workspaceName, 160) } : {},
+			affectedPageIds: drift.affectedPageIds.slice(0, MAX_HEALTH_ITEMS).map((id) => clipText(id, 64)).filter(Boolean),
+			detail: clipText(drift.detail, 260)
+		} : null,
+		degraded: Array.from(new Set(input.degraded ?? []))
+	};
+}
+/** 绑定运行时依赖，返回供 ConsoleService 注入的健康加载函数。 */
+function createHealthLoader(deps) {
+	return (kbId) => loadHealthOverview(deps, kbId);
+}
+/** 读取页面与可选基线后构建健康巡检 DTO；基线探测异常只忽略基线，不阻断巡检。 */
+async function loadHealthOverview(deps, kbId) {
+	let baseline;
+	if (deps.probeBaseline) try {
+		baseline = await deps.probeBaseline();
+	} catch {
+		baseline = void 0;
+	}
+	return buildHealthOverview({
+		pages: await deps.listPages(),
+		...kbId ? { kbId } : {},
+		now: deps.now,
+		...baseline ? { baseline } : {},
+		degraded: deps.degraded()
+	});
+}
+// src/host/workspace-baseline-probe.ts
+/** 探测当前工作区基线；不可用或任意读取失败返回 undefined。 */
+async function probeWorkspaceBaseline(importer, index) {
+	try {
+		const baseline = await importer.peekWorkspaceBaseline();
+		if (!baseline) return void 0;
+		const indexed = await index.getDocument(baseline.docId).catch(() => void 0);
+		const indexedHash = (indexed?.sourceMeta && typeof indexed.sourceMeta === "object" ? indexed.sourceMeta : void 0)?.workspaceHash;
+		return {
+			docId: baseline.docId,
+			...baseline.sourceMeta.workspaceName ? { workspaceName: baseline.sourceMeta.workspaceName } : {},
+			currentWorkspaceHash: baseline.workspaceHash,
+			...typeof indexedHash === "string" ? { indexedWorkspaceHash: indexedHash } : {}
+		};
+	} catch {
+		return;
+	}
 }
 // src/host/session-records.ts
 /**
@@ -11270,164 +11546,6 @@ function createExplainTool(rt) {
 		].join("\n"), view);
 	}));
 }
-// src/engines/health.ts
-const MAX_CONFLICT_PAIRS = 10;
-const MAX_MISSING = 20;
-const MAX_STALE = 20;
-const MAX_BASELINE_PAGES = 20;
-/** 收集 sources 引用指定工作区基线文档的未取代页面（去重、排序、限额）。 */
-function collectBaselineAffectedPages(pages, docId, max = MAX_BASELINE_PAGES) {
-	const prefix = `${docId}#`;
-	const ids = /* @__PURE__ */ new Set();
-	for (const page of pages) {
-		if (page.supersededBy) continue;
-		if (page.sources.some((s) => s === docId || s.startsWith(prefix))) ids.add(page.pageId);
-	}
-	return Array.from(ids).sort().slice(0, Math.max(0, max));
-}
-function buildBaselineDrift(pages, probe) {
-	if (!probe || !probe.docId) return void 0;
-	const indexed = probe.indexedWorkspaceHash;
-	const state = indexed === void 0 ? "not_imported" : indexed === probe.currentWorkspaceHash ? "unchanged" : "changed";
-	const affectedPageIds = state === "changed" ? collectBaselineAffectedPages(pages, probe.docId) : [];
-	const current = probe.currentWorkspaceHash.slice(0, 12);
-	const detail = state === "changed" ? `工作区基线已变化（${(indexed ?? "").slice(0, 12)} → ${current}），${affectedPageIds.length} 个页面仍引用旧基线，建议重新运行 awiki_compile({workspaceBaseline:true}) 并复核` : state === "not_imported" ? "工作区基线尚未导入证据索引，可运行 awiki_compile({workspaceBaseline:true}) 生成项目事实基线" : "工作区基线与证据索引一致";
-	return {
-		docId: probe.docId,
-		...probe.workspaceName ? { workspaceName: probe.workspaceName } : {},
-		state,
-		currentWorkspaceHash: probe.currentWorkspaceHash,
-		...indexed !== void 0 ? { indexedWorkspaceHash: indexed } : {},
-		affectedPageIds,
-		detail
-	};
-}
-function normalizeTopicLabel(value) {
-	return value.normalize("NFKC").trim().toLowerCase().replace(/[\s_\-./]+/g, " ").replace(/[，。；：、,!?;:'"“”‘’（）()]+/g, "").trim();
-}
-function appliesSignature(page) {
-	const a = page.appliesTo;
-	return [
-		a?.language?.trim().toLowerCase() ?? "",
-		a?.versionRange?.trim() ?? "",
-		a?.environment?.trim().toLowerCase() ?? ""
-	].join("|");
-}
-function describeApplies(page) {
-	const a = page.appliesTo;
-	if (!a) return "未声明";
-	const parts = [
-		a.language ? `language=${a.language}` : "",
-		a.versionRange ? `versionRange=${a.versionRange}` : "",
-		a.environment ? `environment=${a.environment}` : ""
-	].filter(Boolean);
-	return parts.length > 0 ? parts.join(", ") : "未声明";
-}
-function isTopicConflict(a, b) {
-	const keysA = /* @__PURE__ */ new Set();
-	const titleA = normalizeTopicLabel(a.title);
-	if (titleA) keysA.add(titleA);
-	for (const alias of a.aliases) {
-		const n = normalizeTopicLabel(alias);
-		if (n) keysA.add(n);
-	}
-	if (keysA.size === 0) return false;
-	const candidatesB = [b.title, ...b.aliases];
-	for (const raw of candidatesB) {
-		const n = normalizeTopicLabel(raw);
-		if (n && keysA.has(n)) return true;
-	}
-	return false;
-}
-/** 确定性巡检：同库页面按 pageId 排序后成对比较；限额避免大库输出膨胀。 */
-function buildHealthReport(pages, nowIso, baseline) {
-	const nowMs = Date.parse(nowIso);
-	const validNowMs = Number.isFinite(nowMs);
-	const sorted = [...pages].sort((x, y) => `${pageKnowledgeBaseId(x)}\u0000${x.pageId}`.localeCompare(`${pageKnowledgeBaseId(y)}\u0000${y.pageId}`));
-	const conflictCandidates = [];
-	let pairCount = 0;
-	for (let i = 0; i < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; i += 1) {
-		const a = sorted[i];
-		if (a.supersededBy) continue;
-		const kbA = pageKnowledgeBaseId(a);
-		for (let j = i + 1; j < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; j += 1) {
-			const b = sorted[j];
-			if (b.supersededBy) continue;
-			if (pageKnowledgeBaseId(b) !== kbA) continue;
-			if (a.pageId === b.pageId) continue;
-			if (!isTopicConflict(a, b)) continue;
-			const hasA = Boolean(a.appliesTo && Object.keys(a.appliesTo).length > 0);
-			const hasB = Boolean(b.appliesTo && Object.keys(b.appliesTo).length > 0);
-			const varies = hasA && hasB && appliesSignature(a) !== appliesSignature(b);
-			const kind = varies ? "version_variant" : "duplicate_topic";
-			const detail = varies ? `同主题但适用性声明不同（${describeApplies(a)}；${describeApplies(b)}），可能为版本/环境变体，建议人工裁决` : "同库出现重复主题页面，建议人工合并或标注取代关系";
-			conflictCandidates.push({
-				kbId: kbA,
-				pageIds: [a.pageId, b.pageId],
-				titles: [a.title, b.title],
-				kind,
-				detail
-			});
-			pairCount += 1;
-			if (pairCount >= MAX_CONFLICT_PAIRS) break;
-		}
-	}
-	const missingApplicability = [];
-	for (const page of sorted) {
-		if (missingApplicability.length >= MAX_MISSING) break;
-		if (page.supersededBy) continue;
-		const kbId = pageKnowledgeBaseId(page);
-		if (kbId !== "experience" && kbId !== "project") continue;
-		if (page.type === "daily" || page.type === "query") continue;
-		if (!isApplicabilityMissing(page.appliesTo)) continue;
-		missingApplicability.push({
-			kbId,
-			pageId: page.pageId,
-			title: page.title,
-			type: page.type,
-			detail: `建议补充 appliesTo（language/versionRange/environment），降低多版本召回混淆风险`
-		});
-	}
-	const staleCandidates = [];
-	const staleThresholdMs = 15552e6;
-	for (const page of sorted) {
-		if (staleCandidates.length >= MAX_STALE) break;
-		if (page.supersededBy) continue;
-		const kbId = pageKnowledgeBaseId(page);
-		const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
-		if (validNowMs && Number.isFinite(untilMs) && untilMs <= nowMs) {
-			staleCandidates.push({
-				kbId,
-				pageId: page.pageId,
-				title: page.title,
-				reason: "valid_until_expired",
-				detail: `validUntil ${page.validUntil} 已过期，建议人工确认是否标记 supersededBy 或更新有效期`
-			});
-			continue;
-		}
-		const updatedMs = Date.parse(page.updated);
-		if (validNowMs && Number.isFinite(updatedMs) && nowMs - updatedMs >= staleThresholdMs) staleCandidates.push({
-			kbId,
-			pageId: page.pageId,
-			title: page.title,
-			reason: "inactive_long",
-			detail: `超过 180 天未更新（updated ${page.updated}），建议复核是否仍有效或补充标签`
-		});
-	}
-	const baselineDrift = buildBaselineDrift(sorted, baseline);
-	return {
-		generatedAt: nowIso,
-		conflictCandidates,
-		missingApplicability,
-		staleCandidates,
-		summary: {
-			conflicts: conflictCandidates.length,
-			missingApplicability: missingApplicability.length,
-			stale: staleCandidates.length
-		},
-		...baselineDrift ? { baselineDrift } : {}
-	};
-}
 // src/tools/compile-session-review.ts
 /**
 * awiki_compile 的独立会话复盘模式（Phase 2A）：生成候选 → 保存提案 → 逐条经宿主审批。
@@ -11880,19 +11998,7 @@ function createLintTool(rt) {
 		const args = raw === void 0 ? {} : asObject(raw);
 		const fix = optBool(args, "fix", false);
 		const pageId = optStr(args, "pageId", 64);
-		let workspaceBaseline;
-		try {
-			const baseline = await rt.importer.peekWorkspaceBaseline();
-			if (baseline) {
-				const indexedHash = (await rt.index.getDocument(baseline.docId).catch(() => void 0))?.sourceMeta?.workspaceHash;
-				workspaceBaseline = {
-					docId: baseline.docId,
-					...baseline.sourceMeta.workspaceName ? { workspaceName: baseline.sourceMeta.workspaceName } : {},
-					currentWorkspaceHash: baseline.workspaceHash,
-					...typeof indexedHash === "string" ? { indexedWorkspaceHash: indexedHash } : {}
-				};
-			}
-		} catch {}
+		const workspaceBaseline = await probeWorkspaceBaseline(rt.importer, rt.index);
 		const full = await lintVault({
 			wiki: rt.wiki,
 			index: rt.index,
@@ -12380,6 +12486,12 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		index,
 		wiki,
 		governance,
+		health: createHealthLoader({
+			listPages: () => wiki.listPages(),
+			now,
+			probeBaseline: () => probeWorkspaceBaseline(importer, index),
+			degraded: degradedNow
+		}),
 		degraded: degradedNow,
 		logger
 	});

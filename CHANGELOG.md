@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.7] - 2026-12-21
+
+### Added
+
+- 2026-12-21 健康巡检只读工作台闭环、窄屏/触控 UX 与边界加固（Issue #38，分支 `feature/ANIC-38-health-workbench-hardening`）：
+  - 健康巡检只读 API：`GET/HEAD /api/anic-wiki/health?kb=`（缺省/`all` 为全部知识库，未知库 400 `unknown_kb`，`health` 服务缺失 503 `health_unavailable`，非 GET/HEAD 405 `Allow: GET, HEAD`）；复用 `buildHealthReport` 同一口径，先按知识库过滤页面再巡检；`HealthOverviewDto` 裁剪标题/摘要/ID/详情，剥离完整工作区基线哈希与文档路径，仅输出 `baselineDrift{state,workspaceName?,affectedPageIds,detail?}` 只读摘要。
+  - 工作台扩为 7 页签（状态/健康/知识库/检索/召回/提案/设置）：新增 `HealthPanel`、`use-health` 与 `health-panel.module.css`，支持知识库范围筛选、摘要卡（冲突候选/适用性缺失/过期或长期未更新/工作区基线）、基线漂移卡（「查看项目知识库」跳转）、三类候选只读清单与「查看页面」跳转知识库只读页面查看器；懒加载、错误重试、刷新失败保留旧数据；无写入/审批/删除控件。
+  - 响应式/触摸 UX：`chrome.module.css` 增加 `@media (max-width: 640px)` 页签横向滚动（`flex-wrap: nowrap`、`overflow-x: auto`、`scroll-snap`）与 `@media (pointer: coarse)` 按钮/页签最小触控高度 36–38px；`health-panel.module.css` 小屏 2 列摘要网格与按钮换行。
+  - 边界加固：`import-web.ts` 新增 IPv6 特殊用途地址拦截（`64:ff9b:1::/48`、`100::/64`、`2001:2::/48`、`2001:10::/28`、`2001:20::/28`、`3fff::/20`）与未闭合 `<script>/<style>/<noscript>/<template>/<svg>/<head>` 隐藏标签剥离（避免未闭合时泄漏脚本/样式正文）；`session-review-service.ts` 排除 `origin=side` 辅助会话并保留 `origin=rewind` 用户会话。
+  - 结构与兼容：抽出 `src/shared/page-types.ts` 叶子类型解除 `dto.ts` 与 `health-dto.ts` 循环依赖；`src/**` 单文件 ≤400 行；`engines.dsh` 仍仅下界无上界，旧 Host 缺 `health` 服务或未知字段时 fail-soft。
+  - 测试与验证：新增 `tests/unit/health-overview.test.ts`（5 项）、`tests/client/health-panel.test.tsx`（4 项），扩展 `console-service`（15 项）、`web-console-routes`（7 项）、`web-import`（8 项）、`session-review-flow`（5 项）、`ui-api` 契约与 `workbench`/`workbench-a11y`/`workbench-features`；全量测试 63 文件 345 项通过 + 基准 1 项跳过（共 346 项）；覆盖率 93.13/82.31/97.05/95.92；`vp check` 255 文件 0 lint/type 告警；`dist/host.js` 463,234 B、`dist/host.d.ts` 40,665 B、`dist/client.js` 170,068 B（raw 预算 150→176 KiB=180,224 B，gzip 41,418 B ≤50 KiB）；`check-boundaries` 162 源文件 162 图节点无环、`check-size` 260 文件；`pnpm run verify` 17 道门禁全绿；构建产物沙箱探针 15/15 通过，隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 17/17 通过（宿主冒烟记录 §2.22）。
+  - 文档：SRS 新增 FR-36 并更新 FR-28/30/31/32/33、§1.2 与性能预算；验收新增 UC-18；追溯矩阵 FR-01..FR-36；数据设计 `HealthOverviewDto`；宿主契约 `/health` 与 `health_unavailable`；核心算法 §10.3；数学模型 §12.4；研究卷 07 健康只读工作台与边界；测试计划 7 页签与当前基线；开发指南、README/文档中心、发布检查清单与版本 0.2.7。
+  - 发布闭环：待发布。
+
 ## [0.2.6] - 2026-12-20
 
 ### Added

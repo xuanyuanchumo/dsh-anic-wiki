@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 
 export type IconName =
   | "status"
+  | "health"
   | "search"
   | "recall"
   | "proposals"
@@ -28,6 +29,12 @@ const PATHS: Record<IconName, ReactNode> = {
   status: (
     <>
       <path d="M4 14h3l2.5-7 5 12 2.5-7H20" />
+    </>
+  ),
+  health: (
+    <>
+      <path d="M12 3 5 6v5.2c0 4.2 2.8 7.9 7 9.8 4.2-1.9 7-5.6 7-9.8V6z" />
+      <path d="m9 12 2.1 2.1L15.2 10" />
     </>
   ),
   search: (

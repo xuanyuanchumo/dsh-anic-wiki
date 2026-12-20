@@ -100,7 +100,7 @@ function makeCtx(options: { withSessionQuery?: boolean; sessions?: unknown[] } =
   return { ctx, state };
 }
 
-async function setup(options: { withSessionQuery?: boolean } = {}) {
+async function setup(options: { withSessionQuery?: boolean; sessions?: unknown[] } = {}) {
   const dir = await makeTemp();
   const env = {
     ...process.env,
@@ -205,6 +205,32 @@ describe("session review compile mode", () => {
     expect(review.available).toBe(false);
     expect(review.generated).toBe(0);
     expect(review.degradedReasons).toContain("host_session_query_missing");
+  });
+
+  it("excludes side sessions while keeping rewind user sessions eligible", async () => {
+    const { state, tool } = await setup({
+      sessions: [
+        { header: { id: "s2", createdAt: 2000 }, live: false, persisted: true },
+        {
+          header: { id: "side-1", createdAt: 1500, origin: "side" },
+          live: false,
+          persisted: true,
+        },
+        {
+          header: { id: "rewind-1", createdAt: 1200, origin: "rewind" },
+          live: false,
+          persisted: true,
+        },
+        { header: { id: "s1", createdAt: 1000 }, live: false, persisted: true },
+      ],
+    });
+    const env = await tool.execute({ sessionReview: true, sessionWindow: 3 });
+    expect(env.ok).toBe(true);
+    expect(state.filterCalls.map((call) => call.id).sort()).toEqual(["rewind-1", "s1", "s2"]);
+    const review = (env.data as any).sessionReview;
+    expect(review.sessionsScanned).toBe(3);
+    expect(review.sessionsUsed).toBe(2);
+    expect(JSON.stringify(env)).not.toContain("side-1");
   });
 
   it("rejects mixed arguments and out-of-range sessionWindow", async () => {

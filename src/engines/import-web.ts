@@ -77,7 +77,7 @@ function ipv4FromGroups(hi: number, lo: number): number {
   return (((hi & 0xffff) << 16) | (lo & 0xffff)) >>> 0;
 }
 
-/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/文档/本地/组播。 */
+/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/特殊用途/本地/组播。 */
 function isBlockedIPv6(groups: readonly number[]): boolean {
   const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
   if (groups.every((g) => g === 0)) return true;
@@ -91,8 +91,18 @@ function isBlockedIPv6(groups: readonly number[]): boolean {
   if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
     return isNonPublicIPv4(embedded);
   }
+  // 本地用途 NAT64 前缀 64:ff9b:1::/48 不保证可公网路由
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 1 && g3 === 0) return true;
   if (g0 === 0x2002) return isNonPublicIPv4(ipv4FromGroups(g1, g2));
-  if (g0 === 0x2001 && (g1 === 0 || g1 === 0xdb8)) return true;
+  // Teredo/文档/基准/ORCHID(v1/v2)：2001::/32、2001:db8::/32、2001:2::/48、2001:10::/28、2001:20::/28
+  if (g0 === 0x2001) {
+    if (g1 === 0 || g1 === 0xdb8) return true;
+    if (g1 === 0x0002 && g2 === 0) return true;
+    if ((g1 & 0xfff0) === 0x0010 || (g1 & 0xfff0) === 0x0020) return true;
+  }
+  // 丢弃专用 100::/64 与新文档前缀 3fff::/20
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+  if (g0 === 0x3fff && (g1 & 0xf000) === 0) return true;
   if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true;
   if ((g0 & 0xfe00) === 0xfc00) return true;
   if ((g0 & 0xff00) === 0xff00) return true;
@@ -197,12 +207,12 @@ export function htmlToText(html: string): { title?: string; text: string } {
       .trim() || undefined;
   let body = html
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " ")
-    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ")
-    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, " ");
+    .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script>|$)/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?(?:<\/style>|$)/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?(?:<\/noscript>|$)/gi, " ")
+    .replace(/<template\b[^>]*>[\s\S]*?(?:<\/template>|$)/gi, " ")
+    .replace(/<svg\b[^>]*>[\s\S]*?(?:<\/svg>|$)/gi, " ")
+    .replace(/<head\b[^>]*>[\s\S]*?(?:<\/head>|$)/gi, " ");
   body = body
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(

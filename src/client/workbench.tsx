@@ -1,5 +1,5 @@
 /**
- * Anic Wiki 工作台：状态 / 知识库 / 检索 / 召回 / 提案 / 设置 六个页签。
+ * Anic Wiki 工作台：状态 / 健康 / 知识库 / 检索 / 召回 / 提案 / 设置 七个页签。
  * 职责：渲染加载态、空态、错误态（code+fix）、降级态；键盘可切换页签；数据与生命周期由 useWorkbench 管理。
  * 边界：内容视图读取同源 GET；设置仅经受控写路由修改白名单配置/默认模型/知识反馈；仍无内容写入、审批或删除按钮。
  * 质量属性：FR-28、FR-29、FR-31、SEC-06、REL-05、MNT-01、RD-04。
@@ -15,6 +15,7 @@ import {
   type ErrorInfo,
 } from "./views/panels";
 import { KnowledgeBasePanel } from "./views/KnowledgeBasePanel";
+import { HealthPanel } from "./views/HealthPanel";
 import { SettingsPanel } from "./views/SettingsPanel";
 import { WorkbenchHeader, WorkbenchTabs } from "./views/WorkbenchChrome";
 import { defaultKnowledgeBaseSummaries } from "../shared/knowledge-bases";
@@ -85,6 +86,20 @@ export function Workbench(props: WorkbenchProps = {}) {
             updatedAt={wb.statusUpdatedAt}
             onRetry={wb.retryStatus}
             onSearchKb={wb.searchInKb}
+            onOpenKb={wb.openKbPage}
+          />
+        ) : null}
+        {wb.tab === "health" ? (
+          <HealthPanel
+            idPrefix={idPrefix}
+            health={wb.health}
+            err={wb.healthErr}
+            loading={wb.healthLoading}
+            kbFilter={wb.healthKbFilter}
+            kbOptions={kbOptions}
+            onKbFilterChange={wb.selectHealthKb}
+            onRetry={wb.retryHealth}
+            onOpenPage={wb.openPageInKb}
             onOpenKb={wb.openKbPage}
           />
         ) : null}

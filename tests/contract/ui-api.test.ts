@@ -6,6 +6,7 @@ import {
   buildUiUrl,
   clampSearchLimit,
   isProposalDto,
+  isHealthOverviewDto,
   isRecallTraceDto,
   isSearchResultDto,
   isStatusDto,
@@ -83,6 +84,41 @@ describe("ui-api helpers", () => {
         degraded: [],
       }),
     ).toBe(false);
+    const validHealth = {
+      kb: "all",
+      generatedAt: "2026-12-21T00:00:00.000Z",
+      summary: { conflicts: 1, missingApplicability: 0, stale: 0 },
+      conflictCandidates: [
+        {
+          kbId: "general",
+          pageIds: ["g1", "g2"],
+          titles: ["A", "B"],
+          kind: "duplicate_topic",
+          detail: "重复主题",
+        },
+      ],
+      missingApplicability: [],
+      staleCandidates: [],
+      baselineDrift: null,
+      degraded: [],
+    };
+    expect(isHealthOverviewDto(validHealth)).toBe(true);
+    expect(
+      isHealthOverviewDto({
+        ...validHealth,
+        conflictCandidates: [{ ...validHealth.conflictCandidates[0], kind: "other" }],
+      }),
+    ).toBe(false);
+    expect(isHealthOverviewDto({ ...validHealth, summary: { conflicts: "1" } })).toBe(false);
+    expect(isHealthOverviewDto({ ...validHealth, baselineDrift: { state: "changed" } })).toBe(
+      false,
+    );
+    expect(
+      isHealthOverviewDto({
+        ...validHealth,
+        baselineDrift: { state: "changed", affectedPageIds: [], detail: "x" },
+      }),
+    ).toBe(true);
     const validStatus = {
       version: "0.1.0",
       host: {

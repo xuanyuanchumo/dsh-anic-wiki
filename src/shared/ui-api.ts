@@ -20,6 +20,7 @@ import { isNum, isObj, isStr, isStrArray } from "./guards-core";
 export {
   isFeedbackListDto,
   isFeedbackResultDto,
+  isHealthOverviewDto,
   isKnowledgeBaseDetailDto,
   isKnowledgeBasePageDetailDto,
   isModelSwitchResultDto,

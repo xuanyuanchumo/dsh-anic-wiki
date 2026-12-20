@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import { abs, exists, fail, finish, ok, read } from "./lib.mjs";
 
-const MAX_CLIENT = 150 * 1024;
+// 7 页签工作台（新增健康巡检视图）后 raw 预算 150→176 KiB；gzip 仍 ≤50 KiB（PERF-05）。
+const MAX_CLIENT = 176 * 1024;
 const required = ["dist/host.js", "dist/host.d.ts", "dist/client.js"];
 for (const file of required) {
   if (!exists(file)) fail(`missing ${file}`);

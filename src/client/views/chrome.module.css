@@ -193,6 +193,38 @@
   .headerMain {
     align-items: flex-start;
   }
+  .header {
+    padding: 10px 12px;
+  }
+  .tabs {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    scroll-snap-align: start;
+  }
+}
+@media (pointer: coarse) {
+  .tab {
+    min-height: 38px;
+    padding: 8px 12px;
+  }
+  .button,
+  .buttonPrimary,
+  .buttonGhost,
+  .smallButton {
+    min-height: 36px;
+  }
+  .smallButton {
+    padding: 6px 10px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .tab,

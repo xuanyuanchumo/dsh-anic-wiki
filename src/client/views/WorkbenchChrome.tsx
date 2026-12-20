@@ -7,13 +7,21 @@ import { useRef, type KeyboardEvent } from "react";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import { Icon, type IconName } from "./Icon";
-export type WorkbenchTabId = "status" | "kb" | "search" | "recall" | "proposals" | "settings";
+export type WorkbenchTabId =
+  | "status"
+  | "health"
+  | "kb"
+  | "search"
+  | "recall"
+  | "proposals"
+  | "settings";
 /** conversation：会话页签（预留 composer 空间）；main：左侧栏入口打开的全局面板；settings：宿主设置分区。 */
 export type WorkbenchSurface = "conversation" | "main" | "settings";
 
 export const WORKBENCH_TABS: ReadonlyArray<{ id: WorkbenchTabId; label: string; icon: IconName }> =
   [
     { id: "status", label: "状态", icon: "status" },
+    { id: "health", label: "健康", icon: "health" },
     { id: "kb", label: "知识库", icon: "kb" },
     { id: "search", label: "检索", icon: "search" },
     { id: "recall", label: "召回", icon: "recall" },

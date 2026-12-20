@@ -16,6 +16,7 @@ import {
   buildUiUrl,
   isFeedbackListDto,
   isFeedbackResultDto,
+  isHealthOverviewDto,
   isKnowledgeBaseDetailDto,
   isKnowledgeBasePageDetailDto,
   isModelSwitchResultDto,
@@ -30,6 +31,7 @@ import type {
   FeedbackListDto,
   FeedbackRequestDto,
   FeedbackResultDto,
+  HealthOverviewDto,
   KnowledgeBaseDetailDto,
   KnowledgeBasePageDetailDto,
   ModelSwitchRequestDto,
@@ -69,6 +71,7 @@ export interface UiApi {
   proposals(limit: number, signal?: AbortSignal): Promise<ProposalDto>;
   kb(kbId: string, limit: number, signal?: AbortSignal): Promise<KnowledgeBaseDetailDto>;
   kbPage(kbId: string, pageId: string, signal?: AbortSignal): Promise<KnowledgeBasePageDetailDto>;
+  health(kbId: string | undefined, signal?: AbortSignal): Promise<HealthOverviewDto>;
   settings(signal?: AbortSignal): Promise<SettingsDto>;
   updateConfig(
     expectedRevision: number,
@@ -180,6 +183,12 @@ function mapHttpError(status: number, serverError: unknown): UiApiError {
         "AW_STORE_UNAVAILABLE",
         "宿主设置服务暂不可用",
         "确认 DSH 设置服务已加载后重试",
+      );
+    if (detail === "health_unavailable")
+      return new UiApiError(
+        "AW_STORE_UNAVAILABLE",
+        "健康巡检服务暂不可用",
+        "确认 Host 已加载知识库巡检服务后重试",
       );
     if (detail === "model_switch_unavailable" || detail === "model_unavailable")
       return new UiApiError(
@@ -305,6 +314,7 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
     kb: (kbId, limit, signal) => get("kb", { kb: kbId, limit }, isKnowledgeBaseDetailDto, signal),
     kbPage: (kbId, pageId, signal) =>
       get("kbPage", { kb: kbId, pageId }, isKnowledgeBasePageDetailDto, signal),
+    health: (kbId, signal) => get("health", kbId ? { kb: kbId } : {}, isHealthOverviewDto, signal),
     settings: (signal) => get("settings", {}, isSettingsDto, signal),
     updateConfig: (expectedRevision, patch, signal) =>
       post("config", { expectedRevision, patch }, isSettingsDto, signal),
