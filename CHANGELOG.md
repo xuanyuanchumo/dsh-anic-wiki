@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.3] - 2026-12-20
 
+### 发布
+
+- 2026-12-20 分支 `feature/ANIC-30-kb-compile-integrity`（Issue #30，LLM Wiki 编译完整性、导入保护与知识库只读页面查看）提交 `1228e1a` 经 PR #31（`Closes #30`）以 rebase 合并为 `main` `a050085`；合并后 `main` 上 `pnpm run verify` 17 道门禁全绿且 `pnpm run smoke:git-install` 通过（`ok git-hosted install @a050085 skipped build scripts and shipped prebuilt dist`）；在 `a050085` 上创建 annotated tag `v0.2.3`（tag 对象 `d0f56af`）并发布 [GitHub Release v0.2.3](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.2.3)，资产 `dsh-anic-wiki-0.2.3.tgz`（204,581 B，SHA-256 `eb287159cd4af57c52624824d3ebeccc011bf3105fa3ceec2088263b220510c0`）与 `SHA256SUMS`；全新隔离 `DSH_HOME`/`ANIC_WIKI_HOME` 的 `sb-verify` profile 执行 `dsh plugin add github:xuanyuanchumo/dsh-anic-wiki#v0.2.3` 成功（`+ dsh-anic-wiki 0.2.3`、安装的 `dist/` 三件套 SHA-256 与仓库一致、`--dump-config` 含 3 处 `dsh-anic-wiki`）；`CI`（main `a050085`）success、`Publish` skipped（未配置 `NPM_PUBLISH_ENABLED`），npm 暂未发布。
+
 ### Fixed
 
 - 2026-12-20 编译完整性、导入保护与知识库只读页面查看加固（Issue #30，分支 `feature/ANIC-30-kb-compile-integrity`）：
