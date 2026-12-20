@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - 2026-12-20
 
+### 发布
+
+- 2026-12-20 创建 annotated tag `v0.1.0`（指向 `main` 提交 `2a8c36b`）并发布 [GitHub Release v0.1.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.1.0)，资产 `dsh-anic-wiki-0.1.0.tgz`（177,916 B，SHA-256 `4b8d584835f17fc259b8513a342cb9b0aaf5a935c9615c1e15ca4b9af7aab298`，仅含 `dist/`、清单、技能、`cordis.patch.yml`、README/CHANGELOG/LICENSE/NOTICE/PROVENANCE）与 `SHA256SUMS`；全新隔离 `DSH_HOME` 的 `sb-verify` profile 执行 `dsh plugin add github:xuanyuanchumo/dsh-anic-wiki#v0.1.0` 成功（pnpm 下载安装 `dsh-anic-wiki 0.1.0`，`--dump-config` 含 `dsh-anic-wiki`）；`CI`（`main`）通过，`Publish` 因未配置仓库变量 `NPM_PUBLISH_ENABLED`/npm Trusted Publishing/`NPM_TK` 而跳过，npm registry 尚未发布。
+
 ### Fixed
 
 - 2026-12-20 测试稳定性（Issue #20，分支 `bugfix/ANIC-20-stabilize-capture-wait`，PR #21 以 rebase 合并为 `main` 提交 `33cbad4`）：

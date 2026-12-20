@@ -28,11 +28,13 @@ derived_from: []
 **从 GitHub 安装（无需 `allowBuilds`）**：仓库已提交可复现的预构建 `dist/`（`host.js` / `host.d.ts` / `client.js`）。pnpm 11 仅在 git 包缺少 `package.json#main` 指向的入口时需要执行 `prepack`/`prepublish` 构建；入口随仓库提供后直接跳过构建授权，且本包不设置 `scripts.prepare`。
 
 ```powershell
-# 从 GitHub 安装（建议锁定 commit）
-dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki#<commit>
+# 从 GitHub 安装（建议锁定发布 tag 或 commit）
+dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki#v0.1.0
 # 或安装默认分支最新提交
 dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki
 ```
+
+- **首次发布 `v0.1.0`**：GitHub Release [v0.1.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.1.0) 附带 `dsh-anic-wiki-0.1.0.tgz`（SHA-256 `4b8d5848…`）与 `SHA256SUMS`；已在全新隔离 `sb-verify` profile 验证 `github:xuanyuanchumo/dsh-anic-wiki#v0.1.0` 直装成功。npm registry 暂未发布（仓库未配置 `NPM_PUBLISH_ENABLED`/Trusted Publishing）。
 
 - 若使用早期提交（`e057604` 及更早，不含 `dist/`），会触发 `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`；更新到包含本修复的提交即可，不需要给 profile 的 `pnpm-workspace.yaml` 添加 `allowBuilds`。`pnpm` 自动写入的 `set this to true or false` 占位行可删除（不影响安装）。
 - **本地开发**：`pnpm run build` 后执行 `dsh plugin --profile <profile> add link:<仓库路径>`（`link:` 读取工作区 `dist/`，源码改动后需重新构建并重启）。
@@ -101,7 +103,7 @@ dsh plugin --profile <profile> add github:xuanyuanchumo/dsh-anic-wiki
 
 ## 当前阶段与后续
 
-1. 代码、测试与 17 道门禁已闭环（默认 44 个测试文件 230 项通过 + 1 个基准文件跳过，共 45 文件 / 231 项；`vp check` 221 文件格式化 / 203 文件 0 告警；覆盖率 94.38/85.63/97.57/96.55；`dist/host.js` 328,250 B、`dist/host.d.ts` 32,335 B、`dist/client.js` 123,261 B）；Issue #22 完成知识库详情页（`GET /kb`）、设置页（配置本地校验/最小 diff 保存与 409 冲突、模型切换降级、治理反馈仅存 `noteHash` 不回显原文、GitHub Issues 外链）、三类受控写安全矩阵与宿主原生设置分区 `settings.section`/`settings.section.icon`，工作台扩为 6 页签并更新 ADR-008、FR-31、UC-16 与全量 docs；隔离真实 DSH `0.3.0-rc.4` 单探针通过（见宿主冒烟记录 §2.14）；分支提交 `2f22692` 经 PR #23（`Closes #22`）以 rebase 合并为 main 提交 `bf44aac`，合并后 `main` 上 `pnpm run verify` 17 道门禁全绿且 `pnpm run smoke:git-install` 通过（`ok git-hosted install @bf44aac skipped build scripts and shipped prebuilt dist`）。
+1. 代码、测试与 17 道门禁已闭环（默认 44 个测试文件 230 项通过 + 1 个基准文件跳过，共 45 文件 / 231 项；`vp check` 221 文件格式化 / 203 文件 0 告警；覆盖率 94.38/85.63/97.57/96.55；`dist/host.js` 328,250 B、`dist/host.d.ts` 32,335 B、`dist/client.js` 123,261 B）；Issue #22 完成知识库详情页（`GET /kb`）、设置页（配置本地校验/最小 diff 保存与 409 冲突、模型切换降级、治理反馈仅存 `noteHash` 不回显原文、GitHub Issues 外链）、三类受控写安全矩阵与宿主原生设置分区 `settings.section`/`settings.section.icon`，工作台扩为 6 页签并更新 ADR-008、FR-31、UC-16 与全量 docs；隔离真实 DSH `0.3.0-rc.4` 单探针通过（见宿主冒烟记录 §2.14）；分支提交 `2f22692` 经 PR #23（`Closes #22`）以 rebase 合并为 main 提交 `bf44aac`，合并后 `main` 上 `pnpm run verify` 17 道门禁全绿且 `pnpm run smoke:git-install` 通过（`ok git-hosted install @bf44aac skipped build scripts and shipped prebuilt dist`）；已发布 annotated tag `v0.1.0` 与 GitHub Release（tarball 177,916 B + `SHA256SUMS`，全新隔离 `sb-verify` profile GitHub 直装通过；npm 因未配置发布开关/凭据暂未发布）。
 2. Issues #12/#14/#16/#18 已完成多知识库分型（通用/经验/项目 + 配置扩展）、自动捕获目标库闭环、全链路归属与范围过滤、编年史/编译跨库隔离、无表情现代化前端与 DSH 入口能力差异闭环；新增知识库/配置/存储迁移/端到端/UI 专项测试，更新文档集与门禁（`check-trace` 动态发现 FR），并完成 17 道门禁、隔离真实 DSH 侧栏主面板探针（配置摘要/徽标、知识库卡片动作、三知识库卡片、`maxWidth=1120px`、无 emoji SVG 图标、`/search?kb=experience`、空结果范围提示、召回/提案 KB 筛选、未知 `kb=ghost` 400、返回会话关闭）与会话页签探针（「会话页签」徽标与三卡片）回归（`ERRORS=[]`、服务端 stderr 空；证据见宿主冒烟记录 §2.9/§2.11/§2.13 与开发指南 §1）。
 3. Issue #22 真机边界如实记录：隔离默认 profile 模型目录为空，模型切换真机仅验证降级提示与 `POST /model` 503 `model_unavailable`，成功切换/读回校验与 400 `model_unknown` 由 `console-service.test.ts` 假宿主覆盖；沙箱 `/kb` 详情为空清单，非空页面/文档清单与截断由组件/单元测试覆盖；跨站 Origin 403 由 `web-console-routes.test.ts` 覆盖。
 4. 上一轮 Issue #10（分支 `bugfix/ANIC-10-client-theme-polling-a11y-hardening`）完成客户端主题令牌、轮询并发、ARIA/输入可访问性、API 错误映射与跨站判定、配置 Proxy 引用探测、客户端 loader 样式复用加固；Issue #8（PR #9 合入 `main` @ `610b511`）与 Issue #5（PR #6 合入 `main` @ `9c2b819`）的侧栏入口/全局面板继续有效；不触碰默认 `~/.dsh`。
