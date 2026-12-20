@@ -79,6 +79,10 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
+function sliceChars(text: string, max: number): string {
+  return Array.from(text).slice(0, max).join("");
+}
+
 /** 归一化知识库 ID：trim + 小写，仅接受 kebab-case 安全段；非法返回 undefined。 */
 export function normalizeKnowledgeBaseId(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -97,10 +101,10 @@ export function normalizeCustomKnowledgeBase(
     return { ok: false, reason: "builtin_id" };
   if (typeof raw.label !== "string" || raw.label.trim() === "")
     return { ok: false, reason: "invalid_label" };
-  const label = raw.label.trim().slice(0, MAX_KB_LABEL_CHARS);
+  const label = sliceChars(raw.label.trim(), MAX_KB_LABEL_CHARS);
   const description =
     typeof raw.description === "string"
-      ? raw.description.trim().slice(0, MAX_KB_DESCRIPTION_CHARS)
+      ? sliceChars(raw.description.trim(), MAX_KB_DESCRIPTION_CHARS)
       : "";
   const mode = raw.captureMode;
   const captureMode: KnowledgeBaseCaptureMode =

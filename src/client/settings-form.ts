@@ -10,11 +10,17 @@ import type {
   SettingsDto,
   SettingsPatchDto,
 } from "../shared/dto";
+import {
+  MAX_CUSTOM_KNOWLEDGE_BASES,
+  type KnowledgeBaseCustomConfig,
+} from "../shared/knowledge-bases";
+import { validateCustomKnowledgeBaseList } from "../shared/kb-validation";
 
 export interface SettingsDraft {
   defaultWrite: string;
   recallScopeAll: boolean;
   recallScope: string[];
+  custom: KnowledgeBaseCustomConfig[];
   autoCaptureMode: CaptureModeSetting;
   llmEnabled: boolean;
   recallEnabled: boolean;
@@ -34,11 +40,41 @@ export type DraftPatchResult =
   | { ok: true; patch: SettingsPatchDto }
   | { ok: false; reason: string };
 
+/** 自定义知识库严格校验 reason 到用户可读文案的映射（设置表单与新增条目共用）。 */
+export const CUSTOM_KB_ERROR_TEXT: Readonly<Record<string, string>> = {
+  not_array: "自定义知识库列表格式无效",
+  not_object: "自定义知识库条目格式无效",
+  unknown_field: "自定义知识库包含未知字段",
+  too_many: `自定义知识库最多 ${MAX_CUSTOM_KNOWLEDGE_BASES} 个`,
+  invalid_id: "知识库 ID 需为 2–32 位小写 kebab-case（小写字母开头，仅含 a-z、0-9、-）",
+  builtin_id: "不能与内置知识库 ID 重名（general / experience / project）",
+  duplicate_id: "知识库 ID 不能重复",
+  invalid_label: "名称需为 1–40 个字符且不含控制字符",
+  invalid_description: "用途说明不能超过 200 个字符且不含控制字符",
+  invalid_capture_mode: "捕获模式仅支持 proposal 或 off",
+};
+
+export function customKnowledgeBaseErrorText(reason: string): string {
+  return CUSTOM_KB_ERROR_TEXT[reason] ?? "自定义知识库配置无效";
+}
+
+function customFromConfig(cfg: SettingsConfigDto): KnowledgeBaseCustomConfig[] {
+  return cfg.knowledgeBases.items
+    .filter((item) => !item.builtin)
+    .map((item) => ({
+      id: item.id,
+      label: item.label,
+      description: item.description ?? "",
+      captureMode: item.captureMode,
+    }));
+}
+
 export function draftFromSettingsConfig(cfg: SettingsConfigDto): SettingsDraft {
   return {
     defaultWrite: cfg.knowledgeBases.defaultWrite,
     recallScopeAll: cfg.knowledgeBases.recallScope.length === 0,
     recallScope: [...cfg.knowledgeBases.recallScope],
+    custom: customFromConfig(cfg),
     autoCaptureMode: cfg.compilation.autoCaptureMode,
     llmEnabled: cfg.compilation.llmEnabled,
     recallEnabled: cfg.recall.enabled,
@@ -67,7 +103,14 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
 
 /** 计算最小差异 patch；返回空 patch 表示没有改动，格式/范围错误给出可读原因。 */
 export function buildSettingsPatch(draft: SettingsDraft, cfg: SettingsConfigDto): DraftPatchResult {
-  const knownIds = cfg.knowledgeBases.items.map((item) => item.id);
+  const parsedCustom = validateCustomKnowledgeBaseList(draft.custom);
+  if (!parsedCustom.ok) {
+    return { ok: false, reason: customKnowledgeBaseErrorText(parsedCustom.reason) };
+  }
+  const nextCustom = parsedCustom.value;
+  const baseCustom = customFromConfig(cfg);
+  const builtinIds = cfg.knowledgeBases.items.filter((item) => item.builtin).map((item) => item.id);
+  const knownIds = [...builtinIds, ...nextCustom.map((item) => item.id)];
   if (!knownIds.includes(draft.defaultWrite))
     return { ok: false, reason: "默认写入知识库不在注册表中" };
   if (!draft.recallScopeAll) {
@@ -101,6 +144,7 @@ export function buildSettingsPatch(draft: SettingsDraft, cfg: SettingsConfigDto)
 
   const patch: SettingsPatchDto = {};
   const kbOut: NonNullable<SettingsPatchDto["knowledgeBases"]> = {};
+  if (JSON.stringify(nextCustom) !== JSON.stringify(baseCustom)) kbOut.custom = nextCustom;
   if (draft.defaultWrite !== cfg.knowledgeBases.defaultWrite)
     kbOut.defaultWrite = draft.defaultWrite;
   const nextScope = draft.recallScopeAll

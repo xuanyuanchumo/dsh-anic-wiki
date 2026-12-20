@@ -7,7 +7,7 @@
  */
 export const PLUGIN_ID = "dsh-anic-wiki";
 export const PLUGIN_NAME = "anic-wiki";
-export const PLUGIN_VERSION = "0.1.0";
+export const PLUGIN_VERSION = "0.2.0";
 export const TOOL_PREFIX = "awiki_";
 export const ROUTE_PREFIX = "/api/anic-wiki";
 export const RECALL_SOURCE_KIND = "plugin:anic-wiki/recall";

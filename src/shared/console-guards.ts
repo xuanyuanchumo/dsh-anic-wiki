@@ -4,6 +4,8 @@
  * 质量属性：FR-31、SEC-06、MNT-01。
  */
 import type {
+  FeedbackListDto,
+  FeedbackRecordDto,
   FeedbackResultDto,
   KnowledgeBaseDetailDto,
   KnowledgeBaseSummaryDto,
@@ -87,6 +89,7 @@ export function isSettingsDto(v: unknown): v is SettingsDto {
       isStr(it.kind) &&
       KB_KINDS.has(it.kind) &&
       isStr(it.label) &&
+      (it.description === undefined || isStr(it.description)) &&
       typeof it.builtin === "boolean" &&
       isStr(it.captureMode) &&
       KB_CAPTURE_MODES.has(it.captureMode),
@@ -172,16 +175,23 @@ export function isSettingsDto(v: unknown): v is SettingsDto {
   return groupsOk && failuresOk;
 }
 
-export function isFeedbackResultDto(v: unknown): v is FeedbackResultDto {
+export function isFeedbackRecordDto(v: unknown): v is FeedbackRecordDto {
   return (
     isObj(v) &&
-    v.recorded === true &&
     isStr(v.kind) &&
     FEEDBACK_KINDS.has(v.kind) &&
     isStr(v.targetId) &&
     isStr(v.noteHash) &&
     isStr(v.createdAt)
   );
+}
+
+export function isFeedbackResultDto(v: unknown): v is FeedbackResultDto {
+  return isObj(v) && v.recorded === true && isFeedbackRecordDto(v);
+}
+
+export function isFeedbackListDto(v: unknown): v is FeedbackListDto {
+  return isObj(v) && Array.isArray(v.items) && v.items.every(isFeedbackRecordDto);
 }
 
 export function isModelSwitchResultDto(v: unknown): v is ModelSwitchResultDto {

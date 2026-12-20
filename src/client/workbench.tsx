@@ -170,6 +170,10 @@ export function Workbench(props: WorkbenchProps = {}) {
             onSaveConfig={wb.saveConfig}
             onSwitchModel={wb.switchModel}
             onSubmitFeedback={wb.submitFeedback}
+            feedbackHistory={wb.feedbackHistory}
+            feedbackHistoryErr={wb.feedbackHistoryErr}
+            feedbackHistoryLoading={wb.feedbackHistoryLoading}
+            onRefreshFeedbackHistory={wb.retryFeedbackHistory}
           />
         ) : null}
 

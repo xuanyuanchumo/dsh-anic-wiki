@@ -5,7 +5,11 @@
  * 失败模式：N/A。
  * 质量属性：FR-28、MNT-01。
  */
-import type { KnowledgeBaseKind, KnowledgeBaseSummaryDto } from "./knowledge-bases";
+import type {
+  KnowledgeBaseCustomConfig,
+  KnowledgeBaseKind,
+  KnowledgeBaseSummaryDto,
+} from "./knowledge-bases";
 
 export type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
 
@@ -152,6 +156,8 @@ export interface SettingsConfigDto {
       id: string;
       kind: KnowledgeBaseKind;
       label: string;
+      /** 旧 Host 可缺省；新 Host 始终返回用途说明。 */
+      description?: string;
       builtin: boolean;
       captureMode: CaptureModeSetting;
     }>;
@@ -239,7 +245,12 @@ export interface SettingsDto {
 }
 
 export interface SettingsPatchDto {
-  knowledgeBases?: { defaultWrite?: string; recallScope?: string[] };
+  knowledgeBases?: {
+    defaultWrite?: string;
+    recallScope?: string[];
+    /** 完整自定义知识库列表；提供时整表替换（最多 16 项）。 */
+    custom?: KnowledgeBaseCustomConfig[];
+  };
   compilation?: { autoCapture?: { mode?: CaptureModeSetting }; llm?: { enabled?: boolean } };
   recall?: { enabled?: boolean; route?: RecallRouteSetting; topK?: number; wikiTopK?: number };
   governance?: { proposalRetentionDays?: number; proposalMaxCount?: number };
@@ -254,12 +265,20 @@ export interface FeedbackRequestDto {
   note?: string;
 }
 
-export interface FeedbackResultDto {
-  recorded: true;
-  kind: FeedbackRequestDto["kind"];
+export interface FeedbackRecordDto {
+  kind: "wrong" | "missing" | "stale" | "misjudged";
   targetId: string;
   noteHash: string;
   createdAt: string;
+}
+
+export interface FeedbackResultDto extends FeedbackRecordDto {
+  recorded: true;
+}
+
+/** 反馈历史（GET /feedback）：只含类型、目标 ID、说明哈希与时间，不含说明原文。 */
+export interface FeedbackListDto {
+  items: FeedbackRecordDto[];
 }
 
 export interface ModelSwitchRequestDto {

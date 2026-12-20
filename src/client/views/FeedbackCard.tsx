@@ -1,30 +1,51 @@
 /**
- * 设置页「反馈入口」卡片：提交知识治理反馈（只保存说明哈希，不回显原文），附 GitHub Issues 外链。
+ * 设置页「反馈入口」卡片：提交知识治理反馈（只保存说明哈希，不回显原文）、历史记录与 GitHub Issues 外链。
  * 边界：仅提交 kind/targetId/note（哈希由服务端计算并只返回 16 位前缀用于展示）；不修改任何页面内容。
  * 质量属性：FR-31、SEC-03、REL-05、RD-04、MNT-01。
  */
 import { useState, type FormEvent } from "react";
-import type { FeedbackRequestDto, FeedbackResultDto } from "../../shared/dto";
+import type {
+  FeedbackListDto,
+  FeedbackRecordDto,
+  FeedbackRequestDto,
+  FeedbackResultDto,
+} from "../../shared/dto";
 import { MAX_FEEDBACK_NOTE_CHARS, MAX_FEEDBACK_TARGET_CHARS } from "../../shared/settings";
+import { PROJECT_LINKS } from "../../shared/project-info";
 import type { MutationOutcome } from "../workbench-utils";
 import { formatLocalTime } from "../workbench-utils";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import panel from "./console-panel.module.css";
+import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon } from "./Icon";
 import settingsPanel from "./settings-panel.module.css";
-import {
-  FEEDBACK_KIND_OPTIONS,
-  GITHUB_ISSUES_URL,
-  charLen,
-  type InlineMessage,
-} from "./settings-panel-shared";
+import { FEEDBACK_KIND_OPTIONS, charLen, type InlineMessage } from "./settings-panel-shared";
 
 export interface FeedbackCardProps {
   onSubmitFeedback: (input: FeedbackRequestDto) => Promise<MutationOutcome<FeedbackResultDto>>;
+  history?: FeedbackListDto | null;
+  historyErr?: ErrorInfo | null;
+  historyLoading?: boolean;
+  onRefreshHistory?: () => void;
 }
 
-export function FeedbackCard({ onSubmitFeedback }: FeedbackCardProps) {
+function isSameRecord(a: FeedbackRecordDto, b: FeedbackRecordDto): boolean {
+  return (
+    a.kind === b.kind &&
+    a.targetId === b.targetId &&
+    a.noteHash === b.noteHash &&
+    a.createdAt === b.createdAt
+  );
+}
+
+export function FeedbackCard({
+  onSubmitFeedback,
+  history = null,
+  historyErr = null,
+  historyLoading = false,
+  onRefreshHistory,
+}: FeedbackCardProps) {
   const [fbKind, setFbKind] = useState<FeedbackRequestDto["kind"]>("wrong");
   const [fbTarget, setFbTarget] = useState("");
   const [fbNote, setFbNote] = useState("");
@@ -70,6 +91,11 @@ export function FeedbackCard({ onSubmitFeedback }: FeedbackCardProps) {
     setFbBusy(false);
   };
 
+  const baseHistoryItems = history?.items ?? [];
+  const historyItems =
+    fbResult !== null && !baseHistoryItems.some((item) => isSameRecord(item, fbResult))
+      ? [fbResult, ...baseHistoryItems].slice(0, 10)
+      : baseHistoryItems;
   return (
     <section className={settingsPanel.card} aria-label="反馈入口">
       <div className={settingsPanel.cardHead}>
@@ -149,7 +175,7 @@ export function FeedbackCard({ onSubmitFeedback }: FeedbackCardProps) {
           </button>
           <a
             className={settingsPanel.linkButton}
-            href={GITHUB_ISSUES_URL}
+            href={PROJECT_LINKS.issues}
             target="_blank"
             rel="noreferrer noopener"
           >
@@ -167,19 +193,71 @@ export function FeedbackCard({ onSubmitFeedback }: FeedbackCardProps) {
           ) : null}
         </div>
       </form>
-      {fbResult ? (
-        <div className={settingsPanel.feedbackResult} role="status">
-          <div className={settingsPanel.subHead}>
-            <h5 className={settingsPanel.subTitle}>最近一次反馈</h5>
-            <span className={styles.subtle}>{formatLocalTime(fbResult.createdAt)}</span>
-          </div>
-          <div className={settingsPanel.feedbackMeta}>
-            <span className={panel.badge}>{fbResult.kind}</span>
-            <span className={panel.codeChip}>{fbResult.targetId}</span>
-            <span className={styles.subtle}>noteHash {fbResult.noteHash.slice(0, 16)}…</span>
+
+      <div className={settingsPanel.feedbackHistory}>
+        <div className={settingsPanel.subHead}>
+          <h5 className={settingsPanel.subTitle}>反馈记录</h5>
+          <div className={settingsPanel.headActions}>
+            <span className={styles.subtle}>
+              {historyLoading
+                ? "加载中…"
+                : history !== null || fbResult !== null
+                  ? `最近 ${historyItems.length} 条 · 当前宿主进程内`
+                  : "尚未加载"}
+            </span>
+            {onRefreshHistory ? (
+              <button
+                type="button"
+                className={chrome.button}
+                onClick={onRefreshHistory}
+                disabled={fbBusy || historyLoading}
+              >
+                <Icon name="refresh" size={13} />
+                <span>刷新记录</span>
+              </button>
+            ) : null}
           </div>
         </div>
-      ) : null}
+        <span className={settingsPanel.fieldHint}>
+          反馈记录保存在当前宿主进程内（最多 500
+          条，重启清空）；说明原文不落盘、不回显，仅保存哈希。需要长期跟踪的问题请通过 GitHub Issues
+          提交。
+        </span>
+        {historyErr ? (
+          <ErrorBox err={historyErr} {...(onRefreshHistory ? { onRetry: onRefreshHistory } : {})} />
+        ) : null}
+        {!historyErr && history === null && historyLoading ? (
+          <div className={settingsPanel.customKbEmpty}>加载反馈记录中…</div>
+        ) : null}
+        {historyItems.length === 0 && (history !== null || fbResult !== null) ? (
+          <div className={settingsPanel.customKbEmpty}>尚无反馈记录。</div>
+        ) : null}
+        {historyItems.length > 0 ? (
+          <ul className={settingsPanel.feedbackList} aria-label="最近反馈记录">
+            {historyItems.map((rec, index) => {
+              const latest = fbResult !== null && isSameRecord(rec, fbResult);
+              return (
+                <li
+                  key={`${rec.createdAt}-${rec.targetId}-${rec.noteHash}-${String(index)}`}
+                  className={settingsPanel.feedbackItem}
+                >
+                  <div className={settingsPanel.feedbackItemHead}>
+                    <span className={panel.badge}>{rec.kind}</span>
+                    <span className={styles.subtle}>
+                      {formatLocalTime(rec.createdAt)}
+                      {latest ? " · 本次提交" : ""}
+                    </span>
+                  </div>
+                  <span className={panel.codeChip}>{rec.targetId}</span>
+                  <span className={settingsPanel.feedbackNoteHash}>
+                    noteHash {rec.noteHash.slice(0, 16)}…
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </div>
     </section>
   );
 }

@@ -11,6 +11,7 @@ import type { MutationOutcome } from "../workbench-utils";
 import chrome from "./chrome.module.css";
 import panel from "./console-panel.module.css";
 import settingsPanel from "./settings-panel.module.css";
+import { KnowledgeBaseConfigGroup } from "./KnowledgeBaseConfigGroup";
 import { RECALL_ROUTE_OPTIONS, type InlineMessage } from "./settings-panel-shared";
 
 export interface SettingsConfigFormProps {
@@ -21,7 +22,6 @@ export interface SettingsConfigFormProps {
 export function SettingsConfigForm({ settings, onSaveConfig }: SettingsConfigFormProps) {
   const cfg = settings.config;
   const editable = settings.editable;
-  const kbItems = cfg.knowledgeBases.items;
   const baseDraft = useMemo(() => draftFromSettingsConfig(cfg), [cfg]);
   const [editState, setEditState] = useState<{
     base: SettingsConfigDto;
@@ -74,69 +74,12 @@ export function SettingsConfigForm({ settings, onSaveConfig }: SettingsConfigFor
 
       <fieldset className={settingsPanel.fieldset} disabled={!editable || savingConfig}>
         <div className={settingsPanel.formGrid}>
-          <div className={settingsPanel.group}>
-            <h5 className={settingsPanel.groupTitle}>知识库路由</h5>
-            <label className={settingsPanel.field}>
-              <span className={settingsPanel.label}>默认写入知识库</span>
-              <select
-                className={panel.select}
-                value={draft.defaultWrite}
-                onChange={(e) => updateDraft({ defaultWrite: e.target.value })}
-              >
-                {kbItems.map((kb) => (
-                  <option key={kb.id} value={kb.id}>
-                    {kb.label}（{kb.id}）
-                  </option>
-                ))}
-              </select>
-              <span className={settingsPanel.fieldHint}>
-                新导入/新编译且未显式指定知识库时写入该库，也决定自动捕获目标。
-              </span>
-            </label>
-            <div className={settingsPanel.field}>
-              <span className={settingsPanel.label}>逐轮召回范围</span>
-              <label className={settingsPanel.check}>
-                <input
-                  type="checkbox"
-                  checked={draft.recallScopeAll}
-                  onChange={(e) =>
-                    updateDraft({
-                      recallScopeAll: e.target.checked,
-                      recallScope: e.target.checked
-                        ? []
-                        : draft.recallScope.length
-                          ? draft.recallScope
-                          : kbItems.map((kb) => kb.id),
-                    })
-                  }
-                />
-                <span>全部知识库（空范围）</span>
-              </label>
-              {!draft.recallScopeAll ? (
-                <div className={settingsPanel.checkGroup} role="group" aria-label="选择召回知识库">
-                  {kbItems.map((kb) => {
-                    const checked = draft.recallScope.includes(kb.id);
-                    return (
-                      <label key={kb.id} className={settingsPanel.check}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            const currentScope = draft.recallScope;
-                            const nextScope = e.target.checked
-                              ? Array.from(new Set([...currentScope, kb.id]))
-                              : currentScope.filter((id) => id !== kb.id);
-                            updateDraft({ recallScope: nextScope });
-                          }}
-                        />
-                        <span>{kb.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
-          </div>
+          <KnowledgeBaseConfigGroup
+            items={cfg.knowledgeBases.items}
+            draft={draft}
+            disabled={!editable || savingConfig}
+            onDraftChange={updateDraft}
+          />
 
           <div className={settingsPanel.group}>
             <h5 className={settingsPanel.groupTitle}>编译与捕获</h5>

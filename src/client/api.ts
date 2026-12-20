@@ -14,6 +14,7 @@ import {
 } from "../shared/settings";
 import {
   buildUiUrl,
+  isFeedbackListDto,
   isFeedbackResultDto,
   isKnowledgeBaseDetailDto,
   isModelSwitchResultDto,
@@ -25,6 +26,7 @@ import {
   normalizeRoutePrefix,
 } from "../shared/ui-api";
 import type {
+  FeedbackListDto,
   FeedbackRequestDto,
   FeedbackResultDto,
   KnowledgeBaseDetailDto,
@@ -65,6 +67,7 @@ export interface UiApi {
   ): Promise<SettingsDto>;
   switchModel(input: ModelSwitchRequestDto, signal?: AbortSignal): Promise<ModelSwitchResultDto>;
   feedback(input: FeedbackRequestDto, signal?: AbortSignal): Promise<FeedbackResultDto>;
+  feedbackHistory(limit: number, signal?: AbortSignal): Promise<FeedbackListDto>;
   prefix: string;
 }
 
@@ -79,6 +82,12 @@ function mapHttpError(status: number, serverError: unknown): UiApiError {
   if (status === 400) {
     if (detail === "unknown_kb")
       return new UiApiError("AW_UNKNOWN_KB", "未知的知识库", "从知识库列表中选择已注册的知识库");
+    if (detail === "kb_in_use")
+      return new UiApiError(
+        "AW_KB_IN_USE",
+        "知识库仍被默认写入或召回范围引用",
+        "同时调整默认写入与召回范围后再保存",
+      );
     if (detail === "invalid_patch" || detail === "empty_patch")
       return new UiApiError(
         "AW_INVALID_PATCH",
@@ -293,5 +302,6 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
       }
       return post("feedback", parsed.value, isFeedbackResultDto, signal);
     },
+    feedbackHistory: (limit, signal) => get("feedback", { limit }, isFeedbackListDto, signal),
   };
 }

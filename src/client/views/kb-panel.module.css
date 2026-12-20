@@ -1,0 +1,110 @@
+/* 知识库页顶部卡片：项目入口与概览；仅使用宿主 DSH 语义 token，无表情图标。 */
+.hero {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 15px 16px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 16px;
+  background:
+    radial-gradient(
+      circle at 100% 0%,
+      color-mix(in srgb, var(--dsw-alias-state-business-tertiary, #e4edfd) 70%, transparent) 0%,
+      transparent 52%
+    ),
+    var(--dsw-alias-bg-base, #ffffff);
+  min-width: 0;
+}
+.heroMain {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.heroEyebrow {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dsw-alias-state-business-primary, #0969da);
+}
+.heroActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.heroLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2328);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.heroLink:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, #0969da);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .heroLink:hover {
+    border-color: var(--dsw-alias-state-business-primary, #0969da);
+    background: var(--dsw-alias-interactive-bg-hover, #eef1f4);
+  }
+}
+.heroAside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.heroMetrics {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.heroMetric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  min-width: 56px;
+  padding: 6px 9px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base, #ffffff) 78%, transparent);
+}
+.heroMetric strong {
+  font-size: 15px;
+  font-weight: 680;
+  line-height: 1.2;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.heroMetric span {
+  font-size: 10px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+@media (max-width: 640px) {
+  .heroAside {
+    align-items: flex-start;
+    flex-basis: 100%;
+  }
+  .heroMetrics {
+    justify-content: flex-start;
+  }
+}

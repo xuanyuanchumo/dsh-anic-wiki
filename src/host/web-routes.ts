@@ -1,6 +1,6 @@
 /**
  * Web UI API 路由（/api/anic-wiki/*）：读取知识库视图 + 受控写入设置/模型/反馈。
- * 职责：GET/HEAD status/search/recall/proposals/kb/settings；POST config/model/feedback（同源头、JSON 上限、白名单校验）。
+ * 职责：GET/HEAD status/search/recall/proposals/kb/settings/feedback；POST config/model/feedback（同源头、JSON 上限、白名单校验）。
  * 边界：内容写入/审批/删除仍不暴露；Origin/second-site 跨站拒绝；写入要求自定义头；错误统一 JSON（不含栈/绝对路径）。
  * 失败模式：服务缺失 503；未知子路由 404；方法不符 405；跨站 403；过大请求体 413。
  * 质量属性：SEC-01/03、OBS-05、COMPAT-02、EXT-03、FR-28、FR-31。
@@ -14,6 +14,7 @@ import {
   UI_MAX_SEARCH_RESULTS,
 } from "../contracts/constants";
 import type {
+  FeedbackListDto,
   FeedbackResultDto,
   KnowledgeBaseDetailDto,
   ModelSwitchResultDto,
@@ -46,6 +47,8 @@ export interface UiDataServices {
   switchModel?(body: unknown): Promise<ModelSwitchResultDto>;
   /** 知识治理反馈：只记录 noteHash，不保存原文。 */
   feedback?(body: unknown): Promise<FeedbackResultDto>;
+  /** 最近反馈历史（只读，不含说明原文）；缺失时 GET /feedback 返回 503。 */
+  listFeedback?(limit: number): Promise<FeedbackListDto>;
 }
 
 export type UiHandler = (
@@ -153,6 +156,7 @@ function errorCode(err: unknown): string {
 
 const KNOWN_ERROR_STATUS: Readonly<Record<string, number>> = {
   unknown_kb: 400,
+  kb_in_use: 400,
   invalid_patch: 400,
   bad_request: 400,
   invalid_body: 400,
@@ -231,9 +235,25 @@ export function createUiHandler(
       return;
     }
 
+    if (sub === "/feedback" && (method === "GET" || headOnly)) {
+      if (!services.listFeedback) {
+        sendJson(res, 503, { error: "feedback_unavailable" }, headOnly);
+        return;
+      }
+      const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
+      try {
+        sendJson(res, 200, await services.listFeedback(limit), headOnly);
+      } catch (err) {
+        const status = mapErrorStatus(err);
+        sendJson(res, status, { error: status === 503 ? "unavailable" : errorCode(err) }, headOnly);
+      }
+      return;
+    }
+
     if (WRITE_ROUTES.has(sub)) {
       if (method !== "POST") {
-        sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: "POST" });
+        const allow = sub === "/feedback" ? "GET, HEAD, POST" : "POST";
+        sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: allow });
         return;
       }
       if (header(req, WRITE_REQUEST_HEADER).trim() !== WRITE_REQUEST_HEADER_VALUE) {

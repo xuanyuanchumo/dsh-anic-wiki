@@ -6,6 +6,7 @@
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
 import chrome from "./chrome.module.css";
+import kbPanel from "./kb-panel.module.css";
 import type {
   KnowledgeBaseDetailDto,
   KnowledgeBaseSummaryDto,
@@ -16,6 +17,7 @@ import {
   KNOWLEDGE_BASE_KIND_LABELS,
   defaultKnowledgeBaseSummaries,
 } from "../../shared/knowledge-bases";
+import { PROJECT_LINKS, PROJECT_REPO_SLUG } from "../../shared/project-info";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon, type IconName } from "./Icon";
 import { formatLocalTime } from "../workbench-utils";
@@ -77,6 +79,8 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
         : defaultKnowledgeBaseSummaries();
   const active = detail && detail.kb.id === selectedKbId ? detail : null;
   const kbConfig = status?.knowledgeBaseConfig;
+  const totalDocuments = kbs.reduce((sum, kb) => sum + kb.documents, 0);
+  const totalPages = kbs.reduce((sum, kb) => sum + kb.pages, 0);
 
   return (
     <div
@@ -86,28 +90,70 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
       aria-labelledby={`${idPrefix}-tab-kb`}
       aria-busy={loading}
     >
-      <div className={panel.introRow}>
-        <div>
+      <section className={kbPanel.hero} aria-label="知识库顶部卡片">
+        <div className={kbPanel.heroMain}>
+          <span className={kbPanel.heroEyebrow}>ANIC WIKI · 知识库工作台</span>
           <h3 className={panel.sectionTitle}>知识库</h3>
           <p className={panel.sectionHint}>
-            按类型隔离沉淀：通用、经验、项目三类内置知识库与配置化扩展；选择知识库查看页面、文档与检索范围。
+            按类型隔离沉淀：通用、经验、项目三类内置知识库与配置化扩展；选择知识库查看页面、文档与检索范围。自定义知识库可在设置页新增、编辑或移除。
           </p>
+          <div className={kbPanel.heroActions}>
+            <a
+              className={kbPanel.heroLink}
+              href={PROJECT_LINKS.repository}
+              target="_blank"
+              rel="noreferrer noopener"
+              title={`打开 ${PROJECT_REPO_SLUG} 仓库`}
+            >
+              <Icon name="github" size={14} />
+              <span>GitHub 仓库</span>
+              <Icon name="external" size={12} />
+            </a>
+            <a
+              className={kbPanel.heroLink}
+              href={PROJECT_LINKS.issues}
+              target="_blank"
+              rel="noreferrer noopener"
+              title="在 GitHub 提交问题或建议"
+            >
+              <Icon name="feedback" size={14} />
+              <span>问题反馈</span>
+              <Icon name="external" size={12} />
+            </a>
+            <span className={panel.codeChip}>版本 {status?.version ?? "—"}</span>
+          </div>
         </div>
-        <label className={panel.inlineField}>
-          <span>每类显示条数</span>
-          <select
-            className={panel.select}
-            value={limit}
-            onChange={(e) => onLimitChange(Number(e.target.value))}
-          >
-            {limitOptions.map((n) => (
-              <option key={n} value={n}>
-                {n} 条
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+        <div className={kbPanel.heroAside}>
+          <div className={kbPanel.heroMetrics}>
+            <span className={kbPanel.heroMetric}>
+              <strong>{kbs.length}</strong>
+              <span>知识库</span>
+            </span>
+            <span className={kbPanel.heroMetric}>
+              <strong>{totalDocuments}</strong>
+              <span>文档</span>
+            </span>
+            <span className={kbPanel.heroMetric}>
+              <strong>{totalPages}</strong>
+              <span>页面</span>
+            </span>
+          </div>
+          <label className={panel.inlineField}>
+            <span>每类显示条数</span>
+            <select
+              className={panel.select}
+              value={limit}
+              onChange={(e) => onLimitChange(Number(e.target.value))}
+            >
+              {limitOptions.map((n) => (
+                <option key={n} value={n}>
+                  {n} 条
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </section>
 
       <div className={panel.kbSelector} role="group" aria-label="知识库列表">
         {kbs.map((kb) => {

@@ -9,6 +9,7 @@ import type { AnicWikiConfig } from "../contracts/config";
 import type { LexicalIndex } from "../contracts/ports";
 import type { GovernanceEngine } from "../engines/governance";
 import type {
+  FeedbackListDto,
   FeedbackResultDto,
   KnowledgeBaseDetailDto,
   KnowledgeBaseDocumentItemDto,
@@ -26,6 +27,7 @@ import {
   type KnowledgeBaseDescriptor,
 } from "../shared/knowledge-bases";
 import {
+  MAX_FEEDBACK_TARGET_CHARS,
   buildSettingsConfigDto,
   validateFeedbackRequest,
   validateModelSwitchRequest,
@@ -240,16 +242,20 @@ export class ConsoleService {
       throw new ConsoleError(400, "invalid_body");
     }
     const expectedRevision = (rawBody as Record<string, unknown>).expectedRevision as number;
-    const parsed = validateSettingsPatch(
-      rawBody,
-      this.descriptors().map((kb) => kb.id),
-    );
+    const currentKb = this.deps.config.knowledgeBases;
+    const parsed = validateSettingsPatch(rawBody, {
+      descriptors: this.descriptors(),
+      defaultWrite: currentKb.defaultWrite,
+      recallScope: currentKb.recallScope,
+    });
     if (!parsed.ok) {
-      throw new ConsoleError(
-        400,
-        parsed.reason === "unknown_kb" ? "unknown_kb" : "invalid_patch",
-        parsed.reason,
-      );
+      const code =
+        parsed.reason === "unknown_kb"
+          ? "unknown_kb"
+          : parsed.reason === "kb_in_use"
+            ? "kb_in_use"
+            : "invalid_patch";
+      throw new ConsoleError(400, code, parsed.reason);
     }
     try {
       await settings.update(found.descriptor.ns, parsed.value, expectedRevision);
@@ -332,6 +338,29 @@ export class ConsoleService {
       noteHash: rec.noteHash,
       createdAt: rec.createdAt,
     };
+  }
+
+  /** 最近反馈记录（倒序，仅类型/目标 ID/说明哈希/时间；不返回说明原文）。 */
+  listFeedback(limitRaw: number): FeedbackListDto {
+    const limit = Math.max(
+      1,
+      Math.min(
+        MAX_DETAIL_ITEMS,
+        Number.isFinite(limitRaw) ? Math.floor(limitRaw) : DEFAULT_DETAIL_ITEMS,
+      ),
+    );
+    const items = this.deps.governance
+      .listFeedback()
+      .slice(-limit)
+      .reverse()
+      .map((rec) => ({
+        kind: rec.kind,
+        targetId: clipText(rec.targetId, MAX_FEEDBACK_TARGET_CHARS),
+        noteHash: clipText(rec.noteHash, 64),
+        createdAt: clipText(rec.createdAt, 64),
+      }))
+      .filter((rec) => rec.targetId !== "");
+    return { items };
   }
 }
 

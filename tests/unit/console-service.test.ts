@@ -294,6 +294,117 @@ describe("ConsoleService settings snapshot and update", () => {
     );
     expect(update).toHaveBeenCalledTimes(1);
   });
+
+  it("creates, edits and removes custom knowledge bases atomically with reference guards", async () => {
+    const { service, update } = makeHarness();
+    const created = await service.updateConfig({
+      expectedRevision: 3,
+      patch: {
+        knowledgeBases: {
+          custom: [
+            {
+              id: "team-notes",
+              label: "团队知识库",
+              description: "团队协作约定",
+              captureMode: "off",
+            },
+          ],
+          defaultWrite: "team-notes",
+          recallScope: ["general", "team-notes"],
+        },
+      },
+    });
+    expect(created.revision).toBe(4);
+    expect(created.config.knowledgeBases.defaultWrite).toBe("team-notes");
+    expect(created.config.knowledgeBases.recallScope).toEqual(["general", "team-notes"]);
+    const item = created.config.knowledgeBases.items.find((kb) => kb.id === "team-notes");
+    expect(item).toMatchObject({
+      label: "团队知识库",
+      description: "团队协作约定",
+      builtin: false,
+      captureMode: "off",
+      kind: "custom",
+    });
+
+    const edited = await service.updateConfig({
+      expectedRevision: 4,
+      patch: {
+        knowledgeBases: {
+          custom: [
+            {
+              id: "team-notes",
+              label: "团队手册",
+              description: "更新后的说明",
+              captureMode: "proposal",
+            },
+          ],
+        },
+      },
+    });
+    expect(edited.revision).toBe(5);
+    expect(edited.config.knowledgeBases.items.find((kb) => kb.id === "team-notes")?.label).toBe(
+      "团队手册",
+    );
+
+    // 仍被 defaultWrite / recallScope 引用且未同步改写时必须拒绝，且不调用宿主
+    await expectConsoleError(
+      () =>
+        service.updateConfig({
+          expectedRevision: 5,
+          patch: { knowledgeBases: { custom: [] } },
+        }),
+      "kb_in_use",
+    );
+    expect(update).toHaveBeenCalledTimes(2);
+
+    // 同一次 patch 内回退默认写入并收敛召回范围后允许移除
+    const removed = await service.updateConfig({
+      expectedRevision: 5,
+      patch: {
+        knowledgeBases: { custom: [], defaultWrite: "general", recallScope: ["general"] },
+      },
+    });
+    expect(removed.revision).toBe(6);
+    expect(removed.config.knowledgeBases.items.map((kb) => kb.id)).toEqual([
+      "general",
+      "experience",
+      "project",
+    ]);
+    expect(removed.config.knowledgeBases.defaultWrite).toBe("general");
+    expect(removed.config.knowledgeBases.recallScope).toEqual(["general"]);
+  });
+
+  it("rejects malformed custom knowledge bases before touching host settings", async () => {
+    const { service, update } = makeHarness();
+    const badPatches: unknown[] = [
+      { knowledgeBases: { custom: "nope" } },
+      { knowledgeBases: { custom: [{ id: "general", label: "占用内置", description: "" }] } },
+      { knowledgeBases: { custom: [{ id: "BAD_ID", label: "非法 ID", description: "" }] } },
+      {
+        knowledgeBases: {
+          custom: [
+            { id: "dup", label: "一", description: "" },
+            { id: "dup", label: "二", description: "" },
+          ],
+        },
+      },
+      { knowledgeBases: { custom: [{ id: "team", label: "", description: "" }] } },
+      { knowledgeBases: { custom: [{ id: "team", label: "名", description: "长".repeat(201) }] } },
+      {
+        knowledgeBases: {
+          custom: [{ id: "team", label: "名", description: "", captureMode: "auto" }],
+        },
+      },
+      { knowledgeBases: { custom: [{ id: "team", label: "名", description: "", extra: 1 }] } },
+    ];
+    for (const patch of badPatches) {
+      await expectConsoleError(
+        () => service.updateConfig({ expectedRevision: 3, patch }),
+        "invalid_patch",
+      );
+    }
+    expect(update).not.toHaveBeenCalled();
+  });
 });
 
 describe("ConsoleService model switch", () => {
@@ -363,5 +474,21 @@ describe("ConsoleService feedback", () => {
     expect(rec.noteHash).toMatch(/^[0-9a-f]{16}$/);
     expect(JSON.stringify(rec)).not.toContain("私密原文");
     expect(() => service.submitFeedback({ kind: "bad", targetId: "x" })).toThrow(ConsoleError);
+  });
+
+  it("lists recent feedback newest-first without exposing note text and clamps limit", () => {
+    const { service } = makeHarness();
+    service.submitFeedback({ kind: "wrong", targetId: "trace-1", note: "私密原文一" });
+    service.submitFeedback({ kind: "missing", targetId: "doc-2#c1", note: "私密原文二" });
+    service.submitFeedback({ kind: "stale", targetId: "page-3" });
+    const latest = service.listFeedback(1);
+    expect(latest.items).toHaveLength(1);
+    expect(latest.items[0]).toMatchObject({ kind: "stale", targetId: "page-3" });
+    expect(latest.items[0]!.noteHash).toMatch(/^[0-9a-f]{16}$/);
+    const all = service.listFeedback(20);
+    expect(all.items.map((item) => item.targetId)).toEqual(["page-3", "doc-2#c1", "trace-1"]);
+    expect(JSON.stringify(all)).not.toContain("私密原文");
+    expect(service.listFeedback(0).items).toHaveLength(1);
+    expect(service.listFeedback(Number.NaN).items).toHaveLength(3);
   });
 });
