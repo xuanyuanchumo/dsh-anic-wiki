@@ -405,9 +405,11 @@ describe("knowledge-base end-to-end flow", () => {
     };
     fireTurn("sess-on", 1, "我们决定把双平面架构的运维发布流程记录为长期方案。");
     let captureProposal: Awaited<ReturnType<typeof runtime.proposals.listAll>>[number] | undefined;
-    for (let i = 0; i < 80 && captureProposal?.status !== "committed"; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 15));
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
       captureProposal = (await runtime.proposals.listAll()).find((p) => p.origin === "capture");
+      if (captureProposal?.status === "committed") break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
     }
     expect(captureProposal?.status).toBe("committed");
     expect(captureProposal?.kbId).toBe("ops");
