@@ -11,6 +11,7 @@ import type { GovernanceEngine } from "../engines/governance";
 import type {
   FeedbackListDto,
   FeedbackResultDto,
+  HealthOverviewDto,
   KnowledgeBaseDetailDto,
   KnowledgeBaseDocumentItemDto,
   KnowledgeBasePageDetailDto,
@@ -69,6 +70,8 @@ export interface ConsoleServiceDeps {
   index: Pick<LexicalIndex, "listDocuments">;
   wiki: WikiStoreLike;
   governance: GovernanceEngine;
+  /** 只读健康巡检提供者（按知识库范围过滤）；缺失时 /health 返回 503 health_unavailable。 */
+  health?: (kbId?: string) => Promise<HealthOverviewDto>;
   degraded: () => string[];
   logger?: HostLogger;
 }
@@ -213,7 +216,17 @@ export class ConsoleService {
     if (ownerKb !== descriptor.id) throw new ConsoleError(404, "page_not_found");
     return projectPageDetail(page, descriptor.id, pageId, this.deps.degraded());
   }
-
+  /** 只读健康巡检总览（/health?kb=）：缺少提供者 503；未知知识库 400 unknown_kb。 */
+  async getHealthOverview(kbIdRaw: unknown): Promise<HealthOverviewDto> {
+    const raw = typeof kbIdRaw === "string" ? kbIdRaw.trim().toLowerCase() : "";
+    const scoped = raw !== "" && raw !== "all";
+    const scope = scoped ? normalizeKnowledgeBaseId(raw) : undefined;
+    if (scoped && (!scope || !this.descriptors().some((kb) => kb.id === scope))) {
+      throw new ConsoleError(400, "unknown_kb");
+    }
+    if (!this.deps.health) throw new ConsoleError(503, "health_unavailable");
+    return await this.deps.health(scope);
+  }
   async readSettingsSnapshot(): Promise<SettingsDto> {
     const settings = readSettingsService(this.deps.ctx);
     const found = findNamespace(settings);

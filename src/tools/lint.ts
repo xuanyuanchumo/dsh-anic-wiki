@@ -10,6 +10,7 @@ import { okEnvelope } from "../contracts/errors";
 import { sha256Hex } from "../core/hash";
 import { lintVault } from "../engines/lint";
 import type { WorkspaceBaselineProbe } from "../engines/health";
+import { probeWorkspaceBaseline } from "../host/workspace-baseline-probe";
 import { PROPOSAL_TTL_DAYS } from "../contracts/constants";
 import type { ProposalRecord } from "../contracts/ports";
 import { makeTool, type ToolRuntime } from "./types";
@@ -32,24 +33,10 @@ export function createLintTool(rt: ToolRuntime) {
         const args = raw === undefined ? {} : asObject(raw);
         const fix = optBool(args, "fix", false);
         const pageId = optStr(args, "pageId", 64);
-        let workspaceBaseline: WorkspaceBaselineProbe | undefined;
-        try {
-          const baseline = await rt.importer.peekWorkspaceBaseline();
-          if (baseline) {
-            const indexed = await rt.index.getDocument(baseline.docId).catch(() => undefined);
-            const indexedHash = indexed?.sourceMeta?.workspaceHash;
-            workspaceBaseline = {
-              docId: baseline.docId,
-              ...(baseline.sourceMeta.workspaceName
-                ? { workspaceName: baseline.sourceMeta.workspaceName }
-                : {}),
-              currentWorkspaceHash: baseline.workspaceHash,
-              ...(typeof indexedHash === "string" ? { indexedWorkspaceHash: indexedHash } : {}),
-            };
-          }
-        } catch {
-          /* 基线探测属巡检增强，失败不阻断 lint */
-        }
+        const workspaceBaseline: WorkspaceBaselineProbe | undefined = await probeWorkspaceBaseline(
+          rt.importer,
+          rt.index,
+        );
         const full = await lintVault({
           wiki: rt.wiki,
           index: rt.index,

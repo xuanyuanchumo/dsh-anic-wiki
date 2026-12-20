@@ -1,0 +1,177 @@
+/* 健康巡检视图样式：仅使用宿主 DSH 语义 token；只读信息卡与清单；无表情图标；无 hover 依赖。 */
+.statGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.statCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+}
+.statWarn {
+  border-color: var(--dsw-alias-state-warn-primary, #d4a72c);
+  background: color-mix(
+    in srgb,
+    var(--dsw-alias-state-warn-tertiary, #fff8c5) 45%,
+    var(--dsw-alias-bg-base, #ffffff)
+  );
+}
+.statLabel {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  overflow-wrap: anywhere;
+}
+.statValue {
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.statHint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  overflow-wrap: anywhere;
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 4px;
+}
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.sectionTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+}
+.itemHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.itemTitle {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  overflow-wrap: anywhere;
+}
+.badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  color: var(--dsw-alias-label-secondary, #57606a);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.badgeWarn {
+  border-color: var(--dsw-alias-state-warn-primary, #d4a72c);
+  background: var(--dsw-alias-state-warn-tertiary, #fff8c5);
+  color: var(--dsw-alias-state-warn-label, #7d4e00);
+}
+.detail {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  overflow-wrap: anywhere;
+}
+.itemFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.baselineCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+}
+.baselineMeta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  overflow-wrap: anywhere;
+}
+.baselinePages {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .statGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .item {
+    padding: 9px 10px;
+  }
+  .baselineCard {
+    padding: 10px;
+  }
+  .actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

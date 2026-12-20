@@ -16,6 +16,7 @@ import {
 import type {
   FeedbackListDto,
   FeedbackResultDto,
+  HealthOverviewDto,
   KnowledgeBaseDetailDto,
   KnowledgeBasePageDetailDto,
   ModelSwitchResultDto,
@@ -50,6 +51,8 @@ export interface UiDataServices {
   kb?(kbId: string, limit: number): Promise<KnowledgeBaseDetailDto>;
   /** 单页只读正文（/kb/page?kb=&pageId=）；缺失时返回 503。 */
   kbPage?(kbId: string, pageId: string): Promise<KnowledgeBasePageDetailDto>;
+  /** 健康巡检只读总览（/health?kb=，缺省/all=全部）；缺失时返回 503 health_unavailable。 */
+  health?(kbId?: string): Promise<HealthOverviewDto>;
   /** 生效配置 + 模型目录/默认模型 + 可写性；缺失时返回 503。 */
   settings?(): Promise<SettingsDto>;
   /** 受控配置写入：body 为 { expectedRevision, patch }，委派宿主 settings 服务。 */
@@ -67,14 +70,12 @@ export type UiHandler = (
   res: ServerResponse,
   peer?: unknown,
 ) => Promise<void>;
-
 const SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "Content-Type": "application/json; charset=utf-8",
 };
-
 const WRITE_ROUTES = new Set(["/config", "/model", "/feedback"]);
 
 function sendJson(
@@ -90,7 +91,6 @@ function sendJson(
   for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
   res.end(headOnly ? "" : text);
 }
-
 export function isCrossSite(req: IncomingMessage): boolean {
   const site = header(req, "sec-fetch-site").trim().toLowerCase();
   if (site && site !== "same-origin" && site !== "none") return true;
@@ -112,7 +112,6 @@ export function isCrossSite(req: IncomingMessage): boolean {
   }
   return false;
 }
-
 function errorCode(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code;
   return typeof code === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(code) ? code : "unavailable";
@@ -137,8 +136,8 @@ const KNOWN_ERROR_STATUS: Readonly<Record<string, number>> = {
   model_unavailable: 503,
   settings_unavailable: 503,
   feedback_unavailable: 503,
+  health_unavailable: 503,
 };
-
 function mapErrorStatus(err: unknown): number {
   const code = errorCode(err);
   const mapped = KNOWN_ERROR_STATUS[code];
@@ -151,7 +150,6 @@ function mapErrorStatus(err: unknown): number {
   if (code === "AW_NOT_FOUND") return 404;
   return 503;
 }
-
 export function createUiHandler(
   services: UiDataServices,
   enabled: () => boolean = () => true,
@@ -259,7 +257,6 @@ export function createUiHandler(
         return;
       }
     }
-
     if (method !== "GET" && !headOnly) {
       sendJson(res, 405, { error: "method_not_allowed" }, false, { Allow: "GET, HEAD" });
       return;
@@ -305,6 +302,19 @@ export function createUiHandler(
       if (sub === "/proposals") {
         const limit = parseIntParam(url.searchParams.get("limit"), 20, UI_MAX_PROPOSALS);
         sendJson(res, 200, await services.proposals(limit), headOnly);
+        return;
+      }
+      if (sub === "/health") {
+        const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+        if (parsedKb.invalid) {
+          sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+          return;
+        }
+        if (!services.health) {
+          sendJson(res, 503, { error: "health_unavailable" }, headOnly);
+          return;
+        }
+        sendJson(res, 200, await services.health(parsedKb.kb), headOnly);
         return;
       }
       if (sub === "/kb/page") {

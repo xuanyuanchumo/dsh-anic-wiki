@@ -16,6 +16,7 @@ import type { ErrorInfo } from "./views/ErrorBox";
 import type { WorkbenchTabId } from "./views/WorkbenchChrome";
 import { cancelController, clampMaxResults, isAbort, toErrorInfo } from "./workbench-utils";
 import { useKbDetail } from "./use-kb-detail";
+import { useHealth } from "./use-health";
 import { useConsoleSettings } from "./use-console-settings";
 import { useStatusPoll } from "./use-status-poll";
 
@@ -79,6 +80,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     void loadStatus(false);
   }, [loadStatus]);
   const kbState = useKbDetail({ api, aliveRef, tab, setTab, status });
+  const healthState = useHealth({ api, aliveRef, tab, status });
   const consoleState = useConsoleSettings({
     api,
     aliveRef,
@@ -135,6 +137,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
   );
 
   const { cancelKb } = kbState;
+  const { cancelHealth } = healthState;
   const { cancelSettings } = consoleState;
 
   // 挂载/卸载生命周期：卸载时中止全部在途请求并将控制器归零，避免在卸载后更新状态
@@ -147,9 +150,10 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
       cancelController(recallAbort);
       cancelController(proposalAbort);
       cancelKb();
+      cancelHealth();
       cancelSettings();
     };
-  }, [cancelKb, cancelSettings, cancelStatus]);
+  }, [cancelHealth, cancelKb, cancelSettings, cancelStatus]);
 
   // 懒加载：召回/提案仅在首次切到对应页签且无数据、无在途请求、无错误时触发
   useEffect(() => {
@@ -277,6 +281,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     const tasks: Array<Promise<unknown>> = [loadStatus(true)];
     if (tab === "recall" || recall !== null) tasks.push(loadRecall());
     if (tab === "proposals" || proposals !== null) tasks.push(loadProposals());
+    if (tab === "health" || healthState.health !== null) tasks.push(healthState.loadHealth());
     if (tab === "kb" || kbState.kbDetail !== null) {
       tasks.push(kbState.loadKbDetail(kbState.selectedKbId, kbState.kbLimit));
       if (kbState.selectedPageId) tasks.push(kbState.reloadPage());
@@ -298,6 +303,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
   };
 
   return {
+    ...healthState,
+    openPageInKb: kbState.openPageInKb,
     apiPrefix: api.prefix,
     tab,
     setTab,

@@ -22,7 +22,13 @@ function deepMerge(target: Record<string, any>, patch: Record<string, any>): Rec
   return out;
 }
 
-function makeHarness(overrides: { withServices?: boolean; catalogEmpty?: boolean } = {}) {
+type HarnessOverrides = {
+  withServices?: boolean;
+  catalogEmpty?: boolean;
+  health?: (kbId?: string) => Promise<any>;
+};
+
+function makeHarness(overrides: HarnessOverrides = {}) {
   const { cfg } = normalizeConfig({
     knowledgeBases: { defaultWrite: "project", recallScope: ["general"] },
   });
@@ -156,6 +162,7 @@ function makeHarness(overrides: { withServices?: boolean; catalogEmpty?: boolean
     index: index as never,
     wiki,
     governance,
+    ...(overrides.health ? { health: overrides.health } : {}),
     degraded: () => ["host:jobs"],
   });
   return {
@@ -211,6 +218,36 @@ describe("ConsoleService knowledge base detail", () => {
     expect(detail.documents).toHaveLength(1);
     expect(detail.truncated).toBe(true);
     await expectConsoleError(() => service.getKnowledgeBaseDetail("nope", 20), "unknown_kb");
+  });
+});
+
+describe("ConsoleService health overview", () => {
+  it("validates knowledge base scope and delegates to the health provider", async () => {
+    const dto = {
+      kb: "general",
+      generatedAt: "2026-12-20T00:00:00.000Z",
+      summary: { conflicts: 0, missingApplicability: 0, stale: 0 },
+      conflictCandidates: [],
+      missingApplicability: [],
+      staleCandidates: [],
+      baselineDrift: null,
+      degraded: [],
+    };
+    const health = vi.fn(async (_kbId?: string) => dto);
+    const { service } = makeHarness({ health });
+    expect(await service.getHealthOverview(undefined)).toBe(dto);
+    expect(health).toHaveBeenLastCalledWith(undefined);
+    expect(await service.getHealthOverview(" general ")).toBe(dto);
+    expect(health).toHaveBeenLastCalledWith("general");
+    expect(await service.getHealthOverview("ALL")).toBe(dto);
+    expect(health).toHaveBeenLastCalledWith(undefined);
+    await expectConsoleError(() => service.getHealthOverview("nope"), "unknown_kb");
+    await expectConsoleError(() => service.getHealthOverview("../x"), "unknown_kb");
+  });
+
+  it("reports health_unavailable when no health provider is wired", async () => {
+    const { service } = makeHarness();
+    await expectConsoleError(() => service.getHealthOverview(undefined), "health_unavailable");
   });
 });
 

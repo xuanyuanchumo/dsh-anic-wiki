@@ -108,7 +108,9 @@ function eligibleSession(record: unknown): { id: string; createdAt: number } | u
   ) {
     return undefined;
   }
-  if (origin.toLowerCase() === "subagent") return undefined;
+  const originLower = origin.toLowerCase();
+  // 排除 subagent 与 side 辅助会话；rewind 分支会话属于独立用户会话，保持可用
+  if (originLower === "subagent" || originLower === "side") return undefined;
   return { id, createdAt };
 }
 

@@ -22,6 +22,19 @@ function baseServices(overrides: Record<string, unknown> = {}) {
     recall: vi.fn(async () => ({ items: [] }) as never),
     proposals: vi.fn(async () => ({ items: [] }) as never),
     kb: vi.fn(async () => ({ kb: { id: "general" } }) as never),
+    health: vi.fn(
+      async (kbId?: string) =>
+        ({
+          kb: kbId ?? "all",
+          generatedAt: "2026-12-20T00:00:00.000Z",
+          summary: { conflicts: 0, missingApplicability: 0, stale: 0 },
+          conflictCandidates: [],
+          missingApplicability: [],
+          staleCandidates: [],
+          baselineDrift: null,
+          degraded: [],
+        }) as never,
+    ),
     settings: vi.fn(async () => ({ editable: true, settingsReason: "ok" }) as never),
     updateConfig: vi.fn(async () => ({ editable: true, settingsReason: "ok" }) as never),
     switchModel: vi.fn(async () => ({ current: { provider: "p", model: "m" } }) as never),
@@ -117,11 +130,47 @@ describe("web console routes: reads", () => {
     expect(services.search).toHaveBeenCalledTimes(2);
   });
 
+  it("serves health overview with kb scoping, rejects unknown kb and non-GET", async () => {
+    const services = baseServices();
+    const base = await start(services);
+    const all = await fetch(`${base}/api/anic-wiki/health`);
+    expect(all.status).toBe(200);
+    expect(all.headers.get("cache-control")).toBe("no-store");
+    expect(services.health).toHaveBeenLastCalledWith(undefined);
+    expect((await all.json()).kb).toBe("all");
+
+    const general = await fetch(`${base}/api/anic-wiki/health?kb=general`);
+    expect(general.status).toBe(200);
+    expect(services.health).toHaveBeenLastCalledWith("general");
+    expect((await general.json()).kb).toBe("general");
+
+    const allAlias = await fetch(`${base}/api/anic-wiki/health?kb=all`);
+    expect(allAlias.status).toBe(200);
+    expect(services.health).toHaveBeenLastCalledWith(undefined);
+
+    const unknown = await fetch(`${base}/api/anic-wiki/health?kb=ghost`);
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toEqual({ error: "unknown_kb" });
+    expect(services.health).toHaveBeenCalledTimes(3);
+
+    const post = await fetch(`${base}/api/anic-wiki/health`, { method: "POST" });
+    expect(post.status).toBe(405);
+    expect(post.headers.get("allow")).toBe("GET, HEAD");
+  });
+
   it("returns 503 when optional read services are missing", async () => {
     const base = await start(
-      baseServices({ kb: undefined, settings: undefined, listFeedback: undefined }),
+      baseServices({
+        kb: undefined,
+        health: undefined,
+        settings: undefined,
+        listFeedback: undefined,
+      }),
     );
     expect((await fetch(`${base}/api/anic-wiki/kb?kb=general`)).status).toBe(503);
+    const health = await fetch(`${base}/api/anic-wiki/health`);
+    expect(health.status).toBe(503);
+    expect(await health.json()).toEqual({ error: "health_unavailable" });
     expect((await fetch(`${base}/api/anic-wiki/settings`)).status).toBe(503);
     const feedback = await fetch(`${base}/api/anic-wiki/feedback`);
     expect(feedback.status).toBe(503);

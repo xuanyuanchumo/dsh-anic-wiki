@@ -311,6 +311,9 @@ describe("Workbench features", () => {
     expect(tabs[1]!.tabIndex).toBe(-1);
     tabs[0]!.focus();
     fireEvent.keyDown(tablist, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "健康" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "健康" }));
+    fireEvent.keyDown(tablist, { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "知识库" }).getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "知识库" }));
     fireEvent.keyDown(tablist, { key: "ArrowRight" });

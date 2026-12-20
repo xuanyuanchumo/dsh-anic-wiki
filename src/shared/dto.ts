@@ -121,14 +121,8 @@ export interface StatusDto {
   };
 }
 
-export type PageTypeDto =
-  | "entity"
-  | "concept"
-  | "comparison"
-  | "project"
-  | "query"
-  | "daily"
-  | "other";
+export type { PageTypeDto } from "./page-types";
+import type { PageTypeDto } from "./page-types";
 
 export interface KnowledgeBasePageItemDto {
   pageId: string;
@@ -327,6 +321,17 @@ export interface ModelSwitchResultDto {
   current: ModelCurrentDto;
 }
 
+export type {
+  HealthBaselineDriftDto,
+  HealthBaselineStateDto,
+  HealthConflictDto,
+  HealthConflictKindDto,
+  HealthMissingApplicabilityDto,
+  HealthOverviewDto,
+  HealthStaleDto,
+  HealthStaleReasonDto,
+} from "./health-dto";
+
 export const UI_ROUTES = {
   status: "/status",
   search: "/search",
@@ -334,13 +339,21 @@ export const UI_ROUTES = {
   proposals: "/proposals",
   kb: "/kb",
   kbPage: "/kb/page",
+  health: "/health",
   settings: "/settings",
   config: "/config",
   model: "/model",
   feedback: "/feedback",
 } as const;
 
-export type UiReadRoute = "status" | "search" | "recall" | "proposals" | "kb" | "settings";
+export type UiReadRoute =
+  | "status"
+  | "search"
+  | "recall"
+  | "proposals"
+  | "kb"
+  | "health"
+  | "settings";
 export type UiWriteRoute = "config" | "model" | "feedback";
 export type UiRoute = keyof typeof UI_ROUTES;
 

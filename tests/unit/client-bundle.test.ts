@@ -30,6 +30,6 @@ describe("dist/client.js", () => {
     for (const dep of required) {
       expect(["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"]).toContain(dep);
     }
-    expect(statSync(bundlePath).size).toBeLessThanOrEqual(150 * 1024);
+    expect(statSync(bundlePath).size).toBeLessThanOrEqual(176 * 1024);
   });
 });
