@@ -1450,7 +1450,16 @@ var ErrorBookStore = class {
 	add(errorType, pageId, detail, nowIso) {
 		const errorId = errorIdOf(errorType, pageId, detail);
 		const existing = this.entries.get(errorId);
-		if (existing) return { ...existing };
+		if (existing) {
+			if (existing.stage !== "closed") return { ...existing };
+			existing.stage = "discover";
+			existing.status = "open";
+			existing.constraint = "";
+			existing.closedAt = null;
+			existing.updatedAt = nowIso;
+			this.schedulePersist();
+			return { ...existing };
+		}
 		const entry = {
 			errorId,
 			errorType,
@@ -2234,7 +2243,9 @@ function parseFrontmatter(markdown) {
 	};
 	const closeStart = 4 + endMatch.index;
 	const header = normalized.slice(4, closeStart);
-	const bodyStart = 4 + endMatch.index + endMatch[0].length;
+	let bodyStart = 4 + endMatch.index + endMatch[0].length;
+	if (normalized.startsWith("\r\n", bodyStart)) bodyStart += 2;
+	else if (normalized.startsWith("\n", bodyStart)) bodyStart += 1;
 	const body = normalized.slice(bodyStart);
 	const data = {};
 	let currentKey = null;
@@ -2317,13 +2328,10 @@ function truncateHeadTail(text, limit) {
 	const tailLen = Math.floor((limit - 1) / 2);
 	return `${chars.slice(0, headLen).join("")}…${chars.slice(chars.length - tailLen).join("")}`;
 }
-// src/adapters/vault-fs-store.ts
+// src/adapters/vault-page-format.ts
 /**
-* Vault 文件存储（Markdown + frontmatter，原子写 + 乐观锁 + 进程内串行）。
-* 职责：页面枚举/读取（兼容根目录与 chancelu 四层子目录）、提案提交、受管 index 区块重建。
-* 边界：只操作 vault 目录内 .md 与 index.md；不读写 .proposals；不改页面历史。
-* 失败模式：baseSha256 不匹配抛 AW_WRITE_CONFLICT；超限抛 AW_WRITE_TOO_LARGE；索引重建失败不回滚已落盘页面。
-* 质量属性：UP-06、UP-07、REL-03、REL-06、SEC-04。
+* Vault 页面格式辅助：frontmatter 序列化/解析、页面记录构造、类型目录与遗留索引识别。
+* 边界：纯函数，仅处理内存文本/路径约定；不读写文件系统。
 */
 const PAGE_TYPES$2 = [
 	"entity",
@@ -2354,10 +2362,6 @@ const TYPE_DIRS = {
 	project: "projects",
 	query: "queries"
 };
-const INDEX_START = "<!-- anic-wiki:index:start -->";
-const INDEX_END = "<!-- anic-wiki:index:end -->";
-/** chancelu 四层布局的日记目录为 chronicle/daily，旧布局为 chronicle/<date>.md。 */
-const CHRONICLE_ROOT_DIR = path.posix.dirname(CHRONICLE_DIR);
 function asStringArray(v) {
 	if (Array.isArray(v)) return v.map((x) => String(x));
 	if (typeof v === "string" && v.trim() !== "") return [v];
@@ -2366,12 +2370,16 @@ function asStringArray(v) {
 function asType(v) {
 	return PAGE_TYPES$2.includes(String(v)) ? v : "other";
 }
-function pageIdFromFile(file, data) {
-	if (typeof data.pageId === "string" && /^[a-z0-9][a-z0-9-_]{0,63}$/.test(data.pageId)) return data.pageId;
+/** 仅由文件名推导的页面 ID（不读取 frontmatter，用于检测 pageId 与文件名不一致）。 */
+function pageIdFromFileName(file) {
 	const base = path.basename(file, ".md");
 	if (base === "index") return "index";
 	if (isDailyFileStem(base)) return `daily-${base}`;
 	return base.toLowerCase().replace(/[^a-z0-9-_]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "page";
+}
+function pageIdFromFile(file, data) {
+	if (typeof data.pageId === "string" && /^[a-z0-9][a-z0-9-_]{0,63}$/.test(data.pageId)) return data.pageId;
+	return pageIdFromFileName(file);
 }
 function firstSummary(body) {
 	return body.replace(/^#+\s.*$/gm, "").replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/\s+/g, " ").trim().slice(0, 180);
@@ -2426,6 +2434,18 @@ function isGeneratedLegacyIndex(text) {
 		return /^- \[\[[^\]]+\]\].*$/.test(line);
 	});
 }
+// src/adapters/vault-fs-store.ts
+/**
+* Vault 文件存储（Markdown + frontmatter，原子写 + 乐观锁 + 进程内串行）。
+* 职责：页面枚举/读取（兼容根目录与 chancelu 四层子目录）、提案提交、受管 index 区块重建。
+* 边界：只操作 vault 目录内 .md 与 index.md；不读写 .proposals；不改页面历史。
+* 失败模式：baseSha256 不匹配抛 AW_WRITE_CONFLICT；超限抛 AW_WRITE_TOO_LARGE；索引重建失败不回滚已落盘页面。
+* 质量属性：UP-06、UP-07、REL-03、REL-06、SEC-04。
+*/
+const INDEX_START = "<!-- anic-wiki:index:start -->";
+const INDEX_END = "<!-- anic-wiki:index:end -->";
+/** chancelu 四层布局的日记目录为 chronicle/daily，旧布局为 chronicle/<date>.md。 */
+const CHRONICLE_ROOT_DIR = path.posix.dirname(CHRONICLE_DIR);
 var VaultFsStore = class {
 	vaultDir;
 	guard;
@@ -2485,8 +2505,12 @@ var VaultFsStore = class {
 		}
 		return Array.from(new Set(out));
 	}
-	async listPages() {
-		const pages = /* @__PURE__ */ new Map();
+	/**
+	* 枚举所有页面文件并保留原始 Markdown 与文件名推导 ID（不按 pageId 去重，供 lint 检测重复）。
+	* 读取失败的文件静默跳过（与 listPages 降级一致）。
+	*/
+	async listPageSources() {
+		const out = [];
 		for (const file of await this.pageFiles()) {
 			let raw;
 			try {
@@ -2496,9 +2520,19 @@ var VaultFsStore = class {
 			}
 			if (raw === void 0) continue;
 			const pageId = pageIdFromFile(file, parseFrontmatter(raw).data);
-			if (pageId === "index" || pages.has(pageId)) continue;
-			pages.set(pageId, buildPageFromFiles(pageId, raw));
+			if (pageId === "index") continue;
+			const filePageId = pageIdFromFileName(file);
+			out.push({
+				page: buildPageFromFiles(pageId, raw),
+				raw,
+				filePageId
+			});
 		}
+		return out.sort((a, b) => a.page.pageId < b.page.pageId ? -1 : a.page.pageId > b.page.pageId ? 1 : (a.filePageId ?? "").localeCompare(b.filePageId ?? ""));
+	}
+	async listPages() {
+		const pages = /* @__PURE__ */ new Map();
+		for (const record of await this.listPageSources()) if (!pages.has(record.page.pageId)) pages.set(record.page.pageId, record.page);
 		return Array.from(pages.values()).sort((a, b) => a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0);
 	}
 	async getPage(pageId) {
@@ -4217,7 +4251,7 @@ var ImportService = class {
 				result: res
 			};
 		}
-		if (existing && input.replace === false && !kbChanged) throw new DomainError("AW_BAD_REQUEST", "文档已存在且 replace=false", "启用 replace 或删除旧文档后重试");
+		if (existing && input.replace === false && existing.sha256 !== sha256) throw new DomainError("AW_BAD_REQUEST", "文档内容已变化且 replace=false（即使目标知识库不同也需显式覆盖）", "启用 replace 或删除旧文档后重试");
 		return {
 			kind: "ready",
 			format,
@@ -4802,7 +4836,7 @@ const PAGE_TYPES$1 = [
 ];
 const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 const WIKILINK_REF_RE = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
-const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function issue(errorType, pageId, detail) {
 	return {
 		errorType,
@@ -4811,11 +4845,44 @@ function issue(errorType, pageId, detail) {
 		errorId: errorIdOf(errorType, pageId, detail)
 	};
 }
+const CONTENT_HASH_RE = /^[a-f0-9]{64}$/;
+function isStringArray(value) {
+	return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+/**
+* P1 frontmatter 完整性校验：针对原始 frontmatter 数据（而非归一化后的 PageRecord），
+* 检出 VaultFsStore 兜底会被掩盖的缺失/非法字段、pageId 与文件名不一致等问题。
+* 兼容旧页面：kb/summary/aliases/tags 允许缺省（按旧规则推断或空值），若提供则类型必须合法。
+*/
+function validatePageFrontmatter(input) {
+	const { data, pageId, filePageId } = input;
+	const issues = [];
+	const has = (key) => Object.prototype.hasOwnProperty.call(data, key);
+	const rawPageId = data.pageId;
+	if (typeof rawPageId !== "string" || rawPageId.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter 缺少或非法 pageId"));
+	else if (!PAGE_ID_RE$3.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
+	else if (filePageId && rawPageId !== filePageId) issues.push(issue("malformed_ref", pageId, `frontmatter pageId 与文件名推导 ID 不一致（${rawPageId} != ${filePageId}）`));
+	if (has("kb") && normalizeKnowledgeBaseId(data.kb) === void 0) issues.push(issue("malformed_ref", pageId, "frontmatter kb 非法"));
+	if (typeof data.type !== "string" || !PAGE_TYPES$1.includes(data.type)) {
+		const typeLabel = typeof data.type === "string" ? `：${data.type}` : "";
+		issues.push(issue("incomplete_page", pageId, `frontmatter type 缺失或非法${typeLabel}`));
+	}
+	if (typeof data.title !== "string" || data.title.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter title 缺失或为空"));
+	else if (hasControlChars$2(data.title)) issues.push(issue("incomplete_page", pageId, "frontmatter title 含控制字符或换行"));
+	if (has("aliases") && !isStringArray(data.aliases)) issues.push(issue("incomplete_page", pageId, "frontmatter aliases 非字符串数组"));
+	if (has("tags") && !isStringArray(data.tags)) issues.push(issue("incomplete_page", pageId, "frontmatter tags 非字符串数组"));
+	if (has("summary") && typeof data.summary !== "string") issues.push(issue("incomplete_page", pageId, "frontmatter summary 非字符串"));
+	if (!has("sources") || !isStringArray(data.sources)) issues.push(issue("incomplete_page", pageId, "frontmatter sources 缺失或非字符串数组"));
+	if (typeof data.updated !== "string" || data.updated.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter updated 缺失或非法"));
+	if (typeof data.contentHash !== "string" || !CONTENT_HASH_RE.test(data.contentHash)) issues.push(issue("incomplete_page", pageId, "frontmatter contentHash 缺失或非法"));
+	if (data.schemaVersion !== 1) issues.push(issue("incomplete_page", pageId, "frontmatter schemaVersion 缺失或非法"));
+	return issues;
+}
 /** 5 类确定性校验；返回全部问题，不提前短路。 */
 async function validatePageDraft(draft, options = {}) {
 	const issues = [];
 	const pageId = draft.pageId;
-	if (!PAGE_ID_RE$2.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
+	if (!PAGE_ID_RE$3.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
 	if (draft.kbId !== void 0 && !KB_ID_PATTERN.test(draft.kbId)) issues.push(issue("malformed_ref", pageId, "kbId 非法"));
 	if (Buffer.byteLength(draft.body, "utf8") > 262144) issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
 	const needsSections = draft.type !== "daily" && draft.type !== "query";
@@ -4853,6 +4920,10 @@ async function validatePageDraft(draft, options = {}) {
 		if (options.currentSha256 === null || options.currentSha256 === void 0) issues.push(issue("unseen_overwrite", pageId, "更新提案目标页面不存在"));
 		else if (options.currentSha256 !== options.baseSha256) issues.push(issue("unseen_overwrite", pageId, "baseSha256 与当前页面不一致"));
 	} else if (options.baseSha256 === null && options.currentSha256) issues.push(issue("unseen_overwrite", pageId, "新建提案与已存在页面冲突"));
+	if (options.existingSources && options.existingSources.length > 0) {
+		const missing = options.existingSources.filter((src) => !draft.sources.includes(src));
+		if (missing.length > 0) issues.push(issue("unseen_overwrite", pageId, `sources 未覆盖目标已有来源 ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ` 等 ${missing.length} 项` : ""}`));
+	}
 	if (options.indexContent !== void 0 && needsSections && !options.indexContent.includes(`[[${pageId}]]`)) issues.push(issue("index_inconsistent", pageId, "index.md 缺少该页面条目"));
 	return issues;
 }
@@ -4910,6 +4981,13 @@ var CompilerEngine = class {
 		if (!input.targetPageId) pageId = resolveAutoCompilePageId(baseSlug, requestedKb ?? configuredDefault ?? inferLegacyKnowledgeBaseId(type), pages);
 		const existing = pages.find((p) => p.pageId === pageId);
 		const kbId = requestedKb ?? (existing ? pageKnowledgeBaseId(existing) : configuredDefault ?? inferLegacyKnowledgeBaseId(type));
+		const explicitRelated = input.relatedPageIds ?? [];
+		for (const relId of explicitRelated) {
+			if (relId === pageId) throw new DomainError("AW_BAD_REQUEST", `relatedPageIds 不能包含目标页面自身：${relId}`, "移除与目标页面相同的关联页面 ID");
+			const rel = pages.find((p) => p.pageId === relId);
+			if (!rel) throw new DomainError("AW_BAD_REQUEST", `relatedPageIds 含不存在的页面：${relId}`, "先确认关联页面 ID 已存在，再重新编译");
+			if (pageKnowledgeBaseId(rel) !== kbId) throw new DomainError("AW_BAD_REQUEST", `relatedPageIds 含跨库页面：${relId}`, `仅允许 ${kbId} 知识库内的页面作为显式关联页`);
+		}
 		const related = selectRelatedPages({
 			pages,
 			kbId,
@@ -4919,7 +4997,7 @@ var CompilerEngine = class {
 				summary,
 				...factTexts
 			].join(" "),
-			...input.relatedPageIds ? { explicitPageIds: input.relatedPageIds } : {},
+			...explicitRelated.length > 0 ? { explicitPageIds: explicitRelated } : {},
 			max: 5
 		});
 		const llmRequestedAllowed = this.llmEnabled();
@@ -4972,7 +5050,8 @@ var CompilerEngine = class {
 			...indexContent !== void 0 ? { indexContent } : {},
 			...checkSource ? { checkSource } : {},
 			baseSha256: existing?.sha256 ?? null,
-			currentSha256: existing?.sha256 ?? null
+			currentSha256: existing?.sha256 ?? null,
+			...existing && existing.sources.length > 0 ? { existingSources: existing.sources } : {}
 		})).filter((e) => e.errorType !== "index_inconsistent");
 		if (filtered.length > 0) {
 			if (this.deps.errorBook) for (const err of filtered) this.deps.errorBook.add(err.errorType, err.pageId, err.detail, now.toISOString());
@@ -5053,8 +5132,10 @@ var CompilerEngine = class {
 	}
 	/** 读取索引中的证据片段并编译（供 awiki_compile 使用）。 */
 	async compileFromChunks(input) {
+		if (input.chunkIds.length > 12) throw new DomainError("AW_BAD_REQUEST", "chunkIds 单次最多 12 个", "减少证据片段或分多次编译");
 		const evidence = [];
-		const ids = Array.from(new Set(input.chunkIds)).slice(0, 12);
+		const ids = Array.from(new Set(input.chunkIds));
+		const missing = [];
 		for (const chunkId of ids) {
 			const chunk = await input.wikiIndex.getChunk(input.docId, chunkId);
 			if (chunk) evidence.push({
@@ -5064,8 +5145,9 @@ var CompilerEngine = class {
 				headingPath: chunk.headingPath,
 				contentHash: chunk.contentHash
 			});
+			else missing.push(chunkId);
 		}
-		if (input.chunkIds.length > 0 && evidence.length === 0) throw new DomainError("AW_NOT_FOUND", "未找到指定证据片段", "先调用 awiki_search 确认 docId/chunkId");
+		if (missing.length > 0) throw new DomainError("AW_NOT_FOUND", `未找到指定证据片段：${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` 等 ${missing.length} 个` : ""}`, "先调用 awiki_search 确认 docId/chunkId 全部存在");
 		return this.compile({
 			...input.summary ? { summary: input.summary } : {},
 			...input.targetPageId ? { targetPageId: input.targetPageId } : {},
@@ -6398,49 +6480,11 @@ function validateModelSwitchRequest(raw) {
 		}
 	};
 }
-// src/host/web-routes.ts
-const SECURITY_HEADERS = {
-	"Cache-Control": "no-store",
-	"X-Content-Type-Options": "nosniff",
-	"Referrer-Policy": "no-referrer",
-	"Content-Type": "application/json; charset=utf-8"
-};
-const WRITE_ROUTES = /* @__PURE__ */ new Set([
-	"/config",
-	"/model",
-	"/feedback"
-]);
-function sendJson(res, status, body, headOnly = false, extraHeaders = {}) {
-	const text = JSON.stringify(body);
-	res.statusCode = status;
-	for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
-	for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
-	res.end(headOnly ? "" : text);
-}
+// src/host/web-body.ts
 function header(req, name) {
 	const v = req.headers[name];
 	if (Array.isArray(v)) return v[0] ?? "";
 	return typeof v === "string" ? v : "";
-}
-function isCrossSite(req) {
-	const site = header(req, "sec-fetch-site").trim().toLowerCase();
-	if (site && site !== "same-origin" && site !== "none") return true;
-	const origin = header(req, "origin").trim();
-	if (origin) {
-		if (origin === "null" || origin.endsWith("/")) return true;
-		const host = header(req, "host").trim();
-		if (!host || /[@/\s]/.test(host)) return true;
-		try {
-			const originUrl = new URL(origin);
-			if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") return true;
-			if (originUrl.username || originUrl.password) return true;
-			if (originUrl.pathname !== "/" || originUrl.search || originUrl.hash) return true;
-			if (new URL(`${originUrl.protocol}//${host}`).host.toLowerCase() !== originUrl.host.toLowerCase()) return true;
-		} catch {
-			return true;
-		}
-	}
-	return false;
 }
 /** 读取有上限的 JSON 请求体：超出上限立即 413，解析失败 400，不缓存原文。 */
 async function readJsonBody(req, maxBytes) {
@@ -6508,12 +6552,53 @@ async function readJsonBody(req, maxBytes) {
 		};
 	}
 }
+// src/host/web-routes.ts
+const SECURITY_HEADERS = {
+	"Cache-Control": "no-store",
+	"X-Content-Type-Options": "nosniff",
+	"Referrer-Policy": "no-referrer",
+	"Content-Type": "application/json; charset=utf-8"
+};
+const WRITE_ROUTES = /* @__PURE__ */ new Set([
+	"/config",
+	"/model",
+	"/feedback"
+]);
+function sendJson(res, status, body, headOnly = false, extraHeaders = {}) {
+	const text = JSON.stringify(body);
+	res.statusCode = status;
+	for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+	for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
+	res.end(headOnly ? "" : text);
+}
+function isCrossSite(req) {
+	const site = header(req, "sec-fetch-site").trim().toLowerCase();
+	if (site && site !== "same-origin" && site !== "none") return true;
+	const origin = header(req, "origin").trim();
+	if (origin) {
+		if (origin === "null" || origin.endsWith("/")) return true;
+		const host = header(req, "host").trim();
+		if (!host || /[@/\s]/.test(host)) return true;
+		try {
+			const originUrl = new URL(origin);
+			if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") return true;
+			if (originUrl.username || originUrl.password) return true;
+			if (originUrl.pathname !== "/" || originUrl.search || originUrl.hash) return true;
+			if (new URL(`${originUrl.protocol}//${host}`).host.toLowerCase() !== originUrl.host.toLowerCase()) return true;
+		} catch {
+			return true;
+		}
+	}
+	return false;
+}
 function errorCode(err) {
 	const code = err?.code;
 	return typeof code === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(code) ? code : "unavailable";
 }
 const KNOWN_ERROR_STATUS = {
 	unknown_kb: 400,
+	invalid_page_id: 400,
+	page_not_found: 404,
 	kb_in_use: 400,
 	invalid_patch: 400,
 	bad_request: 400,
@@ -6679,6 +6764,24 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 				sendJson(res, 200, await services.proposals(limit), headOnly);
 				return;
 			}
+			if (sub === "/kb/page") {
+				const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+				if (!parsedKb.kb || parsedKb.invalid) {
+					sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+					return;
+				}
+				const pageId = (url.searchParams.get("pageId") ?? "").trim();
+				if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) {
+					sendJson(res, 400, { error: "invalid_page_id" }, headOnly);
+					return;
+				}
+				if (!services.kbPage) {
+					sendJson(res, 503, { error: "unavailable" }, headOnly);
+					return;
+				}
+				sendJson(res, 200, await services.kbPage(parsedKb.kb, pageId), headOnly);
+				return;
+			}
 			if (sub === "/kb") {
 				const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
 				if (!parsedKb.kb || parsedKb.invalid) {
@@ -6705,7 +6808,9 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 		} catch (err) {
 			const status = mapErrorStatus(err);
 			if (status === 400 || status === 404) {
-				sendJson(res, status, { error: status === 404 ? "not_found" : "bad_request" }, headOnly);
+				const code = errorCode(err);
+				const known = KNOWN_ERROR_STATUS[code];
+				sendJson(res, status, { error: known === 404 ? code : known === 400 ? code : status === 404 ? "not_found" : "bad_request" }, headOnly);
 				return;
 			}
 			sendJson(res, 503, { error: "unavailable" }, headOnly);
@@ -6802,6 +6907,7 @@ function mountRuntimeUiRoutes(deps) {
 				};
 			},
 			kb: (kbId, limit) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit),
+			kbPage: (kbId, pageId) => deps.consoleService.getKnowledgeBasePageDetail(kbId, pageId),
 			settings: () => deps.consoleService.readSettingsSnapshot(),
 			updateConfig: (body) => deps.consoleService.updateConfig(body),
 			switchModel: (body) => deps.consoleService.switchModel(body),
@@ -7740,7 +7846,7 @@ function createProposalPublisher(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.2.2";
+const PLUGIN_VERSION = "0.2.3";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -7829,9 +7935,9 @@ function createStatusProvider(deps) {
 	};
 }
 // src/host/console-model.ts
-const MAX_NAME_CHARS$1 = 200;
+const MAX_NAME_CHARS = 200;
 /** 清理单行文本并截断（去除控制字符、折叠首尾空白），为空返回 undefined。 */
-function field(value, max = MAX_NAME_CHARS$1) {
+function field(value, max = MAX_NAME_CHARS) {
 	if (typeof value !== "string") return void 0;
 	let out = "";
 	for (const ch of value) {
@@ -7862,7 +7968,7 @@ function parseModelEntry(rawModel) {
 	if (!rawModel || typeof rawModel !== "object") return null;
 	const model = rawModel;
 	const modelId = field(model.id, 128);
-	const modelName = field(model.name, MAX_NAME_CHARS$1);
+	const modelName = field(model.name, MAX_NAME_CHARS);
 	if (!modelId || !modelName) return null;
 	const reasoning = model.reasoning && typeof model.reasoning === "object" ? model.reasoning : void 0;
 	const efforts = [];
@@ -7898,7 +8004,7 @@ function parseCatalog(rawCatalog) {
 		if (!rawGroup || typeof rawGroup !== "object") continue;
 		const group = rawGroup;
 		const id = field(group.id, 128);
-		const name = field(group.name, MAX_NAME_CHARS$1);
+		const name = field(group.name, MAX_NAME_CHARS);
 		if (!id || !name || !Array.isArray(group.models)) continue;
 		const models = group.models.map(parseModelEntry).filter((m) => m !== null);
 		if (models.length > 0) groups.push({
@@ -7911,7 +8017,7 @@ function parseCatalog(rawCatalog) {
 		if (!rawFailure || typeof rawFailure !== "object") continue;
 		const failure = rawFailure;
 		const id = field(failure.id, 128);
-		const name = field(failure.name, MAX_NAME_CHARS$1);
+		const name = field(failure.name, MAX_NAME_CHARS);
 		const message = field(failure.message, 300) ?? "模型目录加载失败";
 		if (id && name) failures.push({
 			id,
@@ -8025,12 +8131,10 @@ function isWritableDescribe(settings, descriptor) {
 		return false;
 	}
 }
-// src/host/console-service.ts
-const MAX_DETAIL_ITEMS = 50;
-const DEFAULT_DETAIL_ITEMS = 20;
-const MAX_TITLE_CHARS = 200;
-const MAX_SUMMARY_CHARS = 300;
-const MAX_NAME_CHARS = 200;
+const MAX_PAGE_BODY_CHARS = 2e4;
+const MAX_META_ITEMS = 50;
+const MAX_META_ITEM_CHARS = 200;
+const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const PAGE_TYPES = /* @__PURE__ */ new Set([
 	"entity",
 	"concept",
@@ -8040,18 +8144,6 @@ const PAGE_TYPES = /* @__PURE__ */ new Set([
 	"daily",
 	"other"
 ]);
-var ConsoleError = class extends Error {
-	status;
-	code;
-	reason;
-	constructor(status, code, reason) {
-		super(reason ?? code);
-		this.status = status;
-		this.code = code;
-		this.reason = reason;
-		this.name = "ConsoleError";
-	}
-};
 function clipText(value, max) {
 	if (typeof value !== "string") return "";
 	let out = "";
@@ -8065,6 +8157,72 @@ function clipText(value, max) {
 function asPageType(value) {
 	return typeof value === "string" && PAGE_TYPES.has(value) ? value : "other";
 }
+/** 裁剪页面正文：保留换行/制表符，其他控制字符替换为空格；按 Unicode 码点截断。 */
+function clipBody(value, max) {
+	if (typeof value !== "string") return {
+		text: "",
+		truncated: false
+	};
+	const chars = Array.from(value);
+	let out = "";
+	let truncated = false;
+	for (let i = 0; i < chars.length; i += 1) {
+		if (out.length >= max) {
+			truncated = i < chars.length;
+			break;
+		}
+		const ch = chars[i];
+		const code = ch.codePointAt(0) ?? 0;
+		out += code < 32 && code !== 9 && code !== 10 && code !== 13 || code === 127 ? " " : ch;
+	}
+	return {
+		text: out.replace(/\r\n?/g, "\n"),
+		truncated
+	};
+}
+function clipMetaList(value) {
+	if (!Array.isArray(value)) return [];
+	const out = [];
+	for (const item of value) {
+		if (out.length >= MAX_META_ITEMS) break;
+		const text = clipText(item, MAX_META_ITEM_CHARS);
+		if (text) out.push(text);
+	}
+	return out;
+}
+/** 将 Wiki 页面记录投影为只读 DTO（不包含 sourcePath/sha256 等内部字段）。 */
+function projectPageDetail(page, kbId, requestedPageId, degraded) {
+	const { text: body, truncated: bodyTruncated } = clipBody(page.body, MAX_PAGE_BODY_CHARS);
+	return {
+		kbId,
+		pageId: clipText(page.pageId, 200) || requestedPageId,
+		title: clipText(page.title, 200) || requestedPageId,
+		type: asPageType(page.type),
+		summary: clipText(page.summary, 300),
+		tags: clipMetaList(page.tags),
+		aliases: clipMetaList(page.aliases),
+		updated: clipText(page.updated, 64),
+		sources: clipMetaList(page.sources),
+		body,
+		bodyTruncated,
+		degraded: Array.from(new Set(degraded))
+	};
+}
+// src/host/console-service.ts
+const MAX_DETAIL_ITEMS = 50;
+const DEFAULT_DETAIL_ITEMS = 20;
+var ConsoleError = class extends Error {
+	status;
+	code;
+	reason;
+	constructor(status, code, reason) {
+		super(reason ?? code);
+		this.status = status;
+		this.code = code;
+		this.reason = reason;
+		this.name = "ConsoleError";
+	}
+};
 function asFiniteInt(value, fallback = 0) {
 	return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
 }
@@ -8097,15 +8255,15 @@ var ConsoleService = class {
 		if (!summary) throw new ConsoleError(400, "unknown_kb");
 		const pages = pagesInKb.map((page) => ({
 			pageId: clipText(page.pageId, 200),
-			title: clipText(page.title, MAX_TITLE_CHARS) || clipText(page.pageId, MAX_TITLE_CHARS),
+			title: clipText(page.title, 200) || clipText(page.pageId, 200),
 			type: asPageType(page.type),
-			summary: clipText(page.summary, MAX_SUMMARY_CHARS),
+			summary: clipText(page.summary, 300),
 			updated: clipText(page.updated, 64),
 			sources: Array.isArray(page.sources) ? Math.min(page.sources.length, 9999) : 0
 		})).filter((page) => page.pageId !== "").sort((a, b) => a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.pageId.localeCompare(b.pageId));
 		const documents = docsInKb.map((doc) => ({
 			docId: clipText(doc.docId, 200),
-			sourceName: clipText(doc.sourceName, MAX_NAME_CHARS) || "未命名文档",
+			sourceName: clipText(doc.sourceName, 200) || "未命名文档",
 			chunkCount: asFiniteInt(doc.chunkCount),
 			importedAt: clipText(doc.importedAt, 64)
 		})).filter((doc) => doc.docId !== "").sort((a, b) => a.importedAt < b.importedAt ? 1 : a.importedAt > b.importedAt ? -1 : a.docId.localeCompare(b.docId));
@@ -8122,6 +8280,28 @@ var ConsoleService = class {
 			truncated: pages.length > limit || documents.length > limit,
 			degraded: Array.from(new Set(this.deps.degraded()))
 		};
+	}
+	async getKnowledgeBasePageDetail(kbIdRaw, pageIdRaw) {
+		const descriptors = this.descriptors();
+		const kbId = normalizeKnowledgeBaseId(kbIdRaw);
+		const descriptor = kbId ? descriptors.find((kb) => kb.id === kbId) : void 0;
+		if (!descriptor) throw new ConsoleError(400, "unknown_kb");
+		const pageId = typeof pageIdRaw === "string" ? pageIdRaw.trim() : "";
+		if (!PAGE_ID_RE$2.test(pageId)) throw new ConsoleError(400, "invalid_page_id");
+		let raw;
+		try {
+			if (typeof this.deps.wiki.getPage === "function") raw = await this.deps.wiki.getPage(pageId);
+			else raw = (await this.deps.wiki.listPages()).find((item) => item !== null && typeof item === "object" && item.pageId === pageId);
+		} catch {
+			throw new ConsoleError(503, "unavailable");
+		}
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConsoleError(404, "page_not_found");
+		const page = raw;
+		if (pageKnowledgeBaseId({
+			type: typeof page.type === "string" ? page.type : "other",
+			...typeof page.kbId === "string" ? { kbId: page.kbId } : {}
+		}) !== descriptor.id) throw new ConsoleError(404, "page_not_found");
+		return projectPageDetail(page, descriptor.id, pageId, this.deps.degraded());
 	}
 	async readSettingsSnapshot() {
 		const settings = readSettingsService(this.deps.ctx);
@@ -9018,7 +9198,7 @@ const COMPILE_SCHEMA = objectSchema({
 	relatedPageIds: {
 		type: "array",
 		items: { type: "string" },
-		description: "显式关联页面 ID（最多 5 项，与自动选页合并，同库自动选页 k≤5）"
+		description: "显式关联页面 ID（最多 5 项，必须存在于目标知识库且不能是目标页面自身；与同库自动选页合并，k≤5）"
 	},
 	targetPageId: {
 		type: "string",
@@ -9057,11 +9237,12 @@ function createCompileTool(rt) {
 			if (!Array.isArray(rawChunkIds) || rawChunkIds.some((x) => typeof x !== "number" || !Number.isInteger(x) || x < 0)) throw new DomainError("AW_BAD_REQUEST", "chunkIds 必须为非负整数数组", "从 awiki_search 返回的 chunkId 中选取");
 			if (!docId) throw new DomainError("AW_BAD_REQUEST", "提供 chunkIds 时必须同时提供 docId", "补充 docId，或改用 summary 摘要编译");
 			if (rawChunkIds.length > 12) throw new DomainError("AW_BAD_REQUEST", "chunkIds 单次最多 12 个", "减少证据片段或分多次编译");
-			if (rawChunkIds.length > 0) chunkIds = Array.from(new Set(rawChunkIds));
+			if (rawChunkIds.length === 0) throw new DomainError("AW_BAD_REQUEST", "chunkIds 提供时至少包含 1 个片段", "省略 chunkIds 自动取文档前 12 个片段，或提供 1–12 个片段序号");
+			chunkIds = Array.from(new Set(rawChunkIds));
 		}
 		const summary = optStr(args, "summary", 4e3);
 		if (!docId && !summary) throw new DomainError("AW_BAD_REQUEST", "awiki_compile 需要至少一个来源：docId、docId+chunkIds 或 summary", "提供 docId（可附 chunkIds）或 summary");
-		if (docId && (!chunkIds || chunkIds.length === 0)) {
+		if (docId && !chunkIds) {
 			const chunks = await rt.index.listChunks(docId);
 			if (chunks.length === 0) throw new DomainError("AW_NOT_FOUND", `未找到文档或其证据片段：${docId}`, "先调用 awiki_search 或 awiki_import 确认 docId");
 			chunkIds = chunks.slice(0, 12).map((chunk) => chunk.chunkId);
@@ -9144,10 +9325,30 @@ const DETERMINISTIC_ERROR_TYPES = /* @__PURE__ */ new Set([
 	"stale_source"
 ]);
 async function lintVault(input) {
-	const pages = await input.wiki.listPages();
+	const records = input.wiki.listPageSources ? await input.wiki.listPageSources() : (await input.wiki.listPages()).map((page) => ({ page }));
+	const counts = /* @__PURE__ */ new Map();
+	for (const rec of records) counts.set(rec.page.pageId, (counts.get(rec.page.pageId) ?? 0) + 1);
+	const pages = [];
+	const seenPageIds = /* @__PURE__ */ new Set();
+	for (const rec of records) {
+		if (seenPageIds.has(rec.page.pageId)) continue;
+		seenPageIds.add(rec.page.pageId);
+		pages.push(rec.page);
+	}
 	const pageIds = pages.map((p) => p.pageId);
 	const indexContent = await input.wiki.readIndex();
 	const issues = [];
+	for (const [pageId, count] of counts) if (count > 1) issues.push(issue("index_inconsistent", pageId, `检测到重复 pageId 页面文件（${count} 个）`));
+	for (const rec of records) {
+		if (rec.raw === void 0) continue;
+		const data = parseFrontmatter(rec.raw).data;
+		issues.push(...validatePageFrontmatter({
+			data,
+			pageId: rec.page.pageId,
+			...rec.filePageId ? { filePageId: rec.filePageId } : {},
+			body: rec.page.body
+		}));
+	}
 	const checkSource = async (docId, chunkId, expectedHash) => {
 		if (!input.index) return true;
 		const chunk = await input.index.getChunk(docId, chunkId);

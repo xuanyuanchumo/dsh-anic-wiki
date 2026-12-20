@@ -210,14 +210,13 @@ describe("compiler, validation & lint", () => {
       title: "新页面",
       aliases: ["np"],
       tags: ["t"],
-      relatedPageIds: ["existing-page", "missing-page", "new-page"],
+      relatedPageIds: ["existing-page"],
     });
     expect(res.ok).toBe(true);
     expect(res.proposal?.kind).toBe("page");
     expect(res.proposal?.sources).toEqual([`${docId}#0`]);
     expect(res.proposal?.patch.body).toContain("## Key Facts");
     expect(res.proposal?.patch.body).toContain("[[existing-page]]");
-    expect(res.proposal?.patch.body).not.toContain("missing-page");
     expect(res.proposal?.originRef).toHaveLength(16);
     expect(saved).toHaveLength(1);
 
@@ -251,7 +250,7 @@ describe("compiler, validation & lint", () => {
     };
     const fromChunks = await compiler.compileFromChunks({
       docId,
-      chunkIds: [0, 1],
+      chunkIds: [0],
       summary: "来自片段",
       targetPageId: "from-chunks",
       wikiIndex: chunkIndex,
@@ -261,7 +260,7 @@ describe("compiler, validation & lint", () => {
     await expect(
       compiler.compileFromChunks({
         docId,
-        chunkIds: [9],
+        chunkIds: [0, 1],
         summary: "x",
         targetPageId: "missing-chunks",
         wikiIndex: chunkIndex,

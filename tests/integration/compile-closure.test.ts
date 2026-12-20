@@ -90,6 +90,11 @@ describe("awiki_compile closure", () => {
     expect(tooMany.ok).toBe(false);
     expect((tooMany as { text?: string }).text).toContain("最多 12 个");
 
+    const emptyChunks = await exec("awiki_compile", { docId: "a".repeat(16), chunkIds: [] });
+    expect(emptyChunks.ok).toBe(false);
+    expect((emptyChunks as { code?: string }).code).toBe("AW_BAD_REQUEST");
+    expect((emptyChunks as { text?: string }).text).toContain("至少包含 1 个片段");
+
     const badType = await exec("awiki_compile", { summary: "x", type: "nonsense" });
     expect(badType.ok).toBe(false);
     expect((badType as { text?: string }).text).toContain("未知页面类型");

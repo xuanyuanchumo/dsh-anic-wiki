@@ -8,6 +8,7 @@ import type {
   FeedbackRecordDto,
   FeedbackResultDto,
   KnowledgeBaseDetailDto,
+  KnowledgeBasePageDetailDto,
   KnowledgeBaseSummaryDto,
   ModelSwitchResultDto,
   SettingsDto,
@@ -66,6 +67,25 @@ export function isKnowledgeBaseDetailDto(v: unknown): v is KnowledgeBaseDetailDt
       isStr(d.importedAt),
   );
   return pagesOk && docsOk;
+}
+
+export function isKnowledgeBasePageDetailDto(v: unknown): v is KnowledgeBasePageDetailDto {
+  return (
+    isObj(v) &&
+    isStr(v.kbId) &&
+    isStr(v.pageId) &&
+    isStr(v.title) &&
+    isStr(v.type) &&
+    PAGE_TYPES.has(v.type) &&
+    isStr(v.summary) &&
+    isStrArray(v.tags) &&
+    isStrArray(v.aliases) &&
+    isStr(v.updated) &&
+    isStrArray(v.sources) &&
+    isStr(v.body) &&
+    typeof v.bodyTruncated === "boolean" &&
+    isStrArray(v.degraded)
+  );
 }
 
 export function isSettingsDto(v: unknown): v is SettingsDto {

@@ -13,10 +13,10 @@ import type {
   FeedbackResultDto,
   KnowledgeBaseDetailDto,
   KnowledgeBaseDocumentItemDto,
+  KnowledgeBasePageDetailDto,
   KnowledgeBasePageItemDto,
   ModelCurrentDto,
   ModelSwitchResultDto,
-  PageTypeDto,
   SettingsDto,
 } from "../shared/dto";
 import {
@@ -36,22 +36,19 @@ import {
 import { getService, type HostLogger } from "./ctx-get";
 import { readModelSettings, sameSelection, sanitizeSelection } from "./console-model";
 import { findNamespace, isWritableDescribe, readSettingsService } from "./console-ns";
+import {
+  asPageType,
+  clipText,
+  MAX_NAME_CHARS,
+  MAX_SUMMARY_CHARS,
+  MAX_TITLE_CHARS,
+  PAGE_ID_RE,
+  projectPageDetail,
+} from "./console-page";
 import type { WikiStoreLike } from "./status-types";
 
 const MAX_DETAIL_ITEMS = 50;
 const DEFAULT_DETAIL_ITEMS = 20;
-const MAX_TITLE_CHARS = 200;
-const MAX_SUMMARY_CHARS = 300;
-const MAX_NAME_CHARS = 200;
-const PAGE_TYPES = new Set<PageTypeDto>([
-  "entity",
-  "concept",
-  "comparison",
-  "project",
-  "query",
-  "daily",
-  "other",
-]);
 
 export class ConsoleError extends Error {
   constructor(
@@ -73,25 +70,6 @@ export interface ConsoleServiceDeps {
   governance: GovernanceEngine;
   degraded: () => string[];
   logger?: HostLogger;
-}
-
-function clipText(value: unknown, max: number): string {
-  if (typeof value !== "string") return "";
-  let out = "";
-  for (const ch of value) {
-    const code = ch.codePointAt(0) ?? 0;
-    const isControl =
-      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
-    out += isControl ? " " : ch;
-    if (out.length >= max * 2) break;
-  }
-  return out.trim().slice(0, max);
-}
-
-function asPageType(value: unknown): PageTypeDto {
-  return typeof value === "string" && PAGE_TYPES.has(value as PageTypeDto)
-    ? (value as PageTypeDto)
-    : "other";
 }
 
 function asFiniteInt(value: unknown, fallback = 0): number {
@@ -194,6 +172,44 @@ export class ConsoleService {
       truncated: pages.length > limit || documents.length > limit,
       degraded: Array.from(new Set(this.deps.degraded())),
     };
+  }
+
+  async getKnowledgeBasePageDetail(
+    kbIdRaw: unknown,
+    pageIdRaw: unknown,
+  ): Promise<KnowledgeBasePageDetailDto> {
+    const descriptors = this.descriptors();
+    const kbId = normalizeKnowledgeBaseId(kbIdRaw);
+    const descriptor = kbId ? descriptors.find((kb) => kb.id === kbId) : undefined;
+    if (!descriptor) throw new ConsoleError(400, "unknown_kb");
+    const pageId = typeof pageIdRaw === "string" ? pageIdRaw.trim() : "";
+    if (!PAGE_ID_RE.test(pageId)) throw new ConsoleError(400, "invalid_page_id");
+    let raw: unknown;
+    try {
+      if (typeof this.deps.wiki.getPage === "function") {
+        raw = await this.deps.wiki.getPage(pageId);
+      } else {
+        const list = await this.deps.wiki.listPages();
+        raw = list.find(
+          (item) =>
+            item !== null &&
+            typeof item === "object" &&
+            (item as Record<string, unknown>).pageId === pageId,
+        );
+      }
+    } catch {
+      throw new ConsoleError(503, "unavailable");
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new ConsoleError(404, "page_not_found");
+    }
+    const page = raw as Record<string, unknown>;
+    const ownerKb = pageKnowledgeBaseId({
+      type: typeof page.type === "string" ? page.type : "other",
+      ...(typeof page.kbId === "string" ? { kbId: page.kbId } : {}),
+    });
+    if (ownerKb !== descriptor.id) throw new ConsoleError(404, "page_not_found");
+    return projectPageDetail(page, descriptor.id, pageId, this.deps.degraded());
   }
 
   async readSettingsSnapshot(): Promise<SettingsDto> {

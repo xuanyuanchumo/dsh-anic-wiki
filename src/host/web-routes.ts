@@ -17,6 +17,7 @@ import type {
   FeedbackListDto,
   FeedbackResultDto,
   KnowledgeBaseDetailDto,
+  KnowledgeBasePageDetailDto,
   ModelSwitchResultDto,
   ProposalDto,
   RecallTraceDto,
@@ -31,6 +32,7 @@ import {
   WRITE_REQUEST_HEADER_VALUE,
 } from "../shared/settings";
 import { BUILTIN_KNOWLEDGE_BASES, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
+import { header, readJsonBody } from "./web-body";
 
 export interface UiDataServices {
   status(): Promise<StatusDto>;
@@ -39,6 +41,8 @@ export interface UiDataServices {
   proposals(limit: number): Promise<ProposalDto>;
   /** 单知识库详情（页面/文档清单，不暴露本地路径）；缺失时返回 503。 */
   kb?(kbId: string, limit: number): Promise<KnowledgeBaseDetailDto>;
+  /** 单页只读正文（/kb/page?kb=&pageId=）；缺失时返回 503。 */
+  kbPage?(kbId: string, pageId: string): Promise<KnowledgeBasePageDetailDto>;
   /** 生效配置 + 模型目录/默认模型 + 可写性；缺失时返回 503。 */
   settings?(): Promise<SettingsDto>;
   /** 受控配置写入：body 为 { expectedRevision, patch }，委派宿主 settings 服务。 */
@@ -80,12 +84,6 @@ function sendJson(
   res.end(headOnly ? "" : text);
 }
 
-function header(req: IncomingMessage, name: string): string {
-  const v = req.headers[name];
-  if (Array.isArray(v)) return v[0] ?? "";
-  return typeof v === "string" ? v : "";
-}
-
 export function isCrossSite(req: IncomingMessage): boolean {
   const site = header(req, "sec-fetch-site").trim().toLowerCase();
   if (site && site !== "same-origin" && site !== "none") return true;
@@ -108,47 +106,6 @@ export function isCrossSite(req: IncomingMessage): boolean {
   return false;
 }
 
-type BodyResult = { ok: true; value: unknown } | { ok: false; status: number; code: string };
-
-/** 读取有上限的 JSON 请求体：超出上限立即 413，解析失败 400，不缓存原文。 */
-async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<BodyResult> {
-  const contentType = header(req, "content-type").trim().toLowerCase();
-  if (!contentType.startsWith("application/json")) {
-    return { ok: false, status: 415, code: "unsupported_media_type" };
-  }
-  const contentLength = header(req, "content-length").trim();
-  if (contentLength) {
-    const n = Number(contentLength);
-    if (!Number.isFinite(n) || n < 0) return { ok: false, status: 400, code: "bad_request" };
-    if (n > maxBytes) {
-      req.resume();
-      return { ok: false, status: 413, code: "payload_too_large" };
-    }
-  }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    for await (const raw of req) {
-      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw));
-      size += chunk.length;
-      if (size > maxBytes) {
-        req.resume();
-        return { ok: false, status: 413, code: "payload_too_large" };
-      }
-      chunks.push(chunk);
-    }
-  } catch {
-    return { ok: false, status: 400, code: "bad_request" };
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
-  if (!text.trim()) return { ok: false, status: 400, code: "empty_body" };
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown };
-  } catch {
-    return { ok: false, status: 400, code: "invalid_json" };
-  }
-}
-
 function errorCode(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code;
   return typeof code === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(code) ? code : "unavailable";
@@ -156,6 +113,8 @@ function errorCode(err: unknown): string {
 
 const KNOWN_ERROR_STATUS: Readonly<Record<string, number>> = {
   unknown_kb: 400,
+  invalid_page_id: 400,
+  page_not_found: 404,
   kb_in_use: 400,
   invalid_patch: 400,
   bad_request: 400,
@@ -332,6 +291,24 @@ export function createUiHandler(
         sendJson(res, 200, await services.proposals(limit), headOnly);
         return;
       }
+      if (sub === "/kb/page") {
+        const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+        if (!parsedKb.kb || parsedKb.invalid) {
+          sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+          return;
+        }
+        const pageId = (url.searchParams.get("pageId") ?? "").trim();
+        if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) {
+          sendJson(res, 400, { error: "invalid_page_id" }, headOnly);
+          return;
+        }
+        if (!services.kbPage) {
+          sendJson(res, 503, { error: "unavailable" }, headOnly);
+          return;
+        }
+        sendJson(res, 200, await services.kbPage(parsedKb.kb, pageId), headOnly);
+        return;
+      }
       if (sub === "/kb") {
         const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
         if (!parsedKb.kb || parsedKb.invalid) {
@@ -358,7 +335,17 @@ export function createUiHandler(
     } catch (err) {
       const status = mapErrorStatus(err);
       if (status === 400 || status === 404) {
-        sendJson(res, status, { error: status === 404 ? "not_found" : "bad_request" }, headOnly);
+        const code = errorCode(err);
+        const known = KNOWN_ERROR_STATUS[code];
+        const outCode =
+          known === 404
+            ? code
+            : known === 400
+              ? code
+              : status === 404
+                ? "not_found"
+                : "bad_request";
+        sendJson(res, status, { error: outCode }, headOnly);
         return;
       }
       sendJson(res, 503, { error: "unavailable" }, headOnly);

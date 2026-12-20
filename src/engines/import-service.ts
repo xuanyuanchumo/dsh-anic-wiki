@@ -184,10 +184,10 @@ export class ImportService {
       });
       return { kind: "unchanged", result: res };
     }
-    if (existing && input.replace === false && !kbChanged) {
+    if (existing && input.replace === false && existing.sha256 !== sha256) {
       throw new DomainError(
         "AW_BAD_REQUEST",
-        "文档已存在且 replace=false",
+        "文档内容已变化且 replace=false（即使目标知识库不同也需显式覆盖）",
         "启用 replace 或删除旧文档后重试",
       );
     }

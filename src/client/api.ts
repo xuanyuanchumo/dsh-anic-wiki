@@ -17,6 +17,7 @@ import {
   isFeedbackListDto,
   isFeedbackResultDto,
   isKnowledgeBaseDetailDto,
+  isKnowledgeBasePageDetailDto,
   isModelSwitchResultDto,
   isProposalDto,
   isRecallTraceDto,
@@ -30,6 +31,7 @@ import type {
   FeedbackRequestDto,
   FeedbackResultDto,
   KnowledgeBaseDetailDto,
+  KnowledgeBasePageDetailDto,
   ModelSwitchRequestDto,
   ModelSwitchResultDto,
   ProposalDto,
@@ -59,6 +61,7 @@ export interface UiApi {
   recall(limit: number, signal?: AbortSignal): Promise<RecallTraceDto>;
   proposals(limit: number, signal?: AbortSignal): Promise<ProposalDto>;
   kb(kbId: string, limit: number, signal?: AbortSignal): Promise<KnowledgeBaseDetailDto>;
+  kbPage(kbId: string, pageId: string, signal?: AbortSignal): Promise<KnowledgeBasePageDetailDto>;
   settings(signal?: AbortSignal): Promise<SettingsDto>;
   updateConfig(
     expectedRevision: number,
@@ -82,6 +85,8 @@ function mapHttpError(status: number, serverError: unknown): UiApiError {
   if (status === 400) {
     if (detail === "unknown_kb")
       return new UiApiError("AW_UNKNOWN_KB", "未知的知识库", "从知识库列表中选择已注册的知识库");
+    if (detail === "invalid_page_id")
+      return new UiApiError("AW_BAD_REQUEST", "页面 ID 无效", "从页面清单重新选择页面");
     if (detail === "kb_in_use")
       return new UiApiError(
         "AW_KB_IN_USE",
@@ -127,12 +132,19 @@ function mapHttpError(status: number, serverError: unknown): UiApiError {
       );
     return new UiApiError("AW_FORBIDDEN", "请求被跨站保护拒绝", "从宿主同源页面打开工作台");
   }
-  if (status === 404)
+  if (status === 404) {
+    if (detail === "page_not_found")
+      return new UiApiError(
+        "AW_NOT_FOUND",
+        "页面不存在或不属于当前知识库",
+        "刷新页面清单后重新选择",
+      );
     return new UiApiError(
       "AW_NOT_FOUND",
       "接口不存在",
       "确认插件 Host 侧已启用 UI 路由（awiki_status.ui）",
     );
+  }
   if (status === 405)
     return new UiApiError(
       "AW_BAD_REQUEST",
@@ -277,6 +289,8 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
     recall: (limit, signal) => get("recall", { limit }, isRecallTraceDto, signal),
     proposals: (limit, signal) => get("proposals", { limit }, isProposalDto, signal),
     kb: (kbId, limit, signal) => get("kb", { kb: kbId, limit }, isKnowledgeBaseDetailDto, signal),
+    kbPage: (kbId, pageId, signal) =>
+      get("kbPage", { kb: kbId, pageId }, isKnowledgeBasePageDetailDto, signal),
     settings: (signal) => get("settings", {}, isSettingsDto, signal),
     updateConfig: (expectedRevision, patch, signal) =>
       post("config", { expectedRevision, patch }, isSettingsDto, signal),

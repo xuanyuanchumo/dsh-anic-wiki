@@ -44,7 +44,8 @@ const COMPILE_SCHEMA = objectSchema({
   relatedPageIds: {
     type: "array",
     items: { type: "string" },
-    description: "显式关联页面 ID（最多 5 项，与自动选页合并，同库自动选页 k≤5）",
+    description:
+      "显式关联页面 ID（最多 5 项，必须存在于目标知识库且不能是目标页面自身；与同库自动选页合并，k≤5）",
   },
   targetPageId: {
     type: "string",
@@ -124,9 +125,14 @@ export function createCompileTool(rt: ToolRuntime) {
               "减少证据片段或分多次编译",
             );
           }
-          if (rawChunkIds.length > 0) {
-            chunkIds = Array.from(new Set(rawChunkIds as number[]));
+          if (rawChunkIds.length === 0) {
+            throw new DomainError(
+              "AW_BAD_REQUEST",
+              "chunkIds 提供时至少包含 1 个片段",
+              "省略 chunkIds 自动取文档前 12 个片段，或提供 1–12 个片段序号",
+            );
           }
+          chunkIds = Array.from(new Set(rawChunkIds as number[]));
         }
         const summary = optStr(args, "summary", 4000);
         if (!docId && !summary) {
@@ -136,7 +142,7 @@ export function createCompileTool(rt: ToolRuntime) {
             "提供 docId（可附 chunkIds）或 summary",
           );
         }
-        if (docId && (!chunkIds || chunkIds.length === 0)) {
+        if (docId && !chunkIds) {
           const chunks = await rt.index.listChunks(docId);
           if (chunks.length === 0) {
             throw new DomainError(

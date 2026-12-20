@@ -1,0 +1,97 @@
+/**
+ * 知识库只读页面投影：白名单字段裁剪、正文规范化/截断、类型归一。
+ * 边界：不访问存储/网络；不返回 sourcePath 等本地路径；仅用于 UI 只读视图。
+ * 质量属性：FR-28、FR-29、SEC-03、MNT-01。
+ */
+import type { KnowledgeBasePageDetailDto, PageTypeDto } from "../shared/dto";
+
+export const MAX_TITLE_CHARS = 200;
+export const MAX_SUMMARY_CHARS = 300;
+export const MAX_NAME_CHARS = 200;
+export const MAX_PAGE_BODY_CHARS = 20_000;
+const MAX_META_ITEMS = 50;
+const MAX_META_ITEM_CHARS = 200;
+export const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_TYPES = new Set<PageTypeDto>([
+  "entity",
+  "concept",
+  "comparison",
+  "project",
+  "query",
+  "daily",
+  "other",
+]);
+
+export function clipText(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isControl =
+      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
+    out += isControl ? " " : ch;
+    if (out.length >= max * 2) break;
+  }
+  return out.trim().slice(0, max);
+}
+
+export function asPageType(value: unknown): PageTypeDto {
+  return typeof value === "string" && PAGE_TYPES.has(value as PageTypeDto)
+    ? (value as PageTypeDto)
+    : "other";
+}
+
+/** 裁剪页面正文：保留换行/制表符，其他控制字符替换为空格；按 Unicode 码点截断。 */
+export function clipBody(value: unknown, max: number): { text: string; truncated: boolean } {
+  if (typeof value !== "string") return { text: "", truncated: false };
+  const chars = Array.from(value);
+  let out = "";
+  let truncated = false;
+  for (let i = 0; i < chars.length; i += 1) {
+    if (out.length >= max) {
+      truncated = i < chars.length;
+      break;
+    }
+    const ch = chars[i]!;
+    const code = ch.codePointAt(0) ?? 0;
+    const isControl =
+      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
+    out += isControl ? " " : ch;
+  }
+  return { text: out.replace(/\r\n?/g, "\n"), truncated };
+}
+
+function clipMetaList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    if (out.length >= MAX_META_ITEMS) break;
+    const text = clipText(item, MAX_META_ITEM_CHARS);
+    if (text) out.push(text);
+  }
+  return out;
+}
+
+/** 将 Wiki 页面记录投影为只读 DTO（不包含 sourcePath/sha256 等内部字段）。 */
+export function projectPageDetail(
+  page: Record<string, unknown>,
+  kbId: string,
+  requestedPageId: string,
+  degraded: readonly string[],
+): KnowledgeBasePageDetailDto {
+  const { text: body, truncated: bodyTruncated } = clipBody(page.body, MAX_PAGE_BODY_CHARS);
+  return {
+    kbId,
+    pageId: clipText(page.pageId, 200) || requestedPageId,
+    title: clipText(page.title, MAX_TITLE_CHARS) || requestedPageId,
+    type: asPageType(page.type),
+    summary: clipText(page.summary, MAX_SUMMARY_CHARS),
+    tags: clipMetaList(page.tags),
+    aliases: clipMetaList(page.aliases),
+    updated: clipText(page.updated, 64),
+    sources: clipMetaList(page.sources),
+    body,
+    bodyTruncated,
+    degraded: Array.from(new Set(degraded)),
+  };
+}

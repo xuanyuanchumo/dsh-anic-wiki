@@ -63,6 +63,7 @@ export function mountRuntimeUiRoutes(deps: RuntimeUiDeps): (() => void) | undefi
       return { items, truncated: all.length > limit, degraded: [] };
     },
     kb: (kbId, limit) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit),
+    kbPage: (kbId, pageId) => deps.consoleService.getKnowledgeBasePageDetail(kbId, pageId),
     settings: () => deps.consoleService.readSettingsSnapshot(),
     updateConfig: (body) => deps.consoleService.updateConfig(body),
     switchModel: (body) => deps.consoleService.switchModel(body),

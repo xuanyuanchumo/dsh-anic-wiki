@@ -267,6 +267,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     if (tab === "proposals" || proposals !== null) tasks.push(loadProposals());
     if (tab === "kb" || kbState.kbDetail !== null) {
       tasks.push(kbState.loadKbDetail(kbState.selectedKbId, kbState.kbLimit));
+      if (kbState.selectedPageId) tasks.push(kbState.reloadPage());
     }
     if (tab === "settings" || consoleState.settingsData !== null) {
       tasks.push(consoleState.loadSettings());
@@ -315,6 +316,13 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     selectKb: kbState.selectKb,
     changeKbLimit: kbState.changeKbLimit,
     retryKb: kbState.retryKb,
+    selectedPageId: kbState.selectedPageId,
+    pageDetail: kbState.pageDetail,
+    pageErr: kbState.pageErr,
+    pageLoading: kbState.pageLoading,
+    openPage: kbState.openPage,
+    closePage: kbState.closePage,
+    retryPage: kbState.retryPage,
     settingsData: consoleState.settingsData,
     settingsErr: consoleState.settingsErr,
     settingsLoading: consoleState.settingsLoading,

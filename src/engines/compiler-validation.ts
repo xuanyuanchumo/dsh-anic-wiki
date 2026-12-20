@@ -12,7 +12,11 @@ import { extractWikilinks } from "../core/graph";
 import { serializeFrontmatter } from "../core/frontmatter";
 import { hasControlChars } from "../core/sanitize";
 import { errorIdOf } from "../stores/errorbook-store";
-import { inferLegacyKnowledgeBaseId, KB_ID_PATTERN } from "../shared/knowledge-bases";
+import {
+  inferLegacyKnowledgeBaseId,
+  KB_ID_PATTERN,
+  normalizeKnowledgeBaseId,
+} from "../shared/knowledge-bases";
 
 export const PAGE_TYPES = [
   "entity",
@@ -57,6 +61,8 @@ export interface ValidateOptions {
   indexContent?: string;
   currentSha256?: string | null;
   baseSha256?: string | null;
+  /** 更新目标页面已有来源；提案 sources 必须全部覆盖，否则报 unseen_overwrite。 */
+  existingSources?: string[];
   checkSource?: (
     docId: string,
     chunkId: number,
@@ -70,6 +76,83 @@ function issue(
   detail: string,
 ): ValidationIssue {
   return { errorType, pageId, detail, errorId: errorIdOf(errorType, pageId, detail) };
+}
+
+export { issue as makeValidationIssue };
+
+const CONTENT_HASH_RE = /^[a-f0-9]{64}$/;
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+export interface PageFrontmatterInput {
+  data: Record<string, unknown>;
+  /** 记录解析后的页面 ID（与文件名一致时用于错误定位）。 */
+  pageId: string;
+  /** 文件名推导的页面 ID（缺省不校验一致性）。 */
+  filePageId?: string;
+  /** 正文（仅用于错误定位；contentHash 一致性由 lint 单独校验）。 */
+  body: string;
+}
+
+/**
+ * P1 frontmatter 完整性校验：针对原始 frontmatter 数据（而非归一化后的 PageRecord），
+ * 检出 VaultFsStore 兜底会被掩盖的缺失/非法字段、pageId 与文件名不一致等问题。
+ * 兼容旧页面：kb/summary/aliases/tags 允许缺省（按旧规则推断或空值），若提供则类型必须合法。
+ */
+export function validatePageFrontmatter(input: PageFrontmatterInput): ValidationIssue[] {
+  const { data, pageId, filePageId } = input;
+  const issues: ValidationIssue[] = [];
+  const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(data, key);
+  const rawPageId = data.pageId;
+  if (typeof rawPageId !== "string" || rawPageId.trim() === "") {
+    issues.push(issue("incomplete_page", pageId, "frontmatter 缺少或非法 pageId"));
+  } else if (!PAGE_ID_RE.test(rawPageId)) {
+    issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
+  } else if (filePageId && rawPageId !== filePageId) {
+    issues.push(
+      issue(
+        "malformed_ref",
+        pageId,
+        `frontmatter pageId 与文件名推导 ID 不一致（${rawPageId} != ${filePageId}）`,
+      ),
+    );
+  }
+  if (has("kb") && normalizeKnowledgeBaseId(data.kb) === undefined) {
+    issues.push(issue("malformed_ref", pageId, "frontmatter kb 非法"));
+  }
+  if (typeof data.type !== "string" || !PAGE_TYPES.includes(data.type as PageRecord["type"])) {
+    const typeLabel = typeof data.type === "string" ? `：${data.type}` : "";
+    issues.push(issue("incomplete_page", pageId, `frontmatter type 缺失或非法${typeLabel}`));
+  }
+  if (typeof data.title !== "string" || data.title.trim() === "") {
+    issues.push(issue("incomplete_page", pageId, "frontmatter title 缺失或为空"));
+  } else if (hasControlChars(data.title)) {
+    issues.push(issue("incomplete_page", pageId, "frontmatter title 含控制字符或换行"));
+  }
+  if (has("aliases") && !isStringArray(data.aliases)) {
+    issues.push(issue("incomplete_page", pageId, "frontmatter aliases 非字符串数组"));
+  }
+  if (has("tags") && !isStringArray(data.tags)) {
+    issues.push(issue("incomplete_page", pageId, "frontmatter tags 非字符串数组"));
+  }
+  if (has("summary") && typeof data.summary !== "string") {
+    issues.push(issue("incomplete_page", pageId, "frontmatter summary 非字符串"));
+  }
+  if (!has("sources") || !isStringArray(data.sources)) {
+    issues.push(issue("incomplete_page", pageId, "frontmatter sources 缺失或非字符串数组"));
+  }
+  if (typeof data.updated !== "string" || data.updated.trim() === "") {
+    issues.push(issue("incomplete_page", pageId, "frontmatter updated 缺失或非法"));
+  }
+  if (typeof data.contentHash !== "string" || !CONTENT_HASH_RE.test(data.contentHash)) {
+    issues.push(issue("incomplete_page", pageId, "frontmatter contentHash 缺失或非法"));
+  }
+  if (data.schemaVersion !== 1) {
+    issues.push(issue("incomplete_page", pageId, "frontmatter schemaVersion 缺失或非法"));
+  }
+  return issues;
 }
 
 /** 生成页面 Markdown（供校验与提交一致性）。 */
@@ -160,6 +243,18 @@ export async function validatePageDraft(
     }
   } else if (options.baseSha256 === null && options.currentSha256) {
     issues.push(issue("unseen_overwrite", pageId, "新建提案与已存在页面冲突"));
+  }
+  if (options.existingSources && options.existingSources.length > 0) {
+    const missing = options.existingSources.filter((src) => !draft.sources.includes(src));
+    if (missing.length > 0) {
+      issues.push(
+        issue(
+          "unseen_overwrite",
+          pageId,
+          `sources 未覆盖目标已有来源 ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ` 等 ${missing.length} 项` : ""}`,
+        ),
+      );
+    }
   }
   if (
     options.indexContent !== undefined &&

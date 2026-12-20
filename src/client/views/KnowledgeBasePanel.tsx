@@ -9,8 +9,8 @@ import chrome from "./chrome.module.css";
 import kbPanel from "./kb-panel.module.css";
 import type {
   KnowledgeBaseDetailDto,
+  KnowledgeBasePageDetailDto,
   KnowledgeBaseSummaryDto,
-  PageTypeDto,
   StatusDto,
 } from "../../shared/dto";
 import {
@@ -19,25 +19,10 @@ import {
 } from "../../shared/knowledge-bases";
 import { PROJECT_LINKS, PROJECT_REPO_SLUG } from "../../shared/project-info";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
-import { Icon, type IconName } from "./Icon";
+import { Icon } from "./Icon";
+import { KnowledgeBasePageViewer } from "./KnowledgeBasePageViewer";
+import { KB_ICONS, PAGE_TYPE_LABELS } from "./kb-view-meta";
 import { formatLocalTime } from "../workbench-utils";
-
-const KB_ICONS: Record<string, IconName> = {
-  general: "general",
-  experience: "experience",
-  project: "project",
-  custom: "custom",
-};
-
-const PAGE_TYPE_LABELS: Record<PageTypeDto, string> = {
-  entity: "实体",
-  concept: "概念",
-  comparison: "对比",
-  project: "项目",
-  query: "查询",
-  daily: "编年史",
-  other: "其他",
-};
 
 export interface KnowledgeBasePanelProps {
   idPrefix?: string;
@@ -53,6 +38,13 @@ export interface KnowledgeBasePanelProps {
   onRetry: () => void;
   onSearchKb: (kbId: string) => void;
   onOpenSettings?: () => void;
+  selectedPageId?: string | null;
+  pageDetail?: KnowledgeBasePageDetailDto | null;
+  pageLoading?: boolean;
+  pageErr?: ErrorInfo | null;
+  onOpenPage?: (pageId: string) => void;
+  onClosePage?: () => void;
+  onRetryPage?: () => void;
 }
 
 export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
@@ -70,6 +62,13 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
     onRetry,
     onSearchKb,
     onOpenSettings,
+    selectedPageId = null,
+    pageDetail = null,
+    pageLoading = false,
+    pageErr = null,
+    onOpenPage,
+    onClosePage,
+    onRetryPage,
   } = props;
   const kbs: KnowledgeBaseSummaryDto[] =
     status?.knowledgeBases && status.knowledgeBases.length > 0
@@ -78,6 +77,9 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
         ? [detail.kb]
         : defaultKnowledgeBaseSummaries();
   const active = detail && detail.kb.id === selectedKbId ? detail : null;
+  const visiblePageDetail =
+    pageDetail && active && pageDetail.kbId === active.kb.id ? pageDetail : null;
+  const pagePanelOpen = selectedPageId !== null && selectedPageId !== undefined;
   const kbConfig = status?.knowledgeBaseConfig;
   const totalDocuments = kbs.reduce((sum, kb) => sum + kb.documents, 0);
   const totalPages = kbs.reduce((sum, kb) => sum + kb.pages, 0);
@@ -298,22 +300,46 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
                 </div>
               ) : (
                 <ul className={panel.list}>
-                  {active.pages.map((page) => (
-                    <li key={page.pageId} className={panel.listItem}>
-                      <div className={panel.listItemHead}>
-                        <span className={panel.listTitle}>{page.title}</span>
-                        <span className={panel.badgeMuted}>
-                          {PAGE_TYPE_LABELS[page.type] ?? "其他"}
-                        </span>
-                      </div>
-                      {page.summary ? <p className={panel.listDesc}>{page.summary}</p> : null}
-                      <div className={panel.listMeta}>
-                        <span className={panel.codeChip}>{page.pageId}</span>
-                        <span>{page.sources} 来源</span>
-                        {page.updated ? <span>更新于 {formatLocalTime(page.updated)}</span> : null}
-                      </div>
-                    </li>
-                  ))}
+                  {active.pages.map((page) => {
+                    const viewing = selectedPageId === page.pageId;
+                    return (
+                      <li
+                        key={page.pageId}
+                        className={
+                          viewing ? `${panel.listItem} ${kbPanel.pageItemActive}` : panel.listItem
+                        }
+                      >
+                        <div className={panel.listItemHead}>
+                          <span className={panel.listTitle}>{page.title}</span>
+                          <span className={panel.badgeMuted}>
+                            {PAGE_TYPE_LABELS[page.type] ?? "其他"}
+                          </span>
+                        </div>
+                        {page.summary ? <p className={panel.listDesc}>{page.summary}</p> : null}
+                        <div className={panel.listMeta}>
+                          <span className={panel.codeChip}>{page.pageId}</span>
+                          <span>{page.sources} 来源</span>
+                          {page.updated ? (
+                            <span>更新于 {formatLocalTime(page.updated)}</span>
+                          ) : null}
+                        </div>
+                        {onOpenPage ? (
+                          <div className={kbPanel.pageActions}>
+                            <button
+                              type="button"
+                              className={chrome.button}
+                              aria-pressed={viewing}
+                              aria-label={`查看页面 ${page.title}`}
+                              onClick={() => onOpenPage(page.pageId)}
+                            >
+                              <Icon name="search" size={13} />
+                              <span>{viewing ? "正在查看" : "查看页面"}</span>
+                            </button>
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
@@ -349,6 +375,17 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
               )}
             </section>
           </div>
+
+          {pagePanelOpen ? (
+            <KnowledgeBasePageViewer
+              selectedPageId={selectedPageId}
+              detail={visiblePageDetail}
+              loading={pageLoading}
+              err={pageErr}
+              {...(onClosePage ? { onClose: onClosePage } : {})}
+              {...(onRetryPage ? { onRetry: onRetryPage } : {})}
+            />
+          ) : null}
         </section>
       ) : null}
     </div>
