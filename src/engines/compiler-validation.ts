@@ -33,6 +33,8 @@ export const PAGE_TYPES = [
   "other",
 ] as const;
 const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
+/** 会话复盘来源引用：只含会话 ID 的 16 位哈希，不暴露原始会话 ID，也不依赖证据索引。 */
+const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
 const WIKILINK_REF_RE = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
 const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 
@@ -237,6 +239,8 @@ function toApplicabilityFields(src: {
 
 /** 生成页面 Markdown（供校验与提交一致性）。 */
 export function renderPageMarkdown(draft: PageDraftInput, nowIso: string): string {
+  // 与 serializeFrontmatter 的正文归一化保持一致（去前导空行、末尾单换行），确保 contentHash 可复算。
+  const body = draft.body.replace(/^\n+/, "").replace(/\n*$/, "\n");
   const data: Record<string, unknown> = {
     pageId: draft.pageId,
     kb: draft.kbId ?? inferLegacyKnowledgeBaseId(draft.type),
@@ -253,10 +257,10 @@ export function renderPageMarkdown(draft: PageDraftInput, nowIso: string): strin
     ...(draft.supersededBy ? { supersededBy: draft.supersededBy } : {}),
     sources: draft.sources,
     updated: nowIso,
-    contentHash: sha256Hex(draft.body),
+    contentHash: sha256Hex(body),
     schemaVersion: 1,
   };
-  return serializeFrontmatter(data, draft.body, [
+  return serializeFrontmatter(data, body, [
     "pageId",
     "kb",
     "type",
@@ -318,6 +322,7 @@ export async function validatePageDraft(
     if (!known.has(target)) issues.push(issue("dangling_link", pageId, `链接目标不存在 ${target}`));
   }
   for (const src of draft.sources) {
+    if (SESSION_REF_RE.test(src)) continue;
     const wl = WIKILINK_REF_RE.exec(src);
     if (wl) {
       if (!known.has(wl[1] ?? ""))

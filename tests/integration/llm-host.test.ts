@@ -139,7 +139,7 @@ describe("host llm reuse integration", () => {
     const statusData = status.data as {
       host: { caps: { available: number; total: number; missing: string[] } };
     };
-    expect(statusData.host.caps.total).toBe(13);
+    expect(statusData.host.caps.total).toBe(14);
     expect(statusData.host.caps.missing).not.toContain("llm");
     expect(statusData.host.caps.missing).toContain("subprocess");
     expect(statusData.host.caps.missing).toContain("sessionRecords");

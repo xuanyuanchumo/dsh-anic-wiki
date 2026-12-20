@@ -253,7 +253,7 @@ interface ProposalRecord {
   patch: PagePatch;
   sources: string[];
   summary: string;
-  origin: "capture" | "memory_save" | "compile" | "lint";
+  origin: "capture" | "memory_save" | "compile" | "lint" | "session_review";
   originRef: string;
   status: "pending" | "committed" | "denied" | "expired";
   createdAt: string;
@@ -792,7 +792,7 @@ declare class RecallEngine {
     ineligiblePageIds?: string[];
   }>;
 }
-declare const CAPABILITIES: readonly ["tools", "preStep", "sessionEvent", "sessionRecords", "approval", "jobs", "settings", "webServer", "commands", "systemPromptContext", "llm", "subprocess", "webFetch"];
+declare const CAPABILITIES: readonly ["tools", "preStep", "sessionEvent", "sessionRecords", "sessionQuery", "approval", "jobs", "settings", "webServer", "commands", "systemPromptContext", "llm", "subprocess", "webFetch"];
 type CapabilityName = (typeof CAPABILITIES)[number];
 interface HostProbeResult {
   present: Record<CapabilityName, boolean>;
@@ -1203,6 +1203,55 @@ declare class ImportService {
   }): Promise<ImportResult>;
   private emit;
 }
+type ReviewConfidence = "low" | "medium" | "high";
+interface ReviewCandidate {
+  candidateId: string;
+  problem: string;
+  solution: string;
+  applicability: AppliesTo;
+  confidence: ReviewConfidence;
+  /** 去重、排序后的会话 ID 哈希（≥2）。 */
+  evidenceSessionIds: string[];
+  similarity: number;
+  sessionCount: number;
+}
+interface ReviewRejected {
+  reason: string;
+  sessionCount: number;
+}
+type ReviewSuggestionAction = "NEW" | "MERGE" | "UPDATE" | "IGNORE";
+interface SessionReviewItem {
+  candidate: ReviewCandidate;
+  proposal: ProposalRecord;
+  suggestion: ReviewSuggestionAction;
+  relatedPageIds: string[];
+  suggestionDetail: string;
+}
+interface SessionReviewSkipped {
+  candidateId: string;
+  pageId: string;
+  suggestion: ReviewSuggestionAction;
+  reason: string;
+  detail: string;
+}
+interface SessionReviewResult {
+  available: boolean;
+  degradedReasons: string[];
+  sessionWindow: number;
+  sessionsScanned: number;
+  sessionsUsed: number;
+  turnsConsidered: number;
+  items: SessionReviewItem[];
+  skipped: SessionReviewSkipped[];
+  rejected: ReviewRejected[];
+  rejectedTotal: number;
+}
+interface SessionReviewRunner {
+  generate(opts?: {
+    sessionWindow?: number;
+    maxCandidates?: number;
+  }): Promise<SessionReviewResult>;
+}
 interface PublishResult {
   status: "committed" | "denied" | "pending" | "unavailable";
   proposalId: string;
@@ -1227,6 +1276,7 @@ interface ToolRuntime {
   jobs?: JobsAdapter;
   governance: GovernanceEngine;
   queue: CaptureQueue;
+  sessionReview: SessionReviewRunner;
   degraded: () => string[];
   status: () => Promise<StatusDto>;
   publishProposal: (proposal: ProposalRecord, hostExec?: unknown) => Promise<PublishResult>;

@@ -160,7 +160,8 @@ export async function searchEvidenceHybrid(
       };
     }
   }
-  if (vectorRequested && lane && laneUsable) {
+  // 词项为空（纯标点/空白）时不调用向量 lane，避免用无意义查询拉回不相关向量命中。
+  if (vectorRequested && lane && laneUsable && terms.length > 0) {
     try {
       const raw = await lane.search(nq.normalized, hybridLimit);
       const allowed = await buildVectorFilter(

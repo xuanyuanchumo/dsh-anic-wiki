@@ -45,6 +45,7 @@ import { createLlmAdapter } from "./llm-adapter";
 import { createWebFetcher } from "./web-adapter";
 import { createObservabilityRuntime } from "./observability-runtime";
 import { createProposalPublisher } from "./publisher";
+import { createSessionReviewService } from "./session-review-service";
 import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
 import { defaultSaveSessionRecord, hostVersion } from "./session-records";
@@ -264,6 +265,9 @@ export async function createRuntime(
     logger,
   });
 
+  const srOpts = { ctx, config: cfg, now, wiki, proposals, logger };
+  const sessionReview = createSessionReviewService(srOpts);
+
   const runtime: ToolRuntime = {
     version: PLUGIN_VERSION,
     config: cfg,
@@ -281,6 +285,7 @@ export async function createRuntime(
     jobs,
     governance,
     queue,
+    sessionReview,
     degraded: degradedNow,
     status,
     publishProposal,
@@ -306,11 +311,8 @@ export async function createRuntime(
 
   const disposers: Array<() => void> = [];
   const settingsResult = configureSettings(ctx, logger);
-  if (settingsResult.configured) {
-    disposers.push(settingsResult.dispose);
-  } else if (probe.present.settings) {
-    degraded.push("settings");
-  }
+  if (settingsResult.configured) disposers.push(settingsResult.dispose);
+  else if (probe.present.settings) degraded.push("settings");
   disposers.push(
     registerTools(ctx, buildTools(runtime), cfg.compat.legacyToolNames, logger, (report) => {
       if (report.ok) {

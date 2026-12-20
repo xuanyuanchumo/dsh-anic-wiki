@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.6] - 2026-12-20
+
+### Added
+
+- 2026-12-20 确定性会话复盘提案、PDF/DOCX 文档锚点与适用性/存储一致性边界加固（Issue #36，分支 `feature/ANIC-36-session-review-anchors-hardening`）：
+  - Phase 2A 确定性会话复盘（`host/session-review-service.ts` + `engines/session-review.ts` + `engines/session-review-proposal.ts` + `tools/compile-session-review.ts`）：经可选 `ctx.get("sessionQuery")` 只读 `listSessions()` / `filterEvents()`，仅消费已结束、非 subagent、`persisted!==false` 且有合法 `createdAt` 的会话（默认窗口 3、可配 2–20，每会话最近 14 条语义消息/最近 6 个有效问答轮次，单条截断 1600 字符）；纯确定性词项聚类（NFKC 小写、ASCII 词 + CJK 二元组、停用词过滤、共享词项 ≥3 且余弦 ≥0.45、同语言不同会话贪心合并），输出结构化候选 `problem/solution/evidenceSessionIds≥2(哈希)/applicability/confidence`；`awiki_compile({sessionReview:true, sessionWindow?})` 独立模式（混参/非布尔/窗口 1 或 21 均 `AW_BAD_REQUEST`），逐项 `proposals.save` 后复用 `publishProposal` 宿主审批；提案四态建议 `NEW/MERGE/UPDATE/IGNORE`（同 `originRef` pending/committed → IGNORE `duplicate_pending_or_committed`、同页同来源/适用性 → IGNORE `already_covered`、同页不同 → UPDATE、同库同语言标题/摘要共享 ≥2 词项 → MERGE ≤3 relatedPageIds），标题/正文行首 `#{1,6}` 与 `[[`/`]]` 中立化防注入，`validatePageDraft` 放行 `session:<16hex>` 来源引用；宿主缺失 `sessionQuery` → `available:false` + `host_session_query_missing`；不输出原始会话 ID，文本经 `redact(sanitizeUntrusted(...))`；`host-probe` `CAPABILITIES` 13→14 新增 `sessionQuery`（真实 DSH `0.3.0-rc.4` 探针确认可用，`sessionRecords` 仍缺失；`ctx.schedule` 经探针确认为用户会话级调度而非插件静默定时器，Phase 2D 仅记录结论）。
+  - Phase 2B PDF/DOCX 文档锚点（`core/document-anchors.ts` + `engines/import-text.ts` + `engines/import-service.ts` + `adapters/docx-builtin.ts`）：PDF 换页符 `\f` 转为 `## Page N` 标题（空页跳过但页号保持原页序，chunk `headingPath` 含 `H2 Page N`）；DOCX 非空块输出 `¶N <line>` 段落锚点，Markdown 标题行原样保留但占用段号；`wordXmlToStructuredText` 识别 `w:pStyle Heading1..6` / `w:outlineLvl 0..5` 转为 Markdown 标题，`extractDocxBuiltin` 使用结构化文本（旧 `wordXmlToText` 保留兼容）；`looksBinary` 在解码前拒绝含 NUL 或 >10% 控制字节的二进制文件（`AW_IMPORT_UNSUPPORTED`）。
+  - 边界与一致性修复：`normalizeIsoTimestamp` 改为正则 + 严格日历字段校验（拒绝 `2026-02-30`/`2026-13-01`/`25:00`/`+24:00`，无时区按 UTC，校验偏移与年份范围）；`inferQueryContext` 显式语言覆盖不同推断语言时清除推断版本；SemVer 子集 `^0`→`<1.0.0`、`^0.0`→`<0.1.0`、`^0.0.3`→`<0.0.4`，中间通配 `1.x.3` 非法；`normalizeTopicLabel` 补 NFKC；SQLite `indexHash` 改为按文档分组并统一 `canonicalSourceMeta`（`documents LEFT JOIN chunks`），修复既有与内存索引结构不一致（旧行非规范键序 `source_meta` 亦可一致复现）；`renderPageMarkdown` 先归一化正文（去前导空行、末尾单换行）再计算 `contentHash` 与序列化；`searchEvidenceHybrid` 词项为空（纯标点）时不调用词法/向量 lane。
+  - 测试与验证：新增 `tests/unit/session-review.test.ts`（10 项）、`tests/integration/session-review-flow.test.ts`（4 项，审批提交/lint/pending 幂等/宿主缺失降级/参数拒绝）、`tests/unit/document-anchors.test.ts`（4 项）、`tests/unit/hardening-0.2.6.test.ts`（8 项）；`caps.total` 断言与版本断言更新至 14 / 0.2.6；全量测试 60 文件 331 项通过 + 基准 1 项跳过（共 61 文件 / 332 项）；覆盖率 92.98/82.11/97.05/95.82；`dist/host.js` 458,670 B、`dist/host.d.ts` 40,665 B、`dist/client.js` 153,099 B（未触碰前端，保持阈值 153,600 B 内）；`pnpm run verify` 17 道门禁全绿；构建产物沙箱探针与隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针见宿主冒烟记录 §2.21。
+  - 文档：SRS 新增 FR-33（会话复盘提案生成）、FR-34（仅提案队列+人工审批+四态建议）、FR-35（隐私/预算/降级），修正 §1.2 范围与 §5 宿主基线至 0.3.0-rc.4；验收新增 UC-17；追溯矩阵 FR-01..FR-35；研究卷 07 Phase 2A/2B 落地与 Phase 2D 结论；数据设计 `session:<16hex>` 来源与 `origin=session_review`、`indexHash` 口径；宿主契约 `CAPABILITIES=14` 与 `sessionQuery` 适配；核心算法 §10.2、数学模型 §12.1/§12.3 与测试落点；同步测试计划、开发指南、README/文档中心与版本 0.2.6。
+
 ## [0.2.5] - 2026-12-20
 
 ### Added
