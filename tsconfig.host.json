@@ -28,6 +28,7 @@
     "src/stores/**/*.ts",
     "src/engines/**/*.ts",
     "src/host/**/*.ts",
+    "src/knowledge/**/*.ts",
     "src/tools/**/*.ts",
     "src/commands/**/*.ts"
   ]

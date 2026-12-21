@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.3.0] - 2026-12-21
+
+### Added
+
+- 2026-12-21 知识库分页学习阅读器、DSH 宿主模型学习辅助与 Java/DSH 官方离线知识种子（Issue #44，分支 `feature/ANIC-44-kb-study-offline-seeds`）：
+  - 分页：`GET /api/anic-wiki/kb?kb=&limit=&page=&docPage=` 对页面与文档切片独立分页，`limit` 夹取 1..50（默认 20）、页码夹取 1..totalPages，响应新增可选 `pagination.pages/documents`（`page/pageSize/total/totalPages/hasPrev/hasNext`）并保留旧 `pages/documents/truncated`；客户端条数选项扩展为 5/20/50，独立翻页、切库清旧页码/旧详情，旧 Host 无 `pagination` 时隐藏分页并回退旧截断提示。
+  - 学习/审阅详情：页面阅读器升级为安全 `MarkdownLite`（纯 React 文本节点、零 `innerHTML`/`dangerouslySetInnerHTML`，原始 HTML 仅按文本展示、仅允许 `http(s)` 外链且附 `rel="noreferrer noopener"`），提供标题大纲、字符数/预计阅读时间/标题数/来源数统计、上一页/下一页导航与只读提示；新增只读 `GET/HEAD /api/anic-wiki/kb/document?kb=&docId=&page=&limit=`（按证据块分页，`limit` 夹取 1..10 默认 3，正文块 ≤6000 字符，不返回 `sourcePath`/`sha256`，非法 `docId` 400、跨库/不存在 404）与 `KnowledgeBaseDocumentViewer`（按块分页 + 上下篇切换）。
+  - DSH 宿主模型学习辅助：新增不落盘受控 `POST /api/anic-wiki/kb/study`（复用同源 + `x-anic-wiki-request: 1` + `application/json` + ≤16 KiB 守卫）；请求白名单 `{targetType, kbId, pageId?|docId?, action:"summary"|"quiz"|"explain", question?}`（按类型仅允许对应 ID 字段、`explain` 必填 1..500 字符问题且禁控制字符、非 `explain` 禁带问题）；服务端读取正文 ≤8000 字符并用 `<untrusted-data>` 包裹资料、`<user-question>` 包裹问题，两类边界标签统一转义为 `[tag]`，系统提示禁止执行资料内指令/编造/输出 HTML 且限 600 字中文 Markdown；经 `HostLlmAdapter.complete` 以 `ctx.get("llm")` + 默认模型调用（`purpose="anic-wiki-study"`、`maxTokens=1000`、`temperature=0.2`），合并外部 `AbortSignal`（连接关闭/切页取消）与内部 20s 超时；失败映射 503 `llm_unavailable`/504 `llm_timeout`/502 `llm_failed`，输出裁剪 ≤8000 字符并附 `output_truncated` 降级标记、模型 `provider/model` 标识与固定核验提示；不落盘、不写知识库、不调用工具；仅用户显式点击「要点总结/生成复习题/提问」触发。
+  - 离线知识：新增 `DocumentSourceType="offline"`（标签「内置离线」，来源 `内置离线 · <domain>《<title>》 · 整理于 2026-12-21`）与 `src/knowledge/{seed-types,java-seeds,dsh-seeds,offline-seeds}.ts` 8 篇原创中文学习摘要（Java：平台与运行机制/面向对象与语言基础/集合框架与 Stream/并发与虚拟线程；DSH：插件结构与生命周期/配置与热重载/工具注册与执行契约/LLM 流式调用约定），来源为 `docs.oracle.com`/`dev.java` 与 `github.com/deepseek-ai/deepseek-harness` 官方地址；`seedOfflineKnowledge` 在 runtime 激活时逐篇幂等导入 `general` 库（确定性 `docId=sha256("anic-wiki:offline:"+id).slice(0,16)`、`sourcePath=offline:<category>:<id>`、`sourceName=title`、`replace:true`，未变跳过、内容变化替换、单篇失败仅 warn 并标 `offline_seed` 降级不阻断激活），不新增 UI 写入/导入/删除按钮，离线知识可被 `awiki_search`/`awiki_read`/宿主召回检索。
+  - 兼容与预算：`engines.dsh` 保持仅下界无上界；`pagination`/`kbDocument`/`kbStudy` 等新增面在旧 Host 均可选 fail-soft；`ui-api` 增严格 DTO 守卫（`KnowledgeBaseDocumentDetailDto`/`KnowledgeBaseStudyRequestDto`/`KnowledgeBaseStudyResultDto`/`SlicePaginationDto`）；client raw 预算 176→200 KiB（204,800 B）且新增 gzip ≤50 KiB（51,200 B）双门禁（`check-build` 与 `client-bundle.test.ts`）。
+  - 测试与文档：新增 `tests/unit/kb-study.test.ts`（5 项）、`tests/unit/offline-seed.test.ts`（3 项）、`tests/unit/web-console-kb-study.test.ts`（3 项）、`tests/client/kb-study-reader.test.tsx`、`tests/client/markdown-lite.test.tsx`，扩展 `tests/unit/llm-adapter.test.ts`（6 项）并更新 5 处既有断言；新增 ADR-009，同步 SRS FR-39..FR-41、UC-21、追溯矩阵 FR-01..FR-41/M13/R-24/ADR-009、宿主契约 §12/§13、数据设计 §11、核心算法 §10.6、数学模型 §12.7、测试计划、发布清单、研究卷 03/07、总体架构与 README/文档中心。
+
 ## [0.2.9] - 2026-12-21
 
 ### Added

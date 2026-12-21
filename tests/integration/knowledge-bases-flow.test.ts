@@ -284,7 +284,7 @@ describe("knowledge-base end-to-end flow", () => {
     expect(kbSummaries.find((k) => k.id === "experience")?.documents).toBe(2);
     expect(kbSummaries.find((k) => k.id === "project")?.documents).toBe(1);
     expect(kbSummaries.find((k) => k.id === "ops")?.pages).toBe(2);
-    expect(kbSummaries.find((k) => k.id === "general")?.documents).toBe(0);
+    expect(kbSummaries.find((k) => k.id === "general")?.documents).toBe(8);
     expect(
       (status.data as { knowledgeBaseConfig: { defaultWrite: string; recallScope: string[] } })
         .knowledgeBaseConfig,

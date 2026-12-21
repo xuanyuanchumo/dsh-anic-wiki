@@ -50,6 +50,7 @@ import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
 import { createHealthLoader } from "./console-health";
 import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
+import { seedOfflineKnowledge } from "./offline-seed";
 import { createWorkspaceResolver } from "./session-workspace";
 import {
   createRuntimeCleanup,
@@ -217,6 +218,9 @@ export async function createRuntime(
       },
     });
 
+    const seedStats = await seedOfflineKnowledge({ importer, logger });
+    if (seedStats.failed > 0 && !degraded.includes("offline_seed")) degraded.push("offline_seed");
+
     const queue = new CaptureQueue({
       queue: queueStore,
       proposals,
@@ -281,6 +285,8 @@ export async function createRuntime(
         degraded: degradedNow,
       }),
       degraded: degradedNow,
+      llm,
+      now,
       logger,
     });
     const srOpts = { ctx, config: cfg, now, wiki, proposals, logger };

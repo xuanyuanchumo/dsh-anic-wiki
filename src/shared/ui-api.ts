@@ -22,10 +22,13 @@ export {
   isFeedbackResultDto,
   isHealthOverviewDto,
   isKnowledgeBaseDetailDto,
+  isKnowledgeBaseDocumentDetailDto,
   isKnowledgeBasePageDetailDto,
   isModelSwitchResultDto,
   isSettingsDto,
+  isSlicePaginationDto,
 } from "./console-guards";
+export { isKnowledgeBaseStudyResultDto } from "./kb-study";
 
 const RECALL_ROUTES = new Set(["evidence", "wiki", "both", "none"]);
 const DROPPED_PLANES = new Set(["wiki", "evidence", "both"]);

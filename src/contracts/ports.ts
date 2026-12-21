@@ -8,7 +8,7 @@
 import type { ActivityEvent } from "./events";
 import type { AppliesTo } from "../shared/applicability";
 
-export type DocumentSourceType = "file" | "web" | "workspace_scan" | "session_review";
+export type DocumentSourceType = "file" | "web" | "workspace_scan" | "session_review" | "offline";
 
 export interface DocumentSourceMeta {
   sourceUrl?: string;

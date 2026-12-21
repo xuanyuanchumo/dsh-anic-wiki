@@ -332,4 +332,40 @@ describe("host llm adapter", () => {
       }),
     ).toEqual({ ok: false, reason: "llm_unavailable" });
   });
+
+  it("forwards purpose and merges external abort signal with internal timeout", async () => {
+    const { adapter, calls } = makeAdapter((options) => {
+      return (async function* () {
+        yield { type: "text-delta", index: 0, text: "partial" };
+        await new Promise<void>((resolve) => {
+          options.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        yield { type: "block-end", index: 0, text: "never" };
+      })();
+    });
+    const ac = new AbortController();
+    const pending = adapter.complete({
+      system: "s",
+      user: "u",
+      purpose: "anic-wiki-study",
+      signal: ac.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    ac.abort();
+    expect(await pending).toEqual({ ok: false, reason: "llm_aborted" });
+    expect(calls[0]?.options.purpose).toBe("anic-wiki-study");
+    expect(calls[0]?.options.signal).toBeInstanceOf(AbortSignal);
+
+    const pre = new AbortController();
+    pre.abort();
+    expect(
+      await adapter.complete({
+        system: "s",
+        user: "u",
+        purpose: "anic-wiki-study",
+        signal: pre.signal,
+      }),
+    ).toEqual({ ok: false, reason: "llm_aborted" });
+    expect(calls).toHaveLength(1);
+  });
 });

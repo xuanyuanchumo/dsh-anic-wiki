@@ -1,0 +1,169 @@
+/* 知识学习阅读器样式：安全 Markdown 正文、宿主模型学习辅助与文档分块阅读（与 kb-panel 主样式拆分保持单文件 ≤400 行）。 */
+.markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  min-width: 0;
+}
+.mdH2,
+.mdH3,
+.mdH4 {
+  margin: 4px 0 0;
+  font-weight: 680;
+  line-height: 1.35;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  scroll-margin-top: 12px;
+}
+.mdH2 {
+  font-size: 17px;
+}
+.mdH3 {
+  font-size: 15px;
+}
+.mdH4 {
+  font-size: 13px;
+}
+.mdP {
+  margin: 0;
+}
+.mdList {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mdCode {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+.mdPre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.mdQuote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--dsw-alias-border-l2, #d0d7de);
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+.mdQuote p {
+  margin: 0;
+}
+.mdHr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+}
+.study {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  min-width: 0;
+}
+.studyHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.studyTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 680;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.studyActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.studyForm {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.studyLabel {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+.studyInputRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.studyInputRow input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.studyResult {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  min-width: 0;
+}
+.studyResultMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.studyNotice {
+  margin: 0;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+.docChunks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.docChunk {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  min-width: 0;
+}
+.docChunkHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.docChunkHeading {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  overflow-wrap: anywhere;
+}

@@ -10,6 +10,7 @@ export const DOCUMENT_SOURCE_TYPES: readonly DocumentSourceType[] = [
   "web",
   "workspace_scan",
   "session_review",
+  "offline",
 ];
 
 /** 来源类型的简短中文标签（UI 徽标/筛选项统一文案，不暴露路径或元数据）。 */
@@ -18,6 +19,7 @@ export const DOCUMENT_SOURCE_LABELS: Readonly<Record<DocumentSourceType, string>
   web: "网页",
   workspace_scan: "工作区基线",
   session_review: "会话复盘",
+  offline: "内置离线",
 };
 
 export function documentSourceTypeLabel(value: DocumentSourceType | undefined): string {
@@ -101,5 +103,11 @@ export function describeDocumentSource(
     return `工作区基线 ${name}${meta?.workspaceHash ? `（${meta.workspaceHash.slice(0, 12)}）` : ""}`;
   }
   if (type === "session_review") return "会话复盘候选";
+  if (type === "offline") {
+    const domain = meta?.siteDomain || "官方资料";
+    const title = meta?.pageTitle ? `《${meta.pageTitle}》` : "";
+    const captured = meta?.capturedAt || meta?.fetchedAt;
+    return `内置离线 · ${domain}${title}${captured ? ` · 整理于 ${captured.slice(0, 10)}` : ""}`;
+  }
   return "本地文件";
 }

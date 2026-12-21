@@ -1,9 +1,9 @@
 /**
- * Web UI API 路由（/api/anic-wiki/*）：读取知识库视图 + 受控写入设置/模型/反馈。
- * 职责：GET/HEAD status/search/recall/proposals/kb/settings/feedback；POST config/model/feedback（同源头、JSON 上限、白名单校验）。
- * 边界：内容写入/审批/删除仍不暴露；Origin/second-site 跨站拒绝；写入要求自定义头；错误统一 JSON（不含栈/绝对路径）。
- * 失败模式：服务缺失 503；未知子路由 404；方法不符 405；跨站 403；过大请求体 413。
- * 质量属性：SEC-01/03、OBS-05、COMPAT-02、EXT-03、FR-28、FR-31。
+ * Web UI API 路由（/api/anic-wiki/*）：读取知识库视图 + 受控写入设置/模型/反馈/学习辅助。
+ * 职责：GET/HEAD status/search/recall/proposals/kb/settings/feedback；POST config/model/feedback/kb/study（同源头、JSON 上限、白名单校验）。
+ * 边界：内容写入/审批/删除仍不暴露；学习辅助只读调用宿主模型、不落盘；跨站拒绝；写与模型路由要求自定义头；错误统一 JSON。
+ * 失败模式：服务缺失 503；未知子路由 404；方法不符 405；跨站 403；过大请求体 413；模型超时 504 / 失败 502。
+ * 质量属性：SEC-01/03、OBS-05、COMPAT-02、EXT-03、FR-28、FR-31、FR-41。
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
@@ -17,8 +17,7 @@ import type {
   FeedbackListDto,
   FeedbackResultDto,
   HealthOverviewDto,
-  KnowledgeBaseDetailDto,
-  KnowledgeBasePageDetailDto,
+  KnowledgeBaseStudyResultDto,
   ModelSwitchResultDto,
   ProposalDto,
   RecallTraceDto,
@@ -36,8 +35,10 @@ import { BUILTIN_KNOWLEDGE_BASES, normalizeKnowledgeBaseId } from "../shared/kno
 import { isDocumentSourceType } from "../shared/document-source";
 import type { DocumentSourceType } from "../contracts/ports";
 import { header, readJsonBody } from "./web-body";
+import { handleKbReadRoute, type KbReadServices } from "./web-routes-kb";
+import { KNOWN_ERROR_STATUS, errorCode, mapErrorStatus } from "./web-errors";
 
-export interface UiDataServices {
+export interface UiDataServices extends KbReadServices {
   status(): Promise<StatusDto>;
   search(
     query: string,
@@ -47,10 +48,8 @@ export interface UiDataServices {
   ): Promise<SearchResultDto>;
   recall(limit: number): Promise<RecallTraceDto>;
   proposals(limit: number): Promise<ProposalDto>;
-  /** 单知识库详情（页面/文档清单，不暴露本地路径）；缺失时返回 503。 */
-  kb?(kbId: string, limit: number): Promise<KnowledgeBaseDetailDto>;
-  /** 单页只读正文（/kb/page?kb=&pageId=）；缺失时返回 503。 */
-  kbPage?(kbId: string, pageId: string): Promise<KnowledgeBasePageDetailDto>;
+  /** 学习辅助（POST /kb/study）：按需调用宿主默认模型，只读不落盘；缺失时返回 503 llm_unavailable。 */
+  kbStudy?(body: unknown, signal?: AbortSignal): Promise<KnowledgeBaseStudyResultDto>;
   /** 健康巡检只读总览（/health?kb=，缺省/all=全部）；缺失时返回 503 health_unavailable。 */
   health?(kbId?: string): Promise<HealthOverviewDto>;
   /** 生效配置 + 模型目录/默认模型 + 可写性；缺失时返回 503。 */
@@ -76,7 +75,23 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "no-referrer",
   "Content-Type": "application/json; charset=utf-8",
 };
-const WRITE_ROUTES = new Set(["/config", "/model", "/feedback"]);
+const POST_ROUTES = new Set(["/config", "/model", "/feedback", "/kb/study"]);
+
+function createRequestAbort(res: ServerResponse): {
+  signal?: AbortSignal;
+  cleanup: () => void;
+} {
+  if (typeof res.on !== "function") return { cleanup: () => undefined };
+  const controller = new AbortController();
+  const onClose = (): void => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.on("close", onClose);
+  return {
+    signal: controller.signal,
+    cleanup: () => res.off?.("close", onClose),
+  };
+}
 
 function sendJson(
   res: ServerResponse,
@@ -111,44 +126,6 @@ export function isCrossSite(req: IncomingMessage): boolean {
     }
   }
   return false;
-}
-function errorCode(err: unknown): string {
-  const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(code) ? code : "unavailable";
-}
-
-const KNOWN_ERROR_STATUS: Readonly<Record<string, number>> = {
-  unknown_kb: 400,
-  invalid_page_id: 400,
-  page_not_found: 404,
-  kb_in_use: 400,
-  invalid_patch: 400,
-  bad_request: 400,
-  invalid_body: 400,
-  invalid_json: 400,
-  empty_body: 400,
-  empty_patch: 400,
-  settings_rejected: 400,
-  settings_readonly: 403,
-  settings_conflict: 409,
-  model_unknown: 400,
-  model_switch_unavailable: 503,
-  model_unavailable: 503,
-  settings_unavailable: 503,
-  feedback_unavailable: 503,
-  health_unavailable: 503,
-};
-function mapErrorStatus(err: unknown): number {
-  const code = errorCode(err);
-  const mapped = KNOWN_ERROR_STATUS[code];
-  if (mapped !== undefined) return mapped;
-  const status = (err as { status?: unknown } | null)?.status;
-  if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) {
-    return status;
-  }
-  if (code === "AW_BAD_REQUEST") return 400;
-  if (code === "AW_NOT_FOUND") return 404;
-  return 503;
 }
 export function createUiHandler(
   services: UiDataServices,
@@ -214,7 +191,7 @@ export function createUiHandler(
       return;
     }
 
-    if (WRITE_ROUTES.has(sub)) {
+    if (POST_ROUTES.has(sub)) {
       if (method !== "POST") {
         const allow = sub === "/feedback" ? "GET, HEAD, POST" : "POST";
         sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: allow });
@@ -244,6 +221,19 @@ export function createUiHandler(
             return;
           }
           sendJson(res, 200, await services.switchModel(body.value));
+          return;
+        }
+        if (sub === "/kb/study") {
+          if (!services.kbStudy) {
+            sendJson(res, 503, { error: "llm_unavailable" });
+            return;
+          }
+          const abort = createRequestAbort(res);
+          try {
+            sendJson(res, 200, await services.kbStudy(body.value, abort.signal));
+          } finally {
+            abort.cleanup();
+          }
           return;
         }
         if (!services.feedback) {
@@ -317,36 +307,16 @@ export function createUiHandler(
         sendJson(res, 200, await services.health(parsedKb.kb), headOnly);
         return;
       }
-      if (sub === "/kb/page") {
-        const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
-        if (!parsedKb.kb || parsedKb.invalid) {
-          sendJson(res, 400, { error: "unknown_kb" }, headOnly);
-          return;
-        }
-        const pageId = (url.searchParams.get("pageId") ?? "").trim();
-        if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) {
-          sendJson(res, 400, { error: "invalid_page_id" }, headOnly);
-          return;
-        }
-        if (!services.kbPage) {
-          sendJson(res, 503, { error: "unavailable" }, headOnly);
-          return;
-        }
-        sendJson(res, 200, await services.kbPage(parsedKb.kb, pageId), headOnly);
-        return;
-      }
-      if (sub === "/kb") {
-        const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
-        if (!parsedKb.kb || parsedKb.invalid) {
-          sendJson(res, 400, { error: "unknown_kb" }, headOnly);
-          return;
-        }
-        if (!services.kb) {
-          sendJson(res, 503, { error: "unavailable" }, headOnly);
-          return;
-        }
-        const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
-        sendJson(res, 200, await services.kb(parsedKb.kb, limit), headOnly);
+      if (sub === "/kb" || sub === "/kb/page" || sub === "/kb/document") {
+        await handleKbReadRoute({
+          sub,
+          url,
+          headOnly,
+          res,
+          services,
+          knownKbIds: readKnownKbIds,
+          sendJson,
+        });
         return;
       }
       if (sub === "/settings") {
@@ -372,6 +342,11 @@ export function createUiHandler(
                 ? "not_found"
                 : "bad_request";
         sendJson(res, status, { error: outCode }, headOnly);
+        return;
+      }
+      const code = errorCode(err);
+      if (KNOWN_ERROR_STATUS[code] === status && status >= 500) {
+        sendJson(res, status, { error: code }, headOnly);
         return;
       }
       sendJson(res, 503, { error: "unavailable" }, headOnly);

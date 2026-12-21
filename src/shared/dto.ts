@@ -11,9 +11,19 @@ import type {
   KnowledgeBaseSummaryDto,
 } from "./knowledge-bases";
 import type { AppliesTo, QueryContext } from "./applicability";
+import type { SlicePaginationDto } from "./kb-dto";
 import type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
 
 export type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
+export type {
+  KnowledgeBaseDocumentChunkDto,
+  KnowledgeBaseDocumentDetailDto,
+  KnowledgeBaseStudyAction,
+  KnowledgeBaseStudyRequestDto,
+  KnowledgeBaseStudyResultDto,
+  KnowledgeBaseStudyTarget,
+  SlicePaginationDto,
+} from "./kb-dto";
 
 export interface SearchItemDto {
   docId: string;
@@ -152,6 +162,11 @@ export interface KnowledgeBaseDetailDto {
   documents: KnowledgeBaseDocumentItemDto[];
   truncated: boolean;
   degraded: string[];
+  /** 页面/文档独立分页元数据；旧 Host 可缺省，客户端缺省时隐藏分页控件。 */
+  pagination?: {
+    pages: SlicePaginationDto;
+    documents: SlicePaginationDto;
+  };
 }
 
 /** 只读页面详情（/kb/page?kb=&pageId=）：正文截断到 20000 字符，不含 sourcePath。 */
@@ -339,6 +354,8 @@ export const UI_ROUTES = {
   proposals: "/proposals",
   kb: "/kb",
   kbPage: "/kb/page",
+  kbDocument: "/kb/document",
+  kbStudy: "/kb/study",
   health: "/health",
   settings: "/settings",
   config: "/config",
@@ -354,7 +371,7 @@ export type UiReadRoute =
   | "kb"
   | "health"
   | "settings";
-export type UiWriteRoute = "config" | "model" | "feedback";
+export type UiWriteRoute = "config" | "model" | "feedback" | "kbStudy";
 export type UiRoute = keyof typeof UI_ROUTES;
 
 export interface UiApiErrorDto {

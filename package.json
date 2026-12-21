@@ -1,6 +1,6 @@
 {
   "name": "dsh-anic-wiki",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "description": "DSH 插件：能引用原文的证据检索 + 会积累的编译 Wiki（本地、零运行时依赖、可降级、只读 React 工作台）",
   "keywords": [
     "deepseek-harness",

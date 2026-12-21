@@ -12,11 +12,14 @@ import type {
   HealthOverviewDto,
   HealthStaleReasonDto,
   KnowledgeBaseDetailDto,
+  KnowledgeBaseDocumentDetailDto,
   KnowledgeBasePageDetailDto,
   KnowledgeBaseSummaryDto,
   ModelSwitchResultDto,
   SettingsDto,
+  SlicePaginationDto,
 } from "./dto";
+import { isDocumentSourceType } from "./document-source";
 import {
   FEEDBACK_KINDS,
   KB_CAPTURE_MODES,
@@ -45,12 +48,41 @@ export function isKbSummary(v: unknown): v is KnowledgeBaseSummaryDto {
   );
 }
 
+export function isSlicePaginationDto(v: unknown): v is SlicePaginationDto {
+  return (
+    isObj(v) &&
+    isNum(v.page) &&
+    Number.isInteger(v.page) &&
+    v.page >= 1 &&
+    isNum(v.pageSize) &&
+    Number.isInteger(v.pageSize) &&
+    v.pageSize >= 1 &&
+    isNum(v.total) &&
+    Number.isInteger(v.total) &&
+    v.total >= 0 &&
+    isNum(v.totalPages) &&
+    Number.isInteger(v.totalPages) &&
+    v.totalPages >= 1 &&
+    typeof v.hasPrev === "boolean" &&
+    typeof v.hasNext === "boolean"
+  );
+}
+
 export function isKnowledgeBaseDetailDto(v: unknown): v is KnowledgeBaseDetailDto {
   if (!isObj(v) || !isKbSummary(v.kb)) return false;
   if (typeof v.isDefaultWrite !== "boolean" || typeof v.inRecallScope !== "boolean") return false;
   if (typeof v.recallScopeAll !== "boolean" || typeof v.truncated !== "boolean") return false;
   if (!isStrArray(v.degraded)) return false;
   if (!Array.isArray(v.pages) || !Array.isArray(v.documents)) return false;
+  if (v.pagination !== undefined) {
+    if (
+      !isObj(v.pagination) ||
+      !isSlicePaginationDto(v.pagination.pages) ||
+      !isSlicePaginationDto(v.pagination.documents)
+    ) {
+      return false;
+    }
+  }
   const pagesOk = v.pages.every(
     (p) =>
       isObj(p) &&
@@ -68,9 +100,33 @@ export function isKnowledgeBaseDetailDto(v: unknown): v is KnowledgeBaseDetailDt
       isStr(d.docId) &&
       isStr(d.sourceName) &&
       isNum(d.chunkCount) &&
-      isStr(d.importedAt),
+      isStr(d.importedAt) &&
+      (d.sourceType === undefined || isDocumentSourceType(d.sourceType)),
   );
   return pagesOk && docsOk;
+}
+
+export function isKnowledgeBaseDocumentDetailDto(v: unknown): v is KnowledgeBaseDocumentDetailDto {
+  if (!isObj(v) || !isSlicePaginationDto(v.pagination)) return false;
+  if (
+    !isStr(v.kbId) ||
+    !isStr(v.docId) ||
+    !isStr(v.title) ||
+    !isStr(v.sourceName) ||
+    !isDocumentSourceType(v.sourceType) ||
+    !isStr(v.sourceLabel) ||
+    !isStr(v.importedAt) ||
+    !isNum(v.chunkCount) ||
+    !isNum(v.totalChars) ||
+    !isStrArray(v.degraded) ||
+    !Array.isArray(v.chunks)
+  ) {
+    return false;
+  }
+  return v.chunks.every(
+    (c) =>
+      isObj(c) && isNum(c.chunkId) && isNum(c.ordinal) && isStr(c.headingPath) && isStr(c.content),
+  );
 }
 
 export function isKnowledgeBasePageDetailDto(v: unknown): v is KnowledgeBasePageDetailDto {

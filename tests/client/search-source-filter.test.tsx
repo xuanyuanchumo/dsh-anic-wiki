@@ -94,6 +94,7 @@ describe("search source-type filter and labels", () => {
       "web",
       "workspace_scan",
       "session_review",
+      "offline",
     ]);
     fireEvent.change(screen.getByLabelText("检索证据"), { target: { value: "证据" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
