@@ -50,6 +50,7 @@ import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
 import { createHealthLoader } from "./console-health";
 import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
+import { createWorkspaceResolver } from "./session-workspace";
 import { defaultSaveSessionRecord, hostVersion } from "./session-records";
 import { buildTools, registerTools } from "../tools";
 import { PLUGIN_VERSION } from "../version";
@@ -107,6 +108,7 @@ export async function createRuntime(
       ? path.resolve(env.DSH_HOME)
       : path.join(os.homedir(), ".dsh");
   const guard = new FileGuard(Array.from(new Set([paths.home, cwd, os.homedir(), dshHome])));
+  const workspaceResolver = createWorkspaceResolver(guard, cwd);
   await guard.ensureDir(paths.home);
 
   // 证据索引：优先 SQLite FTS5，失败回退内存并显式标记 degraded
@@ -263,7 +265,7 @@ export async function createRuntime(
     health: createHealthLoader({
       listPages: () => wiki.listPages(),
       now,
-      probeBaseline: () => probeWorkspaceBaseline(importer, index),
+      probeBaseline: () => probeWorkspaceBaseline(importer, index, workspaceResolver.currentDir()),
       degraded: degradedNow,
     }),
     degraded: degradedNow,
@@ -289,6 +291,7 @@ export async function createRuntime(
     governance,
     queue,
     sessionReview,
+    resolveWorkspaceDir: workspaceResolver.resolve,
     degraded: degradedNow,
     status,
     publishProposal,
@@ -339,7 +342,6 @@ export async function createRuntime(
     logger,
   );
   if (sessionEventDispose) disposers.push(sessionEventDispose);
-
   const systemPrompt = getService(ctx, "systemPrompt");
   if (systemPrompt && typeof systemPrompt.context === "function") {
     try {
@@ -355,7 +357,6 @@ export async function createRuntime(
       );
     }
   }
-
   const uiDisposer = mountRuntimeUiRoutes({
     ctx,
     logger,
@@ -369,7 +370,6 @@ export async function createRuntime(
     consoleService,
   });
   if (uiDisposer) disposers.push(uiDisposer);
-
   // 宿主卸载释放由 index.apply 返回的清理函数（Cordis effect）负责；直接调用 createRuntime 的调用方使用 handle.dispose。
   const cleanup = async (): Promise<void> => {
     await session.dispose().catch(() => undefined);

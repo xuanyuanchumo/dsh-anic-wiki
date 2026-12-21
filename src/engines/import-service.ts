@@ -80,6 +80,8 @@ export class ImportService {
     format?: ImportFormat;
     replace?: boolean;
     kbId?: string;
+    /** 本次调用的工作区根（优先于 deps.workspaceDir / process.cwd）；相对路径按此解析。 */
+    workspaceDir?: string;
   }): Promise<ImportPlan> {
     const kbId = resolveImportKbId(this.deps.config, input.kbId);
     const format = detectFormat(input.format ?? "auto", input.path);
@@ -97,7 +99,7 @@ export class ImportService {
     // 相对路径按当前工作区解析（工具契约：相对当前工作目录），绝对路径交由 FileGuard 校验
     const requestedPath = path.isAbsolute(input.path)
       ? input.path
-      : path.resolve(this.deps.workspaceDir ?? process.cwd(), input.path);
+      : path.resolve(input.workspaceDir ?? this.deps.workspaceDir ?? process.cwd(), input.path);
     const { realPath } = await this.deps.guard.resolveReadable(requestedPath, {
       maxBytes: this.deps.config.evidence.maxSourceBytes,
     });
@@ -187,10 +189,12 @@ export class ImportService {
   }
 
   /** 扫描当前工作区生成 workspace_scan 事实基线证据计划（默认落 project 库，仍走正常编译审批）。 */
-  async planWorkspaceBaseline(): Promise<{ plan: ImportPlan; baseline: WorkspaceBaseline }> {
+  async planWorkspaceBaseline(
+    options: { workspaceDir?: string } = {},
+  ): Promise<{ plan: ImportPlan; baseline: WorkspaceBaseline }> {
     const baseline = await scanWorkspaceBaseline(
       this.deps.guard,
-      this.deps.workspaceDir ?? process.cwd(),
+      options.workspaceDir ?? this.deps.workspaceDir ?? process.cwd(),
       this.deps.now().toISOString(),
     );
     const plan = await this.planSyntheticImport({
@@ -207,11 +211,11 @@ export class ImportService {
   }
 
   /** 只读探测当前工作区基线（不导入、不抛错；无可用工作区或扫描失败返回 undefined）。 */
-  async peekWorkspaceBaseline(): Promise<WorkspaceBaseline | undefined> {
+  async peekWorkspaceBaseline(workspaceDir?: string): Promise<WorkspaceBaseline | undefined> {
     try {
       return await scanWorkspaceBaseline(
         this.deps.guard,
-        this.deps.workspaceDir ?? process.cwd(),
+        workspaceDir ?? this.deps.workspaceDir ?? process.cwd(),
         this.deps.now().toISOString(),
       );
     } catch {
@@ -344,6 +348,7 @@ export class ImportService {
     format?: ImportFormat;
     replace?: boolean;
     kbId?: string;
+    workspaceDir?: string;
   }): Promise<ImportResult> {
     const plan = await this.planImport(input);
     if (plan.kind === "unchanged") return plan.result;

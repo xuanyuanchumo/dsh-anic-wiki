@@ -23,6 +23,7 @@ import type { HostProbeResult } from "../host/host-probe";
 import type { HostLogger } from "../host/ctx-get";
 import type { JobsAdapter } from "../host/jobs-adapter";
 import type { SessionReviewRunner } from "../host/session-review-service";
+import type { WorkspaceRootResolution } from "../host/session-workspace";
 
 export interface PublishResult {
   status: "committed" | "denied" | "pending" | "unavailable";
@@ -50,6 +51,8 @@ export interface ToolRuntime {
   governance: GovernanceEngine;
   queue: CaptureQueue;
   sessionReview: SessionReviewRunner;
+  /** 解析当前工具执行对应的会话工作区根（exec.agent.session.header.cwd → 默认 cwd）。 */
+  resolveWorkspaceDir: (exec?: unknown) => Promise<WorkspaceRootResolution>;
   degraded: () => string[];
   status: () => Promise<StatusDto>;
   publishProposal: (proposal: ProposalRecord, hostExec?: unknown) => Promise<PublishResult>;

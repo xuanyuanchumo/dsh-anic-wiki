@@ -6,7 +6,7 @@
 import type { WorkspaceBaselineProbe } from "../engines/health";
 
 export interface BaselineImporterLike {
-  peekWorkspaceBaseline(): Promise<
+  peekWorkspaceBaseline(workspaceDir?: string): Promise<
     | {
         docId: string;
         workspaceHash: string;
@@ -24,9 +24,10 @@ export interface BaselineIndexLike {
 export async function probeWorkspaceBaseline(
   importer: BaselineImporterLike,
   index: BaselineIndexLike,
+  workspaceDir?: string,
 ): Promise<WorkspaceBaselineProbe | undefined> {
   try {
-    const baseline = await importer.peekWorkspaceBaseline();
+    const baseline = await importer.peekWorkspaceBaseline(workspaceDir);
     if (!baseline) return undefined;
     const indexed = await index.getDocument(baseline.docId).catch(() => undefined);
     const meta =

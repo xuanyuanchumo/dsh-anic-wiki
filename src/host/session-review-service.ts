@@ -13,6 +13,7 @@ import type { ProposalStore } from "../stores/proposal-store";
 import type { WikiStore } from "../contracts/ports";
 import type { HostLogger } from "./ctx-get";
 import { getService } from "./ctx-get";
+import path from "node:path";
 import { sha256Hex } from "../core/hash";
 import { truncateSafe } from "../core/sanitize";
 import {
@@ -55,6 +56,10 @@ export interface SessionReviewResult {
   available: boolean;
   degradedReasons: string[];
   sessionWindow: number;
+  /** 是否按当前会话工作区限定复盘范围（宿主缺少 cwd 时 false，保持全量兼容）。 */
+  workspaceScoped: boolean;
+  /** 因 header.cwd 与当前会话工作区不一致而排除的已结束会话数。 */
+  sessionsExcludedByWorkspace: number;
   sessionsScanned: number;
   sessionsUsed: number;
   turnsConsidered: number;
@@ -65,7 +70,12 @@ export interface SessionReviewResult {
 }
 
 export interface SessionReviewRunner {
-  generate(opts?: { sessionWindow?: number; maxCandidates?: number }): Promise<SessionReviewResult>;
+  generate(opts?: {
+    sessionWindow?: number;
+    maxCandidates?: number;
+    /** 当前会话工作区根；仅排除声明了不同 header.cwd 的会话，缺 cwd 的历史会话保留兼容。 */
+    workspaceDir?: string;
+  }): Promise<SessionReviewResult>;
 }
 
 export interface SessionReviewServiceDeps {
@@ -83,9 +93,20 @@ interface HostSessionQuery {
 }
 
 interface HostSessionRecord {
-  header?: { id?: unknown; createdAt?: unknown; origin?: unknown };
+  header?: {
+    id?: unknown;
+    createdAt?: unknown;
+    origin?: unknown;
+    cwd?: unknown;
+    delegationDepth?: unknown;
+  };
   live?: unknown;
   persisted?: unknown;
+}
+
+function workspaceKey(dir: string): string {
+  const normalized = path.resolve(dir.trim());
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 function clampWindow(raw: number | undefined): number {
@@ -93,13 +114,17 @@ function clampWindow(raw: number | undefined): number {
   return Math.max(REVIEW_SESSION_WINDOW_MIN, Math.min(REVIEW_SESSION_WINDOW_MAX, Math.floor(raw)));
 }
 
-function eligibleSession(record: unknown): { id: string; createdAt: number } | undefined {
+function classifySession(
+  record: unknown,
+  scopeKey?: string,
+): { id: string; createdAt: number } | "workspace_mismatch" | undefined {
   if (!record || typeof record !== "object") return undefined;
   const rec = record as HostSessionRecord;
   if (rec.live === true || rec.persisted === false) return undefined;
   const id = rec.header?.id;
   const createdAt = rec.header?.createdAt;
   const origin = typeof rec.header?.origin === "string" ? rec.header.origin : "";
+  const depth = rec.header?.delegationDepth;
   if (
     typeof id !== "string" ||
     !id ||
@@ -111,6 +136,12 @@ function eligibleSession(record: unknown): { id: string; createdAt: number } | u
   const originLower = origin.toLowerCase();
   // 排除 subagent 与 side 辅助会话；rewind 分支会话属于独立用户会话，保持可用
   if (originLower === "subagent" || originLower === "side") return undefined;
+  // 历史子会话可能缺少 origin，但 delegationDepth>0 明确表示子代理委派
+  if (typeof depth === "number" && Number.isFinite(depth) && depth > 0) return undefined;
+  const cwd = rec.header?.cwd;
+  if (scopeKey && typeof cwd === "string" && cwd.trim() !== "") {
+    if (workspaceKey(cwd) !== scopeKey) return "workspace_mismatch";
+  }
   return { id, createdAt };
 }
 
@@ -141,10 +172,16 @@ export function createSessionReviewService(deps: SessionReviewServiceDeps): Sess
       const sessionWindow = clampWindow(opts.sessionWindow);
       const degradedReasons: string[] = ["deterministic_only"];
       if (config.compilation.llm.enabled) degradedReasons.push("llm_unavailable");
+      const scopeKey =
+        typeof opts.workspaceDir === "string" && opts.workspaceDir.trim() !== ""
+          ? workspaceKey(opts.workspaceDir)
+          : undefined;
       const base: SessionReviewResult = {
         available: false,
         degradedReasons,
         sessionWindow,
+        workspaceScoped: scopeKey !== undefined,
+        sessionsExcludedByWorkspace: 0,
         sessionsScanned: 0,
         sessionsUsed: 0,
         turnsConsidered: 0,
@@ -176,10 +213,15 @@ export function createSessionReviewService(deps: SessionReviewServiceDeps): Sess
         degradedReasons.push("session_list_invalid");
         return base;
       }
-      const eligible = rawSessions
-        .map(eligibleSession)
-        .filter((s): s is { id: string; createdAt: number } => s !== undefined)
-        .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const eligible: Array<{ id: string; createdAt: number }> = [];
+      for (const record of rawSessions) {
+        const classified = classifySession(record, scopeKey);
+        if (classified === "workspace_mismatch") base.sessionsExcludedByWorkspace += 1;
+        else if (classified) eligible.push(classified);
+      }
+      eligible.sort(
+        (a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
       base.sessionsScanned = eligible.length;
       const selected = eligible.slice(0, sessionWindow);
       const digests: ReviewSessionDigest[] = [];

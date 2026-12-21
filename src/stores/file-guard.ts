@@ -28,6 +28,13 @@ export class FileGuard {
     this.roots = roots.map((r) => path.resolve(r));
   }
 
+  /** 追加只读允许根（仅由宿主会话 cwd 的真实目录经 resolver 调用；单调扩展、去重）。 */
+  addRoot(root: string): void {
+    if (!path.isAbsolute(root)) return;
+    const abs = path.resolve(root);
+    if (!this.roots.includes(abs)) this.roots.push(abs);
+  }
+
   isInside(target: string, base: string): boolean {
     const rel = path.relative(base, target);
     return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
