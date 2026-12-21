@@ -75,11 +75,11 @@ export function optBool(obj: Record<string, unknown>, key: string, fallback: boo
 
 export function toErrorEnvelope(err: unknown): ToolEnvelope {
   if (err instanceof DomainError) {
-    return failEnvelope(err.code, err.message, err.fix);
+    return failEnvelope(err.code, err.message, err.fix, undefined, err.code === "AW_DEGRADED");
   }
   const d = asDomainError(err);
   const text = d.message.length > 240 ? `${d.message.slice(0, 240)}…` : d.message;
-  return failEnvelope(d.code, text, d.fix);
+  return failEnvelope(d.code, text, d.fix, undefined, d.code === "AW_DEGRADED");
 }
 
 export async function guarded(fn: () => Promise<ToolEnvelope>): Promise<ToolEnvelope> {

@@ -11,6 +11,7 @@ import { validateAppliesTo } from "../shared/applicability";
 import { PAGE_TYPES } from "../engines/compiler-validation";
 import { collectBaselineAffectedPages } from "../engines/health";
 import { makeTool, type ToolRuntime } from "./types";
+import { signalOf } from "../host/runtime-lifecycle";
 import { asObject, guarded, optBool, optStr } from "./validate";
 import { optToolKb } from "./kb";
 import { runSessionReviewCompile } from "./compile-session-review";
@@ -131,6 +132,7 @@ export function createCompileTool(rt: ToolRuntime) {
     (raw, exec) =>
       guarded(async () => {
         const args = raw === undefined ? {} : asObject(raw);
+        const signal = signalOf(exec);
         if (optBool(args, "sessionReview", false)) {
           return runSessionReviewCompile(rt, args, exec);
         }
@@ -158,7 +160,9 @@ export function createCompileTool(rt: ToolRuntime) {
             .getDocument(prepared.baseline.docId)
             .catch(() => undefined);
           const imported =
-            plan.kind === "unchanged" ? plan.result : await rt.importer.executeImport(plan);
+            plan.kind === "unchanged"
+              ? plan.result
+              : await rt.importer.executeImport(plan, signal ? { signal } : {});
           const changed =
             previous !== undefined && plan.kind === "ready" && previous.sha256 !== plan.sha256;
           const affectedPageIds = changed

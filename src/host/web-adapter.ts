@@ -25,12 +25,24 @@ export function createWebFetcher(ctx: unknown, logger?: HostLogger): WebFetcher 
   if (typeof web?.fetch !== "function") return undefined;
   const fetchFn = web.fetch.bind(web);
   return {
-    async fetch(url: string): Promise<WebFetchOutcome> {
+    async fetch(url: string, callerSignal?: AbortSignal): Promise<WebFetchOutcome> {
       try {
-        const signal =
+        const timeoutSignal =
           typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
             ? AbortSignal.timeout(FETCH_TIMEOUT_MS)
             : undefined;
+        let signal = timeoutSignal;
+        if (callerSignal) {
+          if (callerSignal.aborted) {
+            return { ok: false, code: "ABORTED", reason: "web.fetch 已取消" };
+          }
+          const anyFn = (AbortSignal as unknown as { any?: (list: AbortSignal[]) => AbortSignal })
+            .any;
+          signal =
+            typeof anyFn === "function"
+              ? anyFn.call(AbortSignal, [callerSignal, ...(timeoutSignal ? [timeoutSignal] : [])])
+              : callerSignal;
+        }
         const res = await fetchFn({ url }, signal);
         const kind = res?.body?.kind;
         const content = res?.body?.content;

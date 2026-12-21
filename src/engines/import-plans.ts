@@ -44,7 +44,7 @@ export interface ExtendedImportPlanContext {
 /** 网页导入计划：仅经宿主 webFetch 抓取并预处理 HTML/文本，不直接联网，不新增网络权限。 */
 export async function planUrlImportWith(
   ctx: ExtendedImportPlanContext,
-  input: { url: string; replace?: boolean; kbId?: string },
+  input: { url: string; replace?: boolean; kbId?: string; signal?: AbortSignal },
 ): Promise<ImportPlan> {
   const kbId = resolveImportKbId(ctx.config, input.kbId);
   if (!ctx.webFetch) {
@@ -58,6 +58,7 @@ export async function planUrlImportWith(
   const web = await prepareWebDocument(ctx.webFetch, input.url, {
     maxSourceBytes: ctx.config.evidence.maxSourceBytes,
     nowIso,
+    ...(input.signal ? { signal: input.signal } : {}),
   });
   const existing = await ctx.index.getDocument(web.docId);
   if (existing && existing.sourcePath !== web.sourceUrl) {

@@ -18,6 +18,23 @@ for (const name of ["apply", "inject", "Config"]) {
     fail(`dist/host.js missing named export ${name}`);
   }
 }
+const surface = host.match(/export\s*\{([^}]*)\}\s*;?\s*$/);
+const exported = surface
+  ? surface[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .sort()
+  : [];
+const expectedSurface = ["Config", "apply", "inject", "name"];
+if (JSON.stringify(exported) !== JSON.stringify(expectedSurface)) {
+  fail(
+    `dist/host.js exports must be exactly ${expectedSurface.join(", ")}; got [${exported.join(", ")}]`,
+  );
+}
+if (host.replace(/export\s*\{[^}]*\}\s*;?\s*$/, "").match(/^\s*export\s/m)) {
+  fail("dist/host.js contains extra export statement");
+}
 if (!host.includes("dsh-anic-wiki")) fail("dist/host.js missing plugin name");
 for (const tool of ["awiki_search", "awiki_read", "awiki_compile", "awiki_status"]) {
   if (!host.includes(tool)) fail(`dist/host.js missing tool ${tool}`);

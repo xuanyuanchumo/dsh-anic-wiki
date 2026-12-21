@@ -7,6 +7,7 @@ import { DomainError } from "../contracts/errors";
 import { sha256Hex } from "../core/hash";
 import type { DocumentSourceMeta } from "../contracts/ports";
 import type { WebFetcher } from "./import-types";
+import { assertImportActive } from "./import-signal";
 
 export const MAX_WEB_URL_LENGTH = 2048;
 
@@ -259,15 +260,17 @@ function toDomainError(err: unknown): DomainError {
 export async function prepareWebDocument(
   fetcher: WebFetcher,
   rawUrl: string,
-  options: { maxSourceBytes: number; nowIso: string },
+  options: { maxSourceBytes: number; nowIso: string; signal?: AbortSignal },
 ): Promise<PreparedWebDocument> {
   const { requestedUrl, url: parsedRequest } = validateWebUrl(rawUrl);
+  assertImportActive(options.signal, "网页抓取");
   let outcome;
   try {
-    outcome = await fetcher.fetch(parsedRequest.href);
+    outcome = await fetcher.fetch(parsedRequest.href, options.signal);
   } catch (err) {
     throw toDomainError(err);
   }
+  assertImportActive(options.signal, "网页抓取");
   if (!outcome.ok) {
     throw new DomainError(
       "AW_IMPORT_UNSUPPORTED",

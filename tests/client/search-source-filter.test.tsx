@@ -27,7 +27,7 @@ const generalKb: KnowledgeBaseSummaryDto = {
 };
 
 const statusDto: StatusDto = {
-  version: "0.2.8",
+  version: "0.2.9",
   host: {
     version: "0.3.0-rc.4",
     caps: { available: 12, total: 13, missing: ["sessionRecords"] },

@@ -76,6 +76,7 @@ export class SessionIntegration {
   private enqueueChain: Promise<void> = Promise.resolve();
   private recoverChain: Promise<void> = Promise.resolve();
   private pendingRecords = new Set<Promise<unknown>>();
+  private pendingSteps = new Set<Promise<unknown>>();
   private disposed = false;
 
   constructor(private readonly deps: SessionIntegrationDeps) {}
@@ -85,12 +86,13 @@ export class SessionIntegration {
     void promise.finally(() => this.pendingRecords.delete(promise)).catch(() => undefined);
   }
 
-  /** 等待已接收事件入队、租约恢复与会话记录写入完成（用于卸载/测试收尾）。 */
+  /** 等待已接收事件入队、租约恢复、会话记录写入与在途 pre-step 完成（用于卸载/测试收尾）。 */
   async flush(): Promise<void> {
     await Promise.resolve();
     await this.enqueueChain.catch(() => undefined);
     await this.recoverChain.catch(() => undefined);
     await Promise.allSettled(Array.from(this.pendingRecords));
+    await Promise.allSettled(Array.from(this.pendingSteps));
   }
 
   /** 卸载：停止接收新事件，并等待已排队微任务/写入完成。 */
@@ -104,13 +106,18 @@ export class SessionIntegration {
   }
 
   snapshotText(): string {
-    return buildSnapshotText({
-      version: this.deps.version,
-      config: this.deps.config,
-      probe: this.deps.probe,
-      degraded: this.deps.degraded(),
-      lastTraces: this.deps.recall.listTraces(2),
-    });
+    if (this.disposed) return "";
+    try {
+      return buildSnapshotText({
+        version: this.deps.version,
+        config: this.deps.config,
+        probe: this.deps.probe,
+        degraded: this.deps.degraded(),
+        lastTraces: this.deps.recall.listTraces(2),
+      });
+    } catch {
+      return "";
+    }
   }
 
   async statusSnapshot(): Promise<{ tokens: number }> {
@@ -128,12 +135,24 @@ export class SessionIntegration {
     return true;
   }
 
-  /** pre-step 瀑布回调：先 next()，失败/超时返回原决策。 */
-  async handlePreStep(
+  /** pre-step 瀑布回调入口：登记在途步骤，供卸载时等待其收敛（仍透传宿主 next()）。 */
+  handlePreStep(
+    payload: PreStepPayload,
+    next: () => Promise<PreStepDecision>,
+  ): Promise<PreStepDecision> {
+    const step = this.runPreStep(payload, next);
+    this.pendingSteps.add(step);
+    void step.finally(() => this.pendingSteps.delete(step)).catch(() => undefined);
+    return step;
+  }
+
+  /** pre-step 实现：先 next()；卸载/热重载开始后立即透传原决策，不再召回、注入或写会话记录。 */
+  private async runPreStep(
     payload: PreStepPayload,
     next: () => Promise<PreStepDecision>,
   ): Promise<PreStepDecision> {
     const decision = await next();
+    if (this.disposed) return decision;
     try {
       const cfg = this.deps.config;
       if (!cfg.recall.enabled) return decision;
@@ -162,6 +181,7 @@ export class SessionIntegration {
         this.deps.recall.recall({ query, sessionHash, turn }),
         cfg.recall.deadlineMs,
       );
+      if (this.disposed) return decision;
       const { trace, plan } = result;
       this.deps.emit({
         ts: this.deps.now().toISOString(),

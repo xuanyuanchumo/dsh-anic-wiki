@@ -95,4 +95,74 @@ describe("subprocess import runtime integration", () => {
     expect(data.host.caps.total).toBe(14);
     expect(data.host.caps.missing).not.toContain("subprocess");
   });
+
+  it("forwards host tool abort signal to subprocess extraction and returns AW_DEGRADED", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "anic-wiki-sub-abort-"));
+    tempDirs.push(dir);
+    const tools = new Map<string, ToolDefinition>();
+    let terminated = false;
+    let signalStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const services: Record<string, unknown> = {
+      tools: {
+        register: (tool: ToolDefinition) => {
+          tools.set(tool.name, tool);
+          return () => tools.delete(tool.name);
+        },
+      },
+      subprocess: {
+        spawn: () => {
+          let finish!: (value: { exitCode: number }) => void;
+          const done = new Promise<{ exitCode: number }>((resolve) => {
+            finish = resolve;
+          });
+          signalStarted();
+          return {
+            done,
+            terminate: () => {
+              terminated = true;
+              finish({ exitCode: 1 });
+            },
+            collected: {
+              stdout: { readFrom: () => ({ text: "" }) },
+              stderr: { readFrom: () => ({ text: "" }) },
+            },
+          };
+        },
+      },
+    };
+    const ctx = {
+      logger: () => ({ info: () => undefined, warn: () => undefined, error: () => undefined }),
+      get: (name: string) => services[name],
+      on: () => () => undefined,
+      effect: (fn: () => unknown) => fn(),
+    };
+    const handle = await createRuntime(
+      ctx,
+      {},
+      {
+        env: {
+          ...process.env,
+          ANIC_WIKI_HOME: path.join(dir, "home"),
+          DSH_HOME: path.join(dir, "dsh"),
+        },
+        cwd: dir,
+      },
+    );
+    handles.push(handle);
+    const pdf = path.join(dir, "cancel.pdf");
+    await fs.writeFile(pdf, Buffer.from("%PDF-1.7"));
+    const ac = new AbortController();
+    const pending = tools.get("awiki_import")!.execute({ path: pdf }, { signal: ac.signal });
+    await started;
+    ac.abort();
+    const result = await pending;
+    expect(terminated).toBe(true);
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("AW_DEGRADED");
+    expect(result.degraded).toBe(true);
+    expect(result.text).toContain("提取已取消");
+  });
 });

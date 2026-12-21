@@ -57,5 +57,5 @@ export type WebFetchOutcome =
   | { ok: false; reason: string; code?: string };
 
 export interface WebFetcher {
-  fetch(url: string): Promise<WebFetchOutcome>;
+  fetch(url: string, signal?: AbortSignal): Promise<WebFetchOutcome>;
 }
