@@ -1,0 +1,153 @@
+/**
+ * 本地 git 知识仓库测试：初始化/协议清单、受管路径提交、schema 过新只读，以及可选远端快进/冲突中止。
+ */
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { GitRepository } from "../../src/adapters/git-repo";
+import { GITIGNORE } from "../../src/adapters/git-protocol";
+import { runGit } from "../../src/adapters/git-cli";
+import {
+  DEFAULT_STORAGE_CONFIG,
+  type AnicWikiGitRemoteConfig,
+} from "../../src/shared/storage-config";
+import { FileGuard } from "../../src/stores/file-guard";
+
+const temps: string[] = [];
+async function temp(): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "anic-wiki-git-"));
+  temps.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  for (const dir of temps.splice(0)) await fs.rm(dir, { recursive: true, force: true });
+});
+
+function remoteConfig(overrides: Partial<AnicWikiGitRemoteConfig> = {}): AnicWikiGitRemoteConfig {
+  return {
+    enabled: false,
+    url: "",
+    syncMode: "manual",
+    retry: { max: 0, backoffMs: 100 },
+    ...overrides,
+  };
+}
+
+function makeRepo(
+  root: string,
+  remote: AnicWikiGitRemoteConfig,
+  validator?: (u: string) => boolean,
+) {
+  const guard = new FileGuard([root]);
+  return new GitRepository({
+    root,
+    guard,
+    branch: "main",
+    autoInit: true,
+    snapshotPolicy: "portable",
+    remote,
+    now: () => new Date("2026-12-21T00:00:00.000Z"),
+    ...(validator ? { remoteUrlValidator: validator } : {}),
+  });
+}
+
+describe("GitRepository", () => {
+  it("initializes protocol files and commits only managed paths without empty diffs", async () => {
+    const dir = await temp();
+    const root = path.join(dir, "knowledge");
+    const repo = makeRepo(root, remoteConfig());
+    await repo.init();
+    const manifest = JSON.parse(await fs.readFile(path.join(root, "anic-wiki-repo.json"), "utf8"));
+    expect(manifest.repoKind).toBe("anic-wiki-knowledge");
+    expect(manifest.schemaVersion).toBe(1);
+    expect(await fs.readFile(path.join(root, ".gitignore"), "utf8")).toBe(GITIGNORE);
+
+    await fs.mkdir(path.join(root, "vault"), { recursive: true });
+    await fs.writeFile(path.join(root, "vault", "page.md"), "# Page\n", "utf8");
+    await fs.mkdir(path.join(root, "derived", "evidence"), { recursive: true });
+    await fs.writeFile(path.join(root, "derived", "evidence", "kb.sqlite"), "x", "utf8");
+    await fs.writeFile(path.join(root, ".npmrc"), "secret=1", "utf8");
+
+    const first = await repo.commitManaged("first commit\nignore control");
+    expect(first.committed).toBe(true);
+    expect(first.hash).toMatch(/^[a-f0-9]+$/);
+    const second = await repo.commitManaged("no-op");
+    expect(second.committed).toBe(false);
+    const files = await runGit(["ls-files", "vault"], { cwd: root });
+    expect(files.ok).toBe(true);
+    expect(files.stdout).toContain("vault/page.md");
+    const derived = await runGit(["ls-files", "derived"], { cwd: root });
+    expect(derived.stdout).toBe("");
+    const npmrc = await runGit(["ls-files", ".npmrc"], { cwd: root });
+    expect(npmrc.stdout).toBe("");
+    const log = await runGit(["log", "-1", "--pretty=%s"], { cwd: root });
+    expect(log.stdout).toBe("first commit ignore control");
+  });
+
+  it("rejects newer repo schema in read-only mode", async () => {
+    const dir = await temp();
+    const root = path.join(dir, "knowledge");
+    await fs.mkdir(root, { recursive: true });
+    const init = await runGit(["init", "-b", "main"], { cwd: root });
+    expect(init.ok).toBe(true);
+    await fs.writeFile(
+      path.join(root, "anic-wiki-repo.json"),
+      JSON.stringify({ schemaVersion: 99, repoKind: "anic-wiki-knowledge" }),
+      "utf8",
+    );
+    const repo = makeRepo(root, remoteConfig());
+    await expect(repo.init()).rejects.toMatchObject({ code: "AW_STORAGE_SCHEMA_TOO_NEW" });
+    expect(repo.isReadOnly).toBe(true);
+    await expect(repo.commitManaged("x")).rejects.toMatchObject({
+      code: "AW_STORAGE_SCHEMA_TOO_NEW",
+    });
+  });
+
+  it("pushes, fast-forwards, and aborts on rebase conflict without force push", async () => {
+    if (process.env.ANIC_WIKI_SKIP_GIT_TESTS === "1") return;
+    const dir = await temp();
+    const bare = path.join(dir, "remote.git");
+    const initBare = await runGit(["init", "--bare", bare], { cwd: dir });
+    if (!initBare.ok) return;
+    await runGit(["symbolic-ref", "HEAD", "refs/heads/main"], { cwd: bare });
+    const validator = (url: string) => url === bare;
+    const remote = remoteConfig({ enabled: true, url: bare });
+    const root = path.join(dir, "knowledge");
+    const repo = makeRepo(root, remote, validator);
+    await repo.init();
+    await fs.mkdir(path.join(root, "vault"), { recursive: true });
+    await fs.writeFile(path.join(root, "vault", "page.md"), "line-1\n", "utf8");
+    expect((await repo.commitManaged("base")).committed).toBe(true);
+    expect((await repo.sync()).status).toBe("pushed");
+
+    const clone = path.join(dir, "clone");
+    const cloned = await runGit(["clone", bare, clone], { cwd: dir });
+    expect(cloned.ok).toBe(true);
+    await runGit(["config", "user.name", "tester"], { cwd: clone });
+    await runGit(["config", "user.email", "tester@localhost"], { cwd: clone });
+    await fs.writeFile(path.join(clone, "vault", "remote.md"), "# From remote\n", "utf8");
+    await runGit(["add", "--", "vault/remote.md"], { cwd: clone });
+    await runGit(["commit", "--no-verify", "--no-gpg-sign", "-m", "remote add"], { cwd: clone });
+    await runGit(["push", "origin", "main"], { cwd: clone });
+
+    const pulled = await repo.sync();
+    expect(pulled.status).toBe("pulled");
+    expect(await fs.readFile(path.join(root, "vault", "remote.md"), "utf8")).toContain("remote");
+
+    await fs.writeFile(path.join(root, "vault", "page.md"), "local-change\n", "utf8");
+    await repo.commitManaged("local edit");
+    await fs.writeFile(path.join(clone, "vault", "page.md"), "remote-change\n", "utf8");
+    await runGit(["add", "--", "vault/page.md"], { cwd: clone });
+    await runGit(["commit", "--no-verify", "--no-gpg-sign", "-m", "remote edit"], { cwd: clone });
+    await runGit(["push", "origin", "main"], { cwd: clone });
+
+    const conflict = await repo.sync();
+    expect(conflict.status).toBe("conflict");
+    expect(conflict.code).toBe("AW_STORAGE_SYNC_CONFLICT");
+    expect(await fs.readFile(path.join(root, "vault", "page.md"), "utf8")).toBe("local-change\n");
+    expect(await fs.stat(path.join(root, ".git", "rebase-merge")).catch(() => null)).toBeNull();
+    expect(DEFAULT_STORAGE_CONFIG.git.remote.enabled).toBe(false);
+  }, 30_000);
+});

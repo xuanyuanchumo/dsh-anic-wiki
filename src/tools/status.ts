@@ -22,9 +22,12 @@ export function createStatusTool(rt: ToolRuntime) {
           ? `最近召回 ${dto.lastRecall.traceId}（${dto.lastRecall.route}/${dto.lastRecall.tokens.total}tk/${dto.lastRecall.latencyMs}ms）`
           : "尚无召回记录";
         const deg = dto.degraded.length ? `；降级：${dto.degraded.join(", ")}` : "";
+        const st = dto.storage
+          ? `存储 ${dto.storage.mode}/${dto.storage.snapshotPolicy}，知识包 ${dto.storage.packs.length}${dto.storage.git ? `，git ${dto.storage.git.initialized ? (dto.storage.git.readOnly ? "只读" : "就绪") : "未初始化"}` : ""}`
+          : "";
         const text = [
           `anic-wiki ${dto.version}：证据 ${dto.evidence.backend}（${dto.evidence.documents} 文档/${dto.evidence.chunks} 片段），Wiki ${dto.compilation.vault}（${dto.compilation.pages} 页面/${dto.compilation.proposalsPending} 待审提案）。`,
-          `工具已注册 ${dto.tools.registered}${dto.tools.failed ? `（失败 ${dto.tools.failed}）` : ""}；宿主能力 ${dto.host.caps.available}/${dto.host.caps.total}${dto.host.caps.missing.length ? `（缺 ${dto.host.caps.missing.join(",")}）` : ""}；${last}${deg}。`,
+          `${st ? `${st}；` : ""}工具已注册 ${dto.tools.registered}${dto.tools.failed ? `（失败 ${dto.tools.failed}）` : ""}；宿主能力 ${dto.host.caps.available}/${dto.host.caps.total}${dto.host.caps.missing.length ? `（缺 ${dto.host.caps.missing.join(",")}）` : ""}；${last}${deg}。`,
         ].join("\n");
         return okEnvelope(text, dto, dto.degraded.length > 0);
       }),

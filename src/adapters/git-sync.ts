@@ -1,0 +1,178 @@
+/**
+ * git 远端同步状态机：仅快进/有限变基，冲突立即中止，绝不 force push。
+ * 职责：探测远端、比较 origin、计算 ahead/behind 并返回结构化同步结果。
+ * 边界：不写凭据、不自动解决冲突、不修改远端 URL 以外的配置。
+ * 失败模式：网络/认证/冲突/脏工作区分类型返回 degraded/conflict/blocked，不抛出覆盖本地提交。
+ * 质量属性：FR-45、REL-05、SEC-02、COMPAT-02。
+ */
+import path from "node:path";
+import { canonicalGitHubRepoUrl, normalizeGitHubRepoUrl } from "../shared/storage-config";
+import type { AnicWikiGitRemoteConfig } from "../shared/storage-config";
+import type { ErrorCode } from "../contracts/errors";
+import type { GitRunResult } from "./git-cli";
+
+export interface GitSyncResult {
+  status: "disabled" | "idle" | "pushed" | "pulled" | "conflict" | "degraded" | "blocked";
+  reason?: string;
+  code?: ErrorCode;
+  ahead?: number;
+  behind?: number;
+  attempts?: number;
+}
+
+export interface GitSyncContext {
+  git: (args: readonly string[], timeoutMs?: number) => Promise<GitRunResult>;
+  root: string;
+  branch: string;
+  remote: AnicWikiGitRemoteConfig;
+  remoteUrlValidator?: (url: string) => boolean;
+  ensureWritable: () => Promise<void>;
+  exists: (p: string) => Promise<boolean>;
+}
+
+export function classifyAuth(text: string): boolean {
+  return /authentication failed|could not read username|permission denied|access denied|repository not found|401|403|host key verification failed/i.test(
+    text,
+  );
+}
+
+export function classifyNetwork(text: string): boolean {
+  return /could not resolve host|unable to access|connection refused|connection timed out|operation timed out|network is unreachable|temporary failure|failed to connect|proxy/i.test(
+    text,
+  );
+}
+
+export function classifySyncFailure(text: string, timedOut: boolean): GitSyncResult {
+  if (classifyAuth(text)) {
+    return { status: "degraded", reason: "auth", code: "AW_STORAGE_SYNC_AUTH" };
+  }
+  if (timedOut || classifyNetwork(text)) {
+    return { status: "degraded", reason: "network", code: "AW_STORAGE_SYNC_NETWORK" };
+  }
+  if (/non-fast-forward|rejected|fetch first|diverging branches/i.test(text)) {
+    return { status: "conflict", reason: "sync_conflict", code: "AW_STORAGE_SYNC_CONFLICT" };
+  }
+  return { status: "degraded", reason: "git_failed", code: "AW_DEGRADED" };
+}
+
+function remoteAllowed(url: string, validator?: (url: string) => boolean): boolean {
+  if (validator) return validator(url);
+  return normalizeGitHubRepoUrl(url) !== undefined;
+}
+
+function originMatches(
+  originUrl: string,
+  remoteUrl: string,
+  validator?: (url: string) => boolean,
+): boolean {
+  if (validator) return originUrl.trim() === remoteUrl.trim();
+  const current = canonicalGitHubRepoUrl(originUrl);
+  const configured = canonicalGitHubRepoUrl(remoteUrl);
+  return Boolean(current && configured && current === configured);
+}
+
+export async function runGitSyncOnce(ctx: GitSyncContext): Promise<GitSyncResult> {
+  const { git, root, branch, remote, remoteUrlValidator, ensureWritable, exists } = ctx;
+  if (!remote.enabled) return { status: "disabled" };
+  if (!remote.url || !remoteAllowed(remote.url, remoteUrlValidator)) {
+    return { status: "blocked", reason: "remote_url_denied", code: "AW_PACK_SOURCE_DENIED" };
+  }
+  await ensureWritable();
+  if (await exists(path.join(root, ".git", "index.lock"))) {
+    return { status: "degraded", reason: "index_lock", code: "AW_STORAGE_REPO_CONFLICT" };
+  }
+  const originRes = await git(["remote", "get-url", "origin"], 5000);
+  if (!originRes.ok) {
+    const addRes = await git(["remote", "add", "origin", remote.url], 5000);
+    if (!addRes.ok) {
+      return { status: "blocked", reason: "origin_unavailable", code: "AW_STORAGE_REPO_CONFLICT" };
+    }
+  } else if (!originMatches(originRes.stdout, remote.url, remoteUrlValidator)) {
+    return { status: "blocked", reason: "origin_mismatch", code: "AW_STORAGE_REPO_CONFLICT" };
+  }
+  const status = await git(["status", "--porcelain", "--untracked-files=no"], 5000);
+  if (!status.ok) {
+    return { status: "degraded", reason: "status_failed", code: "AW_DEGRADED" };
+  }
+  if (status.stdout.trim().length > 0) {
+    return { status: "degraded", reason: "dirty_worktree", code: "AW_STORAGE_SYNC_CONFLICT" };
+  }
+  const lsRemote = await git(["ls-remote", "--heads", "origin", branch], 30_000);
+  if (!lsRemote.ok) {
+    const text = `${lsRemote.stderr} ${lsRemote.stdout}`;
+    if (lsRemote.timedOut || classifyNetwork(text)) {
+      return { status: "degraded", reason: "network", code: "AW_STORAGE_SYNC_NETWORK" };
+    }
+    if (classifyAuth(text)) {
+      return { status: "degraded", reason: "auth", code: "AW_STORAGE_SYNC_AUTH" };
+    }
+    return { status: "degraded", reason: "remote_probe_failed", code: "AW_STORAGE_SYNC_NETWORK" };
+  }
+  if (lsRemote.stdout.trim().length === 0) {
+    const pushEmpty = await git(["push", "-u", "origin", `HEAD:${branch}`], 60_000);
+    if (!pushEmpty.ok) {
+      return classifySyncFailure(`${pushEmpty.stderr} ${pushEmpty.stdout}`, pushEmpty.timedOut);
+    }
+    return { status: "pushed", ahead: 0, behind: 0 };
+  }
+  const fetchRes = await git(["fetch", "origin", branch], 60_000);
+  if (!fetchRes.ok) {
+    return classifySyncFailure(`${fetchRes.stderr} ${fetchRes.stdout}`, fetchRes.timedOut);
+  }
+  const counts = await git(
+    ["rev-list", "--left-right", "--count", `HEAD...origin/${branch}`],
+    10_000,
+  );
+  if (!counts.ok) {
+    return { status: "degraded", reason: "divergence_check_failed", code: "AW_DEGRADED" };
+  }
+  const [aheadRaw, behindRaw] = counts.stdout.split(/\s+/);
+  const ahead = Number.parseInt(aheadRaw ?? "0", 10);
+  const behind = Number.parseInt(behindRaw ?? "0", 10);
+  if (!Number.isFinite(ahead) || !Number.isFinite(behind)) {
+    return { status: "degraded", reason: "divergence_parse", code: "AW_DEGRADED" };
+  }
+  if (ahead === 0 && behind === 0) return { status: "idle", ahead: 0, behind: 0 };
+  if (ahead === 0 && behind > 0) {
+    const merge = await git(["merge", "--ff-only", `origin/${branch}`], 30_000);
+    if (!merge.ok) {
+      return {
+        status: "conflict",
+        reason: "sync_conflict",
+        code: "AW_STORAGE_SYNC_CONFLICT",
+        ahead,
+        behind,
+      };
+    }
+    return { status: "pulled", ahead: 0, behind: 0 };
+  }
+  if (ahead > 0 && behind === 0) {
+    const push = await git(["push", "origin", `HEAD:${branch}`], 60_000);
+    if (!push.ok) return classifySyncFailure(`${push.stderr} ${push.stdout}`, push.timedOut);
+    return { status: "pushed", ahead: 0, behind: 0 };
+  }
+  const rebase = await git(
+    [
+      "-c",
+      "user.name=anic-wiki",
+      "-c",
+      "user.email=anic-wiki@localhost",
+      "rebase",
+      `origin/${branch}`,
+    ],
+    60_000,
+  );
+  if (!rebase.ok) {
+    await git(["rebase", "--abort"], 10_000);
+    return {
+      status: "conflict",
+      reason: "sync_conflict",
+      code: "AW_STORAGE_SYNC_CONFLICT",
+      ahead,
+      behind,
+    };
+  }
+  const push = await git(["push", "origin", `HEAD:${branch}`], 60_000);
+  if (!push.ok) return classifySyncFailure(`${push.stderr} ${push.stdout}`, push.timedOut);
+  return { status: "pushed", ahead: 0, behind: 0 };
+}

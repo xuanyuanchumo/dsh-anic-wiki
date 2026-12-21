@@ -56,7 +56,7 @@ export interface ImportServiceDeps {
   config: AnicWikiConfig;
   now: () => Date;
   emit?: (event: ActivityEvent) => void;
-  onImported?: (info: ImportResult, realPath: string) => Promise<void>;
+  onImported?: (info: ImportResult, realPath: string, context: { text: string }) => Promise<void>;
   /** 可选二进制文档提取适配器（docx/pdf）；缺省/不可用 → AW_IMPORT_UNSUPPORTED。 */
   extractor?: DocumentExtractor;
   /** 宿主可选 web.fetch 适配器；缺省 → 网页导入 AW_IMPORT_UNSUPPORTED（不直接联网）。 */
@@ -112,7 +112,11 @@ export class ImportService {
     const docId = sha256Hex(realPath).slice(0, 16);
     const sourceName = path.basename(realPath);
     const existing = await this.deps.index.getDocument(docId);
-    if (existing && existing.sourcePath !== realPath) {
+    if (
+      existing &&
+      existing.sourcePath !== realPath &&
+      existing.sourcePath !== `snapshot:${docId}`
+    ) {
       throw new DomainError(
         "AW_STORE_CORRUPT",
         "docId 与已有文档路径冲突",
@@ -274,7 +278,7 @@ export class ImportService {
       sourceType: plan.sourceType,
       sourceMeta: plan.sourceMeta,
     };
-    if (this.deps.onImported) await this.deps.onImported(result, plan.realPath);
+    if (this.deps.onImported) await this.deps.onImported(result, plan.realPath, { text });
     this.emit({
       type: "ingest",
       docId: plan.docId,

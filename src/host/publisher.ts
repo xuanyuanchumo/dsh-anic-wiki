@@ -17,6 +17,8 @@ export interface PublisherDeps {
   wiki: WikiStore;
   now: () => Date;
   emit: (event: ActivityEvent) => void;
+  /** 可选提交后钩子（git 受管提交/同步）：失败不改变已提交提案结果。 */
+  onCommitted?: (proposal: ProposalRecord) => Promise<void> | void;
 }
 
 export type ProposalPublisher = (
@@ -85,6 +87,19 @@ export function createProposalPublisher(deps: PublisherDeps): ProposalPublisher 
     try {
       const committed = await wiki.commit(proposal, now().toISOString());
       await markStatus(proposal.proposalId, "committed");
+      if (deps.onCommitted) {
+        try {
+          await deps.onCommitted(proposal);
+        } catch (hookErr) {
+          emit({
+            ts: now().toISOString(),
+            type: "error",
+            scope: "storage_commit",
+            code: (hookErr as { code?: string } | null)?.code ?? "AW_INTERNAL",
+            proposalId: proposal.proposalId,
+          });
+        }
+      }
       emit({
         ts: now().toISOString(),
         type: "approval",

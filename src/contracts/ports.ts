@@ -8,7 +8,13 @@
 import type { ActivityEvent } from "./events";
 import type { AppliesTo } from "../shared/applicability";
 
-export type DocumentSourceType = "file" | "web" | "workspace_scan" | "session_review" | "offline";
+export type DocumentSourceType =
+  | "file"
+  | "web"
+  | "workspace_scan"
+  | "session_review"
+  | "offline"
+  | "pack";
 
 export interface DocumentSourceMeta {
   sourceUrl?: string;
@@ -24,6 +30,10 @@ export interface DocumentSourceMeta {
   capturedAt?: string;
   scannedFiles?: string[];
   extractTool?: string;
+  /** 知识包来源元数据（外部知识包导入时写入）。 */
+  packId?: string;
+  packVersion?: string;
+  packEntryHash?: string;
 }
 
 export interface ChunkInput {

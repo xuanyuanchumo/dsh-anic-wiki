@@ -19,7 +19,7 @@ try {
   const { ctx, state } = makeFakeCtx();
   handle = await mod.apply(ctx, { observability: { enabled: false }, ui: { enabled: true } });
   if (typeof handle !== "function") throw new Error("apply did not return cleanup effect");
-  if (state.tools.size !== 10) fail(`expected 10 tools, got ${state.tools.size}`);
+  if (state.tools.size !== 11) fail(`expected 11 tools, got ${state.tools.size}`);
   if (state.routes.length !== 1 || state.routes[0].path !== "/api/anic-wiki") {
     fail(`expected one UI route /api/anic-wiki, got ${state.routes.map((r) => r.path).join(",")}`);
   }
@@ -70,6 +70,12 @@ try {
     throw new Error(`status failed: ${status.text}`);
   if (status.data?.evidence?.chunks < 1) throw new Error("status chunks < 1");
   ok(`awiki_status chunks=${status.data.evidence.chunks} backend=${status.data.evidence.backend}`);
+
+  const storage = await callTool("awiki_storage", { action: "status" });
+  if (!storage.ok) throw new Error(`storage status failed: ${storage.text}`);
+  if (storage.data?.mode !== "local") throw new Error("storage status mode != local");
+  if (status.data?.storage?.mode !== "local") throw new Error("StatusDto.storage missing");
+  ok(`awiki_storage mode=${storage.data.mode} snapshot=${storage.data.snapshotPolicy}`);
 
   const userMsg = { role: "user", content: "原文出处 证据检索 的预算是什么？" };
   const next = async () => ({ kind: "enter", messages: [userMsg] });

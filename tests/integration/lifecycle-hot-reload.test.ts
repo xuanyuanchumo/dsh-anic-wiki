@@ -162,8 +162,8 @@ describe("hot reload and lifecycle integration", () => {
     const first = await apply(ctx, quietConfig);
     expect(typeof first).toBe("function");
     cleanups.push(first!);
-    expect(state.tools.size).toBe(10);
-    expect(state.toolRegisters).toBe(10);
+    expect(state.tools.size).toBe(11);
+    expect(state.toolRegisters).toBe(11);
     expect(state.commands.size).toBeGreaterThan(0);
     expect(state.listeners.get("agent/pre-step")?.size).toBe(1);
     expect(state.listeners.get("session/event")?.size).toBe(1);
@@ -190,12 +190,12 @@ describe("hot reload and lifecycle integration", () => {
     const second = await apply(ctx, quietConfig);
     expect(typeof second).toBe("function");
     cleanups.push(second!);
-    expect(state.tools.size).toBe(10);
-    expect(state.toolRegisters).toBe(20);
+    expect(state.tools.size).toBe(11);
+    expect(state.toolRegisters).toBe(22);
     expect(state.settingsConfigured).toBe(2);
     // 旧清理函数已兑现，再次调用不得影响新实例注册
     await first!();
-    expect(state.tools.size).toBe(10);
+    expect(state.tools.size).toBe(11);
     expect(state.listeners.get("agent/pre-step")?.size).toBe(1);
     expect(state.routes.size).toBe(1);
     expect(state.settingsDisposed).toBe(1);

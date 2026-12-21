@@ -99,6 +99,25 @@ export class FileGuard {
     const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
     if (segs.length === 0) {
       if (kind === "file") throw denied("不是普通文件");
+      try {
+        const st = await fs.lstat(abs);
+        if (st.isSymbolicLink()) throw denied("拒绝符号链接");
+        if (!st.isDirectory()) throw denied("不是目录");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+          if (allowMissing) return "missing";
+          throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
+        }
+        throw err;
+      }
+      let realRoot: string;
+      try {
+        realRoot = await fs.realpath(abs);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT" && allowMissing) return "missing";
+        throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
+      }
+      if (!this.roots.some((r) => this.isInside(realRoot, r))) throw denied("路径超出允许目录");
       return "exists";
     }
     let cur = root;

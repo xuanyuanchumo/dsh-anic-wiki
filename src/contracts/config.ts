@@ -3,8 +3,10 @@
  * 质量属性：MNT-01、COMPAT-02、SEC-02。
  */
 import type { KnowledgeBaseCustomConfig } from "../shared/knowledge-bases";
+import type { AnicWikiStorageConfig } from "../shared/storage-config";
 
 export interface AnicWikiConfig {
+  storage: AnicWikiStorageConfig;
   evidence: { maxSourceBytes: number; vector: { enabled: boolean } };
   knowledgeBases: {
     /** 新建页面/导入文档未显式指定 kb 时的默认写入知识库（必为注册表内 id）。 */

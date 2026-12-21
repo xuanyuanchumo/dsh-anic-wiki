@@ -24,6 +24,7 @@ import type { HostLogger } from "../host/ctx-get";
 import type { JobsAdapter } from "../host/jobs-adapter";
 import type { SessionReviewRunner } from "../host/session-review-service";
 import type { WorkspaceRootResolution } from "../host/session-workspace";
+import type { StorageController } from "../host/storage-runtime";
 
 export interface PublishResult {
   status: "committed" | "denied" | "pending" | "unavailable";
@@ -55,6 +56,7 @@ export interface ToolRuntime {
   resolveWorkspaceDir: (exec?: unknown) => Promise<WorkspaceRootResolution>;
   degraded: () => string[];
   status: () => Promise<StatusDto>;
+  storage: StorageController;
   publishProposal: (proposal: ProposalRecord, hostExec?: unknown) => Promise<PublishResult>;
 }
 

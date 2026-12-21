@@ -5,14 +5,12 @@
  * 失败模式：可选宿主服务缺失只记录降级；核心目录不可写时抛出由 index.ts 记录。
  * 质量属性：COMPAT-02、REL-05、OBS-06、SEC-02/04、MNT-02。
  */
-import os from "node:os";
 import path from "node:path";
 import { createLiveConfig, schemaState, type AnicWikiConfig } from "../config";
 import { ERRORBOOK_DIR } from "../contracts/constants";
 import type { ActivityEvent } from "../contracts/events";
 import type { VectorLane } from "../contracts/ports";
 import { buildKnowledgeBaseDescriptors } from "../shared/knowledge-bases";
-import { FileGuard } from "../stores/file-guard";
 import { QueueStore } from "../stores/queue-store";
 import { ProposalStore } from "../stores/proposal-store";
 import { ErrorBookStore } from "../stores/errorbook-store";
@@ -28,12 +26,7 @@ import { CompilerEngine } from "../engines/compiler";
 import { GovernanceEngine } from "../engines/governance";
 import { resolveLogger, safeOn, type HostLogger } from "./ctx-get";
 import { probeHost } from "./host-probe";
-import {
-  deterministicIdFactory,
-  makeIdFactory,
-  resolvePaths,
-  type RuntimePaths,
-} from "./host-adapter";
+import { deterministicIdFactory, makeIdFactory, type RuntimePaths } from "./host-adapter";
 import { ApprovalAdapter } from "./approval-adapter";
 import { SessionIntegration } from "./session-integration";
 import { mountRuntimeUiRoutes } from "./runtime-ui";
@@ -50,7 +43,8 @@ import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
 import { createHealthLoader } from "./console-health";
 import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
-import { seedOfflineKnowledge } from "./offline-seed";
+import { createStorageRuntime } from "./storage-runtime";
+import { createSnapshotImportHook } from "./import-hook";
 import { createWorkspaceResolver } from "./session-workspace";
 import {
   createRuntimeCleanup,
@@ -70,6 +64,8 @@ export interface RuntimeOptions {
   idSeed?: string;
   /** 可选向量 lane 注入（测试或未来宿主 embedding 端口）；默认 NoneVectorLane。 */
   vectorLane?: VectorLane;
+  /** 测试可注入远端 URL 策略（例如本地 bare repo）；生产缺省仅允许 GitHub。 */
+  remoteUrlValidator?: (url: string) => boolean;
   saveSessionRecord?: (
     session: unknown,
     type: string,
@@ -103,23 +99,30 @@ export async function createRuntime(
     const live = createLiveConfig(rawConfig);
     const cfg = live.config;
     const kbDescriptors = () => buildKnowledgeBaseDescriptors(cfg.knowledgeBases.custom);
-    const paths = resolvePaths(env, cwd);
-    const vectorLane: VectorLane = options.vectorLane ?? new NoneVectorLane();
     const degraded: string[] = [];
     if (schemaState().degraded) degraded.push("schema");
+    let emit: (event: ActivityEvent) => void = () => undefined;
+    const storage = await createStorageRuntime({
+      env,
+      cwd,
+      storage: cfg.storage,
+      vectorLane: options.vectorLane,
+      degraded,
+      logger,
+      now,
+      emit: (event) => emit(event),
+      ...(options.remoteUrlValidator ? { remoteUrlValidator: options.remoteUrlValidator } : {}),
+    });
+    cleanupParts.storage = storage;
+    const paths = storage.paths;
+    const guard = storage.guard;
+    const vectorLane: VectorLane = options.vectorLane ?? new NoneVectorLane();
     const degradedNow = (): string[] => {
-      const list = [...live.degraded(), ...degraded];
+      const list = [...live.degraded(), ...degraded, ...storage.degraded()];
       if (cfg.evidence.vector.enabled && vectorLane.kind !== "embedding") list.push("vector");
       return Array.from(new Set(list));
     };
-
-    const dshHome =
-      env.DSH_HOME && env.DSH_HOME.trim() !== ""
-        ? path.resolve(env.DSH_HOME)
-        : path.join(os.homedir(), ".dsh");
-    const guard = new FileGuard(Array.from(new Set([paths.home, cwd, os.homedir(), dshHome])));
     const workspaceResolver = createWorkspaceResolver(guard, cwd);
-    await guard.ensureDir(paths.home);
     // 证据索引：优先 SQLite FTS5，失败回退内存并显式标记 degraded
     let index: SqliteFts5Index | MemoryLexicalIndex;
     try {
@@ -135,7 +138,7 @@ export async function createRuntime(
       await index.open();
     }
     cleanupParts.index = index;
-    const wiki = new VaultFsStore(paths.vaultDir, guard);
+    const wiki = new VaultFsStore(paths.vaultDir, guard, { rawDir: paths.rawDir });
     const queueStore = new QueueStore(paths.queueFile, guard);
     await queueStore.load(now().toISOString()).catch(() => undefined);
     const proposals = new ProposalStore(paths.vaultDir, guard, {
@@ -166,7 +169,7 @@ export async function createRuntime(
     });
     await observability.ready;
     cleanupParts.observability = observability;
-    const emit = (event: ActivityEvent): void => {
+    emit = (event: ActivityEvent): void => {
       observability.emit(event);
     };
 
@@ -188,7 +191,14 @@ export async function createRuntime(
     const approval = new ApprovalAdapter(ctx, logger);
     const probe = probeHost(ctx);
     const jobs = createJobsAdapter(ctx, logger);
-    const publishProposal = createProposalPublisher({ approval, proposals, wiki, now, emit });
+    const publishProposal = createProposalPublisher({
+      approval,
+      proposals,
+      wiki,
+      now,
+      emit,
+      onCommitted: (proposal) => storage.onProposalCommitted(proposal),
+    });
     const webFetch = createWebFetcher(ctx, logger);
 
     const importer = new ImportService({
@@ -200,26 +210,11 @@ export async function createRuntime(
       extractor: createSubprocessExtractor(ctx, logger),
       ...(webFetch ? { webFetch } : {}),
       workspaceDir: cwd,
-      onImported: async (info) => {
-        try {
-          await wiki.writeRawPointer(info.docId, {
-            docId: info.docId,
-            sourceName: info.sourceName,
-            sha256: info.sha256,
-            chunks: info.chunks,
-            importedAt: now().toISOString(),
-            kbId: info.kbId,
-            sourceType: info.sourceType,
-            sourceMeta: info.sourceMeta,
-          });
-        } catch {
-          /* 原始指针写入失败不阻断导入 */
-        }
-      },
+      onImported: createSnapshotImportHook({ guard, paths, wiki, degraded, logger, now }),
     });
 
-    const seedStats = await seedOfflineKnowledge({ importer, logger });
-    if (seedStats.failed > 0 && !degraded.includes("offline_seed")) degraded.push("offline_seed");
+    storage.bind({ importer, index });
+    await storage.runStartupKnowledgeTasks();
 
     const queue = new CaptureQueue({
       queue: queueStore,
@@ -269,6 +264,7 @@ export async function createRuntime(
       hostVersion: () => hostVersion(ctx),
       tools: () => ({ ...toolStats }),
       knowledgeBases: kbDescriptors,
+      storage: () => storage.status(),
     });
     const consoleService = createConsoleService({
       ctx,
@@ -312,6 +308,7 @@ export async function createRuntime(
       resolveWorkspaceDir: workspaceResolver.resolve,
       degraded: degradedNow,
       status,
+      storage,
       publishProposal,
     };
     const saveRecord = options.saveSessionRecord ?? defaultSaveSessionRecord;

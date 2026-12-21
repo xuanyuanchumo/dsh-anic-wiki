@@ -7,9 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
+（暂无变更）
+
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- 2026-12-22 知识外置为 starter 知识包与可选存储形态落地（研究卷 08 / ADR-010，分支 `feature/v0.4-kb-storage`，FR-42..FR-46）：
+  - 存储配置与三分层布局：`AnicWikiConfig.storage` 默认 `mode="local"`、`snapshotPolicy="portable"`、`git.remote.enabled=false`、`syncMode="manual"`、`packs=[]`；`git` 形态将知识根（`<dataRoot>/knowledge` 或 `git.localDir`）与派生层（`derived/`，含 `evidence/kb.sqlite`、`vectors.sqlite`、`cache/`）物理分离；`derivedDir` 位于知识根内判定非法并回退；路径经符号链接祖先校验与 FileGuard 授权根约束；GitHub 远端仅接受无凭据的 `https://github.com/<owner>/<repo>[.git]` 或 `git@github.com:<owner>/<repo>.git`；非法配置 fail-soft 回默认并记录 `config:storage.*` degraded。
+  - starter 知识包外置：8 篇 Java/DSH 种子迁出为仓库内 `packs/starter/`（`pack.json` + `docs/*.md`，`anic-wiki.starter` v1.0.0），删除源码内置种子与启动自动注入；`storage.packs[]` 支持 `local-dir`（须在授权根内，否则 `AW_PACK_SOURCE_DENIED`）、`release-asset`（安全内存解析 `.tar.gz`，拒绝路径穿越/链接/特殊文件/超限）与公开 GitHub `git` 缓存克隆；确定性 `docId=sha256("anic-wiki:pack:"+packId+":"+entryPath).slice(0,16)`、`sourceType="pack"`、`sourcePath="pack:<packId>:<entryPath>"`；写 `packs.lock.json`（不含绝对路径）；坏包单包隔离并标 `knowledge_pack`；升级不自动删除旧 `offline` 文档。
+  - portable 证据快照与重建：`portable` 策略下除 `workspace_scan` 外导入来源写 `sources/<docId>.md` 并在 `raw/<docId>.json` 记录 `snapshot:{path,sha256,bytes}`；非文件来源保留可移植 `sourcePath`；`pages_only`/`workspace_scan` 仅存元数据；启动索引为空时由 `raw/`+`sources/` 校验哈希重建，缺失/不一致标 `stale_source` 跳过；`awiki_storage action=rebuild` 支持显式重建；重建后重复导入按 `snapshot:<docId>` 兼容不误报冲突。
+  - 受管本地 git 与可选远端同步：`mode="git"` 自动初始化空目录仓库，写 `anic-wiki-repo.json`（`schemaVersion=1`、`repoKind="anic-wiki-knowledge"`）、`.gitignore`（忽略 `derived/` 等派生/运行态文件）与 `.gitattributes`；schema 过新只读降级返回 `AW_STORAGE_SCHEMA_TOO_NEW`；提交仅暂存受管路径（`vault/`、`sources/`、`raw/`、`packs.lock.json`、协议清单、gitignore/gitattributes）、不 `git add -A`、空 diff 不提交、禁用 hooks/GPG、缺失身份用仓库局部临时身份；git 不可用回退本地并标降级；远端同步支持手动/启动异步/提交后三种触发，push 仅快进或有限 rebase，冲突 abort 并保留本地提交返回 `AW_STORAGE_SYNC_CONFLICT`，网络退避重试返回 `AW_STORAGE_SYNC_NETWORK`，认证失败不重试返回 `AW_STORAGE_SYNC_AUTH`，绝不 force push、不代建仓库、不保存 PAT。
+  - 派生向量缓存与维护入口：`SqliteVectorCache` 在 `derived/vectors.sqlite` 按 `(model_key, chunk_hash)` 持久化 Float32 向量，校验维度/有限值，LRU 容量裁剪，`quick_check` 失败重命名 `.corrupt-*` 后重建，失败仅标 `vector_cache` 降级不阻断词法检索；新增 `awiki_storage` 工具（`status/import-packs/rebuild/commit/sync`，共 11 个工具，无凭据/任意路径入参）；`StatusDto.storage` 与 `awiki_status`/`/awiki-status` 展示存储摘要，旧 Host 缺字段 fail-soft；运行期清理链包含存储运行期（停止同步/关闭向量缓存），`dispose` 不删用户知识根。
+  - 已知范围：P1–P4 已落地；P5 备份/迁移向导、健康巡检 storage 扩展项与客户端存储面板留待后续里程碑。
+  - 测试：新增 `tests/unit/storage-config.test.ts`、`tests/unit/vector-cache.test.ts`、`tests/unit/git-repo.test.ts`、`tests/unit/snapshot-store.test.ts`、`tests/integration/storage-flow.test.ts`；删除 `tests/unit/offline-seed.test.ts`；工具数/默认文档数/来源筛选用例同步更新；`engines.dsh` 保持仅下界无上界。
+  - 验证：`vp check` 325 文件 0 告警；全量测试 77 文件 391 项通过 + 基准/性能 1 项跳过（共 78 文件 392 项）；覆盖率 93.18/82.50/97.08/95.91；`pnpm run verify` 17 道门禁全绿（`dist/host.js` 582,789 B、`dist/host.d.ts` 848 B、`dist/client.js` 198,481 B / gzip 49,047 B，预算 204,800 B / 51,200 B）；构建产物沙箱探针 17/17 与隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 14/14 通过（宿主冒烟记录 §2.26）。
+
 ### Docs
 
-- 2026-12-21 知识库存储维护与外部仓库形态研究定稿（研究卷 08，落地待立项）：确认四项决策——① **GitHub 仓库不是必选项**，存储分三档演进「本地目录（默认）→ 本地 git 文件夹（可选）→ 用户自有 GitHub 私有仓库（可选增强）」，本地自建/任意 git 远端/无远端均合法；② 现有 8 篇 Java/DSH 离线种子**全部外置为 starter 知识包**，插件包内只留 `pack.json` 协议与校验，切断「知识增长 → 包体增长」通道，升级不自动删除 v0.3.0 已导入的 `offline` 文档；③ 证据快照默认 `snapshotPolicy="portable"`（不可再生来源写归一化正文快照，`workspace_scan` 仅存元数据），换机可由快照重建并校验 `sha256`；④ 同步默认 `manual`，激活期不阻塞，可选 `syncOnStartup`/`syncAfterCommit`。同步明确三分层边界（真相层可版本化、派生层 `derived/` 永不进 git、运行态不同步）、插件维护职责表（受控提交只暂存受管路径、快进/有限变基、冲突不丢数据、索引对账、向量缓存 `modelKey` 失效重建）、配置模型 `AnicWikiStorageConfig`（`mode`/`dataRoot`/`snapshotPolicy`/`git.*`/`derivedDir`/`packs[]`）与接入流程、P1–P5 路线图与验收、错误码草案（`AW_STORAGE_*`/`AW_PACK_*`）、安全与兼容边界（远端白名单、hooks 禁用、凭据不落地、`engines.dsh` 无上界）。同步更新 ADR-010（知识外置为 starter 知识包与可选外部存储形态，已接受、未实现）、数据与存储设计 §12（三分层与规划常量）、需求规格说明 §7/§8（不做清单与变更记录、FR-40 口径待改写）、追溯矩阵 M14 里程碑与 Q14/Q15 开放问题结论、开发指南 §1 下一阶段方向、README 现状说明；`check-docs`（32 manifest / 31 markdown）、`check-trace`（FR-01..FR-41）、`sync-version`（0.3.0）均通过。
+- 2026-12-22 文档套件同步至 0.4.0：SRS 新增 FR-42..FR-46 并改写 FR-40 口径；新增 UC-22；追溯矩阵更新 FR-01..FR-46、ADR-010 台账与 M14 为已落地 P1–P4；数据与存储设计新增 §13；宿主契约新增 §14；核心算法新增 §10.7；数学模型新增 §12.8；开发指南、测试计划、发布清单、研究卷 08、ADR-009 修订说明、ADR-010 落地状态、README 与 CHANGELOG 同步；`check-docs`（32 manifest / 31 markdown）、`check-trace`、`sync-version`（0.4.0）通过。
+
+- 2026-12-21 知识库存储维护与外部仓库形态研究定稿（研究卷 08 研究原稿）：确认四项决策——① **GitHub 仓库不是必选项**，存储分三档演进「本地目录（默认）→ 本地 git 文件夹（可选）→ 用户自有 GitHub 私有仓库（可选增强）」，本地自建/任意 git 远端/无远端均合法；② 现有 8 篇 Java/DSH 离线种子**全部外置为 starter 知识包**，插件包内只留 `pack.json` 协议与校验，切断「知识增长 → 包体增长」通道，升级不自动删除 v0.3.0 已导入的 `offline` 文档；③ 证据快照默认 `snapshotPolicy="portable"`（不可再生来源写归一化正文快照，`workspace_scan` 仅存元数据），换机可由快照重建并校验 `sha256`；④ 同步默认 `manual`，激活期不阻塞，可选 `syncOnStartup`/`syncAfterCommit`。同步明确三分层边界（真相层可版本化、派生层 `derived/` 永不进 git、运行态不同步）、插件维护职责表（受控提交只暂存受管路径、快进/有限变基、冲突不丢数据、索引对账、向量缓存 `modelKey` 失效重建）、配置模型 `AnicWikiStorageConfig`（`mode`/`dataRoot`/`snapshotPolicy`/`git.*`/`derivedDir`/`packs[]`）与接入流程、P1–P5 路线图与验收、错误码草案（`AW_STORAGE_*`/`AW_PACK_*`）、安全与兼容边界（远端白名单、hooks 禁用、凭据不落地、`engines.dsh` 无上界）。同步更新 ADR-010（知识外置为 starter 知识包与可选外部存储形态，已接受、未实现）、数据与存储设计 §12（三分层与规划常量）、需求规格说明 §7/§8（不做清单与变更记录、FR-40 口径待改写）、追溯矩阵 M14 里程碑与 Q14/Q15 开放问题结论、开发指南 §1 下一阶段方向、README 现状说明；`check-docs`（32 manifest / 31 markdown）、`check-trace`（FR-01..FR-41）、`sync-version`（0.3.0）均通过。
 
 ## [0.3.0] - 2026-12-21
 

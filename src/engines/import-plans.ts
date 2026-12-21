@@ -61,7 +61,11 @@ export async function planUrlImportWith(
     ...(input.signal ? { signal: input.signal } : {}),
   });
   const existing = await ctx.index.getDocument(web.docId);
-  if (existing && existing.sourcePath !== web.sourceUrl) {
+  if (
+    existing &&
+    existing.sourcePath !== web.sourceUrl &&
+    existing.sourcePath !== `snapshot:${web.docId}`
+  ) {
     throw new DomainError(
       "AW_STORE_CORRUPT",
       "docId 与已有网页地址冲突",
@@ -161,7 +165,11 @@ export async function planSyntheticImportWith(
   const sourceType = normalizeDocumentSourceType(input.sourceType);
   const sourceMeta = sanitizeSourceMeta(input.sourceMeta);
   const existing = await ctx.index.getDocument(input.docId);
-  if (existing && existing.sourcePath !== input.sourcePath) {
+  if (
+    existing &&
+    existing.sourcePath !== input.sourcePath &&
+    existing.sourcePath !== `snapshot:${input.docId}`
+  ) {
     throw new DomainError(
       "AW_STORE_CORRUPT",
       "合成导入 docId 与已有文档路径冲突",

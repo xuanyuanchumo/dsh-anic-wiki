@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "id": "anic-wiki.starter",
+  "version": "1.0.0",
+  "title": "anic-wiki Starter 知识包（Java 与 DSH 官方资料学习摘要）",
+  "updated": "2026-12-21",
+  "entries": [
+    {
+      "path": "docs/java-platform.md",
+      "title": "Java 平台与运行机制",
+      "category": "java",
+      "sourceUrl": "https://docs.oracle.com/en/java/javase/21/",
+      "siteDomain": "docs.oracle.com",
+      "capturedAt": "2026-12-21",
+      "sha256": "cbed0142bc8300c3515e7ad01937d0352d3929ece76cd01b9393642c2a8afba2",
+      "bytes": 1341,
+      "kbId": "general"
+    },
+    {
+      "path": "docs/java-oop.md",
+      "title": "Java 面向对象与语言基础",
+      "category": "java",
+      "sourceUrl": "https://dev.java/learn/oop/",
+      "siteDomain": "dev.java",
+      "capturedAt": "2026-12-21",
+      "sha256": "7148b42512277720bb3222dbb9396f919a53fdc900ab9d3fe29c1b11680ee98c",
+      "bytes": 1419,
+      "kbId": "general"
+    },
+    {
+      "path": "docs/java-collections.md",
+      "title": "Java 集合框架与 Stream 基础",
+      "category": "java",
+      "sourceUrl": "https://dev.java/learn/api/collections-framework/",
+      "siteDomain": "dev.java",
+      "capturedAt": "2026-12-21",
+      "sha256": "7f377643801ea6b6b1bbbf78084e6636026a1549359e04b12580ada9978c920a",
+      "bytes": 1445,
+      "kbId": "general"
+    },
+    {
+      "path": "docs/java-concurrency.md",
+      "title": "Java 并发与虚拟线程",
+      "category": "java",
+      "sourceUrl": "https://dev.java/learn/new-features/virtual-threads/",
+      "siteDomain": "dev.java",
+      "capturedAt": "2026-12-21",
+      "sha256": "23e5adeac7daabd3fd8574e2804a6f5143b7630a56feb496c04c04e27f0a6219",
+      "bytes": 1627,
+      "kbId": "general"
+    },
+    {
+      "path": "docs/dsh-plugin-lifecycle.md",
+      "title": "DSH 插件结构与生命周期",
+      "category": "dsh",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/02-lifecycle-and-effects.zh.md",
+      "siteDomain": "github.com/deepseek-ai/deepseek-harness",
+      "capturedAt": "2026-12-21",
+      "sha256": "1b1a5fd5d50901c6bc100eefd631dc33383189ded1ed8357944fa5e491b24825",
+      "bytes": 1257,
+      "kbId": "general"
+    },
+    {
+      "path": "docs/dsh-config-hot-reload.md",
+      "title": "DSH 插件配置与热重载",
+      "category": "dsh",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/05-config.zh.md",
+      "siteDomain": "github.com/deepseek-ai/deepseek-harness",
+      "capturedAt": "2026-12-21",
+      "sha256": "5212cbe5e784946c3c97104c0ae4370198a6a9e7a47eb49aef614e477072c546",
+      "bytes": 1208,
+      "kbId": "general"
+    },
+    {
+      "path": "docs/dsh-tools-contract.md",
+      "title": "DSH 工具注册与执行契约",
+      "category": "dsh",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/tools.zh.md",
+      "siteDomain": "github.com/deepseek-ai/deepseek-harness",
+      "capturedAt": "2026-12-21",
+      "sha256": "b3626d260508903856c07e97c862840601b043f81276c4f1b43aa866a5c0a92f",
+      "bytes": 1272,
+      "kbId": "general"
+    },
+    {
+      "path": "docs/dsh-llm-streaming.md",
+      "title": "DSH LLM 流式调用约定",
+      "category": "dsh",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/llm-streaming.zh.md",
+      "siteDomain": "github.com/deepseek-ai/deepseek-harness",
+      "capturedAt": "2026-12-21",
+      "sha256": "6a6a63ad46b2dc71282d3b8d100a4a9e6d2d1421e92f0af6fc122117a02bb86b",
+      "bytes": 1521,
+      "kbId": "general"
+    }
+  ],
+  "sources": [
+    "https://docs.oracle.com/en/java/javase/21/",
+    "https://dev.java/learn/oop/",
+    "https://dev.java/learn/api/collections-framework/",
+    "https://dev.java/learn/new-features/virtual-threads/",
+    "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/02-lifecycle-and-effects.zh.md",
+    "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/05-config.zh.md",
+    "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/tools.zh.md",
+    "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/llm-streaming.zh.md"
+  ]
+}
