@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
-- 暂无。
+### Docs
+
+- 2026-12-21 知识库存储维护与外部仓库形态研究定稿（研究卷 08，落地待立项）：确认四项决策——① **GitHub 仓库不是必选项**，存储分三档演进「本地目录（默认）→ 本地 git 文件夹（可选）→ 用户自有 GitHub 私有仓库（可选增强）」，本地自建/任意 git 远端/无远端均合法；② 现有 8 篇 Java/DSH 离线种子**全部外置为 starter 知识包**，插件包内只留 `pack.json` 协议与校验，切断「知识增长 → 包体增长」通道，升级不自动删除 v0.3.0 已导入的 `offline` 文档；③ 证据快照默认 `snapshotPolicy="portable"`（不可再生来源写归一化正文快照，`workspace_scan` 仅存元数据），换机可由快照重建并校验 `sha256`；④ 同步默认 `manual`，激活期不阻塞，可选 `syncOnStartup`/`syncAfterCommit`。同步明确三分层边界（真相层可版本化、派生层 `derived/` 永不进 git、运行态不同步）、插件维护职责表（受控提交只暂存受管路径、快进/有限变基、冲突不丢数据、索引对账、向量缓存 `modelKey` 失效重建）、配置模型 `AnicWikiStorageConfig`（`mode`/`dataRoot`/`snapshotPolicy`/`git.*`/`derivedDir`/`packs[]`）与接入流程、P1–P5 路线图与验收、错误码草案（`AW_STORAGE_*`/`AW_PACK_*`）、安全与兼容边界（远端白名单、hooks 禁用、凭据不落地、`engines.dsh` 无上界）。同步更新 ADR-010（知识外置为 starter 知识包与可选外部存储形态，已接受、未实现）、数据与存储设计 §12（三分层与规划常量）、需求规格说明 §7/§8（不做清单与变更记录、FR-40 口径待改写）、追溯矩阵 M14 里程碑与 Q14/Q15 开放问题结论、开发指南 §1 下一阶段方向、README 现状说明；`check-docs`（32 manifest / 31 markdown）、`check-trace`（FR-01..FR-41）、`sync-version`（0.3.0）均通过。
 
 ## [0.3.0] - 2026-12-21
 
