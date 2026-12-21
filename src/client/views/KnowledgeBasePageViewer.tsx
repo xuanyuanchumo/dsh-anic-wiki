@@ -1,28 +1,62 @@
 /**
- * 知识库只读页面查看器：展示单页正文、标签/别名/来源与降级/截断提示。
- * 边界：仅渲染只读 DTO；不提供内容写入、审批或删除按钮；不发起请求。
- * 质量属性：FR-29、SEC-06、RD-04、MNT-01。
+ * 知识库学习/审阅页面阅读器：安全 Markdown、目录大纲、阅读统计、上下页导航与宿主模型学习辅助。
+ * 边界：仅渲染只读 DTO；不提供内容写入、审批或删除按钮；模型调用仅在显式点击后由上层触发。
+ * 质量属性：FR-29、FR-39、FR-41、SEC-06、RD-04、MNT-01。
  */
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
 import chrome from "./chrome.module.css";
 import kbPanel from "./kb-panel.module.css";
-import type { KnowledgeBasePageDetailDto } from "../../shared/dto";
+import type {
+  KnowledgeBasePageDetailDto,
+  KnowledgeBaseStudyRequestDto,
+  KnowledgeBaseStudyResultDto,
+} from "../../shared/dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { formatLocalTime } from "../workbench-utils";
 import { PAGE_TYPE_LABELS } from "./kb-view-meta";
+import { MarkdownLite, extractOutline } from "./MarkdownLite";
+import { StudyAssistant } from "./StudyAssistant";
+
+export interface PageNavItem {
+  pageId: string;
+  title: string;
+}
 
 export interface KnowledgeBasePageViewerProps {
   selectedPageId: string;
   detail: KnowledgeBasePageDetailDto | null;
   loading: boolean;
   err: ErrorInfo | null;
+  kbId?: string;
+  prevPage?: PageNavItem | null;
+  nextPage?: PageNavItem | null;
+  onOpenPage?: (pageId: string) => void;
   onClose?: () => void;
   onRetry?: () => void;
+  studyResult?: KnowledgeBaseStudyResultDto | null;
+  studyErr?: ErrorInfo | null;
+  studyLoading?: boolean;
+  onStudy?: (input: KnowledgeBaseStudyRequestDto) => void | Promise<void>;
 }
 
 export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
-  const { selectedPageId, detail, loading, err, onClose, onRetry } = props;
+  const {
+    selectedPageId,
+    detail,
+    loading,
+    err,
+    kbId,
+    prevPage = null,
+    nextPage = null,
+    onOpenPage,
+    onClose,
+    onRetry,
+    studyResult = null,
+    studyErr = null,
+    studyLoading = false,
+    onStudy,
+  } = props;
   const appliesChips: string[] = [];
   if (detail?.appliesTo) {
     if (detail.appliesTo.language) appliesChips.push(`语言 ${detail.appliesTo.language}`);
@@ -33,10 +67,16 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
   if (detail?.validFrom) lifecycleChips.push(`生效 ${detail.validFrom}`);
   if (detail?.validUntil) lifecycleChips.push(`失效 ${detail.validUntil}`);
   if (detail?.supersededBy) lifecycleChips.push(`已被 ${detail.supersededBy} 取代`);
+  const body = detail?.body ?? "";
+  const outline = detail ? extractOutline(body, "kb-md") : [];
+  const charCount = Array.from(body).length;
+  const readingMinutes = charCount > 0 ? Math.max(1, Math.ceil(charCount / 400)) : 0;
+
   return (
     <section className={kbPanel.pageDetail} aria-label="页面内容">
       <div className={kbPanel.pageDetailHead}>
         <div className={kbPanel.pageDetailTitleBlock}>
+          <span className={kbPanel.readerEyebrow}>学习与审阅 · 页面</span>
           <h4 className={panel.subTitle}>页面内容（只读）</h4>
           {detail ? (
             <div className={kbPanel.pageDetailMeta}>
@@ -53,11 +93,35 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
             </div>
           )}
         </div>
-        {onClose ? (
-          <button type="button" className={chrome.button} onClick={onClose}>
-            <span>关闭页面</span>
-          </button>
-        ) : null}
+        <div className={kbPanel.readerHeadActions}>
+          {detail && onOpenPage ? (
+            <>
+              <button
+                type="button"
+                className={chrome.button}
+                disabled={!prevPage}
+                aria-label={prevPage ? `上一页：${prevPage.title}` : "已是本页清单第一页"}
+                onClick={() => prevPage && onOpenPage(prevPage.pageId)}
+              >
+                <span>上一页</span>
+              </button>
+              <button
+                type="button"
+                className={chrome.button}
+                disabled={!nextPage}
+                aria-label={nextPage ? `下一页：${nextPage.title}` : "已是本页清单最后一页"}
+                onClick={() => nextPage && onOpenPage(nextPage.pageId)}
+              >
+                <span>下一页</span>
+              </button>
+            </>
+          ) : null}
+          {onClose ? (
+            <button type="button" className={chrome.button} onClick={onClose}>
+              <span>关闭页面</span>
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {loading && !detail ? <div className={styles.empty}>加载页面内容中…</div> : null}
@@ -74,6 +138,12 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
       {detail ? (
         <>
           {detail.summary ? <p className={panel.detailDesc}>{detail.summary}</p> : null}
+          <div className={kbPanel.readingStats} aria-label="阅读信息">
+            <span>{charCount} 字符</span>
+            <span>预计阅读 {readingMinutes} 分钟</span>
+            <span>{outline.length} 个标题</span>
+            <span>{detail.sources.length} 个来源</span>
+          </div>
           {detail.tags.length > 0 || detail.aliases.length > 0 || detail.sources.length > 0 ? (
             <div className={kbPanel.pageMetaGroups}>
               {detail.tags.length > 0 ? (
@@ -152,7 +222,39 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
               页面正文较长，仅显示前 20000 字符。
             </div>
           ) : null}
-          <pre className={kbPanel.pageBody}>{detail.body || "（空页面）"}</pre>
+          <div className={outline.length > 0 ? kbPanel.readerLayout : undefined}>
+            {outline.length > 0 ? (
+              <nav className={kbPanel.outline} aria-label="页面目录">
+                <span className={kbPanel.outlineTitle}>本页目录</span>
+                <ol className={kbPanel.outlineList}>
+                  {outline.map((item) => (
+                    <li key={item.id} data-level={item.level}>
+                      <a href={`#${item.id}`}>{item.text}</a>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            ) : null}
+            <article className={kbPanel.readerBody} aria-label="页面正文">
+              {body ? (
+                <MarkdownLite text={body} idPrefix="kb-md" />
+              ) : (
+                <div className={styles.empty}>（空页面）</div>
+              )}
+            </article>
+          </div>
+          {kbId && onStudy ? (
+            <StudyAssistant
+              key={`page-${kbId}-${detail.pageId}`}
+              targetType="page"
+              kbId={kbId}
+              targetId={detail.pageId}
+              result={studyResult}
+              err={studyErr}
+              loading={studyLoading}
+              onStudy={onStudy}
+            />
+          ) : null}
         </>
       ) : !loading && !err ? (
         <div className={styles.empty}>选择页面查看只读正文与来源。</div>

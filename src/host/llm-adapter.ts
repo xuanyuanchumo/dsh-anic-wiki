@@ -27,6 +27,15 @@ export interface LlmTextRequest {
   user: string;
   maxTokens?: number;
   temperature?: number;
+  /** 宿主遥测用途标签；缺省 anic-wiki-compile，学习辅助传 anic-wiki-study。 */
+  purpose?: string;
+  /** 可选外部取消信号（HTTP 连接关闭/页面切换）；与内部超时合并。 */
+  signal?: AbortSignal;
+}
+
+/** 学习辅助等上层仅依赖 complete 契约，避免耦合 HostLlmAdapter 具体实现。 */
+export interface LlmTextCompleter {
+  complete(request: LlmTextRequest): Promise<LlmTextResult>;
 }
 
 export type LlmTextResult =
@@ -47,7 +56,12 @@ function cleanInline(text: string, maxChars: number): string {
 }
 
 function escapeBoundary(text: string): string {
-  return text.replace(/<\/?untrusted-data>/gi, "[tag]");
+  return text.replace(/<\/?(?:untrusted-data|user-question)>/gi, "[tag]");
+}
+
+/** 导出边界转义供学习辅助等模块复用：阻止知识内容逃逸 <untrusted-data> 包裹。 */
+export function escapeUntrustedBoundary(text: string): string {
+  return escapeBoundary(text);
 }
 
 /** 从模型文本中提取第一个 JSON 对象（容忍 ```json 代码围栏与前后解释文字）。 */
@@ -113,10 +127,13 @@ export class HostLlmAdapter implements LlmEnhancer {
   async complete(request: LlmTextRequest): Promise<LlmTextResult> {
     const llm = this.llmService();
     if (typeof llm?.stream !== "function") return { ok: false, reason: "llm_unavailable" };
+    if (request.signal?.aborted) return { ok: false, reason: "llm_aborted" };
     const selection = this.selection();
     if (!selection) return { ok: false, reason: "no_model_selection" };
     const controller = new AbortController();
     let timedOut = false;
+    const onExternalAbort = (): void => controller.abort();
+    request.signal?.addEventListener("abort", onExternalAbort, { once: true });
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -137,7 +154,7 @@ export class HostLlmAdapter implements LlmEnhancer {
         ...(request.maxTokens !== undefined ? { maxTokens: request.maxTokens } : {}),
         ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
         signal: controller.signal,
-        purpose: "anic-wiki-compile",
+        purpose: request.purpose ?? "anic-wiki-compile",
       });
       if (!stream || typeof stream[Symbol.asyncIterator] !== "function") {
         return { ok: false, reason: "llm_stream_invalid" };
@@ -168,6 +185,7 @@ export class HostLlmAdapter implements LlmEnhancer {
         }
       }
       if (timedOut) return { ok: false, reason: "timeout" };
+      if (request.signal?.aborted) return { ok: false, reason: "llm_aborted" };
       // 官方 StreamChunk 终止契约：finish { kind:'error'|'aborted', failure } 即使伴随部分文本也不可当作成功响应。
       if (finishKind === "aborted") return { ok: false, reason: "llm_aborted" };
       if (finishKind === "error") {
@@ -184,11 +202,14 @@ export class HostLlmAdapter implements LlmEnhancer {
     } catch (err) {
       const reason = timedOut
         ? "timeout"
-        : `stream_error:${truncateSafe(err instanceof Error ? err.message : String(err), 120, "…")}`;
+        : request.signal?.aborted
+          ? "llm_aborted"
+          : `stream_error:${truncateSafe(err instanceof Error ? err.message : String(err), 120, "…")}`;
       this.logger?.warn?.(`anic-wiki: 宿主 LLM 调用失败（回退确定性）：${reason}`);
       return { ok: false, reason };
     } finally {
       clearTimeout(timer);
+      request.signal?.removeEventListener("abort", onExternalAbort);
     }
   }
 

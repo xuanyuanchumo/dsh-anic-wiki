@@ -68,8 +68,12 @@ export function mountRuntimeUiRoutes(deps: RuntimeUiDeps): (() => void) | undefi
       const items = await deps.proposals.metadataForUi(limit, all);
       return { items, truncated: all.length > limit, degraded: [] };
     },
-    kb: (kbId, limit) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit),
+    kb: (kbId, limit, page, docPage) =>
+      deps.consoleService.getKnowledgeBaseDetail(kbId, limit, page, docPage),
     kbPage: (kbId, pageId) => deps.consoleService.getKnowledgeBasePageDetail(kbId, pageId),
+    kbDocument: (kbId, docId, page, limit) =>
+      deps.consoleService.getKnowledgeBaseDocumentDetail(kbId, docId, page, limit),
+    kbStudy: (body, signal) => deps.consoleService.studyKnowledgeBasePage(body, signal),
     health: (kbId) => deps.consoleService.getHealthOverview(kbId),
     settings: () => deps.consoleService.readSettingsSnapshot(),
     updateConfig: (body) => deps.consoleService.updateConfig(body),

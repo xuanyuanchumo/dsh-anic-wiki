@@ -7,7 +7,7 @@
  */
 export const PLUGIN_ID = "dsh-anic-wiki";
 export const PLUGIN_NAME = "anic-wiki";
-export const PLUGIN_VERSION = "0.2.9";
+export const PLUGIN_VERSION = "0.3.0";
 export const TOOL_PREFIX = "awiki_";
 export const ROUTE_PREFIX = "/api/anic-wiki";
 export const RECALL_SOURCE_KIND = "plugin:anic-wiki/recall";
@@ -54,7 +54,9 @@ export const UI_MIN_REFRESH_INTERVAL_MS = 500;
 export const UI_MAX_REFRESH_INTERVAL_MS = 60_000;
 export const CORE_LINE_COVERAGE_MIN = 90;
 export const CORE_FUNCTION_COVERAGE_MIN = 85;
-export const CLIENT_BUNDLE_MAX_BYTES = 176 * 1024;
+// 7 页签工作台 + 学习阅读器/Markdown/学习辅助（v0.3.0）后 raw 预算 176→200 KiB；gzip 仍 ≤50 KiB（PERF-05）。
+export const CLIENT_BUNDLE_MAX_BYTES = 200 * 1024;
+export const CLIENT_BUNDLE_MAX_GZIP_BYTES = 50 * 1024;
 export const TOOL_SCHEMA_BUDGET_TOKENS = 1600;
 export const CHRONICLE_DIR = "chronicle/daily";
 export const PROPOSALS_DIR = ".proposals";

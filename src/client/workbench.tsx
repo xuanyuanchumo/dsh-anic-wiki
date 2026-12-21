@@ -33,7 +33,7 @@ export interface WorkbenchProps extends WorkbenchDataProps {
 
 const RECALL_LIMIT_OPTIONS = [5, 10];
 const PROPOSAL_LIMIT_OPTIONS = [20, 50];
-const KB_LIMIT_OPTIONS = [20, 50];
+const KB_LIMIT_OPTIONS = [5, 20, 50];
 
 export function Workbench(props: WorkbenchProps = {}) {
   const surface = props.surface ?? "conversation";
@@ -125,6 +125,22 @@ export function Workbench(props: WorkbenchProps = {}) {
             onOpenPage={wb.openPage}
             onClosePage={wb.closePage}
             onRetryPage={wb.retryPage}
+            page={wb.kbPage}
+            docPage={wb.kbDocPage}
+            onPageChange={wb.changeKbPage}
+            onDocPageChange={wb.changeKbDocPage}
+            selectedDocId={wb.selectedDocId}
+            docDetail={wb.docDetail}
+            docLoading={wb.docLoading}
+            docErr={wb.docErr}
+            onOpenDocument={wb.openDocument}
+            onCloseDocument={wb.closeDocument}
+            onRetryDocument={wb.retryDocument}
+            onDocChunkPageChange={wb.changeDocumentPage}
+            studyResult={wb.studyResult}
+            studyErr={wb.studyErr}
+            studyLoading={wb.studyLoading}
+            onStudy={wb.studyKnowledge}
           />
         ) : null}
         {wb.tab === "search" ? (

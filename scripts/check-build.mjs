@@ -1,9 +1,11 @@
 /** 校验构建产物：存在性、Host 导出无默认、Client loader/外部依赖/体积/无 sourcemap/CSS 作用域。 */
 import fs from "node:fs";
+import zlib from "node:zlib";
 import { abs, exists, fail, finish, ok, read } from "./lib.mjs";
 
-// 7 页签工作台（新增健康巡检视图）后 raw 预算 150→176 KiB；gzip 仍 ≤50 KiB（PERF-05）。
-const MAX_CLIENT = 176 * 1024;
+// 7 页签工作台 + 学习阅读器/Markdown/学习辅助（v0.3.0）后 raw 预算 176→200 KiB；gzip 仍 ≤50 KiB（PERF-05）。
+const MAX_CLIENT = 200 * 1024;
+const MAX_CLIENT_GZIP = 50 * 1024;
 const required = ["dist/host.js", "dist/host.d.ts", "dist/client.js"];
 for (const file of required) {
   if (!exists(file)) fail(`missing ${file}`);
@@ -72,8 +74,10 @@ if (!/\[data-anic-wiki\]\s*\{\s*display\s*:\s*contents\s*;?\s*\}/.test(client)) 
 }
 if (client.includes("sourceMappingURL")) fail("dist/client.js contains inline sourcemap reference");
 const size = fs.statSync(abs("dist/client.js")).size;
+const gzipSize = zlib.gzipSync(Buffer.from(client, "utf8")).length;
 if (size > MAX_CLIENT) fail(`dist/client.js ${size} > ${MAX_CLIENT} bytes`);
-else ok(`client bundle ${size} bytes (limit ${MAX_CLIENT})`);
+else ok(`client bundle ${size} bytes (limit ${MAX_CLIENT}), gzip ${gzipSize} bytes`);
+if (gzipSize > MAX_CLIENT_GZIP) fail(`dist/client.js gzip ${gzipSize} > ${MAX_CLIENT_GZIP} bytes`);
 
 for (const map of ["dist/host.js.map", "dist/host.d.ts.map", "dist/client.js.map"]) {
   if (exists(map)) fail(`unexpected sourcemap ${map}`);

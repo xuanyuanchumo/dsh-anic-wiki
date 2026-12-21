@@ -13,21 +13,14 @@ import type {
   FeedbackResultDto,
   HealthOverviewDto,
   KnowledgeBaseDetailDto,
-  KnowledgeBaseDocumentItemDto,
+  KnowledgeBaseDocumentDetailDto,
   KnowledgeBasePageDetailDto,
-  KnowledgeBasePageItemDto,
+  KnowledgeBaseStudyResultDto,
   ModelCurrentDto,
   ModelSwitchResultDto,
   SettingsDto,
 } from "../shared/dto";
-import {
-  buildKnowledgeBaseSummaries,
-  documentKnowledgeBaseId,
-  normalizeKnowledgeBaseId,
-  pageKnowledgeBaseId,
-  type KnowledgeBaseDescriptor,
-} from "../shared/knowledge-bases";
-import { normalizeDocumentSourceType } from "../shared/document-source";
+import { normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
 import {
   MAX_FEEDBACK_TARGET_CHARS,
   buildSettingsConfigDto,
@@ -38,48 +31,37 @@ import {
 import { getService, type HostLogger } from "./ctx-get";
 import { readModelSettings, sameSelection, sanitizeSelection } from "./console-model";
 import { findNamespace, isWritableDescribe, readSettingsService } from "./console-ns";
+import { clipText } from "./console-page";
+import { ConsoleError } from "./console-error";
 import {
-  asPageType,
-  clipText,
-  MAX_NAME_CHARS,
-  MAX_SUMMARY_CHARS,
-  MAX_TITLE_CHARS,
-  PAGE_ID_RE,
-  projectPageDetail,
-} from "./console-page";
+  DEFAULT_DETAIL_ITEMS,
+  MAX_DETAIL_ITEMS,
+  getKnowledgeBaseDetail,
+  getKnowledgeBaseDocumentDetail,
+  getKnowledgeBasePageDetail,
+} from "./console-kb";
+import { studyKnowledgeBase } from "./console-study";
+import type { LlmTextCompleter } from "./llm-adapter";
+import type { KnowledgeBaseDescriptor } from "../shared/knowledge-bases";
 import type { WikiStoreLike } from "./status-types";
 
-const MAX_DETAIL_ITEMS = 50;
-const DEFAULT_DETAIL_ITEMS = 20;
-
-export class ConsoleError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    readonly reason?: string,
-  ) {
-    super(reason ?? code);
-    this.name = "ConsoleError";
-  }
-}
+export { ConsoleError } from "./console-error";
 
 export interface ConsoleServiceDeps {
   ctx: unknown;
   config: AnicWikiConfig;
   descriptors: () => readonly KnowledgeBaseDescriptor[];
-  index: Pick<LexicalIndex, "listDocuments">;
+  index: Pick<LexicalIndex, "listDocuments"> &
+    Partial<Pick<LexicalIndex, "getDocument" | "listChunks">>;
   wiki: WikiStoreLike;
   governance: GovernanceEngine;
   /** 只读健康巡检提供者（按知识库范围过滤）；缺失时 /health 返回 503 health_unavailable。 */
   health?: (kbId?: string) => Promise<HealthOverviewDto>;
   degraded: () => string[];
+  /** 学习辅助宿主模型适配器；缺失时 /kb/study 返回 503 llm_unavailable。 */
+  llm?: LlmTextCompleter;
+  now?: () => Date;
   logger?: HostLogger;
-}
-
-function asFiniteInt(value: unknown, fallback = 0): number {
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(0, Math.floor(value))
-    : fallback;
 }
 
 export class ConsoleService {
@@ -95,126 +77,55 @@ export class ConsoleService {
     return [];
   }
 
+  private kbDeps() {
+    return {
+      config: this.deps.config,
+      descriptors: () => this.descriptors(),
+      index: this.deps.index,
+      wiki: this.deps.wiki,
+      degraded: () => this.deps.degraded(),
+    };
+  }
+
   async getKnowledgeBaseDetail(
     kbIdRaw: unknown,
     limitRaw: number,
+    pageRaw: number = 1,
+    docPageRaw: number = 1,
   ): Promise<KnowledgeBaseDetailDto> {
-    const descriptors = this.descriptors();
-    const kbId = normalizeKnowledgeBaseId(kbIdRaw);
-    const descriptor = kbId ? descriptors.find((kb) => kb.id === kbId) : undefined;
-    if (!descriptor) throw new ConsoleError(400, "unknown_kb");
-    const limit = Math.max(
-      1,
-      Math.min(
-        MAX_DETAIL_ITEMS,
-        Number.isFinite(limitRaw) ? Math.floor(limitRaw) : DEFAULT_DETAIL_ITEMS,
-      ),
-    );
-    const [docList, pageList] = await Promise.all([
-      this.deps.index.listDocuments().catch(() => []),
-      this.deps.wiki.listPages().catch(() => [] as unknown[]),
-    ]);
-    const docsInKb = docList.filter((doc) => documentKnowledgeBaseId(doc) === descriptor.id);
-    const pagesInKb = pageList
-      .map((page) => page as Record<string, unknown>)
-      .filter(
-        (page) =>
-          pageKnowledgeBaseId({
-            type: typeof page.type === "string" ? page.type : "other",
-            ...(typeof page.kbId === "string" ? { kbId: page.kbId } : {}),
-          }) === descriptor.id,
-      );
-    const summaries = buildKnowledgeBaseSummaries(
-      descriptors,
-      { [descriptor.id]: docsInKb.length },
-      { [descriptor.id]: pagesInKb.length },
-    );
-    const summary = summaries.find((item) => item.id === descriptor.id) ?? summaries[0];
-    if (!summary) throw new ConsoleError(400, "unknown_kb");
-
-    const pages: KnowledgeBasePageItemDto[] = pagesInKb
-      .map((page) => ({
-        pageId: clipText(page.pageId, 200),
-        title: clipText(page.title, MAX_TITLE_CHARS) || clipText(page.pageId, MAX_TITLE_CHARS),
-        type: asPageType(page.type),
-        summary: clipText(page.summary, MAX_SUMMARY_CHARS),
-        updated: clipText(page.updated, 64),
-        sources: Array.isArray(page.sources) ? Math.min(page.sources.length, 9999) : 0,
-      }))
-      .filter((page) => page.pageId !== "")
-      .sort((a, b) =>
-        a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.pageId.localeCompare(b.pageId),
-      );
-    const documents: KnowledgeBaseDocumentItemDto[] = docsInKb
-      .map((doc) => ({
-        docId: clipText(doc.docId, 200),
-        sourceName: clipText(doc.sourceName, MAX_NAME_CHARS) || "未命名文档",
-        chunkCount: asFiniteInt(doc.chunkCount),
-        importedAt: clipText(doc.importedAt, 64),
-        sourceType: normalizeDocumentSourceType(doc.sourceType),
-      }))
-      .filter((doc) => doc.docId !== "")
-      .sort((a, b) =>
-        a.importedAt < b.importedAt
-          ? 1
-          : a.importedAt > b.importedAt
-            ? -1
-            : a.docId.localeCompare(b.docId),
-      );
-
-    const configuredDefault = normalizeKnowledgeBaseId(
-      this.deps.config.knowledgeBases.defaultWrite,
-    );
-    const scope = this.deps.config.knowledgeBases.recallScope ?? [];
-    const recallScopeAll = scope.length === 0;
-    return {
-      kb: summary,
-      isDefaultWrite: configuredDefault === descriptor.id,
-      inRecallScope: recallScopeAll || scope.includes(descriptor.id),
-      recallScopeAll,
-      pages: pages.slice(0, limit),
-      documents: documents.slice(0, limit),
-      truncated: pages.length > limit || documents.length > limit,
-      degraded: Array.from(new Set(this.deps.degraded())),
-    };
+    return getKnowledgeBaseDetail(this.kbDeps(), kbIdRaw, limitRaw, pageRaw, docPageRaw);
   }
 
   async getKnowledgeBasePageDetail(
     kbIdRaw: unknown,
     pageIdRaw: unknown,
   ): Promise<KnowledgeBasePageDetailDto> {
-    const descriptors = this.descriptors();
-    const kbId = normalizeKnowledgeBaseId(kbIdRaw);
-    const descriptor = kbId ? descriptors.find((kb) => kb.id === kbId) : undefined;
-    if (!descriptor) throw new ConsoleError(400, "unknown_kb");
-    const pageId = typeof pageIdRaw === "string" ? pageIdRaw.trim() : "";
-    if (!PAGE_ID_RE.test(pageId)) throw new ConsoleError(400, "invalid_page_id");
-    let raw: unknown;
-    try {
-      if (typeof this.deps.wiki.getPage === "function") {
-        raw = await this.deps.wiki.getPage(pageId);
-      } else {
-        const list = await this.deps.wiki.listPages();
-        raw = list.find(
-          (item) =>
-            item !== null &&
-            typeof item === "object" &&
-            (item as Record<string, unknown>).pageId === pageId,
-        );
-      }
-    } catch {
-      throw new ConsoleError(503, "unavailable");
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new ConsoleError(404, "page_not_found");
-    }
-    const page = raw as Record<string, unknown>;
-    const ownerKb = pageKnowledgeBaseId({
-      type: typeof page.type === "string" ? page.type : "other",
-      ...(typeof page.kbId === "string" ? { kbId: page.kbId } : {}),
-    });
-    if (ownerKb !== descriptor.id) throw new ConsoleError(404, "page_not_found");
-    return projectPageDetail(page, descriptor.id, pageId, this.deps.degraded());
+    return getKnowledgeBasePageDetail(this.kbDeps(), kbIdRaw, pageIdRaw);
+  }
+
+  async getKnowledgeBaseDocumentDetail(
+    kbIdRaw: unknown,
+    docIdRaw: unknown,
+    pageRaw: number = 1,
+    limitRaw: number = 3,
+  ): Promise<KnowledgeBaseDocumentDetailDto> {
+    return getKnowledgeBaseDocumentDetail(this.kbDeps(), kbIdRaw, docIdRaw, pageRaw, limitRaw);
+  }
+
+  async studyKnowledgeBasePage(
+    rawBody: unknown,
+    signal?: AbortSignal,
+  ): Promise<KnowledgeBaseStudyResultDto> {
+    return studyKnowledgeBase(
+      {
+        ...this.kbDeps(),
+        now: this.deps.now ?? (() => new Date()),
+        ...(this.deps.llm ? { llm: this.deps.llm } : {}),
+        ...(this.deps.logger ? { logger: this.deps.logger } : {}),
+      },
+      rawBody,
+      signal,
+    );
   }
   /** 只读健康巡检总览（/health?kb=）：缺少提供者 503；未知知识库 400 unknown_kb。 */
   async getHealthOverview(kbIdRaw: unknown): Promise<HealthOverviewDto> {

@@ -1,7 +1,7 @@
 /**
- * 知识库页面：左侧/顶部知识库选择器 + 当前知识库详情（概况、页面清单、文档清单）。
- * 边界：仅渲染 StatusDto / KnowledgeBaseDetailDto；不发起请求；不展示 sourcePath 等本地路径。
- * 质量属性：FR-29、FR-31、RD-04、MNT-01。
+ * 知识库页面：知识库选择器 + 当前库详情（概况、分页页面/文档清单）+ 学习/审阅阅读器。
+ * 边界：仅渲染 StatusDto / 只读 DTO；不发起请求；不展示 sourcePath 等本地路径；模型调用仅透传显式动作。
+ * 质量属性：FR-29、FR-31、FR-39、FR-40、FR-41、RD-04、MNT-01。
  */
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
@@ -9,7 +9,10 @@ import chrome from "./chrome.module.css";
 import kbPanel from "./kb-panel.module.css";
 import type {
   KnowledgeBaseDetailDto,
+  KnowledgeBaseDocumentDetailDto,
   KnowledgeBasePageDetailDto,
+  KnowledgeBaseStudyRequestDto,
+  KnowledgeBaseStudyResultDto,
   KnowledgeBaseSummaryDto,
   StatusDto,
 } from "../../shared/dto";
@@ -18,12 +21,12 @@ import {
   defaultKnowledgeBaseSummaries,
 } from "../../shared/knowledge-bases";
 import { PROJECT_LINKS, PROJECT_REPO_SLUG } from "../../shared/project-info";
-import { documentSourceTypeLabel } from "../../shared/document-source";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon } from "./Icon";
+import { KnowledgeBaseLists } from "./KnowledgeBaseLists";
+import { KnowledgeBaseDocumentViewer } from "./KnowledgeBaseDocumentViewer";
 import { KnowledgeBasePageViewer } from "./KnowledgeBasePageViewer";
-import { KB_ICONS, PAGE_TYPE_LABELS } from "./kb-view-meta";
-import { formatLocalTime } from "../workbench-utils";
+import { KB_ICONS } from "./kb-view-meta";
 
 export interface KnowledgeBasePanelProps {
   idPrefix?: string;
@@ -39,6 +42,10 @@ export interface KnowledgeBasePanelProps {
   onRetry: () => void;
   onSearchKb: (kbId: string) => void;
   onOpenSettings?: () => void;
+  page?: number;
+  docPage?: number;
+  onPageChange?: (page: number) => void;
+  onDocPageChange?: (page: number) => void;
   selectedPageId?: string | null;
   pageDetail?: KnowledgeBasePageDetailDto | null;
   pageLoading?: boolean;
@@ -46,6 +53,18 @@ export interface KnowledgeBasePanelProps {
   onOpenPage?: (pageId: string) => void;
   onClosePage?: () => void;
   onRetryPage?: () => void;
+  selectedDocId?: string | null;
+  docDetail?: KnowledgeBaseDocumentDetailDto | null;
+  docLoading?: boolean;
+  docErr?: ErrorInfo | null;
+  onOpenDocument?: (docId: string) => void;
+  onCloseDocument?: () => void;
+  onRetryDocument?: () => void;
+  onDocChunkPageChange?: (page: number) => void;
+  studyResult?: KnowledgeBaseStudyResultDto | null;
+  studyErr?: ErrorInfo | null;
+  studyLoading?: boolean;
+  onStudy?: (input: KnowledgeBaseStudyRequestDto) => void | Promise<void>;
 }
 
 export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
@@ -63,6 +82,10 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
     onRetry,
     onSearchKb,
     onOpenSettings,
+    page = 1,
+    docPage = 1,
+    onPageChange,
+    onDocPageChange,
     selectedPageId = null,
     pageDetail = null,
     pageLoading = false,
@@ -70,6 +93,18 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
     onOpenPage,
     onClosePage,
     onRetryPage,
+    selectedDocId = null,
+    docDetail = null,
+    docLoading = false,
+    docErr = null,
+    onOpenDocument,
+    onCloseDocument,
+    onRetryDocument,
+    onDocChunkPageChange,
+    studyResult = null,
+    studyErr = null,
+    studyLoading = false,
+    onStudy,
   } = props;
   const kbs: KnowledgeBaseSummaryDto[] =
     status?.knowledgeBases && status.knowledgeBases.length > 0
@@ -80,10 +115,27 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
   const active = detail && detail.kb.id === selectedKbId ? detail : null;
   const visiblePageDetail =
     pageDetail && active && pageDetail.kbId === active.kb.id ? pageDetail : null;
+  const visibleDocDetail =
+    docDetail && active && docDetail.kbId === active.kb.id ? docDetail : null;
   const pagePanelOpen = selectedPageId !== null && selectedPageId !== undefined;
+  const docPanelOpen = selectedDocId !== null && selectedDocId !== undefined;
   const kbConfig = status?.knowledgeBaseConfig;
   const totalDocuments = kbs.reduce((sum, kb) => sum + kb.documents, 0);
   const totalPages = kbs.reduce((sum, kb) => sum + kb.pages, 0);
+  const pageIndex =
+    active && selectedPageId ? active.pages.findIndex((p) => p.pageId === selectedPageId) : -1;
+  const prevPage = active && pageIndex > 0 ? (active.pages[pageIndex - 1] ?? null) : null;
+  const nextPage =
+    active && pageIndex >= 0 && pageIndex < active.pages.length - 1
+      ? (active.pages[pageIndex + 1] ?? null)
+      : null;
+  const docIndex =
+    active && selectedDocId ? active.documents.findIndex((d) => d.docId === selectedDocId) : -1;
+  const prevDoc = active && docIndex > 0 ? (active.documents[docIndex - 1] ?? null) : null;
+  const nextDoc =
+    active && docIndex >= 0 && docIndex < active.documents.length - 1
+      ? (active.documents[docIndex + 1] ?? null)
+      : null;
 
   return (
     <div
@@ -98,7 +150,8 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
           <span className={kbPanel.heroEyebrow}>ANIC WIKI · 知识库工作台</span>
           <h3 className={panel.sectionTitle}>知识库</h3>
           <p className={panel.sectionHint}>
-            按类型隔离沉淀：通用、经验、项目三类内置知识库与配置化扩展；选择知识库查看页面、文档与检索范围。自定义知识库可在设置页新增、编辑或移除。
+            按类型隔离沉淀：通用、经验、项目三类内置知识库与配置化扩展；选择知识库分页查看页面与文档，进入学习/审阅阅读器并可按需调用
+            DSH 宿主模型辅助理解。内置 Java 与 DSH 官方资料离线摘要会自动导入通用知识库。
           </p>
           <div className={kbPanel.heroActions}>
             <a
@@ -280,115 +333,57 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
             </div>
           </div>
 
-          {active.truncated ? (
-            <div className={panel.notice} role="status">
-              仅显示前 {Math.min(limit, 50)}{" "}
-              条页面/文档；可调整上方条数上限或在检索/提案页查看完整结果。
-            </div>
-          ) : null}
+          <KnowledgeBaseLists
+            active={active}
+            limit={limit}
+            loading={loading}
+            selectedPageId={selectedPageId}
+            selectedDocId={selectedDocId}
+            onOpenPage={onOpenPage}
+            onOpenDocument={onOpenDocument}
+            onPageChange={onPageChange}
+            onDocPageChange={onDocPageChange}
+          />
 
-          <div className={panel.twoCol}>
-            <section className={panel.subSection} aria-label="页面清单">
-              <div className={panel.subHead}>
-                <h4 className={panel.subTitle}>页面清单</h4>
-                <span className={styles.subtle}>
-                  显示 {active.pages.length} / {active.kb.pages}
-                </span>
-              </div>
-              {active.pages.length === 0 ? (
-                <div className={panel.emptySmall}>
-                  该知识库暂无 Wiki 页面。通过编译或提案审批后，页面会出现在这里。
-                </div>
-              ) : (
-                <ul className={panel.list}>
-                  {active.pages.map((page) => {
-                    const viewing = selectedPageId === page.pageId;
-                    return (
-                      <li
-                        key={page.pageId}
-                        className={
-                          viewing ? `${panel.listItem} ${kbPanel.pageItemActive}` : panel.listItem
-                        }
-                      >
-                        <div className={panel.listItemHead}>
-                          <span className={panel.listTitle}>{page.title}</span>
-                          <span className={panel.badgeMuted}>
-                            {PAGE_TYPE_LABELS[page.type] ?? "其他"}
-                          </span>
-                        </div>
-                        {page.summary ? <p className={panel.listDesc}>{page.summary}</p> : null}
-                        <div className={panel.listMeta}>
-                          <span className={panel.codeChip}>{page.pageId}</span>
-                          <span>{page.sources} 来源</span>
-                          {page.updated ? (
-                            <span>更新于 {formatLocalTime(page.updated)}</span>
-                          ) : null}
-                        </div>
-                        {onOpenPage ? (
-                          <div className={kbPanel.pageActions}>
-                            <button
-                              type="button"
-                              className={chrome.button}
-                              aria-pressed={viewing}
-                              aria-label={`查看页面 ${page.title}`}
-                              onClick={() => onOpenPage(page.pageId)}
-                            >
-                              <Icon name="search" size={13} />
-                              <span>{viewing ? "正在查看" : "查看页面"}</span>
-                            </button>
-                          </div>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-
-            <section className={panel.subSection} aria-label="文档清单">
-              <div className={panel.subHead}>
-                <h4 className={panel.subTitle}>文档清单</h4>
-                <span className={styles.subtle}>
-                  显示 {active.documents.length} / {active.kb.documents}
-                </span>
-              </div>
-              {active.documents.length === 0 ? (
-                <div className={panel.emptySmall}>
-                  该知识库暂无证据文档。可通过 awiki_import 或宿主导入流程补充资料。
-                </div>
-              ) : (
-                <ul className={panel.list}>
-                  {active.documents.map((doc) => (
-                    <li key={doc.docId} className={panel.listItem}>
-                      <div className={panel.listItemHead}>
-                        <span className={panel.listTitle}>{doc.sourceName}</span>
-                        <span className={panel.badgeMuted}>
-                          {documentSourceTypeLabel(doc.sourceType)} · {doc.chunkCount} 片段
-                        </span>
-                      </div>
-                      <div className={panel.listMeta}>
-                        <span className={panel.codeChip}>{doc.docId}</span>
-                        {doc.importedAt ? (
-                          <span>导入于 {formatLocalTime(doc.importedAt)}</span>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
-
-          {pagePanelOpen ? (
+          {docPanelOpen ? (
+            <KnowledgeBaseDocumentViewer
+              selectedDocId={selectedDocId}
+              detail={visibleDocDetail}
+              loading={docLoading}
+              err={docErr}
+              kbId={active.kb.id}
+              prevDoc={prevDoc ? { docId: prevDoc.docId, sourceName: prevDoc.sourceName } : null}
+              nextDoc={nextDoc ? { docId: nextDoc.docId, sourceName: nextDoc.sourceName } : null}
+              {...(onOpenDocument ? { onOpenDocument } : {})}
+              {...(onCloseDocument ? { onClose: onCloseDocument } : {})}
+              {...(onRetryDocument ? { onRetry: onRetryDocument } : {})}
+              {...(onDocChunkPageChange ? { onChunkPageChange: onDocChunkPageChange } : {})}
+              studyResult={studyResult}
+              studyErr={studyErr}
+              studyLoading={studyLoading}
+              {...(onStudy ? { onStudy } : {})}
+            />
+          ) : pagePanelOpen ? (
             <KnowledgeBasePageViewer
               selectedPageId={selectedPageId}
               detail={visiblePageDetail}
               loading={pageLoading}
               err={pageErr}
+              kbId={active.kb.id}
+              prevPage={prevPage ? { pageId: prevPage.pageId, title: prevPage.title } : null}
+              nextPage={nextPage ? { pageId: nextPage.pageId, title: nextPage.title } : null}
+              {...(onOpenPage ? { onOpenPage } : {})}
               {...(onClosePage ? { onClose: onClosePage } : {})}
               {...(onRetryPage ? { onRetry: onRetryPage } : {})}
+              studyResult={studyResult}
+              studyErr={studyErr}
+              studyLoading={studyLoading}
+              {...(onStudy ? { onStudy } : {})}
             />
           ) : null}
+          <span className={styles.subtle}>
+            当前页 {page} · 文档页 {docPage}；阅读器仅只读展示，学习辅助结果不会写入知识库。
+          </span>
         </section>
       ) : null}
     </div>

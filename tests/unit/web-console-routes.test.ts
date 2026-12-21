@@ -73,7 +73,7 @@ describe("web console routes: reads", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(services.kb).toHaveBeenCalledWith("general", 50);
+    expect(services.kb).toHaveBeenCalledWith("general", 50, 1, 1);
 
     const unknown = await fetch(`${base}/api/anic-wiki/kb?kb=nope`);
     expect(unknown.status).toBe(400);

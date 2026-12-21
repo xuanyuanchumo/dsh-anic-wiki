@@ -154,15 +154,17 @@ describe("knowledge base read-only page viewer", () => {
     expect(within(panel).getByText("生命周期")).toBeTruthy();
     expect(within(panel).getByText("生效 2026-01-01T00:00:00.000Z")).toBeTruthy();
     expect(within(panel).getByText("失效 2027-01-01T00:00:00.000Z")).toBeTruthy();
-    expect(panel.querySelector("pre")).toBeTruthy();
+    expect(panel.querySelector("article")).toBeTruthy();
     expect(panel.querySelector("textarea")).toBeNull();
-    expect(panel.querySelector("input")).toBeNull();
+    expect(panel.querySelector("input[type='text']")).toBeTruthy();
     expect(panel.querySelector("[contenteditable]")).toBeNull();
-    expect(
-      within(panel)
-        .getAllByRole("button")
-        .map((b) => b.textContent?.trim()),
-    ).toEqual(["关闭页面"]);
+    const buttonLabels = within(panel)
+      .getAllByRole("button")
+      .map((b) => b.textContent?.trim() || "");
+    expect(buttonLabels).toEqual(
+      expect.arrayContaining(["关闭页面", "要点总结", "生成复习题", "提问"]),
+    );
+    expect(buttonLabels.some((label) => /删除|审批|写入/.test(label))).toBe(false);
     expect(panel.textContent).not.toContain("删除");
     expect(panel.textContent).not.toContain("审批");
     expect(openButton.getAttribute("aria-pressed")).toBe("true");
@@ -201,11 +203,11 @@ describe("knowledge base read-only page viewer", () => {
     expect(await within(panel).findByText("错误 AW_STORE_UNAVAILABLE")).toBeTruthy();
     expect(within(panel).getByText("预算正文第一段", { exact: false })).toBeTruthy();
     expect(within(panel).getByText(/上次成功获取的页面内容/)).toBeTruthy();
-    expect(
-      within(panel)
-        .getAllByRole("button")
-        .map((b) => b.textContent?.trim()),
-    ).toEqual(["关闭页面", "重试"]);
+    const errorButtons = within(panel)
+      .getAllByRole("button")
+      .map((b) => b.textContent?.trim() || "");
+    expect(errorButtons).toEqual(expect.arrayContaining(["关闭页面", "重试"]));
+    expect(errorButtons.some((label) => /删除|审批|写入/.test(label))).toBe(false);
 
     failPage = false;
     fireEvent.click(within(panel).getByRole("button", { name: "重试" }));

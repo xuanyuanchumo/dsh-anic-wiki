@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from "vite-plus/test";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import path from "node:path";
 
 const bundlePath = path.resolve(process.cwd(), "dist/client.js");
@@ -30,6 +31,7 @@ describe("dist/client.js", () => {
     for (const dep of required) {
       expect(["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"]).toContain(dep);
     }
-    expect(statSync(bundlePath).size).toBeLessThanOrEqual(176 * 1024);
+    expect(statSync(bundlePath).size).toBeLessThanOrEqual(200 * 1024);
+    expect(gzipSync(Buffer.from(code, "utf8")).length).toBeLessThanOrEqual(50 * 1024);
   });
 });
