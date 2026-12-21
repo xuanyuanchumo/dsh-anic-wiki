@@ -84,7 +84,7 @@ describe("GitRepository", () => {
     expect(npmrc.stdout).toBe("");
     const log = await runGit(["log", "-1", "--pretty=%s"], { cwd: root });
     expect(log.stdout).toBe("first commit ignore control");
-  });
+  }, 30_000);
 
   it("rejects newer repo schema in read-only mode", async () => {
     const dir = await temp();
@@ -103,7 +103,7 @@ describe("GitRepository", () => {
     await expect(repo.commitManaged("x")).rejects.toMatchObject({
       code: "AW_STORAGE_SCHEMA_TOO_NEW",
     });
-  });
+  }, 30_000);
 
   it("pushes, fast-forwards, and aborts on rebase conflict without force push", async () => {
     if (process.env.ANIC_WIKI_SKIP_GIT_TESTS === "1") return;

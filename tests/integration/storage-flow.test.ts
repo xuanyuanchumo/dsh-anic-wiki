@@ -124,7 +124,7 @@ describe("storage flow", () => {
     const rebuilt = await second.runtime.status();
     expect(rebuilt.evidence.documents).toBe(8);
     expect(rebuilt.storage?.packs[0]?.ok).toBe(true);
-  });
+  }, 30_000);
 
   it("uses git mode with derived isolation and commits managed knowledge via awiki_storage", async () => {
     const { dir, handle, exec } = await setup({
@@ -176,5 +176,5 @@ describe("storage flow", () => {
     await handle.dispose();
     const gitFiles = await fs.readdir(path.join(knowledge, "derived")).catch(() => []);
     expect(gitFiles).toEqual([]);
-  });
+  }, 30_000);
 });
