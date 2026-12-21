@@ -171,7 +171,7 @@ describe("hot reload and lifecycle integration", () => {
     expect(state.routes.size).toBe(1);
     expect(state.settingsConfigured).toBe(1);
 
-    const sample = path.join(dir, "note.md");
+    const sample = path.join(dir, "home", "note.md");
     await fs.writeFile(sample, sampleDoc, "utf8");
     const imported = await state.tools.get("awiki_import")!.execute({ path: sample }, {});
     expect(imported.ok).toBe(true);
@@ -273,7 +273,7 @@ describe("hot reload and lifecycle integration", () => {
     const { ctx, state } = makeHarness();
     const cleanup = await apply(ctx, quietConfig);
     cleanups.push(cleanup!);
-    const sample = path.join(dir, "note.md");
+    const sample = path.join(dir, "home", "note.md");
     await fs.writeFile(sample, sampleDoc, "utf8");
     const imported = await state.tools.get("awiki_import")!.execute({ path: sample }, {});
     expect(imported.ok).toBe(true);
