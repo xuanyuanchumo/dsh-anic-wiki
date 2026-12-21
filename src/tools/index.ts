@@ -17,7 +17,9 @@ import { createExplainTool } from "./explain";
 import { createCompileTool } from "./compile";
 import { createLintTool } from "./lint";
 import { createFeedbackTool } from "./feedback";
+import { DomainError, asDomainError, failEnvelope } from "../contracts/errors";
 import { getService, type HostLogger } from "../host/ctx-get";
+import { RuntimeLifecycle, signalOf } from "../host/runtime-lifecycle";
 
 const LEGACY_ALIASES: Record<string, string> = {
   kb_search: "awiki_search",
@@ -51,12 +53,52 @@ export interface ToolRegistrationReport {
   error?: string;
 }
 
+/** 工具执行生命周期包装：draining 期间拒绝新调用并在入口/工具内转发合并后的取消信号。 */
+async function executeTracked(
+  lifecycle: RuntimeLifecycle | undefined,
+  tool: ToolDefinition,
+  args: unknown,
+  exec?: unknown,
+  host?: unknown,
+): Promise<Awaited<ReturnType<ToolDefinition["execute"]>>> {
+  if (!lifecycle) return tool.execute(args, exec, host);
+  try {
+    return await lifecycle.run(tool.name, async () => {
+      const runtimeExec = lifecycle.withSignal(exec);
+      if (signalOf(runtimeExec)?.aborted) {
+        const hostAborted = signalOf(exec)?.aborted === true;
+        throw new DomainError(
+          "AW_DEGRADED",
+          hostAborted
+            ? `${tool.name} 已取消：宿主中止信号已触发`
+            : `${tool.name} 已取消：插件正在卸载或热重载`,
+          hostAborted
+            ? "重试工具调用；如持续超时请检查宿主工具超时配置"
+            : "等待宿主完成插件热重载后重试",
+        );
+      }
+      return tool.execute(args, runtimeExec, host);
+    });
+  } catch (err) {
+    const domain = asDomainError(err);
+    const hostAborted = signalOf(exec)?.aborted === true;
+    return failEnvelope(
+      domain.code,
+      domain.message,
+      domain.fix,
+      undefined,
+      hostAborted ? false : lifecycle.draining,
+    );
+  }
+}
+
 export function registerTools(
   ctx: unknown,
   tools: ToolDefinition[],
   legacy = false,
   logger?: HostLogger,
   onReport?: (report: ToolRegistrationReport) => void,
+  lifecycle?: RuntimeLifecycle,
 ): () => void {
   const svc = getService(ctx, "tools");
   if (!svc || typeof svc.register !== "function") {
@@ -77,7 +119,8 @@ export function registerTools(
       description: tool.description,
       parameters: tool.parameters,
       output: tool.output,
-      execute: (args: unknown, exec?: unknown, host?: unknown) => tool.execute(args, exec, host),
+      execute: (args: unknown, exec?: unknown, host?: unknown) =>
+        executeTracked(lifecycle, tool, args, exec, host),
     };
     try {
       const d = svc.register(wrapped);

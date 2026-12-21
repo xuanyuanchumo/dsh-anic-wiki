@@ -9,6 +9,7 @@ import { objectSchema } from "../contracts/tools";
 import { DomainError, okEnvelope } from "../contracts/errors";
 import { ASYNC_IMPORT_THRESHOLD_BYTES } from "../contracts/constants";
 import { extractJobContext } from "../host/jobs-adapter";
+import { signalOf } from "../host/runtime-lifecycle";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optStr } from "./validate";
 import { optToolKb } from "./kb";
@@ -41,6 +42,7 @@ export function createImportTool(rt: ToolRuntime) {
     (raw, exec) =>
       guarded(async () => {
         const args = asObject(raw);
+        const signal = signalOf(exec);
         const filePath = optStr(args, "path", 1024);
         const url = optStr(args, "url", 2048);
         if ((filePath ? 1 : 0) + (url ? 1 : 0) !== 1) {
@@ -87,11 +89,13 @@ export function createImportTool(rt: ToolRuntime) {
               replace,
               ...(kb ? { kbId: kb } : {}),
               ...(workspace ? { workspaceDir: workspace.dir } : {}),
+              ...(signal ? { signal } : {}),
             })
           : await rt.importer.planUrlImport({
               url: url ?? "",
               replace,
               ...(kb ? { kbId: kb } : {}),
+              ...(signal ? { signal } : {}),
             });
         if (plan.kind === "unchanged") {
           const res = plan.result;
@@ -109,7 +113,7 @@ export function createImportTool(rt: ToolRuntime) {
             ...extractJobContext(exec),
             task: async (job) => {
               job.progress(`importing ${plan.sourceName}`);
-              const res = await rt.importer.executeImport(plan);
+              const res = await rt.importer.executeImport(plan, { signal: job.signal });
               job.progress("done");
               job.append(`imported ${res.sourceName}: ${res.chunks} chunks, ${res.outcome}\n`);
               return res;
@@ -136,7 +140,7 @@ export function createImportTool(rt: ToolRuntime) {
           }
         }
         const jobsDegraded = large;
-        const res = await rt.importer.executeImport(plan);
+        const res = await rt.importer.executeImport(plan, signal ? { signal } : {});
         const degraded = jobsDegraded || res.degraded;
         const verb =
           res.outcome === "unchanged"

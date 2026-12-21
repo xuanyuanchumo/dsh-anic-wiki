@@ -2,7 +2,7 @@
 title: 文档中心
 doc_id: docs-index
 status: current
-version: 0.2.8
+version: 0.2.9
 updated: 2026-12-21
 owner: research
 source_of_truth:
@@ -14,7 +14,9 @@ derived_from: []
 
 > 本目录是 `dsh-anic-wiki` 研究卷与开发文档集的唯一入口。阅读顺序：**研究（为什么这么设计）→ 需求（做什么/验收标准）→ 总体设计 → 详细设计（含数学模型）→ 开发指南 → 测试计划 → 发布流程 → 决策记录**。
 >
-> 当前状态（文档集 0.2.8 / 包版本 0.2.8）：**Issue #40 会话工作区根感知与复盘作用域闭环**——新增 `src/host/session-workspace.ts`（仅从宿主可信 `exec.agent.session.header.cwd` 提取并 `realpath`+目录校验，单调调用 `FileGuard.addRoot` 授予只读根，记录 `currentDir()`，非法/缺失回退运行时 cwd）；`awiki_import` 相对路径、`awiki_compile({workspaceBaseline:true})`（`workspaceSource`/`workspaceName`）与 `awiki_lint` 基线按当前 exec 会话工作区解析，健康基线探测使用最近会话工作区；`awiki_compile({sessionReview:true})` 仅在 `workspace.source==="session"` 时按 `SessionHeader.cwd` 过滤复盘窗口（`workspaceScoped`/`sessionsExcludedByWorkspace`），并排除 `origin=subagent|side` 与 `delegationDepth>0` 历史子代理，缺 `cwd` 历史会话保留兼容；输出不含绝对路径/原始会话 ID；宿主 `engines.dsh` 保持无上界，旧 Host/partial mock fail-soft；SRS 新增 FR-37（并更新 FR-25/FR-33/FR-36），验收新增 UC-19，追溯矩阵 FR-01..FR-37、M11、R-22，版本 `0.2.8`。验证基线：`pnpm run verify` 17 道门禁全绿；测试 64 文件 352 项通过 + 基准 1 项跳过（共 65 文件 / 353 项）；覆盖率 93.13/82.6/97.05/95.92；`vp check` 258 文件 0 告警；`dist/host.js` 467,943 B、`dist/host.d.ts` 41,751 B、`dist/client.js` 170,068 B（预算 180,224 B=176 KiB，gzip 41,418 B ≤50 KiB）；构建产物沙箱探针 8/8、隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 17/17 通过（宿主冒烟记录 §2.23）。发布闭环：PR #41（`Closes #40`）rebase 合并 `main` `b373133`，annotated tag `v0.2.8`（远端 tag 对象 `fec4336`）与 GitHub Release https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.2.8 ；资产 `dsh-anic-wiki-0.2.8.tgz` 256,693 B / SHA-256 `0c51276f07300f0d9006b11991d8528d99eac6065d02141dd3f633e1829227f1`、`SHA256SUMS` 90 B；全新隔离 `sb-verify` profile 从 GitHub tag 直装成功（版本 0.2.8，`dist/host.js` 467,943 B SHA-256 `416a369cc7257b1468b51f6d9040f17a62603d3f4ad1d43f9e72838455a25a89`、`dist/host.d.ts` 41,751 B SHA-256 `6895025e4b1f2c1577dfd716daff425bd5b47a6fd21ccc5ca78692ea379dae3c`、`dist/client.js` 170,068 B SHA-256 `8e8aaf1455a252f104f0636c7b7a6f732ebe893f162a640415dd0f71270721b1` 与 tarball 逐字节一致，`--dump-config` 3 处 `dsh-anic-wiki`）；CI main success、Publish tag skipped。
+> 当前状态（文档集 0.2.9 / 包版本 0.2.9）：**Issue #42 热更新、完整生命周期与协作取消闭环**——`src/index.ts`/`dist/host.js` 严格四导出（`name/inject/Config/apply`）并由 `check-build` 白名单校验；新增 `src/host/runtime-lifecycle.ts`（`RuntimeLifecycle` active→draining→drained、在途追踪、排空拒绝 `AW_DEGRADED(degraded:true)`、宿主预中止 `AW_DEGRADED(degraded:false)`、`withSignal` 合并 `exec.signal` 与卸载 AbortSignal、幂等 `drain(5000ms)`、`createRuntimeCleanup` 逆序逐项 await disposer→session→worker→drain→observability→errorBook→index，单阶段失败仅 warn）；`createRuntime` 装配失败按同一 cleanup 链回滚；`SessionIntegration` `pendingSteps`/`disposed` 检查使卸载中 pre-step 透传且快照空串；新增 `src/host/prompt-context.ts` fail-soft 注册/释放提示段；新增 `src/engines/import-signal.ts` 将取消信号下沉到 `fs.readFile`、`context.web.fetch` 与 subprocess（中止返回 `cancelled` 并终止子进程）；新增 `host-surface`（4）、`runtime-lifecycle-cleanup`（2）、`import-signal-prompt`（2）、`lifecycle-hot-reload`（4），扩展 `subprocess-import`（2）；`engines.dsh` 保持无上界，同 ctx 热重载无重复注册/监听/路由/提示段泄漏且索引数据持久化；SRS 新增 FR-38、验收新增 UC-20、追溯矩阵 FR-01..FR-38/M12/R-23 并修正 M11 为 PR #41。验证基线：`pnpm run verify` 17 道门禁全绿；测试 68 文件 365 项通过 + 基准 1 项跳过（共 69 文件 / 366 项）；覆盖率 93.14/82.56/97.08/95.91；`vp check` 265 文件 0 告警；`dist/host.js` 479,041 B、`dist/host.d.ts` 848 B、`dist/client.js` 170,068 B（预算 180,224 B=176 KiB，gzip 41,418 B ≤50 KiB）；构建产物沙箱探针 7/7 与隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 17/17 通过（见 [宿主冒烟记录](05-测试/宿主冒烟记录.md) §2.24）。
+
+> 上一轮状态（文档集 0.2.8 / 包版本 0.2.8）：**Issue #40 会话工作区根感知与复盘作用域闭环**——新增 `src/host/session-workspace.ts`（仅从宿主可信 `exec.agent.session.header.cwd` 提取并 `realpath`+目录校验，单调调用 `FileGuard.addRoot` 授予只读根，记录 `currentDir()`，非法/缺失回退运行时 cwd）；`awiki_import` 相对路径、`awiki_compile({workspaceBaseline:true})`（`workspaceSource`/`workspaceName`）与 `awiki_lint` 基线按当前 exec 会话工作区解析，健康基线探测使用最近会话工作区；`awiki_compile({sessionReview:true})` 仅在 `workspace.source==="session"` 时按 `SessionHeader.cwd` 过滤复盘窗口（`workspaceScoped`/`sessionsExcludedByWorkspace`），并排除 `origin=subagent|side` 与 `delegationDepth>0` 历史子代理，缺 `cwd` 历史会话保留兼容；输出不含绝对路径/原始会话 ID；宿主 `engines.dsh` 保持无上界，旧 Host/partial mock fail-soft；SRS 新增 FR-37（并更新 FR-25/FR-33/FR-36），验收新增 UC-19，追溯矩阵 FR-01..FR-37、M11、R-22，版本 `0.2.8`。验证基线：`pnpm run verify` 17 道门禁全绿；测试 64 文件 352 项通过 + 基准 1 项跳过（共 65 文件 / 353 项）；覆盖率 93.13/82.6/97.05/95.92；`vp check` 258 文件 0 告警；`dist/host.js` 467,943 B、`dist/host.d.ts` 41,751 B、`dist/client.js` 170,068 B（预算 180,224 B=176 KiB，gzip 41,418 B ≤50 KiB）；构建产物沙箱探针 8/8、隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 17/17 通过（宿主冒烟记录 §2.23）。发布闭环：PR #41（`Closes #40`）rebase 合并 `main` `b373133`，annotated tag `v0.2.8`（远端 tag 对象 `fec4336`）与 GitHub Release https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.2.8 ；资产 `dsh-anic-wiki-0.2.8.tgz` 256,693 B / SHA-256 `0c51276f07300f0d9006b11991d8528d99eac6065d02141dd3f633e1829227f1`、`SHA256SUMS` 90 B；全新隔离 `sb-verify` profile 从 GitHub tag 直装成功（版本 0.2.8，`dist/host.js` 467,943 B SHA-256 `416a369cc7257b1468b51f6d9040f17a62603d3f4ad1d43f9e72838455a25a89`、`dist/host.d.ts` 41,751 B SHA-256 `6895025e4b1f2c1577dfd716daff425bd5b47a6fd21ccc5ca78692ea379dae3c`、`dist/client.js` 170,068 B SHA-256 `8e8aaf1455a252f104f0636c7b7a6f732ebe893f162a640415dd0f71270721b1` 与 tarball 逐字节一致，`--dump-config` 3 处 `dsh-anic-wiki`）；CI main success、Publish tag skipped。
 
 > 当前状态（文档集 0.2.7 / 包版本 0.2.7）：**Issue #38 健康巡检只读工作台闭环、响应式/触控 UX 与边界加固**——新增只读 `GET/HEAD /api/anic-wiki/health?kb=` 与 `HealthOverviewDto`（按库先过滤再巡检、标题/详情/ID 裁剪 ≤160/≤260/≤64、列表 ≤20、剥离完整基线哈希/文档路径/正文），工作台扩为 7 页签（状态/健康/知识库/检索/召回/提案/设置），健康页支持范围筛选、摘要卡、基线漂移卡（查看项目知识库）、三类只读候选清单与「查看页面」跳转只读页面查看器，懒加载/错误重试/刷新失败保留旧数据、无写入/审批/删除控件；窄屏（≤640px）页签横向滚动与 `pointer: coarse` 最小触控高度 36–38px；边界加固：`import-web.ts` 补拦截 IPv6 特殊用途段并剥离未闭合隐藏标签（script/style/noscript/template/svg/head），`session-review-service.ts` 排除 `origin=side` 保留 `origin=rewind`，抽出 `page-types.ts` 解除 DTO 循环依赖；SRS 新增 FR-36、UC-18，版本提升至 `0.2.7`。当前基线：`pnpm run verify` 17 道门禁全绿；测试 63 文件 345 项通过 + 基准 1 项跳过（共 346 项）；覆盖率 93.13/82.31/97.05/95.92；`dist/host.js` 463,234 B、`dist/host.d.ts` 40,665 B、`dist/client.js` 170,068 B（预算 180,224 B=176 KiB，gzip 41,418 B ≤50 KiB）；构建产物沙箱探针与隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 探针见 [宿主冒烟记录](05-测试/宿主冒烟记录.md) §2.22。
 
@@ -32,37 +34,37 @@ derived_from: []
 
 | 阶段 | 文档 | 状态 | 版本 |
 | ---- | ---- | ---- | ---- |
-| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-36、NFR、去糟粕清单） | current | 0.2.6 |
-| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-18、金标 fixture） | current | 0.2.6 |
-| 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.2.6 |
-| 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.2.6 |
-| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、设置分区、只读 API 与受控写） | current | 0.2.6 |
-| 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.2.6 |
-| 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.2.6 |
-| 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、17 道门禁、S5 沙箱） | current | 0.2.6 |
-| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api/设置写路由、45+10 验收 ID、UC-14..UC-18、FR-29..FR-36、S5-9） | current | 0.2.6 |
-| 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.2.6 |
+| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-38、NFR、去糟粕清单） | current | 0.2.9 |
+| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-20、金标 fixture） | current | 0.2.9 |
+| 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.2.9 |
+| 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.2.9 |
+| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、设置分区、只读 API 与受控写） | current | 0.2.9 |
+| 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.2.9 |
+| 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.2.9 |
+| 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、17 道门禁、S5 沙箱） | current | 0.2.9 |
+| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api/设置写路由、45+10 验收 ID、UC-14..UC-20、FR-29..FR-38、S5-9） | current | 0.2.9 |
+| 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.2.9 |
 
 ### 1.2 研究卷与决策（设计依据）
 
 | 阶段 | 文档 | 状态 | 版本 |
 | ---- | ---- | ---- | ---- |
-| 入口 | [README.md](../README.md)、[文档中心](README.md) | current | 0.2.6 |
-| 研究 | [01 · 质量属性研究](01-研究/01-质量属性研究.md) | current | 0.2.6 |
-| 研究 | [02 · 参考对标与宿主契约](01-研究/02-参考对标与宿主契约.md) | current | 0.2.6 |
-| 研究 | [03 · 开发与发布工作流规范](01-研究/03-开发与发布工作流规范.md) | current | 0.2.6 |
-| 研究 | [04 · 追溯矩阵与路线图](01-研究/04-追溯矩阵与路线图.md) | current | 0.2.6 |
-| 研究 | [05 · 上游源码解剖与整合方案](01-研究/05-上游源码解剖与整合方案.md) | current | 0.2.6 |
-| 研究 | [06 · 多知识库分型与宿主入口能力差异](01-研究/06-多知识库分型与宿主入口能力差异.md) | current | 0.2.6 |
-| 研究 | [07 · 知识演进与多源治理愿景评估](01-研究/07-知识演进与多源治理愿景评估.md) | current | 0.2.6 |
-| 决策 | [ADR-001 双平面分治与单裁决器](07-决策/ADR-001-双平面分治与单裁决器.md) | current | 0.2.6 |
-| 决策 | [ADR-002 证据存储可插拔与降级可见](07-决策/ADR-002-证据存储可插拔与降级可见.md) | current | 0.2.6 |
-| 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.2.6 |
-| 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.2.6 |
-| 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.2.6 |
-| 决策 | [ADR-006 客户端双入口：会话页签与左侧栏全局面板](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | current | 0.2.6 |
-| 决策 | [ADR-007 多知识库分型与无表情现代前端](07-决策/ADR-007-多知识库分型与无表情现代前端.md) | current | 0.2.6 |
-| 决策 | [ADR-008 受控设置与宿主设置分区](07-决策/ADR-008-受控设置与宿主设置分区.md) | current | 0.2.6 |
+| 入口 | [README.md](../README.md)、[文档中心](README.md) | current | 0.2.9 |
+| 研究 | [01 · 质量属性研究](01-研究/01-质量属性研究.md) | current | 0.2.9 |
+| 研究 | [02 · 参考对标与宿主契约](01-研究/02-参考对标与宿主契约.md) | current | 0.2.9 |
+| 研究 | [03 · 开发与发布工作流规范](01-研究/03-开发与发布工作流规范.md) | current | 0.2.9 |
+| 研究 | [04 · 追溯矩阵与路线图](01-研究/04-追溯矩阵与路线图.md) | current | 0.2.9 |
+| 研究 | [05 · 上游源码解剖与整合方案](01-研究/05-上游源码解剖与整合方案.md) | current | 0.2.9 |
+| 研究 | [06 · 多知识库分型与宿主入口能力差异](01-研究/06-多知识库分型与宿主入口能力差异.md) | current | 0.2.9 |
+| 研究 | [07 · 知识演进与多源治理愿景评估](01-研究/07-知识演进与多源治理愿景评估.md) | current | 0.2.9 |
+| 决策 | [ADR-001 双平面分治与单裁决器](07-决策/ADR-001-双平面分治与单裁决器.md) | current | 0.2.9 |
+| 决策 | [ADR-002 证据存储可插拔与降级可见](07-决策/ADR-002-证据存储可插拔与降级可见.md) | current | 0.2.9 |
+| 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.2.9 |
+| 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.2.9 |
+| 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.2.9 |
+| 决策 | [ADR-006 客户端双入口：会话页签与左侧栏全局面板](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | current | 0.2.9 |
+| 决策 | [ADR-007 多知识库分型与无表情现代前端](07-决策/ADR-007-多知识库分型与无表情现代前端.md) | current | 0.2.9 |
+| 决策 | [ADR-008 受控设置与宿主设置分区](07-决策/ADR-008-受控设置与宿主设置分区.md) | current | 0.2.9 |
 
 > 说明：文档链按阶段组织（`01-研究`、`01-需求`、`02-总体设计`、`03-详细设计`、`04-开发`、`05-测试`、`06-发布`、`07-决策`）。实现期产生的 `宿主冒烟记录.md`、`基准记录.md`、`发布记录.md` 在首次执行时创建并登记到本页与 manifest。研究卷保留不删；实现期设计变更以“新增 ADR + 更新详细设计”方式记录。
 
@@ -70,8 +72,8 @@ derived_from: []
 
 | 对象 | 来源 | 当前值 | 约束 |
 | ---- | ---- | ---- | ---- |
-| 文档集版本（文档轨） | `docs/doc-manifest.json.docVersion` | 0.2.7 | 每篇 frontmatter 的 `version` 与根 `README.md` 文档集版本等于该值 |
-| 包版本（包轨） | `package.json.version`（当前 `0.2.7`） | `dsh-plugin.json`、`src/version.ts`、`src/contracts/constants.ts`、`CHANGELOG.md` 最新版本段与 git 标签 `vX.Y.Z` 一致；与文档轨独立，不要求相等 |
+| 文档集版本（文档轨） | `docs/doc-manifest.json.docVersion` | 0.2.9 | 每篇 frontmatter 的 `version` 与根 `README.md` 文档集版本等于该值 |
+| 包版本（包轨） | `package.json.version`（当前 `0.2.9`） | `dsh-plugin.json`、`src/version.ts`、`src/contracts/constants.ts`、`CHANGELOG.md` 最新版本段与 git 标签 `vX.Y.Z` 一致；与文档轨独立，不要求相等 |
 | Vault 模式版本 | 设计常量 `VAULT_SCHEMA_VERSION` | 草案 v1 | 页面 frontmatter 与索引各自带版本，独立迁移 |
 | 证据库模式版本 | 代码常量 `EVIDENCE_SCHEMA_VERSION=3` | v3 | `documents.kb_id` + `source_type`/`source_meta` 新列；`open()` 幂等检测缺列并 `ALTER TABLE`（旧文档归 `file`、空 meta）后写 `PRAGMA user_version=3`；`indexHash` 纳入 `kb_id`/`source_type`/`source_meta` |
 | 宿主已验证基线 | 隔离沙箱实测 | DSH Desktop `0.3.0-rc.4`（`engines.node >=24.22.3`） | 仅记录实测版本，不设 `engines.dsh` 上界 |

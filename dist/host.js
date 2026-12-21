@@ -574,179 +574,6 @@ try {
 function schemaState() {
 	return { degraded: schemaDegraded };
 }
-// src/core/hash.ts
-/**
-* 纯 JS SHA-256、UTF-8 字节长度、token 估算与 canonical JSON。
-* 职责：确定性哈希/编码原语，零 Node 依赖（边界规则要求 core 不 import node:*）。
-* 边界：只支持字符串与 Uint8Array；不做加盐/密钥派生。
-* 失败模式：不抛异常；非法输入按字符串化处理（canonicalJson 抛循环引用）。
-* 质量属性：REL-04、PERF-03、SEC-03。
-*/
-const K = new Uint32Array([
-	0x428a2f98,
-	0x71374491,
-	0xb5c0fbcf,
-	0xe9b5dba5,
-	961987163,
-	0x59f111f1,
-	0x923f82a4,
-	0xab1c5ed5,
-	0xd807aa98,
-	310598401,
-	607225278,
-	0x550c7dc3,
-	0x72be5d74,
-	0x80deb1fe,
-	0x9bdc06a7,
-	0xc19bf174,
-	0xe49b69c1,
-	0xefbe4786,
-	0xfc19dc6,
-	604807628,
-	770255983,
-	0x4a7484aa,
-	0x5cb0a9dc,
-	0x76f988da,
-	0x983e5152,
-	0xa831c66d,
-	0xb00327c8,
-	0xbf597fc7,
-	0xc6e00bf3,
-	0xd5a79147,
-	0x6ca6351,
-	338241895,
-	666307205,
-	773529912,
-	0x4d2c6dfc,
-	0x53380d13,
-	0x650a7354,
-	0x766a0abb,
-	0x81c2c92e,
-	0x92722c85,
-	0xa2bfe8a1,
-	0xa81a664b,
-	0xc24b8b70,
-	0xc76c51a3,
-	0xd192e819,
-	0xd6990624,
-	0xf40e3585,
-	275423344,
-	430227734,
-	506948616,
-	659060556,
-	883997877,
-	958139571,
-	0x4ed8aa4a,
-	0x5b9cca4f,
-	0x682e6ff3,
-	0x748f82ee,
-	0x78a5636f,
-	0x84c87814,
-	0x8cc70208,
-	0x90befffa,
-	0xa4506ceb,
-	0xbef9a3f7,
-	0xc67178f2
-]);
-function rotr(x, n) {
-	return x >>> n | x << 32 - n;
-}
-function utf8Bytes(input) {
-	return new TextEncoder().encode(input);
-}
-function utf8ByteLength(input) {
-	let bytes = 0;
-	for (let i = 0; i < input.length; i += 1) {
-		const code = input.charCodeAt(i);
-		if (code < 128) bytes += 1;
-		else if (code < 2048) bytes += 2;
-		else if (code >= 55296 && code <= 56319 && i + 1 < input.length) {
-			const next = input.charCodeAt(i + 1);
-			if (next >= 56320 && next <= 57343) {
-				bytes += 4;
-				i += 1;
-			} else bytes += 3;
-		} else bytes += 3;
-	}
-	return bytes;
-}
-/** 数学模型 §4.1：T(x)=ceil(utf8Bytes/4)。 */
-function estimateTokens(text) {
-	return Math.ceil(utf8ByteLength(text) / 4);
-}
-function sha256Hex(input) {
-	const bytes = typeof input === "string" ? utf8Bytes(input) : input;
-	const bitLen = bytes.length * 8;
-	const padded = new Uint8Array(bytes.length + 9 + 63 >> 6 << 6);
-	padded.set(bytes);
-	padded[bytes.length] = 128;
-	const view = new DataView(padded.buffer);
-	view.setUint32(padded.length - 8, Math.floor(bitLen / 4294967296), false);
-	view.setUint32(padded.length - 4, bitLen >>> 0, false);
-	const h = new Uint32Array([
-		0x6a09e667,
-		0xbb67ae85,
-		0x3c6ef372,
-		0xa54ff53a,
-		0x510e527f,
-		0x9b05688c,
-		528734635,
-		0x5be0cd19
-	]);
-	const w = /* @__PURE__ */ new Uint32Array(64);
-	for (let off = 0; off < padded.length; off += 64) {
-		for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(off + i * 4, false);
-		for (let i = 16; i < 64; i += 1) {
-			const w15 = w[i - 15];
-			const w2 = w[i - 2];
-			const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ w15 >>> 3;
-			const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ w2 >>> 10;
-			w[i] = w[i - 16] + s0 + w[i - 7] + s1 >>> 0;
-		}
-		let [a, b, c, d, e, f, g, hh] = [
-			h[0],
-			h[1],
-			h[2],
-			h[3],
-			h[4],
-			h[5],
-			h[6],
-			h[7]
-		];
-		for (let i = 0; i < 64; i += 1) {
-			const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-			const ch = e & f ^ ~e & g;
-			const t1 = hh + s1 + ch + K[i] + w[i] >>> 0;
-			const t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + (a & b ^ a & c ^ b & c) >>> 0;
-			hh = g;
-			g = f;
-			f = e;
-			e = d + t1 >>> 0;
-			d = c;
-			c = b;
-			b = a;
-			a = t1 + t2 >>> 0;
-		}
-		h[0] = h[0] + a >>> 0;
-		h[1] = h[1] + b >>> 0;
-		h[2] = h[2] + c >>> 0;
-		h[3] = h[3] + d >>> 0;
-		h[4] = h[4] + e >>> 0;
-		h[5] = h[5] + f >>> 0;
-		h[6] = h[6] + g >>> 0;
-		h[7] = h[7] + hh >>> 0;
-	}
-	let out = "";
-	for (let i = 0; i < 8; i += 1) out += h[i].toString(16).padStart(8, "0");
-	return out;
-}
-/** 键排序的 canonical JSON（仅普通对象/数组/原始值）。 */
-function canonicalJson(value) {
-	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-	if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(",")}]`;
-	const obj = value;
-	return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
-}
 // src/contracts/errors.ts
 /** 递归移除对象中的 undefined（数组保持顺序）。 */
 function compactJson(value) {
@@ -1371,6 +1198,179 @@ var ProposalStore = class {
 		return (await this.maintenance(nowMs)).expired;
 	}
 };
+// src/core/hash.ts
+/**
+* 纯 JS SHA-256、UTF-8 字节长度、token 估算与 canonical JSON。
+* 职责：确定性哈希/编码原语，零 Node 依赖（边界规则要求 core 不 import node:*）。
+* 边界：只支持字符串与 Uint8Array；不做加盐/密钥派生。
+* 失败模式：不抛异常；非法输入按字符串化处理（canonicalJson 抛循环引用）。
+* 质量属性：REL-04、PERF-03、SEC-03。
+*/
+const K = new Uint32Array([
+	0x428a2f98,
+	0x71374491,
+	0xb5c0fbcf,
+	0xe9b5dba5,
+	961987163,
+	0x59f111f1,
+	0x923f82a4,
+	0xab1c5ed5,
+	0xd807aa98,
+	310598401,
+	607225278,
+	0x550c7dc3,
+	0x72be5d74,
+	0x80deb1fe,
+	0x9bdc06a7,
+	0xc19bf174,
+	0xe49b69c1,
+	0xefbe4786,
+	0xfc19dc6,
+	604807628,
+	770255983,
+	0x4a7484aa,
+	0x5cb0a9dc,
+	0x76f988da,
+	0x983e5152,
+	0xa831c66d,
+	0xb00327c8,
+	0xbf597fc7,
+	0xc6e00bf3,
+	0xd5a79147,
+	0x6ca6351,
+	338241895,
+	666307205,
+	773529912,
+	0x4d2c6dfc,
+	0x53380d13,
+	0x650a7354,
+	0x766a0abb,
+	0x81c2c92e,
+	0x92722c85,
+	0xa2bfe8a1,
+	0xa81a664b,
+	0xc24b8b70,
+	0xc76c51a3,
+	0xd192e819,
+	0xd6990624,
+	0xf40e3585,
+	275423344,
+	430227734,
+	506948616,
+	659060556,
+	883997877,
+	958139571,
+	0x4ed8aa4a,
+	0x5b9cca4f,
+	0x682e6ff3,
+	0x748f82ee,
+	0x78a5636f,
+	0x84c87814,
+	0x8cc70208,
+	0x90befffa,
+	0xa4506ceb,
+	0xbef9a3f7,
+	0xc67178f2
+]);
+function rotr(x, n) {
+	return x >>> n | x << 32 - n;
+}
+function utf8Bytes(input) {
+	return new TextEncoder().encode(input);
+}
+function utf8ByteLength(input) {
+	let bytes = 0;
+	for (let i = 0; i < input.length; i += 1) {
+		const code = input.charCodeAt(i);
+		if (code < 128) bytes += 1;
+		else if (code < 2048) bytes += 2;
+		else if (code >= 55296 && code <= 56319 && i + 1 < input.length) {
+			const next = input.charCodeAt(i + 1);
+			if (next >= 56320 && next <= 57343) {
+				bytes += 4;
+				i += 1;
+			} else bytes += 3;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+/** 数学模型 §4.1：T(x)=ceil(utf8Bytes/4)。 */
+function estimateTokens(text) {
+	return Math.ceil(utf8ByteLength(text) / 4);
+}
+function sha256Hex(input) {
+	const bytes = typeof input === "string" ? utf8Bytes(input) : input;
+	const bitLen = bytes.length * 8;
+	const padded = new Uint8Array(bytes.length + 9 + 63 >> 6 << 6);
+	padded.set(bytes);
+	padded[bytes.length] = 128;
+	const view = new DataView(padded.buffer);
+	view.setUint32(padded.length - 8, Math.floor(bitLen / 4294967296), false);
+	view.setUint32(padded.length - 4, bitLen >>> 0, false);
+	const h = new Uint32Array([
+		0x6a09e667,
+		0xbb67ae85,
+		0x3c6ef372,
+		0xa54ff53a,
+		0x510e527f,
+		0x9b05688c,
+		528734635,
+		0x5be0cd19
+	]);
+	const w = /* @__PURE__ */ new Uint32Array(64);
+	for (let off = 0; off < padded.length; off += 64) {
+		for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(off + i * 4, false);
+		for (let i = 16; i < 64; i += 1) {
+			const w15 = w[i - 15];
+			const w2 = w[i - 2];
+			const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ w15 >>> 3;
+			const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ w2 >>> 10;
+			w[i] = w[i - 16] + s0 + w[i - 7] + s1 >>> 0;
+		}
+		let [a, b, c, d, e, f, g, hh] = [
+			h[0],
+			h[1],
+			h[2],
+			h[3],
+			h[4],
+			h[5],
+			h[6],
+			h[7]
+		];
+		for (let i = 0; i < 64; i += 1) {
+			const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+			const ch = e & f ^ ~e & g;
+			const t1 = hh + s1 + ch + K[i] + w[i] >>> 0;
+			const t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + (a & b ^ a & c ^ b & c) >>> 0;
+			hh = g;
+			g = f;
+			f = e;
+			e = d + t1 >>> 0;
+			d = c;
+			c = b;
+			b = a;
+			a = t1 + t2 >>> 0;
+		}
+		h[0] = h[0] + a >>> 0;
+		h[1] = h[1] + b >>> 0;
+		h[2] = h[2] + c >>> 0;
+		h[3] = h[3] + d >>> 0;
+		h[4] = h[4] + e >>> 0;
+		h[5] = h[5] + f >>> 0;
+		h[6] = h[6] + g >>> 0;
+		h[7] = h[7] + hh >>> 0;
+	}
+	let out = "";
+	for (let i = 0; i < 8; i += 1) out += h[i].toString(16).padStart(8, "0");
+	return out;
+}
+/** 键排序的 canonical JSON（仅普通对象/数组/原始值）。 */
+function canonicalJson(value) {
+	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+	if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(",")}]`;
+	const obj = value;
+	return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
+}
 // src/stores/errorbook-store.ts
 /**
 * Error Book 五阶段自动机（数学模型 §9.2）与持久化（数据与存储设计 §6）。
@@ -3586,6 +3586,10 @@ var SubprocessDocumentExtractor = class {
 			ok: false,
 			reason: "unsupported_format"
 		};
+		if (request.signal?.aborted) return {
+			ok: false,
+			reason: "cancelled"
+		};
 		const subprocess = this.service();
 		if (typeof subprocess?.spawn !== "function") {
 			if (request.format === "docx") return extractDocxBuiltin(request.realPath);
@@ -3598,7 +3602,16 @@ var SubprocessDocumentExtractor = class {
 		for (const candidate of candidatesFor(request.format, request.realPath)) {
 			const controller = new AbortController();
 			let timedOut = false;
+			let cancelled = false;
 			let handle;
+			const onAbort = () => {
+				cancelled = true;
+				controller.abort();
+				try {
+					handle?.terminate?.();
+				} catch {}
+			};
+			request.signal?.addEventListener("abort", onAbort, { once: true });
 			const timer = setTimeout(() => {
 				timedOut = true;
 				controller.abort();
@@ -3620,6 +3633,10 @@ var SubprocessDocumentExtractor = class {
 					signal: controller.signal
 				});
 				const outcome = await handle?.done;
+				if (cancelled || request.signal?.aborted) return {
+					ok: false,
+					reason: "cancelled"
+				};
 				if (timedOut) {
 					last = "timeout";
 					continue;
@@ -3640,9 +3657,14 @@ var SubprocessDocumentExtractor = class {
 					tool: candidate.tool
 				};
 			} catch (err) {
+				if (cancelled || request.signal?.aborted) return {
+					ok: false,
+					reason: "cancelled"
+				};
 				last = timedOut ? "timeout" : `${candidate.tool}_error:${truncateSafe(err instanceof Error ? err.message : String(err), 100, "…")}`;
 			} finally {
 				clearTimeout(timer);
+				request.signal?.removeEventListener("abort", onAbort);
 			}
 		}
 		if (request.format === "docx") {
@@ -4925,6 +4947,30 @@ function splitDocument(source, options = {}) {
 		};
 	});
 }
+// src/engines/import-signal.ts
+/**
+* 导入协作取消辅助：把中止信号统一映射为可重试 AW_DEGRADED，并提供带信号的只读读取。
+* 边界：只处理文件读取与信号检查；不访问宿主、不写索引。
+* 失败模式：信号已中止抛出 DomainError；其他 IO 错误原样抛回调用方。
+* 质量属性：FR-38、REL-05、SEC-02。
+*/
+function cancelled(label) {
+	return new DomainError("AW_DEGRADED", `${label}已取消：宿主中止信号或插件正在卸载/热重载`, "重试操作；如插件正在热重载请等待加载完成后重试");
+}
+/** 信号已中止时抛出 AW_DEGRADED；否则无操作。 */
+function assertImportActive(signal, label = "导入") {
+	if (signal?.aborted) throw cancelled(label);
+}
+/** 在读取前后协作检查取消信号；AbortError 转为 AW_DEGRADED，其余 IO 错误原样抛出。 */
+async function readImportFile(realPath, signal) {
+	assertImportActive(signal, "导入");
+	try {
+		return await promises.readFile(realPath, signal ? { signal } : void 0);
+	} catch (err) {
+		if (signal?.aborted || err?.name === "AbortError") throw cancelled("导入读取");
+		throw err;
+	}
+}
 // src/core/document-anchors.ts
 /**
 * 文档结构锚点（PDF 页 / DOCX 段）：把提取文本转换为可被结构感知切块识别 Markdown 锚点。
@@ -5134,12 +5180,14 @@ function toDomainError(err) {
 /** 抓取并预处理网页为可导入文档；失败一律映射为明确 DomainError，不污染索引。 */
 async function prepareWebDocument(fetcher, rawUrl, options) {
 	const { requestedUrl, url: parsedRequest } = validateWebUrl(rawUrl);
+	assertImportActive(options.signal, "网页抓取");
 	let outcome;
 	try {
-		outcome = await fetcher.fetch(parsedRequest.href);
+		outcome = await fetcher.fetch(parsedRequest.href, options.signal);
 	} catch (err) {
 		throw toDomainError(err);
 	}
+	assertImportActive(options.signal, "网页抓取");
 	if (!outcome.ok) throw new DomainError("AW_IMPORT_UNSUPPORTED", `网页抓取失败：${outcome.code ? `${outcome.code}: ` : ""}${outcome.reason}`.slice(0, 200), "确认宿主 web provider 可用且 URL 可访问，或转存为 md/txt 后导入");
 	if (!Number.isInteger(outcome.statusCode) || outcome.statusCode < 200 || outcome.statusCode >= 300) throw new DomainError("AW_IMPORT_UNSUPPORTED", `网页返回非成功状态码 ${String(outcome.statusCode).slice(0, 8)}`, "确认 URL 可公开访问后重试");
 	let finalUrl;
@@ -5196,7 +5244,8 @@ async function planUrlImportWith(ctx, input) {
 	const nowIso = ctx.now().toISOString();
 	const web = await prepareWebDocument(ctx.webFetch, input.url, {
 		maxSourceBytes: ctx.config.evidence.maxSourceBytes,
-		nowIso
+		nowIso,
+		...input.signal ? { signal: input.signal } : {}
 	});
 	const existing = await ctx.index.getDocument(web.docId);
 	if (existing && existing.sourcePath !== web.sourceUrl) throw new DomainError("AW_STORE_CORRUPT", "docId 与已有网页地址冲突", "检查证据索引或使用独立数据目录重新导入");
@@ -5538,6 +5587,8 @@ var ImportService = class {
 	}
 	/** 阶段一：格式/路径/大小/哈希幂等与冲突检查；返回 unchanged 或可执行计划（不写索引）。 */
 	async planImport(input) {
+		const signal = input.signal;
+		assertImportActive(signal, "导入");
 		const kbId = resolveImportKbId(this.deps.config, input.kbId);
 		const format = detectFormat(input.format ?? "auto", input.path);
 		if (format === "docx" || format === "pdf") {
@@ -5545,7 +5596,7 @@ var ImportService = class {
 		}
 		const requestedPath = path.isAbsolute(input.path) ? input.path : path.resolve(input.workspaceDir ?? this.deps.workspaceDir ?? process.cwd(), input.path);
 		const { realPath } = await this.deps.guard.resolveReadable(requestedPath, { maxBytes: this.deps.config.evidence.maxSourceBytes });
-		const bytes = await promises.readFile(realPath);
+		const bytes = await readImportFile(realPath, signal);
 		const sha256 = sha256Hex(bytes);
 		const docId = sha256Hex(realPath).slice(0, 16);
 		const sourceName = path.basename(realPath);
@@ -5640,8 +5691,11 @@ var ImportService = class {
 		};
 	}
 	/** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
-	async executeImport(plan) {
-		const drafts = splitDocument(plan.preprocessedText ?? await this.extractDocumentText(plan), {
+	async executeImport(plan, options = {}) {
+		const signal = options.signal;
+		const text = plan.preprocessedText ?? await this.extractDocumentText(plan, signal);
+		assertImportActive(signal, "导入");
+		const drafts = splitDocument(text, {
 			max: CHUNK_MAX_CHARS,
 			min: 400
 		});
@@ -5684,7 +5738,7 @@ var ImportService = class {
 		});
 		return result;
 	}
-	async extractDocumentText(plan) {
+	async extractDocumentText(plan, signal) {
 		if (plan.format === "docx" || plan.format === "pdf") {
 			const extractor = this.deps.extractor;
 			if (!extractor) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.format} 需要可选 DocumentExtractor 适配器（宿主 subprocess 不可用）`, "转成 md/txt 后导入，或在 DSH 宿主启用 subprocess 并安装 pandoc/pdftotext");
@@ -5694,13 +5748,18 @@ var ImportService = class {
 				out = await extractor.extract({
 					format: plan.format,
 					realPath: plan.realPath,
-					sourceName: plan.sourceName
+					sourceName: plan.sourceName,
+					...signal ? { signal } : {}
 				});
 			} catch (err) {
+				assertImportActive(signal, `${plan.sourceName} 提取`);
 				const reason = (err instanceof Error ? err.message : String(err)).slice(0, 120);
 				throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.sourceName} 提取失败：${reason}`, "安装 pandoc/pdftotext，或转成 md/txt 后导入");
 			}
-			if (!out.ok) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.sourceName} 提取失败（${out.reason}）`, "安装 pandoc/pdftotext，或转成 md/txt 后导入");
+			if (!out.ok) {
+				assertImportActive(signal, `${plan.sourceName} 提取`);
+				throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.sourceName} 提取失败（${out.reason}）`, "安装 pandoc/pdftotext，或转成 md/txt 后导入");
+			}
 			const text = out.text.trim();
 			if (!text) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.sourceName} 提取结果为空`, "确认文档包含可提取文本（扫描版 PDF 不在支持范围），或转成 md/txt 后导入");
 			if (plan.format === "pdf") return applyPdfPageAnchors(text) || text;
@@ -5713,12 +5772,12 @@ var ImportService = class {
 	async importDocument(input) {
 		const plan = await this.planImport(input);
 		if (plan.kind === "unchanged") return plan.result;
-		return this.executeImport(plan);
+		return this.executeImport(plan, input.signal ? { signal: input.signal } : {});
 	}
 	async importUrl(input) {
 		const plan = await this.planUrlImport(input);
 		if (plan.kind === "unchanged") return plan.result;
-		return this.executeImport(plan);
+		return this.executeImport(plan, input.signal ? { signal: input.signal } : {});
 	}
 	emit(event) {
 		if (this.deps.emit) this.deps.emit({
@@ -7159,6 +7218,7 @@ var SessionIntegration = class {
 	enqueueChain = Promise.resolve();
 	recoverChain = Promise.resolve();
 	pendingRecords = /* @__PURE__ */ new Set();
+	pendingSteps = /* @__PURE__ */ new Set();
 	disposed = false;
 	constructor(deps) {
 		this.deps = deps;
@@ -7167,12 +7227,13 @@ var SessionIntegration = class {
 		this.pendingRecords.add(promise);
 		promise.finally(() => this.pendingRecords.delete(promise)).catch(() => void 0);
 	}
-	/** 等待已接收事件入队、租约恢复与会话记录写入完成（用于卸载/测试收尾）。 */
+	/** 等待已接收事件入队、租约恢复、会话记录写入与在途 pre-step 完成（用于卸载/测试收尾）。 */
 	async flush() {
 		await Promise.resolve();
 		await this.enqueueChain.catch(() => void 0);
 		await this.recoverChain.catch(() => void 0);
 		await Promise.allSettled(Array.from(this.pendingRecords));
+		await Promise.allSettled(Array.from(this.pendingSteps));
 	}
 	/** 卸载：停止接收新事件，并等待已排队微任务/写入完成。 */
 	async dispose() {
@@ -7184,13 +7245,18 @@ var SessionIntegration = class {
 		await this.flush();
 	}
 	snapshotText() {
-		return buildSnapshotText({
-			version: this.deps.version,
-			config: this.deps.config,
-			probe: this.deps.probe,
-			degraded: this.deps.degraded(),
-			lastTraces: this.deps.recall.listTraces(2)
-		});
+		if (this.disposed) return "";
+		try {
+			return buildSnapshotText({
+				version: this.deps.version,
+				config: this.deps.config,
+				probe: this.deps.probe,
+				degraded: this.deps.degraded(),
+				lastTraces: this.deps.recall.listTraces(2)
+			});
+		} catch {
+			return "";
+		}
 	}
 	async statusSnapshot() {
 		return { tokens: estimateTokens(this.snapshotText()) };
@@ -7204,9 +7270,17 @@ var SessionIntegration = class {
 		}
 		return true;
 	}
-	/** pre-step 瀑布回调：先 next()，失败/超时返回原决策。 */
-	async handlePreStep(payload, next) {
+	/** pre-step 瀑布回调入口：登记在途步骤，供卸载时等待其收敛（仍透传宿主 next()）。 */
+	handlePreStep(payload, next) {
+		const step = this.runPreStep(payload, next);
+		this.pendingSteps.add(step);
+		step.finally(() => this.pendingSteps.delete(step)).catch(() => void 0);
+		return step;
+	}
+	/** pre-step 实现：先 next()；卸载/热重载开始后立即透传原决策，不再召回、注入或写会话记录。 */
+	async runPreStep(payload, next) {
 		const decision = await next();
+		if (this.disposed) return decision;
 		try {
 			const cfg = this.deps.config;
 			if (!cfg.recall.enabled) return decision;
@@ -7230,6 +7304,7 @@ var SessionIntegration = class {
 				sessionHash,
 				turn
 			}), cfg.recall.deadlineMs);
+			if (this.disposed) return decision;
 			const { trace, plan } = result;
 			this.deps.emit({
 				ts: this.deps.now().toISOString(),
@@ -8383,6 +8458,27 @@ function mountRuntimeUiRoutes(deps) {
 		}
 	});
 }
+// src/host/prompt-context.ts
+/**
+* systemPrompt.context 慢快照段挂载：存在时注册并返回 disposer，缺失或异常 fail-soft。
+* 边界：只读写快照回调文本；不持有业务状态；不抛异常。
+* 质量属性：FR-06、COMPAT-02、REL-05。
+*/
+function mountSystemPromptContext(ctx, text, logger) {
+	const systemPrompt = getService(ctx, "systemPrompt");
+	if (!systemPrompt || typeof systemPrompt.context !== "function") return void 0;
+	try {
+		const d = systemPrompt.context({
+			name: "anic-wiki-kb-digest",
+			order: 95,
+			text
+		});
+		return typeof d === "function" ? d : void 0;
+	} catch (err) {
+		logger?.warn?.(`anic-wiki: systemPrompt.context 注册失败：${err instanceof Error ? err.message : String(err)}`);
+		return;
+	}
+}
 // src/host/settings-adapter.ts
 /**
 * 宿主设置页适配（FR-22）：经 ctx.get('settings') 注册自动设置页策略。
@@ -8424,7 +8520,7 @@ function configureSettings(ctx, logger) {
 function firstString(...values) {
 	for (const value of values) if (typeof value === "string" && value.trim() !== "") return value;
 }
-function errorText(err) {
+function errorText$1(err) {
 	return err instanceof Error ? err.message : String(err);
 }
 function resultText(value) {
@@ -8516,7 +8612,7 @@ var JobsAdapter = class {
 						};
 						return {
 							status: "failed",
-							detail: errorText(err).slice(0, 200)
+							detail: errorText$1(err).slice(0, 200)
 						};
 					});
 					return {
@@ -8543,7 +8639,7 @@ var JobsAdapter = class {
 				})
 			};
 		} catch (err) {
-			const reason = errorText(err);
+			const reason = errorText$1(err);
 			this.logger?.warn?.(`anic-wiki: jobs.start 失败，回退同步执行：${reason}`);
 			return {
 				ok: false,
@@ -8942,9 +9038,19 @@ function createWebFetcher(ctx, logger) {
 	const web = getService(ctx, "web");
 	if (typeof web?.fetch !== "function") return void 0;
 	const fetchFn = web.fetch.bind(web);
-	return { async fetch(url) {
+	return { async fetch(url, callerSignal) {
 		try {
-			const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : void 0;
+			const timeoutSignal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : void 0;
+			let signal = timeoutSignal;
+			if (callerSignal) {
+				if (callerSignal.aborted) return {
+					ok: false,
+					code: "ABORTED",
+					reason: "web.fetch 已取消"
+				};
+				const anyFn = AbortSignal.any;
+				signal = typeof anyFn === "function" ? anyFn.call(AbortSignal, [callerSignal, ...timeoutSignal ? [timeoutSignal] : []]) : callerSignal;
+			}
 			const res = await fetchFn({ url }, signal);
 			const kind = res?.body?.kind;
 			const content = res?.body?.content;
@@ -9924,7 +10030,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.2.8";
+const PLUGIN_VERSION = "0.2.9";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -10815,6 +10921,177 @@ function createWorkspaceResolver(guard, fallbackDir) {
 		}
 	};
 }
+function isAbortSignal(value) {
+	if (!value || typeof value !== "object") return false;
+	const s = value;
+	return typeof s.aborted === "boolean" && typeof s.addEventListener === "function";
+}
+function signalOf(exec) {
+	if (!exec || typeof exec !== "object") return void 0;
+	const signal = exec.signal;
+	return isAbortSignal(signal) ? signal : void 0;
+}
+function errorText(err) {
+	return (err instanceof Error ? err.message : String(err)).slice(0, 160);
+}
+var RuntimeLifecycle = class {
+	phase = "active";
+	active = /* @__PURE__ */ new Map();
+	nextId = 1;
+	controller = new AbortController();
+	drainPromise = null;
+	waiters = /* @__PURE__ */ new Set();
+	drainTimeoutMs;
+	constructor(options = {}) {
+		this.drainTimeoutMs = Math.max(1, options.drainTimeoutMs ?? 5e3);
+	}
+	get state() {
+		return this.phase;
+	}
+	get pending() {
+		return this.active.size;
+	}
+	get signal() {
+		return this.controller.signal;
+	}
+	get draining() {
+		return this.phase !== "active";
+	}
+	/** 登记一次在途操作；非 active 状态立即拒绝并带可执行修复建议。 */
+	enter(label) {
+		if (this.phase !== "active") throw new DomainError("AW_DEGRADED", `anic-wiki 正在卸载或热重载，已拒绝 ${label} 新调用`, "等待宿主完成插件热重载后重试；如持续出现请查看 awiki_status 与宿主日志");
+		const id = this.nextId++;
+		this.active.set(id, label);
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this.active.delete(id);
+			if (this.phase === "draining") this.notifyWaiters();
+		};
+	}
+	async run(label, fn) {
+		const release = this.enter(label);
+		try {
+			return await fn();
+		} finally {
+			release();
+		}
+	}
+	/** 返回浅拷贝的 exec，把宿主 exec.signal 与插件生命周期信号合并，不修改宿主不可变对象。 */
+	withSignal(exec) {
+		if (!exec || typeof exec !== "object") return exec;
+		const obj = exec;
+		const external = signalOf(obj);
+		const combined = this.combine(external);
+		if (!combined) return exec;
+		try {
+			return {
+				...obj,
+				signal: combined
+			};
+		} catch {
+			return exec;
+		}
+	}
+	combine(external) {
+		const own = this.controller.signal;
+		if (!external) return own;
+		if (external === own) return own;
+		if (external.aborted) return external;
+		if (own.aborted) return own;
+		const anyFn = AbortSignal.any;
+		if (typeof anyFn === "function") try {
+			return anyFn.call(AbortSignal, [external, own]);
+		} catch {}
+		const bridge = new AbortController();
+		const onAbort = () => {
+			external.removeEventListener("abort", onAbort);
+			own.removeEventListener("abort", onAbort);
+			bridge.abort(external.reason ?? own.reason);
+		};
+		external.addEventListener("abort", onAbort, { once: true });
+		own.addEventListener("abort", onAbort, { once: true });
+		if (external.aborted || own.aborted) onAbort();
+		return bridge.signal;
+	}
+	/** 进入 draining、触发取消信号并等待在途操作收敛或超时；重复/并发调用复用同一 Promise。 */
+	drain(timeoutMs = this.drainTimeoutMs) {
+		if (this.drainPromise) return this.drainPromise;
+		if (this.phase === "active") this.phase = "draining";
+		this.controller.abort(/* @__PURE__ */ new Error("anic-wiki plugin disposal"));
+		this.drainPromise = new Promise((resolve) => {
+			if (this.active.size === 0) {
+				this.phase = "drained";
+				resolve({
+					drained: true,
+					remaining: 0,
+					timedOut: false
+				});
+				return;
+			}
+			let settled = false;
+			let timer;
+			const finish = (timedOut) => {
+				if (settled) return;
+				settled = true;
+				if (timer !== void 0) clearTimeout(timer);
+				this.waiters.clear();
+				const remaining = this.active.size;
+				if (remaining === 0) this.phase = "drained";
+				resolve({
+					drained: remaining === 0,
+					remaining,
+					timedOut
+				});
+			};
+			timer = setTimeout(() => {
+				finish(true);
+			}, Math.max(1, timeoutMs));
+			timer.unref?.();
+			this.waiters.add(() => {
+				if (this.active.size === 0) finish(false);
+			});
+		});
+		return this.drainPromise;
+	}
+	/** 清理链完成（即使排空超时也标记 drained），唤醒剩余等待者。 */
+	complete() {
+		this.phase = "drained";
+		this.notifyWaiters();
+	}
+	notifyWaiters() {
+		for (const waiter of Array.from(this.waiters)) waiter();
+	}
+};
+async function step(logger, label, fn) {
+	try {
+		await fn();
+	} catch (err) {
+		logger.warn?.(`anic-wiki: 释放${label}失败（已忽略）：${errorText(err)}`);
+	}
+}
+async function runCleanup(parts) {
+	const { lifecycle, logger } = parts;
+	const drainPromise = lifecycle.drain(parts.drainTimeoutMs);
+	for (const dispose of parts.disposers.splice(0).reverse()) await step(logger, "宿主注册", dispose);
+	if (parts.session) await step(logger, "会话集成", () => parts.session?.dispose());
+	if (parts.worker) await step(logger, "队列 worker", () => parts.worker?.stop());
+	const drain = await drainPromise;
+	if (!drain.drained) logger.warn?.(`anic-wiki: 卸载排空超时（剩余 ${drain.remaining} 个在途操作），继续完成资源释放`);
+	if (parts.observability) await step(logger, "观测运行期", () => parts.observability?.dispose());
+	if (parts.errorBook) await step(logger, "错误簿", () => parts.errorBook?.flush());
+	if (parts.index) await step(logger, "证据索引", () => parts.index?.close());
+	lifecycle.complete();
+}
+function createRuntimeCleanup(parts) {
+	let pending = null;
+	return () => {
+		if (pending) return pending;
+		pending = runCleanup(parts);
+		return pending;
+	};
+}
 // src/host/session-records.ts
 /**
 * 会话治理记录与宿主版本探测辅助。
@@ -11045,10 +11322,10 @@ function optBool(obj, key, fallback) {
 	return v;
 }
 function toErrorEnvelope(err) {
-	if (err instanceof DomainError) return failEnvelope(err.code, err.message, err.fix);
+	if (err instanceof DomainError) return failEnvelope(err.code, err.message, err.fix, void 0, err.code === "AW_DEGRADED");
 	const d = asDomainError(err);
 	const text = d.message.length > 240 ? `${d.message.slice(0, 240)}…` : d.message;
-	return failEnvelope(d.code, text, d.fix);
+	return failEnvelope(d.code, text, d.fix, void 0, d.code === "AW_DEGRADED");
 }
 async function guarded(fn) {
 	try {
@@ -11247,6 +11524,7 @@ const IMPORT_SCHEMA = objectSchema({
 function createImportTool(rt) {
 	return makeTool("awiki_import", "导入本地文档或网页到证据库：本地支持 Markdown/TXT/YAML/JSON（docx/pdf 经宿主 subprocess 可选适配器）；网页经宿主可选 ctx.web.fetch 抓取并提取标题/站点/抓取时间元数据；按标题分块建索引，未变化内容幂等跳过。", IMPORT_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = asObject(raw);
+		const signal = signalOf(exec);
 		const filePath = optStr(args, "path", 1024);
 		const url = optStr(args, "url", 2048);
 		if ((filePath ? 1 : 0) + (url ? 1 : 0) !== 1) throw new DomainError("AW_BAD_REQUEST", "awiki_import 需要且只能提供 path 或 url 之一", "本地文件传 path；网页传 http/https url");
@@ -11262,11 +11540,13 @@ function createImportTool(rt) {
 			...format !== "auto" ? { format } : {},
 			replace,
 			...kb ? { kbId: kb } : {},
-			...workspace ? { workspaceDir: workspace.dir } : {}
+			...workspace ? { workspaceDir: workspace.dir } : {},
+			...signal ? { signal } : {}
 		}) : await rt.importer.planUrlImport({
 			url: url ?? "",
 			replace,
-			...kb ? { kbId: kb } : {}
+			...kb ? { kbId: kb } : {},
+			...signal ? { signal } : {}
 		});
 		if (plan.kind === "unchanged") {
 			const res = plan.result;
@@ -11283,7 +11563,7 @@ function createImportTool(rt) {
 				...extractJobContext(exec),
 				task: async (job) => {
 					job.progress(`importing ${plan.sourceName}`);
-					const res = await rt.importer.executeImport(plan);
+					const res = await rt.importer.executeImport(plan, { signal: job.signal });
 					job.progress("done");
 					job.append(`imported ${res.sourceName}: ${res.chunks} chunks, ${res.outcome}\n`);
 					return res;
@@ -11305,7 +11585,7 @@ function createImportTool(rt) {
 			}
 		}
 		const jobsDegraded = large;
-		const res = await rt.importer.executeImport(plan);
+		const res = await rt.importer.executeImport(plan, signal ? { signal } : {});
 		const degraded = jobsDegraded || res.degraded;
 		const verb = res.outcome === "unchanged" ? "未变化，已跳过" : res.outcome === "replaced" ? "已覆盖导入" : "已导入";
 		const suffix = jobsDegraded ? "（后台任务不可用，已同步执行；degraded:jobs）" : "";
@@ -11826,6 +12106,7 @@ function optStringList(obj, key, maxItems, maxLen) {
 function createCompileTool(rt) {
 	return makeTool("awiki_compile", "把证据片段/摘要编译为带必需章节与来源引用的 Wiki 页面提案（自动关联同库相关页 k≤5）；或传 sessionReview:true 从最近已结束会话生成跨会话复盘提案；校验通过后提交审批，失败会记入错误簿。", COMPILE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = raw === void 0 ? {} : asObject(raw);
+		const signal = signalOf(exec);
 		if (optBool(args, "sessionReview", false)) return runSessionReviewCompile(rt, args, exec);
 		const workspaceBaseline = optBool(args, "workspaceBaseline", false);
 		let docId = optStr(args, "docId", 128);
@@ -11837,7 +12118,7 @@ function createCompileTool(rt) {
 			const prepared = await rt.importer.planWorkspaceBaseline(workspace ? { workspaceDir: workspace.dir } : {});
 			const plan = prepared.plan;
 			const previous = await rt.index.getDocument(prepared.baseline.docId).catch(() => void 0);
-			const imported = plan.kind === "unchanged" ? plan.result : await rt.importer.executeImport(plan);
+			const imported = plan.kind === "unchanged" ? plan.result : await rt.importer.executeImport(plan, signal ? { signal } : {});
 			const changed = previous !== void 0 && plan.kind === "ready" && previous.sha256 !== plan.sha256;
 			const affectedPageIds = changed ? collectBaselineAffectedPages(await rt.wiki.listPages(), prepared.baseline.docId) : [];
 			docId = imported.docId;
@@ -12234,7 +12515,25 @@ function buildTools(rt) {
 		createFeedbackTool(rt)
 	];
 }
-function registerTools(ctx, tools, legacy = false, logger, onReport) {
+/** 工具执行生命周期包装：draining 期间拒绝新调用并在入口/工具内转发合并后的取消信号。 */
+async function executeTracked(lifecycle, tool, args, exec, host) {
+	if (!lifecycle) return tool.execute(args, exec, host);
+	try {
+		return await lifecycle.run(tool.name, async () => {
+			const runtimeExec = lifecycle.withSignal(exec);
+			if (signalOf(runtimeExec)?.aborted) {
+				const hostAborted = signalOf(exec)?.aborted === true;
+				throw new DomainError("AW_DEGRADED", hostAborted ? `${tool.name} 已取消：宿主中止信号已触发` : `${tool.name} 已取消：插件正在卸载或热重载`, hostAborted ? "重试工具调用；如持续超时请检查宿主工具超时配置" : "等待宿主完成插件热重载后重试");
+			}
+			return tool.execute(args, runtimeExec, host);
+		});
+	} catch (err) {
+		const domain = asDomainError(err);
+		const hostAborted = signalOf(exec)?.aborted === true;
+		return failEnvelope(domain.code, domain.message, domain.fix, void 0, hostAborted ? false : lifecycle.draining);
+	}
+}
+function registerTools(ctx, tools, legacy = false, logger, onReport, lifecycle) {
 	const svc = getService(ctx, "tools");
 	if (!svc || typeof svc.register !== "function") {
 		logger?.info?.("anic-wiki: 宿主无 tools 服务，跳过工具注册");
@@ -12255,7 +12554,7 @@ function registerTools(ctx, tools, legacy = false, logger, onReport) {
 			description: tool.description,
 			parameters: tool.parameters,
 			output: tool.output,
-			execute: (args, exec, host) => tool.execute(args, exec, host)
+			execute: (args, exec, host) => executeTracked(lifecycle, tool, args, exec, host)
 		};
 		try {
 			const d = svc.register(wrapped);
@@ -12418,311 +12717,310 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 	const env = options.env ?? process.env;
 	const cwd = options.cwd ?? process.cwd();
 	const logger = resolveLogger(ctx);
-	const live = createLiveConfig(rawConfig);
-	const cfg = live.config;
-	const kbDescriptors = () => buildKnowledgeBaseDescriptors(cfg.knowledgeBases.custom);
-	const paths = resolvePaths(env, cwd);
-	const vectorLane = options.vectorLane ?? new NoneVectorLane();
-	const degraded = [];
-	if (schemaState().degraded) degraded.push("schema");
-	const degradedNow = () => {
-		const list = [...live.degraded(), ...degraded];
-		if (cfg.evidence.vector.enabled && vectorLane.kind !== "embedding") list.push("vector");
-		return Array.from(new Set(list));
-	};
-	const dshHome = env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
-	const guard = new FileGuard(Array.from(/* @__PURE__ */ new Set([
-		paths.home,
-		cwd,
-		os.homedir(),
-		dshHome
-	])));
-	const workspaceResolver = createWorkspaceResolver(guard, cwd);
-	await guard.ensureDir(paths.home);
-	let index;
-	try {
-		const sqlite = new SqliteFts5Index(paths.evidenceDb);
-		await sqlite.open();
-		index = sqlite;
-	} catch (err) {
-		degraded.push("sqlite");
-		logger.warn?.(`anic-wiki: SQLite FTS5 不可用，回退内存索引：${err instanceof Error ? err.message : String(err)}`);
-		index = new MemoryLexicalIndex();
-		await index.open();
-	}
-	const wiki = new VaultFsStore(paths.vaultDir, guard);
-	const queueStore = new QueueStore(paths.queueFile, guard);
-	await queueStore.load(now().toISOString()).catch(() => void 0);
-	const proposals = new ProposalStore(paths.vaultDir, guard, {
-		retentionDays: () => cfg.governance.proposalRetentionDays,
-		maxCount: () => cfg.governance.proposalMaxCount,
-		now: () => now().getTime()
-	});
-	await proposals.maintenance(now().getTime()).catch(() => void 0);
-	const errorBook = new ErrorBookStore({
-		guard,
-		filePath: path.join(paths.vaultDir, ERRORBOOK_DIR, "errorbook.json")
-	});
-	await errorBook.load(now().toISOString()).catch((err) => {
-		degraded.push("errorbook");
-		logger.warn?.(`anic-wiki: Error Book 加载失败，使用空错误簿：${err instanceof Error ? err.message : String(err)}`);
-	});
-	const observability = createObservabilityRuntime({
-		dir: paths.observabilityDir,
-		guard,
-		now,
-		enabled: () => cfg.observability.enabled,
-		retentionDays: () => cfg.observability.retentionDays
-	});
-	await observability.ready;
-	const emit = (event) => {
-		observability.emit(event);
-	};
-	const idFactory = options.idSeed ? deterministicIdFactory(options.idSeed) : makeIdFactory(now);
-	const recall = new RecallEngine({
-		index,
-		wiki,
-		config: cfg,
-		vectorLane,
-		now,
-		idFactory
-	});
-	const llm = createLlmAdapter(ctx, logger);
-	const compiler = new CompilerEngine({
-		wiki,
-		proposals,
-		errorBook,
-		index,
-		now,
-		idFactory,
-		llm,
-		llmEnabled: () => cfg.compilation.llm.enabled,
-		defaultKbId: () => cfg.knowledgeBases.defaultWrite
-	});
-	const governance = new GovernanceEngine(now, emit);
-	const approval = new ApprovalAdapter(ctx, logger);
-	const probe = probeHost(ctx);
-	const jobs = createJobsAdapter(ctx, logger);
-	const publishProposal = createProposalPublisher({
-		approval,
-		proposals,
-		wiki,
-		now,
-		emit
-	});
-	const webFetch = createWebFetcher(ctx, logger);
-	const importer = new ImportService({
-		index,
-		guard,
-		config: cfg,
-		now,
-		emit,
-		extractor: createSubprocessExtractor(ctx, logger),
-		...webFetch ? { webFetch } : {},
-		workspaceDir: cwd,
-		onImported: async (info) => {
-			try {
-				await wiki.writeRawPointer(info.docId, {
-					docId: info.docId,
-					sourceName: info.sourceName,
-					sha256: info.sha256,
-					chunks: info.chunks,
-					importedAt: now().toISOString(),
-					kbId: info.kbId,
-					sourceType: info.sourceType,
-					sourceMeta: info.sourceMeta
-				});
-			} catch {}
-		}
-	});
-	const queue = new CaptureQueue({
-		queue: queueStore,
-		proposals,
-		wiki,
-		now,
-		emit,
-		onProposal: async (proposal) => {
-			try {
-				await publishProposal(proposal);
-			} catch (err) {
-				logger.warn?.(`anic-wiki: 捕获提案提交失败：${err instanceof Error ? err.message : String(err)}`);
-				throw err;
-			}
-		}
-	});
-	const worker = startQueueWorker({
-		queue,
-		queueStore,
-		now,
-		logger,
-		jobs
-	});
-	const uiState = () => {
-		return {
-			enabled: cfg.ui.enabled && probe.present.webServer,
-			reason: !cfg.ui.enabled ? "config:ui.enabled=false" : !probe.present.webServer ? "host:webServer missing" : ""
-		};
-	};
-	const toolStats = {
-		registered: 0,
-		failed: 0
-	};
-	const status = createStatusProvider({
-		probe,
-		config: cfg,
-		degraded: degradedNow,
-		index,
-		wiki,
-		proposals,
-		recall,
-		ui: uiState,
-		hostVersion: () => hostVersion(ctx),
-		tools: () => ({ ...toolStats }),
-		knowledgeBases: kbDescriptors
-	});
-	const consoleService = createConsoleService({
-		ctx,
-		config: cfg,
-		descriptors: kbDescriptors,
-		index,
-		wiki,
-		governance,
-		health: createHealthLoader({
-			listPages: () => wiki.listPages(),
-			now,
-			probeBaseline: () => probeWorkspaceBaseline(importer, index, workspaceResolver.currentDir()),
-			degraded: degradedNow
-		}),
-		degraded: degradedNow,
-		logger
-	});
-	const sessionReview = createSessionReviewService({
-		ctx,
-		config: cfg,
-		now,
-		wiki,
-		proposals,
-		logger
-	});
-	const runtime = {
-		version: PLUGIN_VERSION,
-		config: cfg,
-		probe,
-		now,
-		logger,
-		emit,
-		index,
-		wiki,
-		proposals,
-		errorBook,
-		recall,
-		importer,
-		compiler,
-		jobs,
-		governance,
-		queue,
-		sessionReview,
-		resolveWorkspaceDir: workspaceResolver.resolve,
-		degraded: degradedNow,
-		status,
-		publishProposal
-	};
-	const saveRecord = options.saveSessionRecord ?? defaultSaveSessionRecord;
-	const session = new SessionIntegration({
-		version: PLUGIN_VERSION,
-		config: cfg,
-		logger,
-		now,
-		emit,
-		recall,
-		queue,
-		queueStore,
-		worker,
-		probe,
-		degraded: degradedNow,
-		vaultAvailable: () => wiki.kind === "fs",
-		proposalCount: () => proposals.pendingCount(),
-		saveSessionRecord: saveRecord
-	});
+	const lifecycle = new RuntimeLifecycle();
 	const disposers = [];
-	const settingsResult = configureSettings(ctx, logger);
-	if (settingsResult.configured) disposers.push(settingsResult.dispose);
-	else if (probe.present.settings) degraded.push("settings");
-	disposers.push(registerTools(ctx, buildTools(runtime), cfg.compat.legacyToolNames, logger, (report) => {
-		if (report.ok) toolStats.registered += 1;
-		else {
-			toolStats.failed += 1;
-			if (!degraded.includes("tools")) degraded.push("tools");
-		}
-	}));
-	disposers.push(registerCommands(ctx, runtime, logger));
-	const preStepDispose = safeOn(ctx, "agent/pre-step", (payload, next) => session.handlePreStep(payload, next), logger);
-	if (preStepDispose) disposers.push(preStepDispose);
-	const sessionEventDispose = safeOn(ctx, "session/event", (payload, second) => session.handleSessionEvent(payload, second), logger);
-	if (sessionEventDispose) disposers.push(sessionEventDispose);
-	const systemPrompt = getService(ctx, "systemPrompt");
-	if (systemPrompt && typeof systemPrompt.context === "function") try {
-		const d = systemPrompt.context({
-			name: "anic-wiki-kb-digest",
-			order: 95,
-			text: () => session.snapshotText()
-		});
-		if (typeof d === "function") disposers.push(d);
-	} catch (err) {
-		logger.warn?.(`anic-wiki: systemPrompt.context 注册失败：${err instanceof Error ? err.message : String(err)}`);
-	}
-	const uiDisposer = mountRuntimeUiRoutes({
-		ctx,
+	const cleanupParts = {
+		lifecycle,
 		logger,
-		routePrefix: () => cfg.ui.routePrefix,
-		enabled: () => cfg.ui.enabled,
-		knownKbIds: () => kbDescriptors().map((kb) => kb.id),
-		status,
-		maxSearchResults: () => cfg.ui.maxSearchResults,
-		recall,
-		proposals,
-		consoleService
-	});
-	if (uiDisposer) disposers.push(uiDisposer);
-	const cleanup = async () => {
-		await session.dispose().catch(() => void 0);
-		await worker.stop().catch(() => void 0);
-		for (const d of disposers.splice(0).reverse()) try {
-			d();
-		} catch {}
-		await observability.dispose();
-		await errorBook.flush().catch(() => void 0);
-		index.close();
+		disposers
 	};
-	return {
-		version: PLUGIN_VERSION,
-		config: cfg,
-		paths,
-		runtime,
-		session,
-		disposers,
-		dispose: cleanup
-	};
+	try {
+		const live = createLiveConfig(rawConfig);
+		const cfg = live.config;
+		const kbDescriptors = () => buildKnowledgeBaseDescriptors(cfg.knowledgeBases.custom);
+		const paths = resolvePaths(env, cwd);
+		const vectorLane = options.vectorLane ?? new NoneVectorLane();
+		const degraded = [];
+		if (schemaState().degraded) degraded.push("schema");
+		const degradedNow = () => {
+			const list = [...live.degraded(), ...degraded];
+			if (cfg.evidence.vector.enabled && vectorLane.kind !== "embedding") list.push("vector");
+			return Array.from(new Set(list));
+		};
+		const dshHome = env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
+		const guard = new FileGuard(Array.from(/* @__PURE__ */ new Set([
+			paths.home,
+			cwd,
+			os.homedir(),
+			dshHome
+		])));
+		const workspaceResolver = createWorkspaceResolver(guard, cwd);
+		await guard.ensureDir(paths.home);
+		let index;
+		try {
+			const sqlite = new SqliteFts5Index(paths.evidenceDb);
+			await sqlite.open();
+			index = sqlite;
+		} catch (err) {
+			degraded.push("sqlite");
+			logger.warn?.(`anic-wiki: SQLite FTS5 不可用，回退内存索引：${err instanceof Error ? err.message : String(err)}`);
+			index = new MemoryLexicalIndex();
+			await index.open();
+		}
+		cleanupParts.index = index;
+		const wiki = new VaultFsStore(paths.vaultDir, guard);
+		const queueStore = new QueueStore(paths.queueFile, guard);
+		await queueStore.load(now().toISOString()).catch(() => void 0);
+		const proposals = new ProposalStore(paths.vaultDir, guard, {
+			retentionDays: () => cfg.governance.proposalRetentionDays,
+			maxCount: () => cfg.governance.proposalMaxCount,
+			now: () => now().getTime()
+		});
+		await proposals.maintenance(now().getTime()).catch(() => void 0);
+		const errorBook = new ErrorBookStore({
+			guard,
+			filePath: path.join(paths.vaultDir, ERRORBOOK_DIR, "errorbook.json")
+		});
+		await errorBook.load(now().toISOString()).catch((err) => {
+			degraded.push("errorbook");
+			logger.warn?.(`anic-wiki: Error Book 加载失败，使用空错误簿：${err instanceof Error ? err.message : String(err)}`);
+		});
+		cleanupParts.errorBook = errorBook;
+		const observability = createObservabilityRuntime({
+			dir: paths.observabilityDir,
+			guard,
+			now,
+			enabled: () => cfg.observability.enabled,
+			retentionDays: () => cfg.observability.retentionDays
+		});
+		await observability.ready;
+		cleanupParts.observability = observability;
+		const emit = (event) => {
+			observability.emit(event);
+		};
+		const idFactory = options.idSeed ? deterministicIdFactory(options.idSeed) : makeIdFactory(now);
+		const recall = new RecallEngine({
+			index,
+			wiki,
+			config: cfg,
+			vectorLane,
+			now,
+			idFactory
+		});
+		const llm = createLlmAdapter(ctx, logger);
+		const compiler = new CompilerEngine({
+			wiki,
+			proposals,
+			errorBook,
+			index,
+			now,
+			idFactory,
+			llm,
+			llmEnabled: () => cfg.compilation.llm.enabled,
+			defaultKbId: () => cfg.knowledgeBases.defaultWrite
+		});
+		const governance = new GovernanceEngine(now, emit);
+		const approval = new ApprovalAdapter(ctx, logger);
+		const probe = probeHost(ctx);
+		const jobs = createJobsAdapter(ctx, logger);
+		const publishProposal = createProposalPublisher({
+			approval,
+			proposals,
+			wiki,
+			now,
+			emit
+		});
+		const webFetch = createWebFetcher(ctx, logger);
+		const importer = new ImportService({
+			index,
+			guard,
+			config: cfg,
+			now,
+			emit,
+			extractor: createSubprocessExtractor(ctx, logger),
+			...webFetch ? { webFetch } : {},
+			workspaceDir: cwd,
+			onImported: async (info) => {
+				try {
+					await wiki.writeRawPointer(info.docId, {
+						docId: info.docId,
+						sourceName: info.sourceName,
+						sha256: info.sha256,
+						chunks: info.chunks,
+						importedAt: now().toISOString(),
+						kbId: info.kbId,
+						sourceType: info.sourceType,
+						sourceMeta: info.sourceMeta
+					});
+				} catch {}
+			}
+		});
+		const queue = new CaptureQueue({
+			queue: queueStore,
+			proposals,
+			wiki,
+			now,
+			emit,
+			onProposal: async (proposal) => {
+				try {
+					await publishProposal(proposal);
+				} catch (err) {
+					logger.warn?.(`anic-wiki: 捕获提案提交失败：${err instanceof Error ? err.message : String(err)}`);
+					throw err;
+				}
+			}
+		});
+		const worker = startQueueWorker({
+			queue,
+			queueStore,
+			now,
+			logger,
+			jobs
+		});
+		cleanupParts.worker = worker;
+		const uiState = () => {
+			return {
+				enabled: cfg.ui.enabled && probe.present.webServer,
+				reason: !cfg.ui.enabled ? "config:ui.enabled=false" : !probe.present.webServer ? "host:webServer missing" : ""
+			};
+		};
+		const toolStats = {
+			registered: 0,
+			failed: 0
+		};
+		const status = createStatusProvider({
+			probe,
+			config: cfg,
+			degraded: degradedNow,
+			index,
+			wiki,
+			proposals,
+			recall,
+			ui: uiState,
+			hostVersion: () => hostVersion(ctx),
+			tools: () => ({ ...toolStats }),
+			knowledgeBases: kbDescriptors
+		});
+		const consoleService = createConsoleService({
+			ctx,
+			config: cfg,
+			descriptors: kbDescriptors,
+			index,
+			wiki,
+			governance,
+			health: createHealthLoader({
+				listPages: () => wiki.listPages(),
+				now,
+				probeBaseline: () => probeWorkspaceBaseline(importer, index, workspaceResolver.currentDir()),
+				degraded: degradedNow
+			}),
+			degraded: degradedNow,
+			logger
+		});
+		const sessionReview = createSessionReviewService({
+			ctx,
+			config: cfg,
+			now,
+			wiki,
+			proposals,
+			logger
+		});
+		const runtime = {
+			version: PLUGIN_VERSION,
+			config: cfg,
+			probe,
+			now,
+			logger,
+			emit,
+			index,
+			wiki,
+			proposals,
+			errorBook,
+			recall,
+			importer,
+			compiler,
+			jobs,
+			governance,
+			queue,
+			sessionReview,
+			resolveWorkspaceDir: workspaceResolver.resolve,
+			degraded: degradedNow,
+			status,
+			publishProposal
+		};
+		const saveRecord = options.saveSessionRecord ?? defaultSaveSessionRecord;
+		const session = new SessionIntegration({
+			version: PLUGIN_VERSION,
+			config: cfg,
+			logger,
+			now,
+			emit,
+			recall,
+			queue,
+			queueStore,
+			worker,
+			probe,
+			degraded: degradedNow,
+			vaultAvailable: () => wiki.kind === "fs",
+			proposalCount: () => proposals.pendingCount(),
+			saveSessionRecord: saveRecord
+		});
+		cleanupParts.session = session;
+		const settingsResult = configureSettings(ctx, logger);
+		if (settingsResult.configured) disposers.push(settingsResult.dispose);
+		else if (probe.present.settings) degraded.push("settings");
+		disposers.push(registerTools(ctx, buildTools(runtime), cfg.compat.legacyToolNames, logger, (report) => {
+			if (report.ok) toolStats.registered += 1;
+			else {
+				toolStats.failed += 1;
+				if (!degraded.includes("tools")) degraded.push("tools");
+			}
+		}, lifecycle));
+		disposers.push(registerCommands(ctx, runtime, logger));
+		const preStepDispose = safeOn(ctx, "agent/pre-step", (payload, next) => session.handlePreStep(payload, next), logger);
+		if (preStepDispose) disposers.push(preStepDispose);
+		const sessionEventDispose = safeOn(ctx, "session/event", (payload, second) => session.handleSessionEvent(payload, second), logger);
+		if (sessionEventDispose) disposers.push(sessionEventDispose);
+		const promptDispose = mountSystemPromptContext(ctx, () => session.snapshotText(), logger);
+		if (promptDispose) disposers.push(promptDispose);
+		const uiDisposer = mountRuntimeUiRoutes({
+			ctx,
+			logger,
+			routePrefix: () => cfg.ui.routePrefix,
+			enabled: () => cfg.ui.enabled,
+			knownKbIds: () => kbDescriptors().map((kb) => kb.id),
+			status,
+			maxSearchResults: () => cfg.ui.maxSearchResults,
+			recall,
+			proposals,
+			consoleService
+		});
+		if (uiDisposer) disposers.push(uiDisposer);
+		const dispose = createRuntimeCleanup(cleanupParts);
+		return {
+			version: PLUGIN_VERSION,
+			config: cfg,
+			paths,
+			runtime,
+			session,
+			disposers,
+			dispose
+		};
+	} catch (err) {
+		await createRuntimeCleanup(cleanupParts)();
+		throw err;
+	}
 }
 // src/index.ts
 const name = PLUGIN_NAME;
 const inject = ["tools"];
+function safeLog(log, message) {
+	try {
+		log?.(message);
+	} catch {}
+}
 async function apply(ctx, config = {}) {
 	const logger = resolveLogger(ctx);
+	let handle;
 	try {
-		const handle = await createRuntime(ctx, config);
+		handle = await createRuntime(ctx, config);
 		const probe = handle.runtime.probe;
-		logger.info?.(`anic-wiki ${PLUGIN_VERSION} 已激活：${probe.text}；工具/命令/召回钩子就绪`);
-		return () => handle.dispose();
+		safeLog(logger.info?.bind(logger), `anic-wiki ${PLUGIN_VERSION} 已激活：${probe.text}；工具/命令/召回钩子就绪`);
+		return () => handle?.dispose() ?? Promise.resolve();
 	} catch (err) {
-		logger.error?.(`anic-wiki 激活失败：${err instanceof Error ? err.message : String(err)}`);
+		if (handle) await handle.dispose().catch(() => void 0);
+		safeLog(logger.error?.bind(logger), `anic-wiki 激活失败：${err instanceof Error ? err.message : String(err)}`);
 		return;
 	}
 }
-function getRuntime(ctx) {
-	try {
-		const holder = getService(ctx, "anic-wiki");
-		if (holder && typeof holder === "object" && "runtime" in holder) return holder;
-	} catch {}
-}
-export { Config, apply, getRuntime, inject, name };
+export { Config, apply, inject, name };

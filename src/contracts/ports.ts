@@ -251,6 +251,8 @@ export interface DocumentExtractRequest {
   format: "docx" | "pdf";
   realPath: string;
   sourceName: string;
+  /** 可选协作取消信号：宿主工具中止或插件卸载/热重载时触发。 */
+  signal?: AbortSignal;
 }
 
 export type DocumentExtractResult =

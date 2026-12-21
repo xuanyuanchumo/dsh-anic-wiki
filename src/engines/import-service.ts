@@ -5,7 +5,6 @@
  * 失败模式：越界/超限/格式不支持/冲突均抛 DomainError；索引失败不写 raw 指针。
  * 质量属性：FR-01/03/04/24、UP-01、REL-01、SEC-02。
  */
-import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { AnicWikiConfig } from "../config";
 import type { ActivityEvent } from "../contracts/events";
@@ -20,6 +19,7 @@ import { DomainError } from "../contracts/errors";
 import { CHUNK_MAX_CHARS, CHUNK_MIN_CHARS } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
 import { splitDocument } from "../core/chunk";
+import { assertImportActive, readImportFile } from "./import-signal";
 import { applyDocxParagraphAnchors, applyPdfPageAnchors } from "../core/document-anchors";
 import { DEFAULT_KB_ID } from "../shared/knowledge-bases";
 import type { FileGuard } from "../stores/file-guard";
@@ -82,7 +82,11 @@ export class ImportService {
     kbId?: string;
     /** 本次调用的工作区根（优先于 deps.workspaceDir / process.cwd）；相对路径按此解析。 */
     workspaceDir?: string;
+    /** 可选协作取消信号：在读取/提取前后检查并传给 fs.readFile。 */
+    signal?: AbortSignal;
   }): Promise<ImportPlan> {
+    const signal = input.signal;
+    assertImportActive(signal, "导入");
     const kbId = resolveImportKbId(this.deps.config, input.kbId);
     const format = detectFormat(input.format ?? "auto", input.path);
     if (format === "docx" || format === "pdf") {
@@ -103,7 +107,7 @@ export class ImportService {
     const { realPath } = await this.deps.guard.resolveReadable(requestedPath, {
       maxBytes: this.deps.config.evidence.maxSourceBytes,
     });
-    const bytes = await fs.readFile(realPath);
+    const bytes = await readImportFile(realPath, signal);
     const sha256 = sha256Hex(bytes);
     const docId = sha256Hex(realPath).slice(0, 16);
     const sourceName = path.basename(realPath);
@@ -170,6 +174,7 @@ export class ImportService {
     url: string;
     replace?: boolean;
     kbId?: string;
+    signal?: AbortSignal;
   }): Promise<ImportPlan> {
     return planUrlImportWith(this.extendedCtx(), input);
   }
@@ -234,8 +239,13 @@ export class ImportService {
   }
 
   /** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
-  async executeImport(plan: PreparedImport): Promise<ImportResult> {
-    const text = plan.preprocessedText ?? (await this.extractDocumentText(plan));
+  async executeImport(
+    plan: PreparedImport,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ImportResult> {
+    const signal = options.signal;
+    const text = plan.preprocessedText ?? (await this.extractDocumentText(plan, signal));
+    assertImportActive(signal, "导入");
     const drafts = splitDocument(text, { max: CHUNK_MAX_CHARS, min: CHUNK_MIN_CHARS });
     const doc: DocumentInput = {
       docId: plan.docId,
@@ -277,7 +287,7 @@ export class ImportService {
     return result;
   }
 
-  private async extractDocumentText(plan: PreparedImport): Promise<string> {
+  private async extractDocumentText(plan: PreparedImport, signal?: AbortSignal): Promise<string> {
     if (plan.format === "docx" || plan.format === "pdf") {
       const extractor = this.deps.extractor;
       if (!extractor) {
@@ -301,8 +311,10 @@ export class ImportService {
           format: plan.format,
           realPath: plan.realPath,
           sourceName: plan.sourceName,
+          ...(signal ? { signal } : {}),
         });
       } catch (err) {
+        assertImportActive(signal, `${plan.sourceName} 提取`);
         const reason = (err instanceof Error ? err.message : String(err)).slice(0, 120);
         throw new DomainError(
           "AW_IMPORT_UNSUPPORTED",
@@ -311,6 +323,7 @@ export class ImportService {
         );
       }
       if (!out.ok) {
+        assertImportActive(signal, `${plan.sourceName} 提取`);
         throw new DomainError(
           "AW_IMPORT_UNSUPPORTED",
           `${plan.sourceName} 提取失败（${out.reason}）`,
@@ -349,16 +362,22 @@ export class ImportService {
     replace?: boolean;
     kbId?: string;
     workspaceDir?: string;
+    signal?: AbortSignal;
   }): Promise<ImportResult> {
     const plan = await this.planImport(input);
     if (plan.kind === "unchanged") return plan.result;
-    return this.executeImport(plan);
+    return this.executeImport(plan, input.signal ? { signal: input.signal } : {});
   }
 
-  async importUrl(input: { url: string; replace?: boolean; kbId?: string }): Promise<ImportResult> {
+  async importUrl(input: {
+    url: string;
+    replace?: boolean;
+    kbId?: string;
+    signal?: AbortSignal;
+  }): Promise<ImportResult> {
     const plan = await this.planUrlImport(input);
     if (plan.kind === "unchanged") return plan.result;
-    return this.executeImport(plan);
+    return this.executeImport(plan, input.signal ? { signal: input.signal } : {});
   }
 
   private emit(event: Record<string, unknown>): void {

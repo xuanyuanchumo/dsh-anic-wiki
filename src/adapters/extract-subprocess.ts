@@ -90,6 +90,7 @@ export class SubprocessDocumentExtractor implements DocumentExtractor {
     if (request.format !== "docx" && request.format !== "pdf") {
       return { ok: false, reason: "unsupported_format" };
     }
+    if (request.signal?.aborted) return { ok: false, reason: "cancelled" };
     const subprocess = this.service();
     if (typeof subprocess?.spawn !== "function") {
       if (request.format === "docx") return extractDocxBuiltin(request.realPath);
@@ -99,7 +100,18 @@ export class SubprocessDocumentExtractor implements DocumentExtractor {
     for (const candidate of candidatesFor(request.format, request.realPath)) {
       const controller = new AbortController();
       let timedOut = false;
+      let cancelled = false;
       let handle: any;
+      const onAbort = (): void => {
+        cancelled = true;
+        controller.abort();
+        try {
+          handle?.terminate?.();
+        } catch {
+          /* 终止失败交由 done 结算 */
+        }
+      };
+      request.signal?.addEventListener("abort", onAbort, { once: true });
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
@@ -123,6 +135,7 @@ export class SubprocessDocumentExtractor implements DocumentExtractor {
           signal: controller.signal,
         });
         const outcome = await handle?.done;
+        if (cancelled || request.signal?.aborted) return { ok: false, reason: "cancelled" };
         if (timedOut) {
           last = "timeout";
           continue;
@@ -143,11 +156,13 @@ export class SubprocessDocumentExtractor implements DocumentExtractor {
         }
         return { ok: true, text, tool: candidate.tool };
       } catch (err) {
+        if (cancelled || request.signal?.aborted) return { ok: false, reason: "cancelled" };
         last = timedOut
           ? "timeout"
           : `${candidate.tool}_error:${truncateSafe(err instanceof Error ? err.message : String(err), 100, "…")}`;
       } finally {
         clearTimeout(timer);
+        request.signal?.removeEventListener("abort", onAbort);
       }
     }
     if (request.format === "docx") {

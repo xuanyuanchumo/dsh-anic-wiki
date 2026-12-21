@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.9] - 2026-12-21
+
+### Added
+
+- 2026-12-21 热更新、完整生命周期与协作取消闭环（Issue #42，分支 `feature/ANIC-42-lifecycle-hot-reload`）：
+  - 包面纪律：`src/index.ts` 只导出 `Config`/`name`/`inject`/`apply` 四符号，移除 `getRuntime` 与类型便利导出；`scripts/check-build.mjs` 新增 `dist/host.js` 顶层导出白名单校验（排序后严格等于四符号，拒绝 `default`/其它 `export`）；`dist/host.d.ts` 由 41,751 B 收敛为 848 B。
+  - 生命周期协调：新增 `src/host/runtime-lifecycle.ts`（244 行）：`RuntimeLifecycle` 状态机 `active → draining → drained`，`run` 追踪在途工具调用，draining 后拒绝新调用并返回 `AW_DEGRADED`（`degraded:true`），宿主预中止 `exec.signal` 返回 `AW_DEGRADED`（`degraded:false`）；`withSignal(exec)` 浅拷贝合并宿主 `exec.signal` 与插件卸载 `AbortController.signal`（优先 `AbortSignal.any`，回退手动桥接，不修改宿主冻结对象）；`drain(5000ms)` 幂等复用同一 Promise 并返回 `{drained,remaining,timedOut}`；`createRuntimeCleanup` 幂等/并发共享 Promise，清理顺序为 drain 启动并触发取消 → 逆序逐个 await 释放宿主 disposer（支持异步，单阶段失败仅 warn）→ session.dispose → worker.stop → 等待 drain（超时仅 warn）→ observability.dispose → errorBook.flush → index.close → lifecycle.complete。
+  - 装配回滚与卸载安全：`createRuntime` 资源创建即登记 `cleanupParts`，整体初始化包在 try/catch 中，失败按同一 cleanup 链回滚日志告警后抛出；`mountSystemPromptContext` 抽出至 `src/host/prompt-context.ts` fail-soft 注册/释放 `systemPrompt.context`（name `anic-wiki-kb-digest`, order 95）；`SessionIntegration` 新增 `pendingSteps` 并纳入 `flush()`，`handlePreStep` 在 `await next()` 与 recall 后检查 `disposed` 并透传宿主原决策，`snapshotText()` 在卸载/异常时返回空串。
+  - 协作取消下沉：新增 `src/engines/import-signal.ts`（`assertImportActive`/`readImportFile`）；`import-service`/`import-plans`/`import-web`/`import-types`/`contracts/ports` 透传可选 `signal` 到 `fs.readFile`/文档提取/网页抓取；`extract-subprocess` 在 `request.signal` 中止时终止子进程并返回 `{ok:false,reason:"cancelled"}`；`host/web-adapter` 合并调用方信号与 20s 超时信号；`awiki_import`/`awiki_compile({workspaceBaseline})` 传信号，`toErrorEnvelope` 对 `AW_DEGRADED` 强制 `degraded:true`。
+  - 测试与验证：新增 `tests/unit/host-surface.test.ts`（4 项）、`tests/unit/runtime-lifecycle-cleanup.test.ts`（2 项）、`tests/unit/import-signal-prompt.test.ts`（2 项）、`tests/integration/lifecycle-hot-reload.test.ts`（4 项），扩展 `tests/integration/subprocess-import.test.ts`（2 项）；全量测试 68 个文件 365 项通过 + 基准 1 项跳过（共 69 文件 / 366 项）；覆盖率 All files 93.14/82.56/97.08/95.91；`vp check` 265 文件 0 lint/type/格式告警；`dist/host.js` 479,041 B、`dist/host.d.ts` 848 B、`dist/client.js` 170,068 B（预算 180,224 B=176 KiB，gzip 41,418 B ≤50 KiB）；`pnpm run verify` 17 道门禁全绿（含 `check-build` 四符号白名单、`check-dist-sync`、`check-docs` 29 份 0.2.9、`check-trace` FR-01..FR-38）；构建产物沙箱探针 7/7 与隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 17/17 通过（宿主冒烟记录 §2.24）。
+  - 文档：SRS 新增 FR-38，验收新增 UC-20，追溯矩阵 FR-01..FR-38、M12、R-23 并修正 M11 为 PR #41（`Closes #40`）；同步宿主契约 §1/§2/§13、核心算法 §10.5、数学模型 §12.6、开发指南、测试计划、研究卷 02/03/07、总体架构、数据设计、发布清单、README 与文档中心。
+
 ## [0.2.8] - 2026-12-21
 
 ### Added
