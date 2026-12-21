@@ -91,7 +91,7 @@ export interface ProposalDto {
 }
 
 import type { StorageStatusDto } from "./storage-dto";
-export type { StorageStatusDto } from "./storage-dto";
+export type { StorageHealthDto, StorageStatusDto } from "./storage-dto";
 
 export interface StatusDto {
   version: string;

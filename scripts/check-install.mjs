@@ -58,6 +58,8 @@ for (const bad of [
   "scripts/",
   "docs",
   "docs/",
+  "packs",
+  "packs/",
   "node_modules",
 ]) {
   if (files.includes(bad)) fail(`files whitelist must not include ${bad}`);
@@ -69,6 +71,7 @@ for (const script of [
   "check:build",
   "validate:manifest",
   "version:check",
+  "pack:starter",
 ]) {
   if (!pkg.scripts?.[script]) fail(`package.json scripts missing ${script}`);
 }

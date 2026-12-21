@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 （暂无变更）
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- 2026-12-22 存储 P5 闭环：备份与迁移向导、健康巡检 storage 扩展、客户端只读存储/知识包面板与 starter 独立资产（分支 `feat/storage-p5-backup-health-ui`，FR-47..FR-50）：
+  - 知识备份导出（FR-47）：`awiki_storage action=backup` 枚举受管资产（`vault/**/*.md` 排除隐藏目录、`sources/*.md`、`raw/*.json`、`packs.lock.json`、`anic-wiki-repo.json`，拒绝符号链接，上限 5000 文件/128 MiB），生成确定性 USTAR+gzip 归档 `<dataRoot>/backups/anic-wiki-backup-<UTC>.tar.gz`（`manifest.json` 含 `schemaVersion=1/kind=anic-wiki-backup/mode/snapshotPolicy/counts/files` 哈希清单 + `files/`），同秒重名追加 `-2`；不包含 `derived/`、缓存、队列、观测、隐藏治理目录、绝对路径或凭据，不删除旧备份、不修改源文件。
+  - 存储迁移向导（FR-48）：`awiki_storage action=migrate` 支持 `targetRoot`/`targetMode`/`confirm`/`planToken`；预览返回目标路径、分类计数、`warnings`、绑定源资产哈希的 `planToken` 与 `configPatch`；确认须匹配 token，目标须在 FileGuard 授权根内、不存在或为空、且不与当前 dataRoot/knowledgeRoot/derivedDir 重叠；仅复制受管资产（`git` 模式落到 `<targetRoot>/knowledge`）并逐文件 `atomicWrite` 后回读校验 bytes+sha256，失败只清理本次写入内容，旧根始终保留，不复制 derived 与 `.git` 历史。
+  - 健康巡检扩展（FR-49）：`HealthOverviewDto.storage?`（`StorageHealthDto`）只读报告快照缺失/失效（`raw/*.json` 指针对比 `sources/<docId>.md` 字节与哈希，扫描上限 2000/最多展示 20 项）、知识包漂移（`load_failed/not_recorded/version_changed/entries_changed/lock_invalid`）与 git 仓库状态（只读 `status --porcelain` 与 `rev-list --left-right --count` 得出 dirty/ahead/behind/diverged，不 fetch 不写仓库）；存储探针异常静默省略字段，旧 Host 缺字段 fail-soft。
+  - 客户端只读面板与 starter 分发（FR-50）：状态页新增「存储与知识包」只读摘要（模式/快照策略/git 摘要/向量缓存条数/知识包逐项状态与失败原因），健康页新增「存储体检」只读区（快照缺失/失效、知识包漂移、仓库分叉候选与待复核计数，无修复/删除/迁移按钮）；新增 `scripts/pack-starter.mjs` 校验 `packs/starter/pack.json` 条目路径/字节/sha256 并以确定性排序与固定 mtime 生成 `build/packs/dsh-anic-wiki.starter-1.0.0.tar.gz`，`pnpm run pack:starter` 供 Release 独立分发，`pnpm run build` 末尾自动 `--check` 二次打包校验，`check-install` 要求脚本且禁止 `packs` 进入 npm `files`。
+  - 其他：`git-repo.ts` 提交者标识读取 `PLUGIN_VERSION`；`constants.ts` 新增 `BACKUP_SCHEMA_VERSION=1`、`BACKUP_MAX_FILES=5000`、`BACKUP_MAX_BYTES=128 MiB`、`STORAGE_HEALTH_MAX_SCAN=2000`；`snapshot-store.ts` 导出 `parseSnapshot` 供体检复用；`engines.dsh` 仍仅下界 `>=0.3.0-rc.3` 无上界，不新增宿主权限/网络 scope，工具总数保持 11。
+  - 测试：新增 `tests/integration/storage-p5.test.ts`（5 项）、`tests/unit/{backup-tar,git-health,storage-health-overview}.test.ts`、`tests/client/storage-panels.test.tsx`；同步 SRS FR-47..FR-50、UC-23、追溯矩阵、研究卷 08、ADR-010、数据/契约/算法/数学模型、开发指南、测试计划、宿主冒烟记录与发布清单。
+  - 验证：`pnpm exec vp check` 339 文件格式化通过 / 317 文件 0 lint/type 告警；`pnpm run verify` 17 道门禁全绿（82 测试文件 403 项通过 + 基准/性能 1 项跳过，共 83 文件 404 项；覆盖率 93.18/82.50/97.08/95.91；`dist/host.js` 614,197 B、`dist/host.d.ts` 848 B、`dist/client.js` 201,579 B / gzip 49,879 B，预算 204,800 B / 51,200 B；`awiki_compile` schema 827/1600、`awiki_storage` 324、11 工具、提示段 99/400）；`build` 内 `pack-starter --check` 通过（8 条、7,531 B、sha256 `53b0b1121ab66bf1d354386aba61050d4dbbcbedc81f0462dc929510a9da3d57`）；构建产物沙箱探针 26/26 与隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 18/18 通过（宿主冒烟记录 §2.27）。
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

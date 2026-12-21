@@ -7,7 +7,7 @@
  */
 export const PLUGIN_ID = "dsh-anic-wiki";
 export const PLUGIN_NAME = "anic-wiki";
-export const PLUGIN_VERSION = "0.4.0";
+export const PLUGIN_VERSION = "0.5.0";
 export const TOOL_PREFIX = "awiki_";
 export const ROUTE_PREFIX = "/api/anic-wiki";
 export const RECALL_SOURCE_KIND = "plugin:anic-wiki/recall";
@@ -70,3 +70,7 @@ export const STORAGE_REPO_KIND = "anic-wiki-knowledge";
 export const PACK_MAX_ENTRIES = 64;
 export const PACK_MAX_BYTES = 32 * 1024 * 1024;
 export const PACK_ENTRY_MAX_BYTES = 1024 * 1024;
+export const BACKUP_SCHEMA_VERSION = 1;
+export const BACKUP_MAX_FILES = 5000;
+export const BACKUP_MAX_BYTES = 128 * 1024 * 1024;
+export const STORAGE_HEALTH_MAX_SCAN = 2000;

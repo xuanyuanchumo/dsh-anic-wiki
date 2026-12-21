@@ -278,6 +278,7 @@ export async function createRuntime(
         now,
         probeBaseline: () =>
           probeWorkspaceBaseline(importer, index, workspaceResolver.currentDir()),
+        probeStorage: () => storage.health(),
         degraded: degradedNow,
       }),
       degraded: degradedNow,

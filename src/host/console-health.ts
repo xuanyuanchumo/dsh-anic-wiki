@@ -7,7 +7,7 @@
  */
 import type { PageRecord } from "../contracts/ports";
 import { buildHealthReport, type WorkspaceBaselineProbe } from "../engines/health";
-import type { HealthOverviewDto } from "../shared/dto";
+import type { HealthOverviewDto, StorageHealthDto } from "../shared/dto";
 import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
 import { asPageType, clipText } from "./console-page";
 
@@ -22,6 +22,7 @@ export interface BuildHealthOverviewInput {
   kbId?: string;
   now: () => Date;
   baseline?: WorkspaceBaselineProbe;
+  storage?: StorageHealthDto;
   degraded?: readonly string[];
 }
 
@@ -29,6 +30,8 @@ export interface LoadHealthOverviewDeps {
   listPages: () => Promise<PageRecord[]>;
   now: () => Date;
   probeBaseline?: () => Promise<WorkspaceBaselineProbe | undefined>;
+  /** 可选存储体检提供者；缺失或异常时不阻断页面健康巡检。 */
+  probeStorage?: () => Promise<StorageHealthDto | undefined>;
   degraded: () => readonly string[];
 }
 
@@ -95,6 +98,7 @@ export function buildHealthOverview(input: BuildHealthOverviewInput): HealthOver
           detail: clipText(drift.detail, MAX_HEALTH_DETAIL_CHARS),
         }
       : null,
+    ...(input.storage ? { storage: input.storage } : {}),
     degraded: Array.from(new Set(input.degraded ?? [])),
   };
 }
@@ -119,12 +123,21 @@ export async function loadHealthOverview(
       baseline = undefined;
     }
   }
+  let storage: StorageHealthDto | undefined;
+  if (deps.probeStorage) {
+    try {
+      storage = await deps.probeStorage();
+    } catch {
+      storage = undefined;
+    }
+  }
   const pages = await deps.listPages();
   return buildHealthOverview({
     pages,
     ...(kbId ? { kbId } : {}),
     now: deps.now,
     ...(baseline ? { baseline } : {}),
+    ...(storage ? { storage } : {}),
     degraded: deps.degraded(),
   });
 }

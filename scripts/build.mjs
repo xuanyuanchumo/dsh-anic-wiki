@@ -12,6 +12,9 @@ if (packStatus !== 0) process.exit(packStatus);
 const clientStatus = run("pnpm", ["exec", "vp", "build"]);
 if (clientStatus !== 0) process.exit(clientStatus);
 
+const starterStatus = run(process.execPath, ["scripts/pack-starter.mjs", "--check"]);
+if (starterStatus !== 0) process.exit(starterStatus);
+
 for (const file of ["host.js", "host.d.ts", "client.js"]) {
   const full = path.join(dist, file);
   if (!fs.existsSync(full)) {

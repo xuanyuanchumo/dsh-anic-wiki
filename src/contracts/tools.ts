@@ -72,11 +72,28 @@ export const STORAGE_SCHEMA = objectSchema(
   {
     action: {
       type: "string",
-      enum: ["status", "import-packs", "rebuild", "commit", "sync"],
+      enum: ["status", "import-packs", "rebuild", "commit", "sync", "backup", "migrate"],
       description:
-        "存储维护动作：status 查询、import-packs 导入知识包、rebuild 由快照重建索引、commit 提交知识变更到本地 git、sync 与远端同步",
+        "存储维护动作：status 查询、import-packs 导入知识包、rebuild 由快照重建索引、commit 提交知识变更到本地 git、sync 与远端同步、backup 导出备份 tar.gz、migrate 预览或确认迁移到新数据根",
     },
     message: { type: "string", description: "commit 动作的可选提交说明（≤200 字符）" },
+    targetRoot: {
+      type: "string",
+      description: "migrate 目标数据根目录（必须位于授权根内且不存在或为空）",
+    },
+    targetMode: {
+      type: "string",
+      enum: ["local", "git"],
+      description: "migrate 目标存储模式（缺省沿用当前模式）",
+    },
+    confirm: {
+      type: "boolean",
+      description: "migrate 是否确认执行复制（缺省 false 仅返回预览与 planToken）",
+    },
+    planToken: {
+      type: "string",
+      description: "migrate 预览返回的确认 token，确认时必须原样携带",
+    },
   },
   ["action"],
 );

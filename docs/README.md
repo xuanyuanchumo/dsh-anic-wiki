@@ -2,8 +2,8 @@
 title: 文档中心
 doc_id: docs-index
 status: current
-version: 0.4.0
-updated: 2026-12-21
+version: 0.5.0
+updated: 2026-12-22
 owner: research
 source_of_truth:
   - docs/doc-manifest.json

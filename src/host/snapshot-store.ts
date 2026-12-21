@@ -115,7 +115,7 @@ interface RawRecord {
   snapshot?: unknown;
 }
 
-function parseSnapshot(raw: unknown, docId: string): SnapshotMeta | undefined {
+export function parseSnapshot(raw: unknown, docId: string): SnapshotMeta | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
   if (obj.path !== snapshotRelPath(docId)) return undefined;
