@@ -11,6 +11,7 @@ export const DOCUMENT_SOURCE_TYPES: readonly DocumentSourceType[] = [
   "workspace_scan",
   "session_review",
   "offline",
+  "pack",
 ];
 
 /** 来源类型的简短中文标签（UI 徽标/筛选项统一文案，不暴露路径或元数据）。 */
@@ -20,6 +21,7 @@ export const DOCUMENT_SOURCE_LABELS: Readonly<Record<DocumentSourceType, string>
   workspace_scan: "工作区基线",
   session_review: "会话复盘",
   offline: "内置离线",
+  pack: "知识包",
 };
 
 export function documentSourceTypeLabel(value: DocumentSourceType | undefined): string {
@@ -45,6 +47,9 @@ const STRING_LIMITS: Record<string, number> = {
   workspaceHash: 64,
   capturedAt: 40,
   extractTool: 40,
+  packId: 64,
+  packVersion: 40,
+  packEntryHash: 64,
 };
 
 // eslint-disable-next-line no-control-regex -- 有意匹配需要拒绝的控制字符
@@ -108,6 +113,12 @@ export function describeDocumentSource(
     const title = meta?.pageTitle ? `《${meta.pageTitle}》` : "";
     const captured = meta?.capturedAt || meta?.fetchedAt;
     return `内置离线 · ${domain}${title}${captured ? ` · 整理于 ${captured.slice(0, 10)}` : ""}`;
+  }
+  if (type === "pack") {
+    const pack = meta?.packId || "知识包";
+    const version = meta?.packVersion ? ` v${meta.packVersion}` : "";
+    const title = meta?.pageTitle ? `《${meta.pageTitle}》` : "";
+    return `知识包 ${pack}${version}${title}`;
   }
   return "本地文件";
 }

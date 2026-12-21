@@ -164,7 +164,7 @@ describe("runtime integration", () => {
     const { runtime } = handle;
 
     // 注册齐全
-    expect(state.tools.size).toBe(10);
+    expect(state.tools.size).toBe(11);
     expect([...state.tools.keys()]).toEqual(
       expect.arrayContaining([
         "awiki_search",
@@ -245,11 +245,11 @@ describe("runtime integration", () => {
       ui: { enabled: boolean };
       tools: { registered: number; failed: number };
     };
-    expect(statusData.evidence.documents).toBe(9);
+    expect(statusData.evidence.documents).toBe(1);
     expect(statusData.evidence.chunks).toBeGreaterThanOrEqual(1);
     expect(statusData.ui.enabled).toBe(true);
-    expect(statusData.tools).toEqual({ registered: 10, failed: 0 });
-    expect(state.tools.size).toBe(10);
+    expect(statusData.tools).toEqual({ registered: 11, failed: 0 });
+    expect(state.tools.size).toBe(11);
 
     // pre-step：注入一次、重复同 turn 不重复、返回新数组
     const preStep = state.handlers.get("agent/pre-step")!;
@@ -423,7 +423,7 @@ describe("runtime integration", () => {
     });
     expect(rStatus.status).toBe(200);
     expect(rStatus.headers["cache-control"]).toBe("no-store");
-    expect(JSON.parse(rStatus.body).version).toBe("0.3.0");
+    expect(JSON.parse(rStatus.body).version).toBe("0.4.0");
     const rSearch = await callRoute(route, {
       method: "GET",
       url: "/api/anic-wiki/search?q=%E8%AF%81%E6%8D%AE%E6%A3%80%E7%B4%A2&limit=5",
@@ -486,7 +486,7 @@ describe("runtime integration", () => {
     const statusCmd = state.commands.get("awiki-status")!;
     const statusRes = await statusCmd.handler({});
     expect(statusRes.kind).toBe("success");
-    expect(statusRes.text).toContain("anic-wiki 0.3.0");
+    expect(statusRes.text).toContain("anic-wiki 0.4.0");
     const reindexCmd = state.commands.get("awiki-reindex")!;
     expect((await reindexCmd.handler({})).kind).toBe("success");
 
@@ -561,7 +561,7 @@ describe("runtime integration", () => {
       const { ctx, state } = makeFakeCtx();
       cleanup = await apply(ctx, { observability: { enabled: false }, ui: { enabled: false } });
       expect(typeof cleanup).toBe("function");
-      expect(state.tools.size).toBe(10);
+      expect(state.tools.size).toBe(11);
       expect(state.commands.size).toBeGreaterThan(0);
       await cleanup?.();
       cleanup = undefined;

@@ -158,7 +158,7 @@ describe("ui-api helpers", () => {
       }),
     ).toBe(true);
     expect(isStatusDto({})).toBe(false);
-    expect(TOOL_NAMES).toHaveLength(10);
+    expect(TOOL_NAMES).toHaveLength(11);
     expect(ERROR_CODES).toContain("NOT_APPROVED");
   });
 

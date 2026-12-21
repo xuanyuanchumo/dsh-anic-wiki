@@ -8,6 +8,7 @@
 import Schema from "@deepseek-ai/schemastery";
 import type { AnicWikiConfig } from "./contracts/config";
 import { DEFAULT_KB_ID } from "./shared/knowledge-bases";
+import { DEFAULT_STORAGE_CONFIG } from "./shared/storage-config";
 import {
   DEFAULT_BUDGET,
   DEFAULT_DEADLINE_MS,
@@ -24,6 +25,7 @@ import {
 export type { AnicWikiConfig } from "./contracts/config";
 
 export const DEFAULT_CONFIG: AnicWikiConfig = {
+  storage: DEFAULT_STORAGE_CONFIG,
   evidence: { maxSourceBytes: MAX_SOURCE_BYTES, vector: { enabled: false } },
   knowledgeBases: { defaultWrite: DEFAULT_KB_ID, recallScope: [], custom: [] },
   compilation: { autoCapture: { mode: "proposal" }, llm: { enabled: false } },
@@ -56,6 +58,52 @@ export const DEFAULT_CONFIG: AnicWikiConfig = {
 
 function buildSchema(): unknown {
   return Schema.object({
+    storage: Schema.object({
+      mode: Schema.union(["local", "git"])
+        .default("local")
+        .description("存储形态：local 本地目录（默认）/ git 本地仓库"),
+      dataRoot: Schema.string()
+        .default("")
+        .description("数据根目录；留空沿用 ANIC_WIKI_HOME 或 <DSH_HOME>/anic-wiki"),
+      snapshotPolicy: Schema.union(["portable", "pages_only"])
+        .default("portable")
+        .description("证据快照策略：portable 写可移植快照 / pages_only 仅元数据"),
+      derivedDir: Schema.string()
+        .default("")
+        .description("派生目录（证据库/向量缓存）；git 模式缺省 <dataRoot>/derived"),
+      git: Schema.object({
+        localDir: Schema.string()
+          .default("")
+          .description("本地 git 知识根；缺省 <dataRoot>/knowledge"),
+        branch: Schema.string().default("main").description("受管分支名"),
+        autoInit: Schema.boolean().default(true).description("空目录自动 git init 与写入协议清单"),
+        commitStrategy: Schema.union(["onApproval", "manual"])
+          .default("onApproval")
+          .description("审批通过后自动提交受管路径，或仅手动提交"),
+        remote: Schema.object({
+          enabled: Schema.boolean().default(false).description("启用用户自有 GitHub 私有远端同步"),
+          url: Schema.string().default("").description("GitHub 仓库地址（https 或 SSH，不含凭据）"),
+          syncMode: Schema.union(["manual", "onStartup", "afterCommit"])
+            .default("manual")
+            .description("远端同步时机；默认手动"),
+          retry: Schema.object({
+            max: Schema.number().default(3).description("同步失败重试次数（0–10）"),
+            backoffMs: Schema.number().default(500).description("重试退避毫秒（100–60000）"),
+          }).default({}),
+        }).default({}),
+      }).default({}),
+      packs: Schema.array(
+        Schema.object({
+          id: Schema.string().description("知识包 ID（小写 kebab/点号）"),
+          source: Schema.union(["local-dir", "git", "release-asset"]).description("知识包来源"),
+          ref: Schema.string().description("本地目录、tar.gz 路径或 GitHub 仓库 URL"),
+          version: Schema.string().default("").description("可选固定版本（git tag/分支）"),
+          enabled: Schema.boolean().default(true).description("是否启用导入"),
+        }),
+      )
+        .default([])
+        .description("外部 starter/自定义知识包（最多 16 个）"),
+    }).default({}),
     evidence: Schema.object({
       maxSourceBytes: Schema.number()
         .default(MAX_SOURCE_BYTES)

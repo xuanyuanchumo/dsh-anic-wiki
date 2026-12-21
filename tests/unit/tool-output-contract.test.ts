@@ -67,7 +67,7 @@ function collectSchemaViolations(schema: unknown, path: string, out: string[]): 
 describe("tool output contract", () => {
   it("declares output.render and DSH-supported schemas for all awiki tools", () => {
     const tools = buildTools({} as ToolRuntime);
-    expect(tools.length).toBe(10);
+    expect(tools.length).toBe(11);
     for (const tool of tools) {
       expect(tool.name.startsWith("awiki_")).toBe(true);
       expect(typeof tool.output.render).toBe("function");

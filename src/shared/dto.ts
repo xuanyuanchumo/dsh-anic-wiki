@@ -90,6 +90,9 @@ export interface ProposalDto {
   degraded: string[];
 }
 
+import type { StorageStatusDto } from "./storage-dto";
+export type { StorageStatusDto } from "./storage-dto";
+
 export interface StatusDto {
   version: string;
   host: {
@@ -129,6 +132,8 @@ export interface StatusDto {
     /** 空数组表示全部知识库。 */
     recallScope: string[];
   };
+  /** 存储模式/知识包/git/向量缓存摘要；旧 Host 可缺省。 */
+  storage?: StorageStatusDto;
 }
 
 export type { PageTypeDto } from "./page-types";

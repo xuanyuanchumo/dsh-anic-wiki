@@ -47,11 +47,15 @@ const CHRONICLE_ROOT_DIR = path.posix.dirname(CHRONICLE_DIR);
 export class VaultFsStore implements WikiStore {
   readonly kind = "fs" as const;
   private writeChain: Promise<void> = Promise.resolve();
+  private readonly rawDir: string;
 
   constructor(
     readonly vaultDir: string,
     private readonly guard: FileGuard,
-  ) {}
+    options: { rawDir?: string } = {},
+  ) {
+    this.rawDir = options.rawDir ?? path.join(vaultDir, "raw");
+  }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const run = this.writeChain.then(task, task);
@@ -295,16 +299,13 @@ export class VaultFsStore implements WikiStore {
     return this.guard.resolvePagePath(this.vaultDir, pageId);
   }
 
-  /** 记录导入原文指针（raw/<docId>.json），供可追溯重建。 */
+  /** 记录导入原文元数据指针（raw/<docId>.json），供可追溯重建与快照校验。 */
   async writeRawPointer(docId: string, meta: Record<string, unknown>): Promise<void> {
     if (!/^[a-f0-9]{16}$/.test(docId)) {
       throw new DomainError("AW_PATH_DENIED", "文档 ID 非法", "使用导入返回的 16 位十六进制 docId");
     }
     return this.enqueue(() =>
-      this.guard.atomicWrite(
-        path.join(this.vaultDir, "raw", `${docId}.json`),
-        `${canonicalJson(meta)}\n`,
-      ),
+      this.guard.atomicWrite(path.join(this.rawDir, `${docId}.json`), `${canonicalJson(meta)}\n`),
     );
   }
 }

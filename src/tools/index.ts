@@ -17,6 +17,7 @@ import { createExplainTool } from "./explain";
 import { createCompileTool } from "./compile";
 import { createLintTool } from "./lint";
 import { createFeedbackTool } from "./feedback";
+import { createStorageTool } from "./storage";
 import { DomainError, asDomainError, failEnvelope } from "../contracts/errors";
 import { getService, type HostLogger } from "../host/ctx-get";
 import { RuntimeLifecycle, signalOf } from "../host/runtime-lifecycle";
@@ -44,6 +45,7 @@ export function buildTools(rt: ToolRuntime): ToolDefinition[] {
     createCompileTool(rt),
     createLintTool(rt),
     createFeedbackTool(rt),
+    createStorageTool(rt),
   ];
 }
 

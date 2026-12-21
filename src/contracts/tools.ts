@@ -16,6 +16,7 @@ export const TOOL_NAMES = [
   "awiki_compile",
   "awiki_lint",
   "awiki_feedback",
+  "awiki_storage",
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -47,9 +48,9 @@ export const SEARCH_SCHEMA = objectSchema(
     kb: { type: "string", description: "限定知识库 ID（general/experience/project 或自定义）" },
     sourceType: {
       type: "string",
-      enum: ["file", "web", "workspace_scan", "session_review"],
+      enum: ["file", "web", "workspace_scan", "session_review", "pack"],
       description:
-        "限定来源类型：file 本地文件、web 网页、workspace_scan 工作区基线、session_review 会话复盘",
+        "限定来源类型：file 本地文件、web 网页、workspace_scan 工作区基线、session_review 会话复盘、pack 知识包",
     },
   },
   ["query"],
@@ -66,3 +67,16 @@ export const READ_SCHEMA = objectSchema(
 );
 
 export const STATUS_SCHEMA = objectSchema({});
+
+export const STORAGE_SCHEMA = objectSchema(
+  {
+    action: {
+      type: "string",
+      enum: ["status", "import-packs", "rebuild", "commit", "sync"],
+      description:
+        "存储维护动作：status 查询、import-packs 导入知识包、rebuild 由快照重建索引、commit 提交知识变更到本地 git、sync 与远端同步",
+    },
+    message: { type: "string", description: "commit 动作的可选提交说明（≤200 字符）" },
+  },
+  ["action"],
+);

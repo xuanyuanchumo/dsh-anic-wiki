@@ -1,10 +1,11 @@
 import Schema from "@deepseek-ai/schemastery";
-import os from "node:os";
 import path from "node:path";
 import { promises } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { inflateRawSync } from "node:zlib";
+import zlib, { inflateRawSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
+import os from "node:os";
+import { execFile } from "node:child_process";
 // src/shared/knowledge-bases.ts
 /**
 * 多知识库分型领域模型（L0 纯函数）：内置通用/经验/项目知识库 + 配置化自定义扩展。
@@ -49,7 +50,7 @@ const BUILTIN_KNOWLEDGE_BASES = Object.freeze([
 		captureMode: "proposal"
 	})
 ]);
-function isObj$4(v) {
+function isObj$6(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function sliceChars(text, max) {
@@ -63,7 +64,7 @@ function normalizeKnowledgeBaseId(value) {
 }
 /** 校验自定义知识库条目；失败返回 { ok:false, reason }，不抛异常。 */
 function normalizeCustomKnowledgeBase(raw) {
-	if (!isObj$4(raw)) return {
+	if (!isObj$6(raw)) return {
 		ok: false,
 		reason: "entry_not_object"
 	};
@@ -276,6 +277,200 @@ function resolveCaptureTarget(descriptors, defaultWrite) {
 		captureMode: "proposal"
 	};
 }
+// src/shared/storage-config.ts
+const DEFAULT_STORAGE_CONFIG = {
+	mode: "local",
+	snapshotPolicy: "portable",
+	git: {
+		branch: "main",
+		autoInit: true,
+		commitStrategy: "onApproval",
+		remote: {
+			enabled: false,
+			url: "",
+			syncMode: "manual",
+			retry: {
+				max: 3,
+				backoffMs: 500
+			}
+		}
+	},
+	packs: []
+};
+const CONTROL_RE$4 = /[\u0000-\u001f\u007f]/;
+const PACK_ID_RE$1 = /^[a-z0-9][a-z0-9._-]{2,60}$/;
+const BRANCH_RE = /^[A-Za-z0-9._/-]{1,80}$/;
+const GITHUB_HTTPS_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
+const GITHUB_SSH_RE = /^git@github\.com:([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
+function isObj$5(v) {
+	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function cleanString$1(raw, maxLen) {
+	if (typeof raw !== "string") return void 0;
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.length > maxLen || CONTROL_RE$4.test(trimmed)) return void 0;
+	return trimmed;
+}
+function hasUnsafeSegments(value) {
+	return value.split(/[\\/]+/).some((seg) => seg === ".." || seg === ".");
+}
+/** 校验并规范化 GitHub 仓库地址（https 或 SSH，无 userinfo/query/hash；拒绝本地路径与其他主机）。 */
+function normalizeGitHubRepoUrl(raw, allowSsh = true) {
+	const trimmed = cleanString$1(raw, 512);
+	if (!trimmed || /[?#]/.test(trimmed) || /\s/.test(trimmed)) return void 0;
+	const m = GITHUB_HTTPS_RE.exec(trimmed) ?? (allowSsh ? GITHUB_SSH_RE.exec(trimmed) : null);
+	if (!m) return void 0;
+	const owner = m[1];
+	const repo = m[2];
+	if (owner === "." || owner === ".." || repo === "." || repo === ".." || repo === ".git") return;
+	return trimmed.endsWith(".git") ? trimmed : `${trimmed}.git`;
+}
+/** 规范化远端 URL 用于 origin 一致性比较（去除尾部斜杠并补 .git）。 */
+function canonicalGitHubRepoUrl(raw) {
+	const normalized = normalizeGitHubRepoUrl(raw);
+	if (!normalized) return void 0;
+	return normalized.replace(/\/+$/, "").toLowerCase();
+}
+function cleanPath(raw, maxLen) {
+	const value = cleanString$1(raw, maxLen);
+	if (!value || hasUnsafeSegments(value)) return void 0;
+	return value;
+}
+function cleanBranch(raw) {
+	const value = cleanString$1(raw, 80);
+	if (!value || !BRANCH_RE.test(value)) return void 0;
+	if (value.startsWith("-") || value.startsWith("/") || value.endsWith("/") || value.endsWith(".lock")) return;
+	if (value.includes("..") || value.includes("//") || value === "." || value === "..") return void 0;
+	return value;
+}
+function normalizePackEntry(raw) {
+	if (!isObj$5(raw)) return void 0;
+	const id = cleanString$1(raw.id, 61);
+	if (!id || !PACK_ID_RE$1.test(id)) return void 0;
+	const source = raw.source === "local-dir" || raw.source === "git" || raw.source === "release-asset" ? raw.source : void 0;
+	if (!source) return void 0;
+	const rawRef = cleanString$1(raw.ref, 1024);
+	if (!rawRef) return void 0;
+	let ref;
+	if (source === "git") {
+		const repo = normalizeGitHubRepoUrl(rawRef, false);
+		if (!repo) return void 0;
+		ref = repo;
+	} else {
+		const local = cleanPath(rawRef, 1024);
+		if (!local) return void 0;
+		ref = local;
+	}
+	let version;
+	if (raw.version !== void 0 && raw.version !== "") {
+		const cleanVersion = cleanString$1(raw.version, 64);
+		if (!cleanVersion) return void 0;
+		version = cleanVersion;
+	}
+	return {
+		id,
+		source,
+		ref,
+		...version ? { version } : {},
+		enabled: typeof raw.enabled === "boolean" ? raw.enabled : true
+	};
+}
+/** 规范化存储配置；非法字段回默认并通过 degraded 输出具体键名。 */
+function normalizeStorageConfig(raw, degraded) {
+	const src = isObj$5(raw) ? raw : {};
+	const mode = src.mode === "local" || src.mode === "git" ? src.mode : "local";
+	if (src.mode !== void 0 && src.mode !== "local" && src.mode !== "git") degraded.push("config:storage.mode");
+	let dataRoot;
+	if (src.dataRoot !== void 0 && src.dataRoot !== "") {
+		dataRoot = cleanPath(src.dataRoot, 1024);
+		if (!dataRoot) degraded.push("config:storage.dataRoot");
+	}
+	const snapshotPolicy = src.snapshotPolicy === "portable" || src.snapshotPolicy === "pages_only" ? src.snapshotPolicy : "portable";
+	if (src.snapshotPolicy !== void 0 && src.snapshotPolicy !== "portable" && src.snapshotPolicy !== "pages_only") degraded.push("config:storage.snapshotPolicy");
+	let derivedDir;
+	if (src.derivedDir !== void 0 && src.derivedDir !== "") {
+		derivedDir = cleanPath(src.derivedDir, 1024);
+		if (!derivedDir) degraded.push("config:storage.derivedDir");
+	}
+	const gitRaw = isObj$5(src.git) ? src.git : {};
+	let localDir;
+	if (gitRaw.localDir !== void 0 && gitRaw.localDir !== "") {
+		localDir = cleanPath(gitRaw.localDir, 1024);
+		if (!localDir) degraded.push("config:storage.git.localDir");
+	}
+	const branch = cleanBranch(gitRaw.branch) ?? "main";
+	if (gitRaw.branch !== void 0 && cleanBranch(gitRaw.branch) === void 0) degraded.push("config:storage.git.branch");
+	const autoInit = typeof gitRaw.autoInit === "boolean" ? gitRaw.autoInit : true;
+	if (gitRaw.autoInit !== void 0 && typeof gitRaw.autoInit !== "boolean") degraded.push("config:storage.git.autoInit");
+	const commitStrategy = gitRaw.commitStrategy === "manual" || gitRaw.commitStrategy === "onApproval" ? gitRaw.commitStrategy : "onApproval";
+	if (gitRaw.commitStrategy !== void 0 && gitRaw.commitStrategy !== "manual" && gitRaw.commitStrategy !== "onApproval") degraded.push("config:storage.git.commitStrategy");
+	const remoteRaw = isObj$5(gitRaw.remote) ? gitRaw.remote : {};
+	let remoteUrl = "";
+	if (remoteRaw.url !== void 0 && remoteRaw.url !== "") {
+		const rawUrl = cleanString$1(remoteRaw.url, 512);
+		const normalizedUrl = rawUrl ? normalizeGitHubRepoUrl(rawUrl) : void 0;
+		if (!normalizedUrl) degraded.push("config:storage.git.remote.url");
+		else remoteUrl = normalizedUrl;
+	}
+	let enabled = typeof remoteRaw.enabled === "boolean" ? remoteRaw.enabled : false;
+	if (remoteRaw.enabled !== void 0 && typeof remoteRaw.enabled !== "boolean") degraded.push("config:storage.git.remote.enabled");
+	if (enabled && !remoteUrl) {
+		degraded.push("config:storage.git.remote.url");
+		enabled = false;
+	}
+	const syncMode = remoteRaw.syncMode === "manual" || remoteRaw.syncMode === "onStartup" || remoteRaw.syncMode === "afterCommit" ? remoteRaw.syncMode : "manual";
+	if (remoteRaw.syncMode !== void 0 && remoteRaw.syncMode !== "manual" && remoteRaw.syncMode !== "onStartup" && remoteRaw.syncMode !== "afterCommit") degraded.push("config:storage.git.remote.syncMode");
+	const retryRaw = isObj$5(remoteRaw.retry) ? remoteRaw.retry : {};
+	let retryMax = 3;
+	if (retryRaw.max !== void 0) {
+		if (typeof retryRaw.max !== "number" || !Number.isInteger(retryRaw.max) || retryRaw.max < 0 || retryRaw.max > 10) degraded.push("config:storage.git.remote.retry.max");
+		else retryMax = retryRaw.max;
+	}
+	let retryBackoffMs = 500;
+	if (retryRaw.backoffMs !== void 0) {
+		if (typeof retryRaw.backoffMs !== "number" || !Number.isFinite(retryRaw.backoffMs) || retryRaw.backoffMs < 100 || retryRaw.backoffMs > 6e4) degraded.push("config:storage.git.remote.retry.backoffMs");
+		else retryBackoffMs = Math.floor(retryRaw.backoffMs);
+	}
+	const packs = [];
+	if (src.packs !== void 0) {
+		if (!Array.isArray(src.packs)) degraded.push("config:storage.packs");
+		else {
+			const ids = /* @__PURE__ */ new Set();
+			for (const item of src.packs.slice(0, 16)) {
+				const pack = normalizePackEntry(item);
+				if (!pack || ids.has(pack.id)) {
+					degraded.push("config:storage.packs");
+					continue;
+				}
+				ids.add(pack.id);
+				packs.push(pack);
+			}
+			if (src.packs.length > 16) degraded.push("config:storage.packs");
+		}
+	}
+	return {
+		mode,
+		...dataRoot ? { dataRoot } : {},
+		snapshotPolicy,
+		...derivedDir ? { derivedDir } : {},
+		git: {
+			...localDir ? { localDir } : {},
+			branch,
+			autoInit,
+			commitStrategy,
+			remote: {
+				enabled,
+				url: remoteUrl,
+				syncMode,
+				retry: {
+					max: retryMax,
+					backoffMs: retryBackoffMs
+				}
+			}
+		},
+		packs
+	};
+}
 // src/contracts/constants.ts
 const ROUTE_PREFIX = "/api/anic-wiki";
 const HOME_ENV = "ANIC_WIKI_HOME";
@@ -309,13 +504,17 @@ const UI_REFRESH_INTERVAL_MS = 5e3;
 const CHRONICLE_DIR = "chronicle/daily";
 const PROPOSALS_DIR = ".proposals";
 const ERRORBOOK_DIR = ".errorbook";
+const STORAGE_REPO_KIND = "anic-wiki-knowledge";
+const PACK_MAX_BYTES = 33554432;
+const PACK_ENTRY_MAX_BYTES = 1048576;
 // src/shared/document-source.ts
 const DOCUMENT_SOURCE_TYPES = [
 	"file",
 	"web",
 	"workspace_scan",
 	"session_review",
-	"offline"
+	"offline",
+	"pack"
 ];
 function isDocumentSourceType(value) {
 	return typeof value === "string" && DOCUMENT_SOURCE_TYPES.includes(value);
@@ -333,13 +532,16 @@ const STRING_LIMITS = {
 	workspaceName: 120,
 	workspaceHash: 64,
 	capturedAt: 40,
-	extractTool: 40
+	extractTool: 40,
+	packId: 64,
+	packVersion: 40,
+	packEntryHash: 64
 };
-const CONTROL_RE$2 = /[\u0000-\u001f\u007f]/;
+const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
 function cleanString(raw, maxLen) {
 	if (typeof raw !== "string") return void 0;
 	const trimmed = raw.trim();
-	if (!trimmed || trimmed.length > maxLen || CONTROL_RE$2.test(trimmed)) return void 0;
+	if (!trimmed || trimmed.length > maxLen || CONTROL_RE$3.test(trimmed)) return void 0;
 	return trimmed;
 }
 function sanitizeSourceMeta(raw) {
@@ -375,6 +577,7 @@ function describeDocumentSource(sourceType, meta) {
 		const captured = meta?.capturedAt || meta?.fetchedAt;
 		return `内置离线 · ${domain}${title}${captured ? ` · 整理于 ${captured.slice(0, 10)}` : ""}`;
 	}
+	if (type === "pack") return `知识包 ${meta?.packId || "知识包"}${meta?.packVersion ? ` v${meta.packVersion}` : ""}${meta?.pageTitle ? `《${meta.pageTitle}》` : ""}`;
 	return "本地文件";
 }
 // src/shared/guards-core.ts
@@ -383,7 +586,7 @@ function describeDocumentSource(sourceType, meta) {
 * 边界：仅类型判断与只读集合；不抛异常、不做 IO。
 * 质量属性：SEC-06、MNT-01。
 */
-function isObj$3(v) {
+function isObj$4(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 // src/shared/kb-study.ts
@@ -397,8 +600,8 @@ const KB_STUDY_NOTICE = "AI 生成内容，仅供学习参考；请结合原文�
 const KB_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$2 = /^[a-f0-9]{16}$/;
-const CONTROL_RE$1 = /[\u0000-\u001f\u007f]/;
-function isObj$2(v) {
+const CONTROL_RE$2 = /[\u0000-\u001f\u007f]/;
+function isObj$3(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function ownKeysWithin$2(raw, allowed) {
@@ -406,7 +609,7 @@ function ownKeysWithin$2(raw, allowed) {
 }
 /** 校验并归一化学习辅助请求：按 targetType 只允许对应 ID 字段，阻止未知字段夹带。 */
 function validateKnowledgeBaseStudyRequest(raw) {
-	if (!isObj$2(raw)) return {
+	if (!isObj$3(raw)) return {
 		ok: false,
 		reason: "invalid_body"
 	};
@@ -462,7 +665,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 			reason: "invalid_question"
 		};
 		const trimmed = raw.question.trim();
-		if (trimmed && (CONTROL_RE$1.test(trimmed) || Array.from(trimmed).length > 500)) return {
+		if (trimmed && (CONTROL_RE$2.test(trimmed) || Array.from(trimmed).length > 500)) return {
 			ok: false,
 			reason: "invalid_question"
 		};
@@ -526,7 +729,7 @@ function parseIntParam(raw, fallback, max) {
 	return Math.min(n, Math.max(1, Math.floor(max)));
 }
 // src/config-normalize.ts
-function isObj$1(v) {
+function isObj$2(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 /** 解包 DSH Schemastery volatile 引用（.get()）；普通值原样返回。 */
@@ -546,7 +749,7 @@ function unwrap(v) {
 }
 function obj(v) {
 	const u = unwrap(v);
-	return isObj$1(u) ? u : {};
+	return isObj$2(u) ? u : {};
 }
 function num$1(v, fallback, min, max, degraded, key) {
 	const value = unwrap(v);
@@ -609,6 +812,7 @@ function normalizeConfig(input) {
 	if (recallScopeParsed.degraded) degraded.push("config:knowledgeBases.recallScope");
 	return {
 		cfg: {
+			storage: normalizeStorageConfig(raw.storage, degraded),
 			evidence: {
 				maxSourceBytes: num$1(evidence.maxSourceBytes, MAX_SOURCE_BYTES, 1024, 67108864, degraded, "evidence.maxSourceBytes"),
 				vector: { enabled: bool(vector.enabled, false, degraded, "evidence.vector.enabled") }
@@ -678,6 +882,42 @@ function createLiveConfig(input) {
 DEFAULT_BUDGET.max, DEFAULT_BUDGET.evidenceMax, DEFAULT_BUDGET.wikiMax;
 function buildSchema() {
 	return Schema.object({
+		storage: Schema.object({
+			mode: Schema.union(["local", "git"]).default("local").description("存储形态：local 本地目录（默认）/ git 本地仓库"),
+			dataRoot: Schema.string().default("").description("数据根目录；留空沿用 ANIC_WIKI_HOME 或 <DSH_HOME>/anic-wiki"),
+			snapshotPolicy: Schema.union(["portable", "pages_only"]).default("portable").description("证据快照策略：portable 写可移植快照 / pages_only 仅元数据"),
+			derivedDir: Schema.string().default("").description("派生目录（证据库/向量缓存）；git 模式缺省 <dataRoot>/derived"),
+			git: Schema.object({
+				localDir: Schema.string().default("").description("本地 git 知识根；缺省 <dataRoot>/knowledge"),
+				branch: Schema.string().default("main").description("受管分支名"),
+				autoInit: Schema.boolean().default(true).description("空目录自动 git init 与写入协议清单"),
+				commitStrategy: Schema.union(["onApproval", "manual"]).default("onApproval").description("审批通过后自动提交受管路径，或仅手动提交"),
+				remote: Schema.object({
+					enabled: Schema.boolean().default(false).description("启用用户自有 GitHub 私有远端同步"),
+					url: Schema.string().default("").description("GitHub 仓库地址（https 或 SSH，不含凭据）"),
+					syncMode: Schema.union([
+						"manual",
+						"onStartup",
+						"afterCommit"
+					]).default("manual").description("远端同步时机；默认手动"),
+					retry: Schema.object({
+						max: Schema.number().default(3).description("同步失败重试次数（0–10）"),
+						backoffMs: Schema.number().default(500).description("重试退避毫秒（100–60000）")
+					}).default({})
+				}).default({})
+			}).default({}),
+			packs: Schema.array(Schema.object({
+				id: Schema.string().description("知识包 ID（小写 kebab/点号）"),
+				source: Schema.union([
+					"local-dir",
+					"git",
+					"release-asset"
+				]).description("知识包来源"),
+				ref: Schema.string().description("本地目录、tar.gz 路径或 GitHub 仓库 URL"),
+				version: Schema.string().default("").description("可选固定版本（git tag/分支）"),
+				enabled: Schema.boolean().default(true).description("是否启用导入")
+			})).default([]).description("外部 starter/自定义知识包（最多 16 个）")
+		}).default({}),
 		evidence: Schema.object({
 			maxSourceBytes: Schema.number().default(MAX_SOURCE_BYTES).volatile().description("单文档导入上限（字节）"),
 			vector: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane") }).default({})
@@ -746,249 +986,6 @@ try {
 function schemaState() {
 	return { degraded: schemaDegraded };
 }
-// src/contracts/errors.ts
-/** 递归移除对象中的 undefined（数组保持顺序）。 */
-function compactJson(value) {
-	if (Array.isArray(value)) return value.map((item) => compactJson(item));
-	if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-		const out = {};
-		for (const [key, item] of Object.entries(value)) if (item !== void 0) out[key] = compactJson(item);
-		return out;
-	}
-	return value;
-}
-function okEnvelope(text, data, degraded = false) {
-	return {
-		ok: true,
-		text,
-		data,
-		code: null,
-		fix: null,
-		degraded
-	};
-}
-function failEnvelope(code, text, fix, data, degraded = false) {
-	const env = {
-		ok: false,
-		text,
-		code,
-		fix,
-		degraded
-	};
-	if (data !== void 0) env.data = data;
-	return env;
-}
-/** 领域错误：携带错误码与可执行修复建议，供适配器/引擎抛出并由边界转为信封。 */
-var DomainError = class extends Error {
-	code;
-	fix;
-	constructor(code, message, fix) {
-		super(message);
-		this.name = "DomainError";
-		this.code = code;
-		this.fix = fix;
-	}
-};
-function asDomainError(err) {
-	if (err instanceof DomainError) return err;
-	return new DomainError("AW_INTERNAL", err instanceof Error ? err.message : String(err), "查看本地观测日志与 awiki_status");
-}
-// src/stores/file-guard.ts
-/**
-* 文件系统守卫：路径越界/符号链接/大小/原子写。
-* 职责：所有文件读写统一经此进入；保证只在允许根内操作普通文件。
-* 边界：不解析文档内容；不写日志；默认安全读取上限 16 MiB。
-* 失败模式：越界/符号链接/非普通文件抛 AW_PATH_DENIED；冲突抛 AW_WRITE_CONFLICT。
-* 质量属性：SEC-04、REL-03、REL-06、MNT-02。
-*/
-const DEFAULT_READ_MAX_BYTES = 16777216;
-function denied(message) {
-	return new DomainError("AW_PATH_DENIED", message, "改用允许目录内的普通文件");
-}
-var FileGuard = class {
-	roots;
-	tmpCounter = 0;
-	constructor(roots) {
-		this.roots = roots;
-		this.roots = roots.map((r) => path.resolve(r));
-	}
-	/** 追加只读允许根（仅由宿主会话 cwd 的真实目录经 resolver 调用；单调扩展、去重）。 */
-	addRoot(root) {
-		if (!path.isAbsolute(root)) return;
-		const abs = path.resolve(root);
-		if (!this.roots.includes(abs)) this.roots.push(abs);
-	}
-	isInside(target, base) {
-		const rel = path.relative(base, target);
-		return rel === "" || !rel.startsWith("..") && !path.isAbsolute(rel);
-	}
-	/** 解析真实路径并确认位于某个允许根下、不是符号链接、是普通文件且不超限。 */
-	async resolveReadable(input, options) {
-		const candidate = path.resolve(options.base ?? process.cwd(), input);
-		let lst;
-		try {
-			lst = await promises.lstat(candidate);
-		} catch {
-			throw new DomainError("AW_NOT_FOUND", "文件不存在或不可读", "检查路径后重试");
-		}
-		if (lst.isSymbolicLink()) throw denied("拒绝读取符号链接");
-		let realPath;
-		try {
-			realPath = await promises.realpath(candidate);
-		} catch {
-			throw new DomainError("AW_NOT_FOUND", "文件不存在或不可读", "检查路径后重试");
-		}
-		if (!this.roots.some((root) => this.isInside(realPath, root))) throw denied("路径超出允许目录");
-		const stat = await promises.stat(realPath);
-		if (!stat.isFile()) throw denied("不是普通文件");
-		if (stat.size > options.maxBytes) throw new DomainError("AW_IMPORT_TOO_LARGE", `文件超过 ${options.maxBytes} 字节上限`, "拆分文件或使用后台任务");
-		return {
-			realPath,
-			size: stat.size
-		};
-	}
-	/** 校验 pageId 仅允许 kebab-case 且禁止路径穿越。 */
-	resolvePagePath(vaultDir, pageId) {
-		if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) throw denied("页面 ID 非法");
-		const target = path.resolve(vaultDir, `${pageId}.md`);
-		if (!this.isInside(target, path.resolve(vaultDir))) throw denied("页面路径越界");
-		return target;
-	}
-	/** 逐段 lstat 校验根内路径：拒绝符号链接、非目录中间段与类型不符；缺失可按需放行。 */
-	async assertSafePath(target, kind, allowMissing) {
-		const abs = path.resolve(target);
-		const root = this.roots.find((r) => this.isInside(abs, r));
-		if (!root) throw denied("路径超出允许目录");
-		const rel = path.relative(root, abs);
-		const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
-		if (segs.length === 0) {
-			if (kind === "file") throw denied("不是普通文件");
-			return "exists";
-		}
-		let cur = root;
-		for (let i = 0; i < segs.length; i += 1) {
-			cur = path.join(cur, segs[i]);
-			let st;
-			try {
-				st = await promises.lstat(cur);
-			} catch (err) {
-				if (err.code === "ENOENT") {
-					if (allowMissing) return "missing";
-					throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
-				}
-				throw err;
-			}
-			if (st.isSymbolicLink()) throw denied("拒绝符号链接");
-			if (!(i === segs.length - 1)) {
-				if (!st.isDirectory()) throw denied("路径包含非目录组件");
-			} else if (kind === "file" && !st.isFile()) throw denied("不是普通文件");
-			else if (kind === "dir" && !st.isDirectory()) throw denied("不是目录");
-		}
-		let real;
-		try {
-			real = await promises.realpath(abs);
-		} catch (err) {
-			if (err.code === "ENOENT" && allowMissing) return "missing";
-			throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
-		}
-		if (!this.roots.some((r) => this.isInside(real, r))) throw denied("路径超出允许目录");
-		return "exists";
-	}
-	async ensureDir(dir) {
-		const abs = path.resolve(dir);
-		if (await this.assertSafePath(abs, "dir", true) === "exists") return;
-		await promises.mkdir(abs, { recursive: true });
-		await this.assertSafePath(abs, "dir", false);
-	}
-	async readTextIfExists(file, options = {}) {
-		const abs = path.resolve(file);
-		if (await this.assertSafePath(abs, "file", true) === "missing") return void 0;
-		const maxBytes = options.maxBytes ?? DEFAULT_READ_MAX_BYTES;
-		const flags = promises.constants.O_RDONLY | (promises.constants.O_NOFOLLOW ?? 0);
-		let handle;
-		try {
-			handle = await promises.open(abs, flags);
-		} catch (err) {
-			if (err.code === "ENOENT") return void 0;
-			const code = err.code;
-			if (code === "ELOOP" || code === "EISDIR") throw denied("拒绝符号链接或目录");
-			throw err;
-		}
-		try {
-			const st = await handle.stat();
-			if (!st.isFile()) throw denied("不是普通文件");
-			if (st.size > maxBytes) throw denied(`文件超过 ${maxBytes} 字节安全读取上限`);
-			const text = await handle.readFile({ encoding: "utf8" });
-			if (Buffer.byteLength(text, "utf8") > maxBytes) throw denied("文件超过安全读取上限");
-			return text;
-		} finally {
-			await handle.close().catch(() => void 0);
-		}
-	}
-	/** 原子写：临时文件（独占创建）+ fsync + rename；失败清理临时文件。 */
-	async atomicWrite(file, content, options = {}) {
-		const abs = path.resolve(file);
-		const bytes = typeof content === "string" ? Buffer.byteLength(content, "utf8") : content.byteLength;
-		if (options.maxBytes !== void 0 && bytes > options.maxBytes) throw new DomainError("AW_WRITE_TOO_LARGE", `写入超过 ${options.maxBytes} 字节上限`, "拆分页面或片段");
-		const dir = path.dirname(abs);
-		await this.ensureDir(dir);
-		await this.assertSafePath(abs, "file", true);
-		this.tmpCounter += 1;
-		const tmp = `${abs}.tmp-${process.pid}-${this.tmpCounter}-${Math.random().toString(36).slice(2, 8)}`;
-		let handle;
-		try {
-			handle = await promises.open(tmp, "wx", 384);
-			await handle.writeFile(content);
-			await handle.sync();
-			await handle.close();
-			handle = void 0;
-			await this.renameWithRetry(tmp, abs);
-			try {
-				const dirHandle = await promises.open(dir, "r");
-				await dirHandle.sync().catch(() => void 0);
-				await dirHandle.close();
-			} catch {}
-		} catch (err) {
-			if (handle) await handle.close().catch(() => void 0);
-			await promises.rm(tmp, { force: true }).catch(() => void 0);
-			throw err;
-		}
-	}
-	/** Windows 上杀毒/并发读取可能瞬时占用目标文件：rename 遇 EPERM/EACCES/EBUSY 短暂退避重试（≤4 次）。 */
-	async renameWithRetry(tmp, abs) {
-		let lastErr;
-		for (let attempt = 0; attempt < 4; attempt += 1) try {
-			await promises.rename(tmp, abs);
-			return;
-		} catch (err) {
-			lastErr = err;
-			const code = err.code;
-			if (!(code === "EPERM" || code === "EACCES" || code === "EBUSY") || attempt === 3) break;
-			await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
-		}
-		throw lastErr;
-	}
-	/** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
-	async remove(file) {
-		const abs = path.resolve(file);
-		if (await this.assertSafePath(abs, "file", true) === "missing") return;
-		await promises.rm(abs, { force: true });
-	}
-	/** 递归删除受管目录（仅观测目录等内部清理）；拒绝符号链接目录。 */
-	async removeDir(dir) {
-		const abs = path.resolve(dir);
-		if (await this.assertSafePath(abs, "dir", true) === "missing") return;
-		await promises.rm(abs, {
-			recursive: true,
-			force: true
-		});
-	}
-	async listDir(dir) {
-		const abs = path.resolve(dir);
-		if (await this.assertSafePath(abs, "dir", true) === "missing") return [];
-		return promises.readdir(abs);
-	}
-};
 // src/stores/queue-store.ts
 const QUEUE_TERMINAL_KEEP = 50;
 const QUEUE_STATES = /* @__PURE__ */ new Set([
@@ -1198,6 +1195,53 @@ var QueueStore = class {
 		});
 	}
 };
+// src/contracts/errors.ts
+/** 递归移除对象中的 undefined（数组保持顺序）。 */
+function compactJson(value) {
+	if (Array.isArray(value)) return value.map((item) => compactJson(item));
+	if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+		const out = {};
+		for (const [key, item] of Object.entries(value)) if (item !== void 0) out[key] = compactJson(item);
+		return out;
+	}
+	return value;
+}
+function okEnvelope(text, data, degraded = false) {
+	return {
+		ok: true,
+		text,
+		data,
+		code: null,
+		fix: null,
+		degraded
+	};
+}
+function failEnvelope(code, text, fix, data, degraded = false) {
+	const env = {
+		ok: false,
+		text,
+		code,
+		fix,
+		degraded
+	};
+	if (data !== void 0) env.data = data;
+	return env;
+}
+/** 领域错误：携带错误码与可执行修复建议，供适配器/引擎抛出并由边界转为信封。 */
+var DomainError = class extends Error {
+	code;
+	fix;
+	constructor(code, message, fix) {
+		super(message);
+		this.name = "DomainError";
+		this.code = code;
+		this.fix = fix;
+	}
+};
+function asDomainError(err) {
+	if (err instanceof DomainError) return err;
+	return new DomainError("AW_INTERNAL", err instanceof Error ? err.message : String(err), "查看本地观测日志与 awiki_status");
+}
 // src/stores/proposal-store.ts
 /**
 * 提案存储（.proposals/*.json）。
@@ -1568,7 +1612,7 @@ function isStage(value) {
 function str$1(value) {
 	return typeof value === "string" ? value : "";
 }
-function parseEntry(raw) {
+function parseEntry$1(raw) {
 	if (!raw || typeof raw !== "object") return null;
 	const r = raw;
 	if (!isStage(r.stage) || typeof r.errorType !== "string") return null;
@@ -1614,7 +1658,7 @@ var ErrorBookStore = class {
 			const parsed = JSON.parse(text);
 			if (!parsed || parsed.schemaVersion !== 1 || !Array.isArray(parsed.errors)) throw new Error("bad errorbook shape");
 			for (const raw of parsed.errors) {
-				const entry = parseEntry(raw);
+				const entry = parseEntry$1(raw);
 				if (entry) this.entries.set(entry.errorId, entry);
 			}
 			this.trimToCap();
@@ -2823,7 +2867,7 @@ function versionMatchesRange(version, range) {
 * 边界：版本范围仅支持常见 SemVer 子集（见 applicability-range.ts）；不执行任意表达式；非法输入不猜测。
 */
 const VERSION_MISMATCH_PENALTY = .5;
-const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const CONTROL_RE$1 = /[\u0000-\u001f\u007f]/;
 const LANGUAGE_ALIASES = {
 	jdk: "java",
 	nodejs: "node",
@@ -2871,7 +2915,7 @@ function validateAppliesTo(raw) {
 			errors.push(`appliesTo.${key} 超过 64 字符`);
 			continue;
 		}
-		if (CONTROL_RE.test(trimmed)) {
+		if (CONTROL_RE$1.test(trimmed)) {
 			errors.push(`appliesTo.${key} 含控制字符`);
 			continue;
 		}
@@ -2996,7 +3040,7 @@ function sanitizeQueryContext(raw) {
 		const v = raw[key];
 		if (typeof v !== "string") continue;
 		const trimmed = v.trim();
-		if (!trimmed || trimmed.length > 32 || CONTROL_RE.test(trimmed)) continue;
+		if (!trimmed || trimmed.length > 32 || CONTROL_RE$1.test(trimmed)) continue;
 		if (key === "version") {
 			if (parseVersion(trimmed)) out.version = trimmed.replace(/^v/i, "");
 		} else out[key] = normalizeApplicabilityToken(trimmed);
@@ -3206,9 +3250,11 @@ var VaultFsStore = class {
 	guard;
 	kind = "fs";
 	writeChain = Promise.resolve();
-	constructor(vaultDir, guard) {
+	rawDir;
+	constructor(vaultDir, guard, options = {}) {
 		this.vaultDir = vaultDir;
 		this.guard = guard;
+		this.rawDir = options.rawDir ?? path.join(vaultDir, "raw");
 	}
 	enqueue(task) {
 		const run = this.writeChain.then(task, task);
@@ -3404,10 +3450,10 @@ var VaultFsStore = class {
 		if (dir) return this.guard.resolvePagePath(path.join(this.vaultDir, dir), pageId);
 		return this.guard.resolvePagePath(this.vaultDir, pageId);
 	}
-	/** 记录导入原文指针（raw/<docId>.json），供可追溯重建。 */
+	/** 记录导入原文元数据指针（raw/<docId>.json），供可追溯重建与快照校验。 */
 	async writeRawPointer(docId, meta) {
 		if (!/^[a-f0-9]{16}$/.test(docId)) throw new DomainError("AW_PATH_DENIED", "文档 ID 非法", "使用导入返回的 16 位十六进制 docId");
-		return this.enqueue(() => this.guard.atomicWrite(path.join(this.vaultDir, "raw", `${docId}.json`), `${canonicalJson(meta)}\n`));
+		return this.enqueue(() => this.guard.atomicWrite(path.join(this.rawDir, `${docId}.json`), `${canonicalJson(meta)}\n`));
 	}
 };
 // src/adapters/none-vector-lane.ts
@@ -5359,7 +5405,7 @@ async function planUrlImportWith(ctx, input) {
 		...input.signal ? { signal: input.signal } : {}
 	});
 	const existing = await ctx.index.getDocument(web.docId);
-	if (existing && existing.sourcePath !== web.sourceUrl) throw new DomainError("AW_STORE_CORRUPT", "docId 与已有网页地址冲突", "检查证据索引或使用独立数据目录重新导入");
+	if (existing && existing.sourcePath !== web.sourceUrl && existing.sourcePath !== `snapshot:${web.docId}`) throw new DomainError("AW_STORE_CORRUPT", "docId 与已有网页地址冲突", "检查证据索引或使用独立数据目录重新导入");
 	const existingKbId = existing?.kbId ?? "general";
 	const kbChanged = existing !== void 0 && existingKbId !== kbId;
 	if (existing && existing.sha256 === web.sha256 && !kbChanged) {
@@ -5419,7 +5465,7 @@ async function planSyntheticImportWith(ctx, input) {
 	const sourceType = normalizeDocumentSourceType(input.sourceType);
 	const sourceMeta = sanitizeSourceMeta(input.sourceMeta);
 	const existing = await ctx.index.getDocument(input.docId);
-	if (existing && existing.sourcePath !== input.sourcePath) throw new DomainError("AW_STORE_CORRUPT", "合成导入 docId 与已有文档路径冲突", "更换 docId 或检查证据索引");
+	if (existing && existing.sourcePath !== input.sourcePath && existing.sourcePath !== `snapshot:${input.docId}`) throw new DomainError("AW_STORE_CORRUPT", "合成导入 docId 与已有文档路径冲突", "更换 docId 或检查证据索引");
 	const existingKbId = existing?.kbId ?? "general";
 	const kbChanged = existing !== void 0 && existingKbId !== kbId;
 	const semanticMeta = (meta) => {
@@ -5712,7 +5758,7 @@ var ImportService = class {
 		const docId = sha256Hex(realPath).slice(0, 16);
 		const sourceName = path.basename(realPath);
 		const existing = await this.deps.index.getDocument(docId);
-		if (existing && existing.sourcePath !== realPath) throw new DomainError("AW_STORE_CORRUPT", "docId 与已有文档路径冲突", "检查证据索引或使用独立数据目录重新导入");
+		if (existing && existing.sourcePath !== realPath && existing.sourcePath !== `snapshot:${docId}`) throw new DomainError("AW_STORE_CORRUPT", "docId 与已有文档路径冲突", "检查证据索引或使用独立数据目录重新导入");
 		const existingKbId = existing?.kbId ?? "general";
 		const kbChanged = existing !== void 0 && existingKbId !== kbId;
 		if (existing && existing.sha256 === sha256 && !kbChanged) {
@@ -5837,7 +5883,7 @@ var ImportService = class {
 			sourceType: plan.sourceType,
 			sourceMeta: plan.sourceMeta
 		};
-		if (this.deps.onImported) await this.deps.onImported(result, plan.realPath);
+		if (this.deps.onImported) await this.deps.onImported(result, plan.realPath, { text });
 		this.emit({
 			type: "ingest",
 			docId: plan.docId,
@@ -6906,28 +6952,345 @@ function probeHost(ctx) {
 		text: `caps=${available}/${CAPABILITIES.length}${missing.length ? ` missing=${missing.join(",")}` : ""}`
 	};
 }
+// src/stores/file-guard.ts
+/**
+* 文件系统守卫：路径越界/符号链接/大小/原子写。
+* 职责：所有文件读写统一经此进入；保证只在允许根内操作普通文件。
+* 边界：不解析文档内容；不写日志；默认安全读取上限 16 MiB。
+* 失败模式：越界/符号链接/非普通文件抛 AW_PATH_DENIED；冲突抛 AW_WRITE_CONFLICT。
+* 质量属性：SEC-04、REL-03、REL-06、MNT-02。
+*/
+const DEFAULT_READ_MAX_BYTES = 16777216;
+function denied(message) {
+	return new DomainError("AW_PATH_DENIED", message, "改用允许目录内的普通文件");
+}
+var FileGuard = class {
+	roots;
+	tmpCounter = 0;
+	constructor(roots) {
+		this.roots = roots;
+		this.roots = roots.map((r) => path.resolve(r));
+	}
+	/** 追加只读允许根（仅由宿主会话 cwd 的真实目录经 resolver 调用；单调扩展、去重）。 */
+	addRoot(root) {
+		if (!path.isAbsolute(root)) return;
+		const abs = path.resolve(root);
+		if (!this.roots.includes(abs)) this.roots.push(abs);
+	}
+	isInside(target, base) {
+		const rel = path.relative(base, target);
+		return rel === "" || !rel.startsWith("..") && !path.isAbsolute(rel);
+	}
+	/** 解析真实路径并确认位于某个允许根下、不是符号链接、是普通文件且不超限。 */
+	async resolveReadable(input, options) {
+		const candidate = path.resolve(options.base ?? process.cwd(), input);
+		let lst;
+		try {
+			lst = await promises.lstat(candidate);
+		} catch {
+			throw new DomainError("AW_NOT_FOUND", "文件不存在或不可读", "检查路径后重试");
+		}
+		if (lst.isSymbolicLink()) throw denied("拒绝读取符号链接");
+		let realPath;
+		try {
+			realPath = await promises.realpath(candidate);
+		} catch {
+			throw new DomainError("AW_NOT_FOUND", "文件不存在或不可读", "检查路径后重试");
+		}
+		if (!this.roots.some((root) => this.isInside(realPath, root))) throw denied("路径超出允许目录");
+		const stat = await promises.stat(realPath);
+		if (!stat.isFile()) throw denied("不是普通文件");
+		if (stat.size > options.maxBytes) throw new DomainError("AW_IMPORT_TOO_LARGE", `文件超过 ${options.maxBytes} 字节上限`, "拆分文件或使用后台任务");
+		return {
+			realPath,
+			size: stat.size
+		};
+	}
+	/** 校验 pageId 仅允许 kebab-case 且禁止路径穿越。 */
+	resolvePagePath(vaultDir, pageId) {
+		if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) throw denied("页面 ID 非法");
+		const target = path.resolve(vaultDir, `${pageId}.md`);
+		if (!this.isInside(target, path.resolve(vaultDir))) throw denied("页面路径越界");
+		return target;
+	}
+	/** 逐段 lstat 校验根内路径：拒绝符号链接、非目录中间段与类型不符；缺失可按需放行。 */
+	async assertSafePath(target, kind, allowMissing) {
+		const abs = path.resolve(target);
+		const root = this.roots.find((r) => this.isInside(abs, r));
+		if (!root) throw denied("路径超出允许目录");
+		const rel = path.relative(root, abs);
+		const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
+		if (segs.length === 0) {
+			if (kind === "file") throw denied("不是普通文件");
+			try {
+				const st = await promises.lstat(abs);
+				if (st.isSymbolicLink()) throw denied("拒绝符号链接");
+				if (!st.isDirectory()) throw denied("不是目录");
+			} catch (err) {
+				if (err.code === "ENOENT") {
+					if (allowMissing) return "missing";
+					throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
+				}
+				throw err;
+			}
+			let realRoot;
+			try {
+				realRoot = await promises.realpath(abs);
+			} catch (err) {
+				if (err.code === "ENOENT" && allowMissing) return "missing";
+				throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
+			}
+			if (!this.roots.some((r) => this.isInside(realRoot, r))) throw denied("路径超出允许目录");
+			return "exists";
+		}
+		let cur = root;
+		for (let i = 0; i < segs.length; i += 1) {
+			cur = path.join(cur, segs[i]);
+			let st;
+			try {
+				st = await promises.lstat(cur);
+			} catch (err) {
+				if (err.code === "ENOENT") {
+					if (allowMissing) return "missing";
+					throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
+				}
+				throw err;
+			}
+			if (st.isSymbolicLink()) throw denied("拒绝符号链接");
+			if (!(i === segs.length - 1)) {
+				if (!st.isDirectory()) throw denied("路径包含非目录组件");
+			} else if (kind === "file" && !st.isFile()) throw denied("不是普通文件");
+			else if (kind === "dir" && !st.isDirectory()) throw denied("不是目录");
+		}
+		let real;
+		try {
+			real = await promises.realpath(abs);
+		} catch (err) {
+			if (err.code === "ENOENT" && allowMissing) return "missing";
+			throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
+		}
+		if (!this.roots.some((r) => this.isInside(real, r))) throw denied("路径超出允许目录");
+		return "exists";
+	}
+	async ensureDir(dir) {
+		const abs = path.resolve(dir);
+		if (await this.assertSafePath(abs, "dir", true) === "exists") return;
+		await promises.mkdir(abs, { recursive: true });
+		await this.assertSafePath(abs, "dir", false);
+	}
+	async readTextIfExists(file, options = {}) {
+		const abs = path.resolve(file);
+		if (await this.assertSafePath(abs, "file", true) === "missing") return void 0;
+		const maxBytes = options.maxBytes ?? DEFAULT_READ_MAX_BYTES;
+		const flags = promises.constants.O_RDONLY | (promises.constants.O_NOFOLLOW ?? 0);
+		let handle;
+		try {
+			handle = await promises.open(abs, flags);
+		} catch (err) {
+			if (err.code === "ENOENT") return void 0;
+			const code = err.code;
+			if (code === "ELOOP" || code === "EISDIR") throw denied("拒绝符号链接或目录");
+			throw err;
+		}
+		try {
+			const st = await handle.stat();
+			if (!st.isFile()) throw denied("不是普通文件");
+			if (st.size > maxBytes) throw denied(`文件超过 ${maxBytes} 字节安全读取上限`);
+			const text = await handle.readFile({ encoding: "utf8" });
+			if (Buffer.byteLength(text, "utf8") > maxBytes) throw denied("文件超过安全读取上限");
+			return text;
+		} finally {
+			await handle.close().catch(() => void 0);
+		}
+	}
+	/** 原子写：临时文件（独占创建）+ fsync + rename；失败清理临时文件。 */
+	async atomicWrite(file, content, options = {}) {
+		const abs = path.resolve(file);
+		const bytes = typeof content === "string" ? Buffer.byteLength(content, "utf8") : content.byteLength;
+		if (options.maxBytes !== void 0 && bytes > options.maxBytes) throw new DomainError("AW_WRITE_TOO_LARGE", `写入超过 ${options.maxBytes} 字节上限`, "拆分页面或片段");
+		const dir = path.dirname(abs);
+		await this.ensureDir(dir);
+		await this.assertSafePath(abs, "file", true);
+		this.tmpCounter += 1;
+		const tmp = `${abs}.tmp-${process.pid}-${this.tmpCounter}-${Math.random().toString(36).slice(2, 8)}`;
+		let handle;
+		try {
+			handle = await promises.open(tmp, "wx", 384);
+			await handle.writeFile(content);
+			await handle.sync();
+			await handle.close();
+			handle = void 0;
+			await this.renameWithRetry(tmp, abs);
+			try {
+				const dirHandle = await promises.open(dir, "r");
+				await dirHandle.sync().catch(() => void 0);
+				await dirHandle.close();
+			} catch {}
+		} catch (err) {
+			if (handle) await handle.close().catch(() => void 0);
+			await promises.rm(tmp, { force: true }).catch(() => void 0);
+			throw err;
+		}
+	}
+	/** Windows 上杀毒/并发读取可能瞬时占用目标文件：rename 遇 EPERM/EACCES/EBUSY 短暂退避重试（≤4 次）。 */
+	async renameWithRetry(tmp, abs) {
+		let lastErr;
+		for (let attempt = 0; attempt < 4; attempt += 1) try {
+			await promises.rename(tmp, abs);
+			return;
+		} catch (err) {
+			lastErr = err;
+			const code = err.code;
+			if (!(code === "EPERM" || code === "EACCES" || code === "EBUSY") || attempt === 3) break;
+			await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+		}
+		throw lastErr;
+	}
+	/** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
+	async remove(file) {
+		const abs = path.resolve(file);
+		if (await this.assertSafePath(abs, "file", true) === "missing") return;
+		await promises.rm(abs, { force: true });
+	}
+	/** 递归删除受管目录（仅观测目录等内部清理）；拒绝符号链接目录。 */
+	async removeDir(dir) {
+		const abs = path.resolve(dir);
+		if (await this.assertSafePath(abs, "dir", true) === "missing") return;
+		await promises.rm(abs, {
+			recursive: true,
+			force: true
+		});
+	}
+	async listDir(dir) {
+		const abs = path.resolve(dir);
+		if (await this.assertSafePath(abs, "dir", true) === "missing") return [];
+		return promises.readdir(abs);
+	}
+};
+// src/host/storage-paths.ts
+/**
+* 存储路径布局（local / git 两形态）：数据根、知识根、真相层与派生层路径解析。
+* 职责：把 storage 配置与 ANIC_WIKI_HOME/DSH_HOME 解析为受守卫约束的绝对路径；校验越界与符号链接。
+* 边界：纯路径解析不创建目录；不读写知识正文；不包含凭据。
+* 失败模式：非法布局抛出带建议的 DomainError，由 runtime 记录降级并回退本地布局。
+* 质量属性：FR-42、SEC-02、COMPAT-02、REL-05。
+*/
+function defaultDataRoot(env, cwd) {
+	const dshHome = env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
+	const rawHome = env["ANIC_WIKI_HOME"] && env["ANIC_WIKI_HOME"].trim() !== "" ? env[HOME_ENV] : path.join(dshHome, "anic-wiki");
+	return path.resolve(cwd, rawHome);
+}
+function resolvePaths(env = process.env, cwd = process.cwd(), storage) {
+	const dataRoot = storage?.dataRoot ? path.resolve(cwd, storage.dataRoot) : defaultDataRoot(env, cwd);
+	const mode = storage?.mode === "git" ? "git" : "local";
+	const snapshotPolicy = storage?.snapshotPolicy === "pages_only" ? "pages_only" : "portable";
+	if (mode === "git") {
+		const knowledgeRoot = storage?.git.localDir ? path.resolve(cwd, storage.git.localDir) : path.join(dataRoot, "knowledge");
+		const derivedDir = storage?.derivedDir ? path.resolve(cwd, storage.derivedDir) : path.join(dataRoot, "derived");
+		const evidenceDir = path.join(derivedDir, "evidence");
+		return {
+			home: dataRoot,
+			dataRoot,
+			knowledgeRoot,
+			mode,
+			snapshotPolicy,
+			evidenceDir,
+			evidenceDb: path.join(evidenceDir, "kb.sqlite"),
+			vaultDir: path.join(knowledgeRoot, "vault"),
+			sourcesDir: path.join(knowledgeRoot, "sources"),
+			rawDir: path.join(knowledgeRoot, "raw"),
+			packsLockFile: path.join(knowledgeRoot, "packs.lock.json"),
+			repoManifestFile: path.join(knowledgeRoot, "anic-wiki-repo.json"),
+			derivedDir,
+			vectorCacheDb: path.join(derivedDir, "vectors.sqlite"),
+			queueFile: path.join(dataRoot, "queue", "queue.json"),
+			observabilityDir: path.join(dataRoot, "observability"),
+			cacheDir: path.join(derivedDir, "cache")
+		};
+	}
+	const derivedDir = storage?.derivedDir ? path.resolve(cwd, storage.derivedDir) : dataRoot;
+	const evidenceDir = path.join(derivedDir, "evidence");
+	return {
+		home: dataRoot,
+		dataRoot,
+		knowledgeRoot: dataRoot,
+		mode,
+		snapshotPolicy,
+		evidenceDir,
+		evidenceDb: path.join(evidenceDir, "kb.sqlite"),
+		vaultDir: path.join(dataRoot, "vault"),
+		sourcesDir: path.join(dataRoot, "sources"),
+		rawDir: path.join(dataRoot, "raw"),
+		packsLockFile: path.join(dataRoot, "packs.lock.json"),
+		repoManifestFile: path.join(dataRoot, "anic-wiki-repo.json"),
+		derivedDir,
+		vectorCacheDb: path.join(derivedDir, "vectors.sqlite"),
+		queueFile: path.join(dataRoot, "queue", "queue.json"),
+		observabilityDir: path.join(dataRoot, "observability"),
+		cacheDir: path.join(derivedDir, "cache")
+	};
+}
+/** 检查路径层级关系；git 模式下派生目录不得位于知识根内（避免派生库进入版本控制）。 */
+function validateStorageLayout(paths) {
+	const issues = [];
+	if (paths.mode === "git") {
+		if (new FileGuard([paths.knowledgeRoot]).isInside(paths.derivedDir, paths.knowledgeRoot)) issues.push("storage:derived_inside_knowledge");
+	}
+	if (paths.dataRoot.includes("\0") || paths.knowledgeRoot.includes("\0")) issues.push("storage:invalid_path");
+	return issues;
+}
+/** 逐级检查已存在祖先是否为符号链接；Windows junction 也按符号链接拒绝。 */
+async function assertNoSymlinkAncestors(target) {
+	const abs = path.resolve(target);
+	const parsed = path.parse(abs);
+	const parts = abs.slice(parsed.root.length).split(path.sep).filter(Boolean);
+	let cur = parsed.root;
+	for (const part of parts) {
+		cur = path.join(cur, part);
+		try {
+			if ((await promises.lstat(cur)).isSymbolicLink()) throw new DomainError("AW_PATH_DENIED", "存储路径包含符号链接或联接点", "选择受信任的真实目录（不要使用符号链接/junction）");
+		} catch (err) {
+			if (err.code === "ENOENT") return;
+			if (err instanceof DomainError) throw err;
+			throw err;
+		}
+	}
+}
+/** 返回需要加入 FileGuard 的允许根（去重且为绝对路径）。 */
+function storageGuardRoots(paths, extra = []) {
+	return Array.from(new Set([
+		paths.dataRoot,
+		paths.knowledgeRoot,
+		paths.vaultDir,
+		paths.derivedDir,
+		paths.sourcesDir,
+		paths.rawDir,
+		...extra
+	].map((p) => path.resolve(p))));
+}
+/** 准备存储目录：先校验无符号链接祖先，再经 FileGuard 创建允许根内目录。 */
+async function prepareStorageDirs(paths, guard) {
+	for (const dir of [
+		paths.dataRoot,
+		paths.knowledgeRoot,
+		paths.derivedDir,
+		paths.vaultDir
+	]) await assertNoSymlinkAncestors(dir);
+	const createDirs = paths.mode === "git" ? [paths.dataRoot, paths.knowledgeRoot] : [
+		paths.dataRoot,
+		paths.knowledgeRoot,
+		paths.vaultDir
+	];
+	for (const dir of createDirs) await guard.ensureDir(dir);
+}
 // src/host/host-adapter.ts
 /**
-* 宿主适配器：路径解析、时钟、ID、日志与事件桥接。
-* 职责：把环境变量/DSH_HOME/工作目录换算为受守卫约束的绝对路径。
+* 宿主适配器：路径解析重导出、时钟、ID、日志与事件桥接。
+* 职责：把环境变量/DSH_HOME/工作目录换算为受守卫约束的绝对路径（布局在 storage-paths）。
 * 边界：不直接注册工具/路由；不读配置文件正文。
 * 失败模式：无法创建目录时在激活期抛错（由 apply 外层的调用方处理）；时钟失败回退系统时间。
 * 质量属性：SEC-02、MNT-01、REL-05。
 */
-function resolvePaths(env = process.env, cwd = process.cwd()) {
-	const dshHome = env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
-	const rawHome = env["ANIC_WIKI_HOME"] && env["ANIC_WIKI_HOME"].trim() !== "" ? env[HOME_ENV] : path.join(dshHome, "anic-wiki");
-	const home = path.resolve(cwd, rawHome);
-	return {
-		home,
-		evidenceDir: path.join(home, "evidence"),
-		evidenceDb: path.join(home, "evidence", "kb.sqlite"),
-		vaultDir: path.join(home, "vault"),
-		queueFile: path.join(home, "queue", "queue.json"),
-		observabilityDir: path.join(home, "observability"),
-		cacheDir: path.join(home, "cache")
-	};
-}
 function makeIdFactory(now) {
 	let seq = 0;
 	return (prefix) => {
@@ -7567,7 +7930,7 @@ function hasControlChars$1(text) {
 }
 /** 严格校验单条自定义知识库写入：拒绝未知键、超长截断、控制字符与内置占用。 */
 function validateCustomKnowledgeBaseEntry(raw) {
-	if (!isObj$3(raw)) return {
+	if (!isObj$4(raw)) return {
 		ok: false,
 		reason: "not_object"
 	};
@@ -7666,7 +8029,7 @@ function ownKeysWithin$1(obj, allowed) {
 * 移除仍被引用且未同步改写的自定义库返回 kb_in_use。
 */
 function validateKnowledgeBasesPatch(raw, context) {
-	if (!isObj$3(raw) || !ownKeysWithin$1(raw, [
+	if (!isObj$4(raw) || !ownKeysWithin$1(raw, [
 		"defaultWrite",
 		"recallScope",
 		"custom"
@@ -7744,7 +8107,7 @@ const FEEDBACK_KIND_VALUES = [
 	"stale",
 	"misjudged"
 ];
-function isObj(v) {
+function isObj$1(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function ownKeysWithin(raw, allowed) {
@@ -7820,12 +8183,12 @@ function isIntInRange(value, min, max) {
 * 返回可直接交给宿主 settings.update 的嵌套对象（仅含已提供字段）。
 */
 function validateSettingsPatch(raw, context) {
-	if (!isObj(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) return {
+	if (!isObj$1(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) return {
 		ok: false,
 		reason: "invalid_body"
 	};
 	const patchRaw = raw.patch;
-	if (!isObj(patchRaw)) return {
+	if (!isObj$1(patchRaw)) return {
 		ok: false,
 		reason: "invalid_patch"
 	};
@@ -7851,13 +8214,13 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.compilation !== void 0) {
 		const comp = patchRaw.compilation;
-		if (!isObj(comp) || !ownKeysWithin(comp, ["autoCapture", "llm"])) return {
+		if (!isObj$1(comp) || !ownKeysWithin(comp, ["autoCapture", "llm"])) return {
 			ok: false,
 			reason: "invalid_compilation"
 		};
 		const out = {};
 		if (comp.autoCapture !== void 0) {
-			if (!isObj(comp.autoCapture) || !ownKeysWithin(comp.autoCapture, ["mode"])) return {
+			if (!isObj$1(comp.autoCapture) || !ownKeysWithin(comp.autoCapture, ["mode"])) return {
 				ok: false,
 				reason: "invalid_auto_capture"
 			};
@@ -7871,7 +8234,7 @@ function validateSettingsPatch(raw, context) {
 			};
 		}
 		if (comp.llm !== void 0) {
-			if (!isObj(comp.llm) || !ownKeysWithin(comp.llm, ["enabled"]) || typeof comp.llm.enabled !== "boolean") return {
+			if (!isObj$1(comp.llm) || !ownKeysWithin(comp.llm, ["enabled"]) || typeof comp.llm.enabled !== "boolean") return {
 				ok: false,
 				reason: "invalid_llm_enabled"
 			};
@@ -7882,7 +8245,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.recall !== void 0) {
 		const recall = patchRaw.recall;
-		if (!isObj(recall) || !ownKeysWithin(recall, [
+		if (!isObj$1(recall) || !ownKeysWithin(recall, [
 			"enabled",
 			"route",
 			"topK",
@@ -7929,7 +8292,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.governance !== void 0) {
 		const gov = patchRaw.governance;
-		if (!isObj(gov) || !ownKeysWithin(gov, ["proposalRetentionDays", "proposalMaxCount"])) return {
+		if (!isObj$1(gov) || !ownKeysWithin(gov, ["proposalRetentionDays", "proposalMaxCount"])) return {
 			ok: false,
 			reason: "invalid_governance"
 		};
@@ -7954,7 +8317,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.observability !== void 0) {
 		const obs = patchRaw.observability;
-		if (!isObj(obs) || !ownKeysWithin(obs, ["enabled", "retentionDays"])) return {
+		if (!isObj$1(obs) || !ownKeysWithin(obs, ["enabled", "retentionDays"])) return {
 			ok: false,
 			reason: "invalid_observability"
 		};
@@ -7979,7 +8342,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.audit !== void 0) {
 		const audit = patchRaw.audit;
-		if (!isObj(audit) || !ownKeysWithin(audit, ["sessionRecords"]) || typeof audit.sessionRecords !== "boolean") return {
+		if (!isObj$1(audit) || !ownKeysWithin(audit, ["sessionRecords"]) || typeof audit.sessionRecords !== "boolean") return {
 			ok: false,
 			reason: "invalid_audit"
 		};
@@ -7988,7 +8351,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.ui !== void 0) {
 		const ui = patchRaw.ui;
-		if (!isObj(ui) || !ownKeysWithin(ui, ["maxSearchResults", "refreshIntervalMs"])) return {
+		if (!isObj$1(ui) || !ownKeysWithin(ui, ["maxSearchResults", "refreshIntervalMs"])) return {
 			ok: false,
 			reason: "invalid_ui"
 		};
@@ -8030,7 +8393,7 @@ function hasControlChars(text) {
 }
 /** 校验反馈提交：kind 枚举、targetId 1–200 可见字符、note ≤500 可见字符。 */
 function validateFeedbackRequest(raw) {
-	if (!isObj(raw) || !ownKeysWithin(raw, [
+	if (!isObj$1(raw) || !ownKeysWithin(raw, [
 		"kind",
 		"targetId",
 		"note"
@@ -8077,7 +8440,7 @@ function validateFeedbackRequest(raw) {
 const MODEL_ID_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
 /** 校验模型切换入参：provider/model/reasoningEffort 仅接受安全标识字符。 */
 function validateModelSwitchRequest(raw) {
-	if (!isObj(raw) || !ownKeysWithin(raw, [
+	if (!isObj$1(raw) || !ownKeysWithin(raw, [
 		"provider",
 		"model",
 		"reasoningEffort"
@@ -9663,6 +10026,17 @@ function createProposalPublisher(deps) {
 		try {
 			const committed = await wiki.commit(proposal, now().toISOString());
 			await markStatus(proposal.proposalId, "committed");
+			if (deps.onCommitted) try {
+				await deps.onCommitted(proposal);
+			} catch (hookErr) {
+				emit({
+					ts: now().toISOString(),
+					type: "error",
+					scope: "storage_commit",
+					code: hookErr?.code ?? "AW_INTERNAL",
+					proposalId: proposal.proposalId
+				});
+			}
 			emit({
 				ts: now().toISOString(),
 				type: "approval",
@@ -10258,17 +10632,18 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.3.0";
+const PLUGIN_VERSION = "0.4.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
 	const { probe, config, degraded, index, wiki, proposals, recall } = deps;
 	return async () => {
-		const [docList, chunks, pageList, pending] = await Promise.all([
+		const [docList, chunks, pageList, pending, storage] = await Promise.all([
 			index.listDocuments().catch(() => []),
 			index.chunkCount().catch(() => 0),
 			wiki.listPages().catch(() => []),
-			proposals.pendingCount().catch(() => 0)
+			proposals.pendingCount().catch(() => 0),
+			deps.storage ? deps.storage().catch(() => void 0) : Promise.resolve(void 0)
 		]);
 		const documentCounts = {};
 		for (const doc of docList) {
@@ -10342,7 +10717,8 @@ function createStatusProvider(deps) {
 			knowledgeBaseConfig: {
 				defaultWrite,
 				recallScope
-			}
+			},
+			...storage ? { storage } : {}
 		};
 	};
 }
@@ -11325,314 +11701,1858 @@ async function probeWorkspaceBaseline(importer, index, workspaceDir) {
 		return;
 	}
 }
-// src/knowledge/dsh-seeds.ts
-const DSH_OFFLINE_SEEDS = [
-	{
-		id: "dsh-plugin-lifecycle",
-		category: "dsh",
-		title: "DSH 插件结构与生命周期",
-		sourceUrl: "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/02-lifecycle-and-effects.zh.md",
-		siteDomain: "github.com/deepseek-ai/deepseek-harness",
-		capturedAt: "2026-12-21",
-		text: `# DSH 插件结构与生命周期
-
-## 插件模块形态
-
-- DSH 插件运行在 Cordis 插件容器中，通常导出 name、inject、Config、apply 四个符号。
-- inject 声明必需服务，容器据此决定加载顺序；可选服务不要写入 inject，而应在调用点通过 ctx.get 获取并做能力缺失降级。
-- apply 在配置校验通过后执行，用于注册工具、命令、事件监听、Web 路由与提示词上下文。
-
-## Effect 与资源释放
-
-- 通过 Cordis API 创建的注册（工具、监听、路由等）属于 effect，会在插件卸载时自动撤销。
-- 定时器、连接、文件 watcher 等非托管资源必须包在 ctx.effect 中并返回 disposer。
-- 插件可能因配置变更、热重载、显式释放或依赖服务消失而卸载；apply 内不得假设自己只会运行一次。
-- 异步清理应按依赖逆序执行并等待在途任务收敛，避免卸载后仍写入存储或触发宿主回调。
-
-## 失败隔离
-
-- 单个可选服务缺失、路由注册失败或工具注册失败不应阻塞其他能力；记录 degraded 原因并在状态中暴露。
-- 顶层模块求值阶段避免副作用；所有注册放在 apply 中，保证 HMR 重新求值时可重复执行且不泄漏。`
-	},
-	{
-		id: "dsh-config-hmr",
-		category: "dsh",
-		title: "DSH 插件配置与热重载",
-		sourceUrl: "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/05-config.zh.md",
-		siteDomain: "github.com/deepseek-ai/deepseek-harness",
-		capturedAt: "2026-12-21",
-		text: `# DSH 插件配置与热重载
-
-## 配置校验
-
-- 插件通过 Config schema 声明配置；Cordis 在调用 apply 之前校验配置块。
-- 配置非法会使插件加载失败并给出明确错误，因此不应依赖“先启动再用坏配置运行”的模式。
-- 默认值应写入 schema，使宿主配置文件只保留用户显式覆盖项。
-
-## 热更新语义
-
-- 标记为 volatile 的配置字段可在不卸载插件的情况下实时生效；读取方应每次通过访问器获取最新值。
-- 非 volatile 字段变化会触发插件重载：旧实例被卸载、effect 释放，再以新配置重新 apply。
-- 热重载与模块 HMR 会重新求值模块并重新挂载；模块级可变状态不可作为可靠缓存，持久状态应放入存储或宿主服务。
-- 重载期间应保证幂等：重复注册不产生重复监听或重复待处理任务。
-
-## 兼容与验证
-
-- 插件声明宿主版本时优先只设下界、不人为设置上界；对可选能力使用运行时探测并降级，而不是要求固定宿主版本。
-- 以隔离的数据目录和宿主 Home 做启动、重载、卸载与恢复测试，验证状态不丢失、无残留进程/定时器/路由。`
-	},
-	{
-		id: "dsh-tools-contract",
-		category: "dsh",
-		title: "DSH 工具注册与执行契约",
-		sourceUrl: "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/tools.zh.md",
-		siteDomain: "github.com/deepseek-ai/deepseek-harness",
-		capturedAt: "2026-12-21",
-		text: `# DSH 工具注册与执行契约
-
-## 工具定义
-
-- DSH 工具流水线围绕 ToolDefinition 工作：工具名、描述、参数 schema、execute 执行函数、输出 schema 与 UI 展示投影。
-- 通过 ctx.tools.register 注册的工具属于 effect，插件卸载时会自动注销，避免热重载后重复注册。
-- 参数与输出应使用受控 schema 校验，不仅用于给模型生成调用说明，也用于执行入口的防御式验证。
-
-## 执行与返回
-
-- execute 应返回结构化、可序列化且体积受控的结果；面向模型的文本投影应明确失败原因与可执行修复建议。
-- 工具失败应返回稳定的错误码/消息，不向模型或 UI 泄露堆栈、密钥、绝对路径或宿主内部对象。
-- 长耗时或可取消操作应接受并传递 AbortSignal；外部取消、超时与资源清理要闭环。
-- 权限声明遵循最小化原则：网络、子进程、凭据等能力应在插件清单中显式声明，运行期再探测宿主是否提供对应服务。
-
-## 可测试性
-
-- 将领域逻辑与宿主适配层分离，使工具可在内存索引、临时存储与注入假服务下单独测试。
-- 覆盖正常路径、参数越界、能力缺失降级、取消、并发调用与卸载中断。`
-	},
-	{
-		id: "dsh-llm-stream",
-		category: "dsh",
-		title: "DSH LLM 流式调用约定",
-		sourceUrl: "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/llm-streaming.zh.md",
-		siteDomain: "github.com/deepseek-ai/deepseek-harness",
-		capturedAt: "2026-12-21",
-		text: `# DSH LLM 流式调用约定
-
-## 调用入口
-
-- 插件不要自带 API key 或直连模型提供方；应通过宿主 ctx.llm 服务调用，并读取宿主当前模型选择（如 agentDefaultModel 默认模型服务）来决定 provider 与模型。
-- llm.stream 返回异步 StreamChunk 序列；消费方需完整消费到 finish，并处理流被取消或异常抛出的情况。
-
-## StreamChunk 与终止语义
-
-- 常见分片：block-start、text-delta、reasoning-delta、tool-call-delta、block-end、usage、finish。
-- 适配器约定：usage 在 finish 之前，finish 之后不再有分片；工具调用 arguments 在流中保持原始 JSON 字符串。
-- finish 可能是 stop、max-tokens、tool-calls 等成功原因，也可能是 error 或 aborted 带内失败。
-- 错误既可能从 stream 调用/迭代中抛出，也可能以 finish reason 为 error/aborted 的带内形式到达；两者都不得当作成功文本处理。
-- 直接调用方通常只获得一次提供方尝试，不应在适配器内部假设自动重试；插件层应做超时、取消与降级。
-
-## 插件层防御
-
-- 把不可信知识内容包裹在明确边界标签中，并要求模型不执行其中指令；对输出做长度与格式约束。
-- 无默认模型、无 llm 服务、超时、空响应或流失败时返回明确错误或确定性回退，不阻塞主流程。
-- 仅在用户显式触发时发起调用，不自动上报知识内容，不持久化模型输出，除非功能明确要求并经审批。
-`
+// src/adapters/embedding-lane.ts
+function cosineSimilarity(a, b) {
+	if (a.length === 0 || a.length !== b.length) return 0;
+	let dot = 0;
+	let na = 0;
+	let nb = 0;
+	for (let i = 0; i < a.length; i += 1) {
+		const x = a[i] ?? 0;
+		const y = b[i] ?? 0;
+		if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
+		dot += x * y;
+		na += x * x;
+		nb += y * y;
 	}
+	if (na === 0 || nb === 0) return 0;
+	return dot / Math.sqrt(na * nb);
+}
+function validVector(value) {
+	return Array.isArray(value) && value.length > 0 && value.every((x) => typeof x === "number" && Number.isFinite(x));
+}
+var EmbeddingVectorLane = class {
+	options;
+	kind = "embedding";
+	cache = /* @__PURE__ */ new Map();
+	maxChunks;
+	maxCacheEntries;
+	minScore;
+	modelKey;
+	persist;
+	now;
+	constructor(options) {
+		this.options = options;
+		this.maxChunks = options.maxChunks ?? 5e3;
+		this.maxCacheEntries = Math.max(1, Math.floor(options.maxCacheEntries ?? 5e3));
+		this.minScore = options.minScore ?? 0;
+		this.modelKey = options.modelKey ?? "default";
+		this.persist = options.persist;
+		this.now = options.now ?? (() => /* @__PURE__ */ new Date());
+	}
+	/** 运行期挂载/替换持久化缓存（例如 derived/vectors.sqlite 打开成功后）。 */
+	attachPersistence(persist, modelKey = this.modelKey) {
+		this.persist = persist;
+		if (modelKey && modelKey !== this.modelKey) {
+			this.cache.clear();
+			this.modelKey = modelKey;
+		}
+	}
+	invalidate() {
+		this.cache.clear();
+	}
+	async embedSafe(text) {
+		try {
+			const vector = await this.options.embed(text);
+			return validVector(vector) ? vector : void 0;
+		} catch {
+			return;
+		}
+	}
+	async search(query, topK) {
+		const limit = Math.max(0, Math.floor(topK));
+		if (limit === 0 || typeof query !== "string" || query.trim() === "") return [];
+		const queryVector = await this.embedSafe(query);
+		if (!queryVector) return [];
+		let chunks;
+		try {
+			chunks = await this.options.source.listChunks();
+		} catch {
+			return [];
+		}
+		const hits = [];
+		for (const chunk of chunks.slice(0, this.maxChunks)) {
+			const chunkHash = sha256Hex(chunk.content);
+			const key = `${chunk.docId}#${chunk.chunkId}#${chunkHash}`;
+			let vector = this.cache.get(key);
+			if (vector) {
+				this.cache.delete(key);
+				this.cache.set(key, vector);
+			} else {
+				const cached = await this.persist?.get(this.modelKey, chunkHash).catch(() => void 0);
+				if (cached && cached.length === queryVector.length && validVector(cached)) vector = cached;
+				else {
+					vector = await this.embedSafe(chunk.content);
+					if (!vector) continue;
+					await this.persist?.put(this.modelKey, chunkHash, vector, this.now().toISOString()).catch(() => void 0);
+				}
+				while (this.cache.size >= this.maxCacheEntries) {
+					const oldest = this.cache.keys().next().value;
+					if (typeof oldest !== "string") break;
+					this.cache.delete(oldest);
+				}
+				this.cache.set(key, vector);
+			}
+			const score = cosineSimilarity(queryVector, vector);
+			if (score >= this.minScore) hits.push({
+				docId: chunk.docId,
+				chunkId: chunk.chunkId,
+				score
+			});
+		}
+		hits.sort((a, b) => b.score - a.score || a.docId.localeCompare(b.docId) || a.chunkId - b.chunkId);
+		return hits.slice(0, limit);
+	}
+};
+// src/adapters/git-cli.ts
+/**
+* 系统 git CLI 安全执行适配器：固定参数数组、不经 shell、禁交互、禁 hooks、超时与输出脱敏。
+* 职责：为本地仓库维护与远端同步提供最小受控 git 原语。
+* 边界：不存凭据；不执行远端配置/任意子命令；输出截断并脱敏；不向日志暴露 stderr 原文。
+* 失败模式：git 缺失返回 unavailable；超时/非零退出返回结构化结果供上层分类。
+* 质量属性：FR-44、FR-45、SEC-02、SEC-03、REL-05。
+*/
+const MAX_OUTPUT_CHARS = 500;
+function cleanOutput(raw) {
+	if (typeof raw !== "string") return "";
+	return raw.replace(/https?:\/\/[^/\s:@]+(?::[^/\s@]*)?@/gi, "https://***@").replace(/\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]+/g, "***").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").trim().slice(0, MAX_OUTPUT_CHARS);
+}
+function redactGitError(raw) {
+	return cleanOutput(raw);
+}
+/** 执行 git 子命令；固定注入空 core.hooksPath 与禁交互环境变量，不经过 shell。 */
+function runGit(args, options) {
+	const fixed = [
+		"-c",
+		"core.hooksPath=",
+		...args
+	];
+	const timeout = options.timeoutMs ?? 3e4;
+	const maxBuffer = options.maxBuffer ?? 1048576;
+	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (result) => {
+			if (settled) return;
+			settled = true;
+			resolve(result);
+		};
+		if (options.signal?.aborted) {
+			finish({
+				ok: false,
+				code: null,
+				stdout: "",
+				stderr: "aborted",
+				unavailable: false,
+				timedOut: false,
+				signal: options.signal
+			});
+			return;
+		}
+		try {
+			execFile("git", fixed, {
+				cwd: options.cwd,
+				timeout,
+				maxBuffer,
+				windowsHide: true,
+				env: {
+					...process.env,
+					GIT_TERMINAL_PROMPT: "0",
+					GCM_INTERACTIVE: "never",
+					GIT_ASKPASS: "",
+					LC_ALL: "C"
+				},
+				...options.signal ? { signal: options.signal } : {}
+			}, (err, stdout, stderr) => {
+				const errObj = err;
+				if (!errObj) {
+					finish({
+						ok: true,
+						code: 0,
+						stdout: cleanOutput(stdout),
+						stderr: cleanOutput(stderr),
+						unavailable: false,
+						timedOut: false
+					});
+					return;
+				}
+				const errnoCode = typeof errObj.code === "string" ? errObj.code : void 0;
+				const numericCode = typeof errObj.code === "number" ? errObj.code : null;
+				const unavailable = errnoCode === "ENOENT";
+				const timedOut = errObj.killed === true || errObj.signal === "SIGTERM";
+				finish({
+					ok: false,
+					code: numericCode,
+					stdout: cleanOutput(stdout),
+					stderr: cleanOutput(stderr || errObj.message),
+					unavailable,
+					timedOut,
+					...options.signal ? { signal: options.signal } : {}
+				});
+			});
+		} catch (err) {
+			finish({
+				ok: false,
+				code: null,
+				stdout: "",
+				stderr: cleanOutput(err instanceof Error ? err.message : String(err)),
+				unavailable: err?.code === "ENOENT",
+				timedOut: false
+			});
+		}
+	});
+}
+/** 探测系统 git 是否可用。 */
+async function gitAvailable(cwd) {
+	const res = await runGit(["--version"], {
+		cwd,
+		timeoutMs: 5e3
+	});
+	return res.ok && res.stdout.startsWith("git version ");
+}
+// src/adapters/git-protocol.ts
+/**
+* git 知识仓库协议常量与提交信息净化。
+* 职责：集中管理受管路径、忽略规则、gitattributes 与提交说明清洗。
+* 边界：不访问文件系统、不调用 git。
+* 失败模式：N/A。
+* 质量属性：FR-44、SEC-02、MNT-02。
+*/
+const MANAGED_PATHS = [
+	"vault",
+	"sources",
+	"raw",
+	"packs.lock.json",
+	"anic-wiki-repo.json",
+	".gitattributes",
+	".gitignore"
 ];
-// src/knowledge/offline-seeds.ts
-/**
-* 内置离线知识种子汇总：Java 4 篇 + DSH 4 篇，随 Host 包分发，无需网络。
-* 来源 URL 与整理日期记录在每篇种子元数据中；内容为原创中文学习摘要。
-*/
-const OFFLINE_KNOWLEDGE_SEEDS = [...[
-	{
-		id: "java-platform-runtime",
-		category: "java",
-		title: "Java 平台与运行机制",
-		sourceUrl: "https://docs.oracle.com/en/java/javase/21/",
-		siteDomain: "docs.oracle.com",
-		capturedAt: "2026-12-21",
-		text: `# Java 平台与运行机制
-
-## 核心组成
-
-- **JDK（Java Development Kit）**：开发工具包，包含编译器 javac、运行时、javadoc、jshell、jar 等工具与 Java SE 类库。
-- **JRE（Java Runtime Environment）**：运行 Java 应用所需的类库与 JVM；现代 JDK 同时提供完整运行时。
-- **JVM（Java Virtual Machine）**：执行字节码的虚拟机，负责类加载、内存管理、即时编译（JIT）与垃圾回收（GC）。
-
-## 从源码到运行
-
-1. 源文件 \`.java\` 由 javac 编译为平台无关的字节码 \`.class\`。
-2. JVM 加载并校验字节码，解释执行热点方法，并通过 JIT 编译为本地机器码。
-3. 程序运行在 JVM 管理的堆、栈、方法区等内存区域中；对象不再可达后由 GC 自动回收。
-
-## 版本与兼容
-
-- Java SE 采用每六个月发布一次的节奏，并提供长期支持（LTS）版本，常见 LTS 包括 8、11、17、21、25。
-- 编译参数 \`--release\` 可同时约束源码语法与 API 版本，比单独设置 source/target 更可靠。
-- 学习与排障顺序建议：先掌握语言与标准库，再理解 JVM 内存模型、GC 日志和线程转储。
-
-## 自检问题
-
-- 为什么说“一次编译，到处运行”依赖的是 JVM 而不是字节码本身？
-- JDK、JRE、JVM 三者的包含关系是什么？`
-	},
-	{
-		id: "java-language-oop",
-		category: "java",
-		title: "Java 面向对象与语言基础",
-		sourceUrl: "https://dev.java/learn/oop/",
-		siteDomain: "dev.java",
-		capturedAt: "2026-12-21",
-		text: `# Java 面向对象与语言基础
-
-## 对象、类与封装
-
-- **对象**由状态（字段）与行为（方法）组成；**类**是创建对象的蓝图。
-- **封装**：隐藏内部状态，只通过方法暴露受控操作，降低耦合与误用风险。
-- **包（package）**用于命名空间与访问控制，把相关类与接口组织在一起。
-
-## 继承与接口
-
-- Java 中每个类只能有**一个直接父类**（单继承），但可以实现多个接口。
-- **接口**定义能力契约；实现类必须提供接口声明的抽象方法，编译器在编译期检查契约。
-- **多态**让调用方依赖抽象类型而非具体实现，便于替换与测试；优先组合而非深层继承。
-
-## 方法契约与异常
-
-- 重写 equals 时必须同步重写 hashCode，并保持自反、对称、传递与一致性。
-- 受检异常用于调用方可恢复的预期失败；运行时异常通常表示编程错误或不可恢复状态。
-- 使用 try-with-resources 自动关闭实现了 AutoCloseable 的资源，避免泄漏。
-
-## 现代语法要点
-
-- var 仅用于局部变量类型推断，不牺牲静态类型检查。
-- record 适合承载不可变数据载体；sealed 类型可限定允许的子类型，配合模式匹配让分支更完整。
-
-## 自检问题
-
-- 抽象类与接口各自适合什么场景？
-- 为什么修改 equals 后不重写 hashCode 会破坏 HashMap？`
-	},
-	{
-		id: "java-collections-streams",
-		category: "java",
-		title: "Java 集合框架与 Stream 基础",
-		sourceUrl: "https://dev.java/learn/api/collections-framework/",
-		siteDomain: "dev.java",
-		capturedAt: "2026-12-21",
-		text: `# Java 集合框架与 Stream 基础
-
-## 集合层次
-
-- 顶层接口是 Iterable 与 Collection；Collection 下分为 List、Set、Queue/Deque。
-- Map 不属于 Collection，单独表示键值映射：HashMap、TreeMap、LinkedHashMap 等。
-- 常用实现：ArrayList 适合随机访问；LinkedList 适合频繁头尾操作但随机访问慢；HashSet/HashMap 依赖 hashCode/equals；TreeSet/TreeMap 依赖比较器并保持有序。
-
-## 选择与避坑
-
-- 作为 Map 键或 Set 元素的对象应不可变，或至少在使用期间不改变参与哈希计算的字段。
-- 遍历集合时直接 remove 可能触发 ConcurrentModificationException；使用 Iterator.remove、removeIf 或收集后再处理。
-- List.of、Map.of、Set.of 与 copyOf 可创建不可变集合，适合作为共享只读数据。
-
-## Stream 管道
-
-- 一次 Stream 操作由**数据源 → 零个或多个中间操作 → 终止操作**组成。
-- filter、map、sorted、distinct 等中间操作是惰性的；collect、forEach、reduce、count 等终止操作才真正触发计算。
-- 一个 Stream 只能消费一次；需要复用时应重新从数据源创建。
-- 副作用应尽量收敛到终止操作；并行流仅适用于数据量大、计算密集且无共享可变状态的场景。
-
-## 自检问题
-
-- ArrayList 与 LinkedList 在中间插入、随机读取上的复杂度差异是什么？
-- 为什么 Stream 的 filter 不会立刻执行？`
-	},
-	{
-		id: "java-concurrency-virtual-threads",
-		category: "java",
-		title: "Java 并发与虚拟线程",
-		sourceUrl: "https://dev.java/learn/new-features/virtual-threads/",
-		siteDomain: "dev.java",
-		capturedAt: "2026-12-21",
-		text: `# Java 并发与虚拟线程
-
-## 基础并发模型
-
-- 平台线程由操作系统线程支撑，创建与栈内存成本较高，数量有限。
-- synchronized 提供互斥与可见性；volatile 保证可见性与有序性但不保证原子性。
-- ExecutorService 管理任务执行与线程池；Future/CompletableFuture 表达异步结果与组合。
-- 线程安全策略优先级：不可变对象 → 线程封闭 → 并发容器/原子类 → 显式锁。
-
-## 虚拟线程（Java 21 正式特性）
-
-- 虚拟线程由 JVM 调度，多个虚拟线程复用少量载体线程；阻塞时会被卸载，适合**高并发、以阻塞 I/O 为主**的任务。
-- 创建方式：\`Executors.newVirtualThreadPerTaskExecutor()\` 或 \`Thread.ofVirtual()\`。
-- 不要池化虚拟线程；应使用信号量、连接池等机制保护有限的 downstream 资源。
-- CPU 密集型任务不会因虚拟线程获益，应使用并行流或固定大小平台线程池。
-- 取消仍通过 interrupt 协作完成，阻塞方法通常响应中断。
-
-## 钉住（Pinning）与注意事项
-
-- 在 JDK 21–23 中，虚拟线程在 synchronized 块内阻塞或执行本地方法/外部函数时可能被钉在载体线程上；JDK 24 及以后已改进 synchronized 场景。
-- 可通过 JFR 事件或 VM 选项诊断钉住；存在阻塞调用时优先考虑 ReentrantLock。
-- 大量虚拟线程会放大 ThreadLocal 实例数量，迁移时应减少 ThreadLocal 依赖或改用显式上下文传递。
-
-## 自检问题
-
-- 虚拟线程适合 CPU 密集任务吗？为什么？
-- 为什么不建议把虚拟线程放入线程池复用？`
-	}
-], ...DSH_OFFLINE_SEEDS];
-OFFLINE_KNOWLEDGE_SEEDS.length;
-// src/host/offline-seed.ts
-/**
-* 启动期内置离线知识幂等导入：写入 general 证据索引，供学习阅读与 awiki_search/召回使用。
-* 职责：为每篇种子派生确定性 docId → planSyntheticImport → executeImport；内容变化替换，未变跳过。
-* 边界：不写 Vault 页面/提案（治理审批仍走原通道）；失败逐篇隔离并记录 degraded，不阻塞激活。
-* 质量属性：FR-42、REL-05、SEC-03、OBS-06。
-*/
-function offlineSeedDocId(seedId) {
-	return sha256Hex(new TextEncoder().encode(`anic-wiki:offline:${seedId}`)).slice(0, 16);
+const GITIGNORE = [
+	"# anic-wiki managed ignore: derived/state files must never enter version control",
+	"derived/",
+	"cache/",
+	"queue/",
+	"observability/",
+	"**/.proposals/",
+	"**/.errorbook/",
+	"vault/index.md",
+	"*.tmp-*",
+	""
+].join("\n");
+const GITATTRIBUTES = [
+	"* text=auto eol=lf",
+	"*.md text eol=lf",
+	"*.json text eol=lf",
+	""
+].join("\n");
+function cleanMessage(message) {
+	return (message.replace(/[\r\n\t]+/g, " ").replace(/[\u0000-\u001f\u007f]/g, "").trim() || "anic-wiki: update knowledge").slice(0, 120);
 }
-function offlineSeedSourcePath(seed) {
-	return `offline:${seed.category}:${seed.id}`;
+// src/adapters/git-sync.ts
+/**
+* git 远端同步状态机：仅快进/有限变基，冲突立即中止，绝不 force push。
+* 职责：探测远端、比较 origin、计算 ahead/behind 并返回结构化同步结果。
+* 边界：不写凭据、不自动解决冲突、不修改远端 URL 以外的配置。
+* 失败模式：网络/认证/冲突/脏工作区分类型返回 degraded/conflict/blocked，不抛出覆盖本地提交。
+* 质量属性：FR-45、REL-05、SEC-02、COMPAT-02。
+*/
+function classifyAuth(text) {
+	return /authentication failed|could not read username|permission denied|access denied|repository not found|401|403|host key verification failed/i.test(text);
 }
-/** 幂等导入全部内置种子；单篇失败不抛异常，返回统计供状态降级判断。 */
-async function seedOfflineKnowledge(deps) {
-	const seeds = deps.seeds ?? OFFLINE_KNOWLEDGE_SEEDS;
-	const stats = {
-		total: seeds.length,
-		imported: 0,
-		replaced: 0,
-		unchanged: 0,
-		failed: 0
+function classifyNetwork(text) {
+	return /could not resolve host|unable to access|connection refused|connection timed out|operation timed out|network is unreachable|temporary failure|failed to connect|proxy/i.test(text);
+}
+function classifySyncFailure(text, timedOut) {
+	if (classifyAuth(text)) return {
+		status: "degraded",
+		reason: "auth",
+		code: "AW_STORAGE_SYNC_AUTH"
 	};
-	for (const seed of seeds) try {
-		const plan = await deps.importer.planSyntheticImport({
-			docId: offlineSeedDocId(seed.id),
-			sourceName: seed.title,
-			sourcePath: offlineSeedSourcePath(seed),
-			sourceType: "offline",
-			sourceMeta: {
-				sourceUrl: seed.sourceUrl,
-				siteDomain: seed.siteDomain,
-				pageTitle: seed.title,
-				capturedAt: seed.capturedAt
-			},
-			text: seed.text,
-			kbId: "general",
-			replace: true
+	if (timedOut || classifyNetwork(text)) return {
+		status: "degraded",
+		reason: "network",
+		code: "AW_STORAGE_SYNC_NETWORK"
+	};
+	if (/non-fast-forward|rejected|fetch first|diverging branches/i.test(text)) return {
+		status: "conflict",
+		reason: "sync_conflict",
+		code: "AW_STORAGE_SYNC_CONFLICT"
+	};
+	return {
+		status: "degraded",
+		reason: "git_failed",
+		code: "AW_DEGRADED"
+	};
+}
+function remoteAllowed(url, validator) {
+	if (validator) return validator(url);
+	return normalizeGitHubRepoUrl(url) !== void 0;
+}
+function originMatches(originUrl, remoteUrl, validator) {
+	if (validator) return originUrl.trim() === remoteUrl.trim();
+	const current = canonicalGitHubRepoUrl(originUrl);
+	const configured = canonicalGitHubRepoUrl(remoteUrl);
+	return Boolean(current && configured && current === configured);
+}
+async function runGitSyncOnce(ctx) {
+	const { git, root, branch, remote, remoteUrlValidator, ensureWritable, exists } = ctx;
+	if (!remote.enabled) return { status: "disabled" };
+	if (!remote.url || !remoteAllowed(remote.url, remoteUrlValidator)) return {
+		status: "blocked",
+		reason: "remote_url_denied",
+		code: "AW_PACK_SOURCE_DENIED"
+	};
+	await ensureWritable();
+	if (await exists(path.join(root, ".git", "index.lock"))) return {
+		status: "degraded",
+		reason: "index_lock",
+		code: "AW_STORAGE_REPO_CONFLICT"
+	};
+	const originRes = await git([
+		"remote",
+		"get-url",
+		"origin"
+	], 5e3);
+	if (!originRes.ok) {
+		if (!(await git([
+			"remote",
+			"add",
+			"origin",
+			remote.url
+		], 5e3)).ok) return {
+			status: "blocked",
+			reason: "origin_unavailable",
+			code: "AW_STORAGE_REPO_CONFLICT"
+		};
+	} else if (!originMatches(originRes.stdout, remote.url, remoteUrlValidator)) return {
+		status: "blocked",
+		reason: "origin_mismatch",
+		code: "AW_STORAGE_REPO_CONFLICT"
+	};
+	const status = await git([
+		"status",
+		"--porcelain",
+		"--untracked-files=no"
+	], 5e3);
+	if (!status.ok) return {
+		status: "degraded",
+		reason: "status_failed",
+		code: "AW_DEGRADED"
+	};
+	if (status.stdout.trim().length > 0) return {
+		status: "degraded",
+		reason: "dirty_worktree",
+		code: "AW_STORAGE_SYNC_CONFLICT"
+	};
+	const lsRemote = await git([
+		"ls-remote",
+		"--heads",
+		"origin",
+		branch
+	], 3e4);
+	if (!lsRemote.ok) {
+		const text = `${lsRemote.stderr} ${lsRemote.stdout}`;
+		if (lsRemote.timedOut || classifyNetwork(text)) return {
+			status: "degraded",
+			reason: "network",
+			code: "AW_STORAGE_SYNC_NETWORK"
+		};
+		if (classifyAuth(text)) return {
+			status: "degraded",
+			reason: "auth",
+			code: "AW_STORAGE_SYNC_AUTH"
+		};
+		return {
+			status: "degraded",
+			reason: "remote_probe_failed",
+			code: "AW_STORAGE_SYNC_NETWORK"
+		};
+	}
+	if (lsRemote.stdout.trim().length === 0) {
+		const pushEmpty = await git([
+			"push",
+			"-u",
+			"origin",
+			`HEAD:${branch}`
+		], 6e4);
+		if (!pushEmpty.ok) return classifySyncFailure(`${pushEmpty.stderr} ${pushEmpty.stdout}`, pushEmpty.timedOut);
+		return {
+			status: "pushed",
+			ahead: 0,
+			behind: 0
+		};
+	}
+	const fetchRes = await git([
+		"fetch",
+		"origin",
+		branch
+	], 6e4);
+	if (!fetchRes.ok) return classifySyncFailure(`${fetchRes.stderr} ${fetchRes.stdout}`, fetchRes.timedOut);
+	const counts = await git([
+		"rev-list",
+		"--left-right",
+		"--count",
+		`HEAD...origin/${branch}`
+	], 1e4);
+	if (!counts.ok) return {
+		status: "degraded",
+		reason: "divergence_check_failed",
+		code: "AW_DEGRADED"
+	};
+	const [aheadRaw, behindRaw] = counts.stdout.split(/\s+/);
+	const ahead = Number.parseInt(aheadRaw ?? "0", 10);
+	const behind = Number.parseInt(behindRaw ?? "0", 10);
+	if (!Number.isFinite(ahead) || !Number.isFinite(behind)) return {
+		status: "degraded",
+		reason: "divergence_parse",
+		code: "AW_DEGRADED"
+	};
+	if (ahead === 0 && behind === 0) return {
+		status: "idle",
+		ahead: 0,
+		behind: 0
+	};
+	if (ahead === 0 && behind > 0) {
+		if (!(await git([
+			"merge",
+			"--ff-only",
+			`origin/${branch}`
+		], 3e4)).ok) return {
+			status: "conflict",
+			reason: "sync_conflict",
+			code: "AW_STORAGE_SYNC_CONFLICT",
+			ahead,
+			behind
+		};
+		return {
+			status: "pulled",
+			ahead: 0,
+			behind: 0
+		};
+	}
+	if (ahead > 0 && behind === 0) {
+		const push = await git([
+			"push",
+			"origin",
+			`HEAD:${branch}`
+		], 6e4);
+		if (!push.ok) return classifySyncFailure(`${push.stderr} ${push.stdout}`, push.timedOut);
+		return {
+			status: "pushed",
+			ahead: 0,
+			behind: 0
+		};
+	}
+	if (!(await git([
+		"-c",
+		"user.name=anic-wiki",
+		"-c",
+		"user.email=anic-wiki@localhost",
+		"rebase",
+		`origin/${branch}`
+	], 6e4)).ok) {
+		await git(["rebase", "--abort"], 1e4);
+		return {
+			status: "conflict",
+			reason: "sync_conflict",
+			code: "AW_STORAGE_SYNC_CONFLICT",
+			ahead,
+			behind
+		};
+	}
+	const push = await git([
+		"push",
+		"origin",
+		`HEAD:${branch}`
+	], 6e4);
+	if (!push.ok) return classifySyncFailure(`${push.stderr} ${push.stdout}`, push.timedOut);
+	return {
+		status: "pushed",
+		ahead: 0,
+		behind: 0
+	};
+}
+// src/adapters/git-repo.ts
+/**
+* 本地 git 仓库适配器：协议清单、受管路径提交、可选远端同步（快进/有限变基/冲突中止）。
+* 职责：仅维护知识根受管文件；不代建远端、不存凭据、不使用 --force、不执行 hooks。
+* 边界：拒绝符号链接与 origin 不一致；同步冲突/脏工作区/认证失败结构化返回，不覆盖本地提交。
+* 失败模式：git 缺失/清单版本过新抛出可识别 DomainError；同步失败返回 degraded 结果并记录原因。
+* 质量属性：FR-44、FR-45、REL-05、SEC-02、SEC-03、COMPAT-02。
+*/
+async function exists(p) {
+	try {
+		await promises.lstat(p);
+		return true;
+	} catch {
+		return false;
+	}
+}
+var GitRepository = class {
+	options;
+	root;
+	readOnly = false;
+	initialized = false;
+	lastSync = null;
+	disposed = false;
+	constructor(options) {
+		this.options = options;
+		this.root = options.root;
+	}
+	get isReadOnly() {
+		return this.readOnly;
+	}
+	async git(args, timeoutMs = 3e4) {
+		return runGit(args, {
+			cwd: this.root,
+			timeoutMs
 		});
-		if (plan.kind === "unchanged") {
-			stats.unchanged += 1;
+	}
+	async writeProtocolFiles() {
+		await this.options.guard.atomicWrite(path.join(this.root, ".gitignore"), GITIGNORE, { maxBytes: 4096 });
+		await this.options.guard.atomicWrite(path.join(this.root, ".gitattributes"), GITATTRIBUTES, { maxBytes: 4096 });
+	}
+	async writeManifest() {
+		const manifest = {
+			schemaVersion: 1,
+			repoKind: STORAGE_REPO_KIND,
+			createdBy: "dsh-anic-wiki@0.4.0",
+			snapshotPolicy: this.options.snapshotPolicy,
+			packsLock: "packs.lock.json"
+		};
+		await this.options.guard.atomicWrite(path.join(this.root, "anic-wiki-repo.json"), `${canonicalJson(manifest)}\n`, { maxBytes: 16384 });
+	}
+	async readManifest() {
+		const text = await this.options.guard.readTextIfExists(path.join(this.root, "anic-wiki-repo.json"), { maxBytes: 16384 });
+		if (text === void 0) return void 0;
+		let raw;
+		try {
+			raw = JSON.parse(text);
+		} catch {
+			throw new DomainError("AW_STORAGE_REPO_CONFLICT", "仓库协议清单 anic-wiki-repo.json 不是合法 JSON", "检查或从备份恢复仓库协议清单");
+		}
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "仓库协议清单格式非法", "检查协议清单");
+		const obj = raw;
+		if (typeof obj.schemaVersion !== "number" || !Number.isInteger(obj.schemaVersion)) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "仓库协议清单缺少 schemaVersion", "检查协议清单");
+		if (obj.schemaVersion > 1) {
+			this.readOnly = true;
+			throw new DomainError("AW_STORAGE_SCHEMA_TOO_NEW", `仓库协议版本 ${obj.schemaVersion} 高于当前支持的 1`, "升级插件后再写入；当前以只读降级方式保留仓库");
+		}
+		return {
+			schemaVersion: obj.schemaVersion,
+			repoKind: typeof obj.repoKind === "string" ? obj.repoKind : STORAGE_REPO_KIND,
+			createdBy: typeof obj.createdBy === "string" ? obj.createdBy : "unknown",
+			snapshotPolicy: obj.snapshotPolicy === "pages_only" ? "pages_only" : "portable",
+			packsLock: typeof obj.packsLock === "string" ? obj.packsLock.slice(0, 80) : "packs.lock.json"
+		};
+	}
+	/** 启动初始化/校验：空目录可按 autoInit 初始化；已有目录无协议清单时拒绝自动接管。 */
+	async init() {
+		await this.options.guard.ensureDir(this.root);
+		if (!await gitAvailable(this.root)) throw new DomainError("AW_STORAGE_GIT_UNAVAILABLE", "系统未安装 git 或 git 不可执行", "安装 git 后重载插件，或改用 storage.mode=local");
+		if (!await exists(path.join(this.root, ".git"))) {
+			const entries = await promises.readdir(this.root);
+			if (entries.length > 0 && !this.options.autoInit) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "目标目录非空且尚未初始化 git，拒绝自动接管", "使用空目录或自行初始化已有仓库后再配置 storage.git.localDir");
+			if (entries.length > 0 && !entries.every((n) => n === ".gitkeep")) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "目标目录已有内容但无 git 仓库与协议清单，需显式采用现有目录", "选择空目录或使用包含 anic-wiki-repo.json 的合法仓库");
+			if (!(await this.git([
+				"init",
+				"-b",
+				this.options.branch
+			])).ok) {
+				if (!(await this.git(["init"])).ok) throw new DomainError("AW_DEGRADED", "git init 失败", "检查目标目录权限或 git 版本");
+				await this.git([
+					"symbolic-ref",
+					"HEAD",
+					`refs/heads/${this.options.branch}`
+				]);
+			}
+		}
+		const probe = await this.git(["rev-parse", "--git-dir"], 5e3);
+		if (!probe.ok) throw new DomainError(probe.unavailable ? "AW_STORAGE_GIT_UNAVAILABLE" : "AW_STORAGE_REPO_CONFLICT", "知识根不是合法 git 仓库", "检查 storage.git.localDir 与 .git 目录");
+		const manifest = await this.readManifest();
+		if (!manifest) {
+			if (!await exists(path.join(this.root, ".git"))) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "仓库缺少协议清单 anic-wiki-repo.json", "使用 autoInit 的空目录或补齐协议清单");
+			if (!this.options.autoInit) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "已有 git 仓库缺少协议清单，autoInit=false 时拒绝写入", "补齐 anic-wiki-repo.json 或设置 storage.git.autoInit=true");
+			try {
+				await this.writeManifest();
+			} catch (err) {
+				throw new DomainError("AW_STORAGE_REPO_CONFLICT", `仓库协议清单写入失败：${redactGitError(err instanceof Error ? err.message : String(err))}`, "检查目录写权限与符号链接");
+			}
+		} else if (manifest.repoKind !== "anic-wiki-knowledge") throw new DomainError("AW_STORAGE_REPO_CONFLICT", "仓库协议清单 repoKind 不匹配", "确认该目录属于 anic-wiki 知识根");
+		await this.writeProtocolFiles();
+		this.initialized = true;
+	}
+	async ensureWritable() {
+		if (this.readOnly) throw new DomainError("AW_STORAGE_SCHEMA_TOO_NEW", "仓库协议版本高于当前插件支持，已进入只读降级", "升级插件后再写入");
+		if (!this.initialized) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "本地 git 仓库尚未初始化", "检查 storage.mode 与 git 配置后重载插件");
+	}
+	/** 仅暂存受管路径并提交；空 diff 不产生提交；禁用 hooks 与编辑器。 */
+	async commitManaged(message) {
+		await this.ensureWritable();
+		if (await exists(path.join(this.root, ".git", "index.lock"))) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "检测到 git index.lock 残留", "确认无其他 git 进程运行后手动清理 index.lock");
+		const existingPaths = [];
+		for (const rel of MANAGED_PATHS) if (await exists(path.join(this.root, rel))) existingPaths.push(rel);
+		if (existingPaths.length === 0) return { committed: false };
+		const addRes = await this.git([
+			"add",
+			"--",
+			...existingPaths
+		]);
+		if (!addRes.ok) throw new DomainError("AW_DEGRADED", `git add 失败：${redactGitError(addRes.stderr || addRes.stdout)}`, "检查仓库状态与文件权限");
+		const diff = await this.git([
+			"diff",
+			"--cached",
+			"--quiet"
+		]);
+		if (diff.ok || diff.code === 0) return { committed: false };
+		if (diff.code !== 1) throw new DomainError("AW_DEGRADED", `git diff 检查失败：${redactGitError(diff.stderr)}`, "检查仓库是否损坏");
+		const identity = [];
+		const email = await this.git([
+			"config",
+			"--get",
+			"user.email"
+		], 5e3);
+		if (!email.ok || !email.stdout) identity.push("-c", "user.name=anic-wiki", "-c", "user.email=anic-wiki@localhost");
+		const commitRes = await this.git([
+			...identity,
+			"commit",
+			"--no-verify",
+			"--no-gpg-sign",
+			"-m",
+			cleanMessage(message)
+		]);
+		if (!commitRes.ok) throw new DomainError("AW_DEGRADED", `git commit 失败：${redactGitError(commitRes.stderr || commitRes.stdout)}`, "检查 git 配置与仓库状态");
+		const head = await this.git([
+			"rev-parse",
+			"--short",
+			"HEAD"
+		], 5e3);
+		return {
+			committed: true,
+			...head.ok ? { hash: head.stdout } : {}
+		};
+	}
+	runSyncOnce() {
+		return runGitSyncOnce({
+			git: (args, timeoutMs) => this.git(args, timeoutMs),
+			root: this.root,
+			branch: this.options.branch,
+			remote: this.options.remote,
+			...this.options.remoteUrlValidator ? { remoteUrlValidator: this.options.remoteUrlValidator } : {},
+			ensureWritable: () => this.ensureWritable(),
+			exists
+		});
+	}
+	/** 手动/启动/提交后同步：网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。 */
+	async sync() {
+		if (!this.options.remote.enabled) return { status: "disabled" };
+		const retry = this.options.remote.retry;
+		const maxAttempts = Math.max(1, retry.max + 1);
+		let result = {
+			status: "degraded",
+			reason: "not_run",
+			code: "AW_DEGRADED"
+		};
+		for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+			if (this.disposed) {
+				result = {
+					status: "degraded",
+					reason: "disposed",
+					code: "AW_DEGRADED"
+				};
+				break;
+			}
+			result = await this.runSyncOnce();
+			result.attempts = attempt;
+			if (result.code !== "AW_STORAGE_SYNC_NETWORK" || attempt >= maxAttempts) break;
+			const delay = Math.min(5e3, retry.backoffMs * 2 ** (attempt - 1));
+			await new Promise((resolve) => setTimeout(resolve, delay));
+		}
+		if (result.status === "degraded" || result.status === "conflict" || result.status === "blocked") this.options.warn?.(`anic-wiki: git 同步未完成（${result.reason ?? result.status}）`);
+		this.lastSync = result;
+		return result;
+	}
+	async status() {
+		let branch = null;
+		try {
+			if (await exists(path.join(this.root, ".git"))) {
+				const res = await this.git([
+					"symbolic-ref",
+					"--short",
+					"HEAD"
+				], 5e3);
+				if (res.ok && res.stdout) branch = res.stdout;
+			}
+		} catch {}
+		return {
+			initialized: this.initialized,
+			readOnly: this.readOnly,
+			branch,
+			remoteEnabled: this.options.remote.enabled,
+			syncMode: this.options.remote.syncMode,
+			lastSync: this.lastSync
+		};
+	}
+	snapshotFingerprint() {
+		return sha256Hex(canonicalJson({
+			root: this.root,
+			branch: this.options.branch,
+			schema: 1,
+			packSchema: 1
+		})).slice(0, 12);
+	}
+	markDisposed() {
+		this.disposed = true;
+	}
+};
+// src/adapters/vector-cache-sqlite.ts
+/**
+* 向量缓存 SQLite 适配器（derived/vectors.sqlite，永不进 git）。
+* 职责：按 (model_key, chunk_hash) 存取 Float32 向量、维度校验、容量裁剪、损坏备份重建。
+* 边界：不计算 embedding；仅本地持久化；不可用时调用方降级为仅内存缓存；不保存原文。
+* 失败模式：quick_check/打开失败时重命名损坏文件为 .corrupt-* 后重建；仍失败抛 AW_VECTOR_CACHE_CORRUPT。
+* 质量属性：FR-46、PERF-02、REL-05、SEC-03。
+*/
+const VECTOR_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS vector_cache (
+  model_key TEXT NOT NULL,
+  chunk_hash TEXT NOT NULL,
+  dimensions INTEGER NOT NULL,
+  vector BLOB NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (model_key, chunk_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_vector_cache_updated ON vector_cache(updated_at);
+`;
+function encodeVector(vector) {
+	const buf = Buffer.allocUnsafe(vector.length * 4);
+	for (let i = 0; i < vector.length; i += 1) buf.writeFloatLE(vector[i], i * 4);
+	return buf;
+}
+function decodeVector(blob, dimensions) {
+	if (!(blob instanceof Uint8Array) || !Number.isInteger(dimensions) || dimensions <= 0) return void 0;
+	if (blob.byteLength !== dimensions * 4) return void 0;
+	const view = Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength);
+	const out = Array.from({ length: dimensions }, () => 0);
+	for (let i = 0; i < dimensions; i += 1) {
+		const value = view.readFloatLE(i * 4);
+		if (!Number.isFinite(value)) return void 0;
+		out[i] = value;
+	}
+	return out;
+}
+var SqliteVectorCache = class {
+	filePath;
+	kind = "sqlite-vector-cache";
+	db = null;
+	maxEntries;
+	maxBytes;
+	constructor(filePath, options = {}) {
+		this.filePath = filePath;
+		this.maxEntries = options.maxEntries ?? 5e5;
+		this.maxBytes = options.maxBytes ?? 0xc800000;
+	}
+	requireDb() {
+		if (!this.db) throw new DomainError("AW_VECTOR_CACHE_CORRUPT", "向量缓存未打开", "检查状态并重试");
+		return this.db;
+	}
+	async openRaw() {
+		if (this.filePath !== ":memory:") await promises.mkdir(path.dirname(this.filePath), { recursive: true });
+		const db = new (await (import("node:sqlite"))).DatabaseSync(this.filePath);
+		try {
+			const check = db.prepare("PRAGMA quick_check").get();
+			const rawCheck = check ? Object.values(check)[0] : "";
+			const value = typeof rawCheck === "string" ? rawCheck : "";
+			if (value.toLowerCase() !== "ok") throw new Error(`quick_check: ${value}`);
+			if (Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0) > 1) throw new DomainError("AW_VECTOR_CACHE_CORRUPT", "向量缓存 schema 版本高于当前支持", "删除 derived/vectors.sqlite 后重建缓存");
+			db.exec("PRAGMA journal_mode = WAL;");
+			db.exec(VECTOR_SCHEMA_SQL);
+			db.exec(`PRAGMA user_version = 1;`);
+			return db;
+		} catch (err) {
+			try {
+				db.close();
+			} catch {}
+			throw err;
+		}
+	}
+	async open() {
+		if (this.db) return;
+		try {
+			this.db = await this.openRaw();
+		} catch (err) {
+			if (err instanceof DomainError) throw err;
+			if (this.filePath !== ":memory:") {
+				const backup = `${this.filePath}.corrupt-${Date.now()}`;
+				try {
+					await promises.rename(this.filePath, backup);
+				} catch {}
+				for (const suffix of ["-wal", "-shm"]) await promises.rm(`${this.filePath}${suffix}`, { force: true }).catch(() => void 0);
+			}
+			try {
+				this.db = await this.openRaw();
+			} catch (retryErr) {
+				throw new DomainError("AW_VECTOR_CACHE_CORRUPT", `向量缓存不可用：${retryErr instanceof Error ? retryErr.message : String(retryErr)}`, "删除 derived/vectors.sqlite 后重试；词法检索不受影响");
+			}
+		}
+	}
+	close() {
+		if (this.db) {
+			this.db.close();
+			this.db = null;
+		}
+	}
+	async get(modelKey, chunkHash) {
+		if (!this.db) return void 0;
+		try {
+			const row = this.requireDb().prepare("SELECT dimensions, vector FROM vector_cache WHERE model_key = ? AND chunk_hash = ?").get(modelKey, chunkHash);
+			if (!row) return void 0;
+			const dims = typeof row.dimensions === "bigint" ? Number(row.dimensions) : Number(row.dimensions);
+			return decodeVector(row.vector, dims);
+		} catch {
+			return;
+		}
+	}
+	async put(modelKey, chunkHash, vector, updatedAt) {
+		if (!this.db) return;
+		if (!Array.isArray(vector) || vector.length === 0 || vector.length > 8192 || !vector.every((x) => typeof x === "number" && Number.isFinite(x))) return;
+		this.requireDb().prepare(`INSERT INTO vector_cache(model_key, chunk_hash, dimensions, vector, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(model_key, chunk_hash) DO UPDATE SET
+         dimensions = excluded.dimensions, vector = excluded.vector, updated_at = excluded.updated_at`).run(modelKey, chunkHash, vector.length, encodeVector(vector), updatedAt);
+		await this.trim();
+	}
+	async invalidateModel(modelKey) {
+		if (!this.db) return;
+		this.requireDb().prepare("DELETE FROM vector_cache WHERE model_key = ?").run(modelKey);
+	}
+	async clear() {
+		if (!this.db) return;
+		this.requireDb().exec("DELETE FROM vector_cache;");
+	}
+	async trim() {
+		if (!this.db) return;
+		const db = this.requireDb();
+		const countRow = db.prepare("SELECT COUNT(*) AS n FROM vector_cache").get();
+		const count = Number(countRow?.n ?? 0);
+		const bytesRow = db.prepare("SELECT COALESCE(SUM(LENGTH(vector)), 0) AS b FROM vector_cache").get();
+		const bytes = Number(bytesRow?.b ?? 0);
+		if (count <= this.maxEntries && bytes <= this.maxBytes) return;
+		let removeCount = Math.max(0, count - this.maxEntries);
+		if (bytes > this.maxBytes) removeCount = Math.max(removeCount, Math.ceil(count * .1), 1);
+		const rows = db.prepare("SELECT rowid AS rid FROM vector_cache ORDER BY updated_at ASC, rowid ASC LIMIT ?").all(removeCount);
+		const del = db.prepare("DELETE FROM vector_cache WHERE rowid = ?");
+		for (const row of rows) del.run(row.rid);
+	}
+	async stats() {
+		if (!this.db) return {
+			entries: 0,
+			bytes: 0,
+			models: 0
+		};
+		try {
+			const row = this.requireDb().prepare("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(vector)), 0) AS b, COUNT(DISTINCT model_key) AS m FROM vector_cache").get();
+			return {
+				entries: Number(row?.n ?? 0),
+				bytes: Number(row?.b ?? 0),
+				models: Number(row?.m ?? 0)
+			};
+		} catch {
+			return {
+				entries: 0,
+				bytes: 0,
+				models: 0
+			};
+		}
+	}
+};
+// src/knowledge/pack-manifest.ts
+const PACK_ID_RE = /^[a-z0-9][a-z0-9._-]{2,60}$/;
+const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
+const ENTRY_PATH_RE = /^docs\/[a-z0-9][a-z0-9._/-]{0,120}\.md$/;
+const CATEGORY_RE = /^[a-z][a-z0-9-]{1,24}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/;
+const SHA256_RE = /^[a-f0-9]{64}$/;
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+function isObj(v) {
+	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function clean(raw, maxLen) {
+	if (typeof raw !== "string") return void 0;
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.length > maxLen || CONTROL_RE.test(trimmed)) return void 0;
+	return trimmed;
+}
+function safeEntryPath(value) {
+	if (!ENTRY_PATH_RE.test(value)) return false;
+	return !value.split("/").some((seg) => seg === "." || seg === "..");
+}
+function parseEntry(raw) {
+	if (!isObj(raw)) return void 0;
+	const entryPath = clean(raw.path, 160);
+	const title = clean(raw.title, 200);
+	const category = clean(raw.category, 25);
+	const sourceUrl = clean(raw.sourceUrl, 2048);
+	const siteDomain = clean(raw.siteDomain, 253);
+	const capturedAt = clean(raw.capturedAt, 40);
+	const kbId = normalizeKnowledgeBaseId(clean(raw.kbId, 64) ?? "general");
+	if (!entryPath || !safeEntryPath(entryPath) || !title || !category || !CATEGORY_RE.test(category) || !sourceUrl || !/^https:\/\//i.test(sourceUrl) || !siteDomain || !capturedAt || !DATE_RE.test(capturedAt) || !kbId || typeof raw.sha256 !== "string" || !SHA256_RE.test(raw.sha256) || typeof raw.bytes !== "number" || !Number.isInteger(raw.bytes) || raw.bytes <= 0 || raw.bytes > 1048576) return;
+	return {
+		path: entryPath,
+		title,
+		category,
+		sourceUrl,
+		siteDomain,
+		capturedAt,
+		sha256: raw.sha256,
+		bytes: raw.bytes,
+		kbId
+	};
+}
+/** 解析并校验 pack.json；遇到更高 schemaVersion 明确返回 schema_too_new。 */
+function parseKnowledgePackManifest(raw) {
+	if (!isObj(raw)) return {
+		ok: false,
+		reason: "manifest_not_object"
+	};
+	if (typeof raw.schemaVersion !== "number" || !Number.isInteger(raw.schemaVersion)) return {
+		ok: false,
+		reason: "schema_invalid"
+	};
+	if (raw.schemaVersion > 1) return {
+		ok: false,
+		reason: "schema_too_new"
+	};
+	if (raw.schemaVersion !== 1) return {
+		ok: false,
+		reason: "schema_unsupported"
+	};
+	const id = clean(raw.id, 61);
+	const version = clean(raw.version, 40);
+	const title = clean(raw.title, 200);
+	const updated = clean(raw.updated, 40);
+	if (!id || !PACK_ID_RE.test(id)) return {
+		ok: false,
+		reason: "invalid_id"
+	};
+	if (!version || !VERSION_RE.test(version)) return {
+		ok: false,
+		reason: "invalid_version"
+	};
+	if (!title) return {
+		ok: false,
+		reason: "invalid_title"
+	};
+	if (!updated || !DATE_RE.test(updated)) return {
+		ok: false,
+		reason: "invalid_updated"
+	};
+	if (!Array.isArray(raw.entries) || raw.entries.length === 0 || raw.entries.length > 64) return {
+		ok: false,
+		reason: "invalid_entries"
+	};
+	const entries = [];
+	const paths = /* @__PURE__ */ new Set();
+	let totalBytes = 0;
+	for (const item of raw.entries) {
+		const parsed = parseEntry(item);
+		if (!parsed || paths.has(parsed.path)) return {
+			ok: false,
+			reason: "invalid_entry"
+		};
+		paths.add(parsed.path);
+		totalBytes += parsed.bytes;
+		if (totalBytes > 33554432) return {
+			ok: false,
+			reason: "pack_too_large"
+		};
+		entries.push(parsed);
+	}
+	const sources = [];
+	if (Array.isArray(raw.sources)) for (const item of raw.sources.slice(0, 128)) {
+		const url = clean(item, 2048);
+		if (!url || !/^https:\/\//i.test(url)) return {
+			ok: false,
+			reason: "invalid_sources"
+		};
+		if (!sources.includes(url)) sources.push(url);
+	}
+	return {
+		ok: true,
+		value: {
+			schemaVersion: 1,
+			id,
+			version,
+			title,
+			updated,
+			entries,
+			sources
+		}
+	};
+}
+/** 确定性文档 ID：sha256("anic-wiki:pack:<packId>:<entryPath>") 前 16 位。 */
+function packEntryDocId(packId, entryPath) {
+	return sha256Hex(`anic-wiki:pack:${packId}:${entryPath}`).slice(0, 16);
+}
+function packEntrySourcePath(packId, entryPath) {
+	return `pack:${packId}:${entryPath}`;
+}
+function packEntrySourceMeta(manifest, entry) {
+	return {
+		packId: manifest.id,
+		packVersion: manifest.version,
+		packEntryHash: entry.sha256,
+		pageTitle: entry.title,
+		siteDomain: entry.siteDomain,
+		sourceUrl: entry.sourceUrl,
+		capturedAt: entry.capturedAt
+	};
+}
+/** 校验条目正文与清单 sha256/bytes 一致（宁严勿宽）。 */
+function verifyPackEntryText(entry, text) {
+	if (text.length === 0) return {
+		ok: false,
+		reason: "empty_entry"
+	};
+	const bytes = utf8ByteLength(text);
+	if (bytes > 1048576) return {
+		ok: false,
+		reason: "entry_too_large"
+	};
+	const sha256 = sha256Hex(text);
+	if (bytes !== entry.bytes || sha256 !== entry.sha256) return {
+		ok: false,
+		reason: "entry_hash_mismatch"
+	};
+	return {
+		ok: true,
+		value: {
+			text,
+			sha256,
+			bytes
+		}
+	};
+}
+// src/host/pack-tar.ts
+/**
+* 本地 release-asset 知识包读取：安全解析 .tar.gz（仅普通文件、大小上限、拒绝穿越/链接/特殊设备）。
+* 职责：把 tar.gz 中的 pack.json 与 docs/*.md 读入内存映射，不落盘、不执行任何外部命令。
+* 边界：仅接受 gzip 压缩 tar；最多 32 MiB 解压、64 个条目；不读取符号链接/硬链接/绝对路径。
+* 失败模式：格式非法、超限、路径穿越抛 DomainError（AW_PACK_INVALID）；不泄漏绝对路径。
+* 质量属性：FR-42、SEC-02、SEC-03、REL-05。
+*/
+function invalid(message) {
+	return new DomainError("AW_PACK_INVALID", message, "检查知识包 tar.gz 是否完整、仅包含 pack.json 与 docs/*.md");
+}
+function readString(buf, start, len) {
+	const slice = buf.subarray(start, start + len);
+	const end = slice.indexOf(0);
+	return slice.subarray(0, end === -1 ? slice.length : end).toString("utf8").trim();
+}
+function parseOctal(buf, start, len) {
+	const text = buf.subarray(start, start + len).toString("ascii").replace(/\0/g, "").trim();
+	if (!/^[0-7]+$/.test(text)) throw invalid("tar 条目大小字段非法");
+	return parseInt(text, 8);
+}
+function normalizeTarPath(raw) {
+	if (!raw || raw.startsWith("/") || raw.includes("\\") || raw.includes("\0")) throw invalid("tar 条目路径非法");
+	const parts = raw.replace(/^\.\//, "").split("/").filter((seg) => seg.length > 0);
+	if (parts.some((seg) => seg === "." || seg === "..") || parts.length === 0) throw invalid("tar 条目路径包含穿越片段");
+	return parts.join("/");
+}
+/** 从 tar.gz 字节解析出相对路径到 UTF-8 文本的映射（剥离可选顶层目录）。 */
+function readPackTarGz(gz) {
+	let tar;
+	try {
+		tar = zlib.gunzipSync(Buffer.from(gz), { maxOutputLength: PACK_MAX_BYTES });
+	} catch {
+		throw invalid("知识包不是有效的 gzip tar 归档或解压后超过上限");
+	}
+	const all = /* @__PURE__ */ new Map();
+	let offset = 0;
+	let totalBytes = 0;
+	while (offset + 512 <= tar.length) {
+		const header = tar.subarray(offset, offset + 512);
+		if (header.every((b) => b === 0)) break;
+		const name = readString(header, 0, 100);
+		const prefix = readString(header, 345, 155);
+		const rawPath = prefix ? `${prefix}/${name}` : name;
+		const type = String.fromCharCode(header[156] ?? 0);
+		const size = parseOctal(header, 124, 12);
+		const dataStart = offset + 512;
+		const dataEnd = dataStart + size;
+		if (size < 0 || size > 33554432 || dataEnd > tar.length) throw invalid("tar 条目越界");
+		offset = dataStart + Math.ceil(size / 512) * 512;
+		if (type === "5") continue;
+		if (type !== "0" && type !== "\0") throw invalid("知识包仅允许普通文件条目");
+		const rel = normalizeTarPath(rawPath);
+		const data = tar.subarray(dataStart, dataEnd);
+		totalBytes += data.length;
+		if (totalBytes > 33554432) throw invalid("知识包解压内容超过上限");
+		if (!rel.endsWith("pack.json") && !rel.includes("/docs/") && !rel.startsWith("docs/")) continue;
+		if (all.size >= 65) throw invalid("知识包条目数量超过上限");
+		all.set(rel, data.toString("utf8"));
+	}
+	if (all.size === 0) throw invalid("知识包为空或缺少 pack.json/docs");
+	const manifestKey = [...all.keys()].find((k) => k === "pack.json" || k.endsWith("/pack.json"));
+	if (!manifestKey) throw invalid("知识包缺少 pack.json");
+	const topPrefix = manifestKey.slice(0, manifestKey.length - 9);
+	const result = /* @__PURE__ */ new Map();
+	for (const [key, value] of all) {
+		if (topPrefix && !key.startsWith(topPrefix)) continue;
+		const rel = topPrefix ? key.slice(topPrefix.length) : key;
+		if (rel === "pack.json") {
+			result.set(rel, value);
 			continue;
 		}
-		if ((await deps.importer.executeImport(plan)).outcome === "replaced") stats.replaced += 1;
-		else stats.imported += 1;
+		if (!rel.startsWith("docs/")) continue;
+		if (Buffer.byteLength(value, "utf8") > 1048576) throw invalid("知识包单篇超过上限");
+		result.set(rel, value);
+	}
+	return result;
+}
+// src/host/pack-loader.ts
+/**
+* 知识包加载与幂等导入：local-dir / release-asset（本地 tar.gz）/ 可选 git 来源。
+* 职责：校验 pack.json 与条目哈希、按确定性 docId 导入证据索引、写 packs.lock.json、坏包降级隔离。
+* 边界：只读知识包来源；不写 Vault/提案；不删除旧文档；不访问网络（git 由注入的物化函数处理）。
+* 失败模式：单包/单篇失败仅记录并计入 failed，不阻断其他包；返回可观测状态由 runtime 标 degraded。
+* 质量属性：FR-42、REL-05、SEC-02、SEC-03、OBS-02。
+*/
+function packError(reason, message = "知识包校验失败") {
+	return new DomainError("AW_PACK_INVALID", message, `检查 pack.json 与条目完整性（${reason}）`);
+}
+function normalizeTarGzText(text) {
+	return text.replace(/\r\n/g, "\n").replace(/\uFEFF/g, "");
+}
+function loadPackFromFiles(files, expectedId) {
+	const manifestText = files.get("pack.json");
+	if (manifestText === void 0) throw packError("missing_manifest", "知识包缺少 pack.json");
+	let manifestRaw;
+	try {
+		manifestRaw = JSON.parse(manifestText);
+	} catch {
+		throw packError("manifest_json");
+	}
+	const parsed = parseKnowledgePackManifest(manifestRaw);
+	if (!parsed.ok) throw packError(parsed.reason);
+	if (parsed.value.id !== expectedId) throw packError("id_mismatch", "知识包 ID 与配置不一致");
+	const entries = [];
+	for (const entry of parsed.value.entries) {
+		const raw = files.get(entry.path);
+		if (raw === void 0) throw packError("missing_entry", `知识包缺少条目 ${entry.path}`);
+		const verified = verifyPackEntryText(entry, normalizeTarGzText(raw));
+		if (!verified.ok) throw packError(verified.reason, `知识包条目校验失败：${entry.path}`);
+		entries.push({
+			entry,
+			text: verified.value.text
+		});
+	}
+	return {
+		manifest: parsed.value,
+		entries
+	};
+}
+async function resolvePackDir(ref, deps) {
+	const dir = path.resolve(deps.cwd, ref);
+	await assertNoSymlinkAncestors(dir);
+	let stat;
+	try {
+		stat = await promises.stat(dir);
+	} catch {
+		throw new DomainError("AW_NOT_FOUND", "知识包本地目录不存在", "检查 storage.packs[].ref");
+	}
+	if (!stat.isDirectory()) throw packError("not_directory", "知识包 ref 不是目录");
+	if (!deps.guard.roots.some((root) => deps.guard.isInside(dir, root))) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包本地目录不在授权根内", "将知识包放在 DSH_HOME、工作区或数据根内，或使用 git/release 来源");
+	return dir;
+}
+async function loadPackFromDir(dir, guard, expectedId) {
+	const manifestPath = path.join(dir, "pack.json");
+	const manifestText = await guard.readTextIfExists(manifestPath, { maxBytes: 524288 });
+	if (manifestText === void 0) throw packError("missing_manifest", "知识包缺少 pack.json");
+	let manifestRaw;
+	try {
+		manifestRaw = JSON.parse(manifestText);
+	} catch {
+		throw packError("manifest_json");
+	}
+	const parsed = parseKnowledgePackManifest(manifestRaw);
+	if (!parsed.ok) throw packError(parsed.reason);
+	if (parsed.value.id !== expectedId) throw packError("id_mismatch", "知识包 ID 与配置不一致");
+	const entries = [];
+	for (const entry of parsed.value.entries) {
+		const entryPath = path.resolve(dir, entry.path);
+		if (!guard.isInside(entryPath, dir)) throw packError("entry_outside");
+		const resolved = await guard.resolveReadable(entryPath, { maxBytes: PACK_ENTRY_MAX_BYTES });
+		const verified = verifyPackEntryText(entry, normalizeTarGzText(await promises.readFile(resolved.realPath, "utf8")));
+		if (!verified.ok) throw packError(verified.reason, `知识包条目校验失败：${entry.path}`);
+		entries.push({
+			entry,
+			text: verified.value.text
+		});
+	}
+	return {
+		manifest: parsed.value,
+		entries
+	};
+}
+async function loadPackFromTarGz(ref, deps, expectedId) {
+	const file = path.resolve(deps.cwd, ref);
+	await assertNoSymlinkAncestors(file);
+	const parent = path.dirname(file);
+	if (!deps.guard.roots.some((root) => deps.guard.isInside(file, root))) deps.guard.addRoot(parent);
+	let resolved;
+	try {
+		resolved = await deps.guard.resolveReadable(file, { maxBytes: PACK_MAX_BYTES });
 	} catch (err) {
-		stats.failed += 1;
-		deps.logger?.warn?.(`anic-wiki: 内置离线知识导入失败（${seed.id}）：${err instanceof Error ? err.message : String(err)}`);
+		throw asDomainError(err);
+	}
+	return loadPackFromFiles(readPackTarGz(await promises.readFile(resolved.realPath)), expectedId);
+}
+async function verifyManifestId(materializedDir, guard, expectedId) {
+	const manifestText = await guard.readTextIfExists(path.join(materializedDir, "pack.json"), { maxBytes: 524288 });
+	if (manifestText === void 0) throw packError("missing_manifest", "知识包缺少 pack.json");
+	let raw;
+	try {
+		raw = JSON.parse(manifestText);
+	} catch {
+		throw packError("manifest_json");
+	}
+	const parsed = parseKnowledgePackManifest(raw);
+	if (!parsed.ok) throw packError(parsed.reason);
+	if (parsed.value.id !== expectedId) throw packError("id_mismatch", "知识包 ID 与配置不一致");
+	return materializedDir;
+}
+async function loadConfiguredPack(pack, deps) {
+	if (pack.source === "local-dir") return loadPackFromDir(await resolvePackDir(pack.ref, deps), deps.guard, pack.id);
+	if (pack.source === "release-asset") return loadPackFromTarGz(pack.ref, deps, pack.id);
+	if (!deps.materializeGitPack) throw packError("unsupported_source", "git 知识包来源当前不可用");
+	const dir = await deps.materializeGitPack(pack);
+	await assertNoSymlinkAncestors(dir);
+	if (!deps.guard.roots.some((root) => deps.guard.isInside(dir, root))) deps.guard.addRoot(dir);
+	await verifyManifestId(dir, deps.guard, pack.id);
+	return loadPackFromDir(dir, deps.guard, pack.id);
+}
+function lockEntryFor(pack, manifest, manifestText) {
+	return {
+		id: manifest.id,
+		version: manifest.version,
+		source: pack.source,
+		refHash: sha256Hex(pack.ref).slice(0, 16),
+		manifestSha256: sha256Hex(manifestText),
+		entries: manifest.entries.map((entry) => ({
+			path: entry.path,
+			sha256: entry.sha256,
+			bytes: entry.bytes,
+			kbId: entry.kbId
+		}))
+	};
+}
+/** 导入全部已启用知识包；返回逐包统计并写入 packs.lock.json（失败不阻断其余包）。 */
+async function importKnowledgePacks(packs, deps) {
+	const statuses = [];
+	const locks = [];
+	let imported = 0;
+	let replaced = 0;
+	let unchanged = 0;
+	let failed = 0;
+	for (const pack of packs) {
+		if (!pack.enabled) continue;
+		let loaded;
+		try {
+			loaded = await loadConfiguredPack(pack, deps);
+		} catch (err) {
+			const code = asDomainError(err).code;
+			failed += 1;
+			deps.warn?.(`anic-wiki: 知识包 ${pack.id} 加载失败（${code}）：${asDomainError(err).message}`);
+			statuses.push({
+				id: pack.id,
+				source: pack.source,
+				ok: false,
+				entries: 0,
+				imported: 0,
+				replaced: 0,
+				unchanged: 0,
+				failed: 1,
+				reason: code
+			});
+			continue;
+		}
+		const manifestText = canonicalJson({
+			schemaVersion: loaded.manifest.schemaVersion,
+			id: loaded.manifest.id,
+			version: loaded.manifest.version,
+			entries: loaded.manifest.entries
+		});
+		locks.push(lockEntryFor(pack, loaded.manifest, manifestText));
+		let packImported = 0;
+		let packReplaced = 0;
+		let packUnchanged = 0;
+		let packFailed = 0;
+		for (const { entry, text } of loaded.entries) try {
+			const sourcePath = packEntrySourcePath(loaded.manifest.id, entry.path);
+			const plan = await deps.importer.planSyntheticImport({
+				docId: packEntryDocId(loaded.manifest.id, entry.path),
+				sourceName: entry.title,
+				sourcePath,
+				sourceType: "pack",
+				sourceMeta: packEntrySourceMeta(loaded.manifest, entry),
+				text,
+				kbId: entry.kbId,
+				replace: true
+			});
+			if (plan.kind === "unchanged") {
+				packUnchanged += 1;
+				continue;
+			}
+			const result = await deps.importer.executeImport(plan);
+			if (result.outcome === "replaced") packReplaced += 1;
+			else if (result.outcome === "unchanged") packUnchanged += 1;
+			else packImported += 1;
+		} catch (err) {
+			packFailed += 1;
+			deps.warn?.(`anic-wiki: 知识包 ${pack.id} 条目 ${entry.path} 导入失败：${asDomainError(err).message}`);
+		}
+		imported += packImported;
+		replaced += packReplaced;
+		unchanged += packUnchanged;
+		failed += packFailed;
+		statuses.push({
+			id: loaded.manifest.id,
+			version: loaded.manifest.version,
+			source: pack.source,
+			ok: packFailed === 0,
+			entries: loaded.entries.length,
+			imported: packImported,
+			replaced: packReplaced,
+			unchanged: packUnchanged,
+			failed: packFailed,
+			...packFailed > 0 ? { reason: "AW_PACK_IMPORT_PARTIAL" } : {}
+		});
+	}
+	try {
+		await deps.guard.atomicWrite(deps.packsLockFile, `${canonicalJson({
+			schemaVersion: 1,
+			packSchemaVersion: 1,
+			updatedAt: deps.now().toISOString(),
+			packs: locks
+		})}\n`, { maxBytes: 2097152 });
+	} catch (err) {
+		deps.warn?.(`anic-wiki: packs.lock.json 写入失败：${asDomainError(err).message}`);
+	}
+	return {
+		packs: statuses,
+		imported,
+		replaced,
+		unchanged,
+		failed
+	};
+}
+// src/host/pack-git.ts
+/**
+* git 知识包来源物化：把配置的公开 GitHub 仓库克隆到 derived/cache/packs/<id> 并复用本地缓存。
+* 职责：URL/版本校验、原子换入、离线复用上次缓存的包目录。
+* 边界：仅允许公开 GitHub https 仓库；不存凭据；不执行 hooks；不删除用户本地目录（仅缓存目录内替换）。
+* 失败模式：URL 非法抛 AW_PACK_SOURCE_DENIED；克隆失败抛 AW_DEGRADED，保留旧缓存。
+* 质量属性：FR-42、SEC-02、REL-05。
+*/
+function safeVersion(version) {
+	if (!version) return void 0;
+	if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(version)) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 版本/tag 非法", "使用字母数字、点、下划线和斜杠，且不以连字符开头");
+	if (version.includes("..") || version.startsWith("-") || version.endsWith("/")) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 版本/tag 非法", "检查 storage.packs[].version");
+	return version;
+}
+function createGitPackMaterializer(options) {
+	const packsCache = path.join(options.cacheDir, "packs");
+	return async (pack) => {
+		if (pack.source !== "git") throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包来源不是 git", "检查 storage.packs[].source");
+		const repo = normalizeGitHubRepoUrl(pack.ref, false);
+		if (!repo) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 仓库只允许 https://github.com/<owner>/<repo>.git", "改用公开 GitHub 仓库地址，或使用 local-dir / release-asset 来源");
+		const version = safeVersion(pack.version);
+		await options.guard.ensureDir(packsCache);
+		const dest = path.join(packsCache, pack.id);
+		const markerPath = `${dest}.source.json`;
+		const desired = canonicalJson({
+			repo,
+			version: version ?? ""
+		});
+		try {
+			const existingMarker = await options.guard.readTextIfExists(markerPath, { maxBytes: 4096 });
+			if (existingMarker !== void 0 && existingMarker.trim() === desired) {
+				if (await promises.lstat(path.join(dest, "pack.json")).then((st) => st.isFile()).catch(() => false)) return dest;
+			}
+		} catch {}
+		const tmp = path.join(packsCache, `.tmp-${pack.id}-${process.pid}-${Date.now().toString(36)}`);
+		const args = [
+			"clone",
+			"--depth",
+			"1"
+		];
+		if (version) args.push("--branch", version, "--single-branch");
+		args.push("--", repo, tmp);
+		const res = await runGit(args, {
+			cwd: packsCache,
+			timeoutMs: 6e4
+		});
+		if (!res.ok) {
+			await promises.rm(tmp, {
+				recursive: true,
+				force: true
+			}).catch(() => void 0);
+			throw new DomainError("AW_DEGRADED", `知识包 git 克隆失败：${res.unavailable ? "git 不可用" : redactGitError(res.stderr || res.stdout)}`, "检查网络、公开仓库地址与版本；已有缓存包会继续使用");
+		}
+		try {
+			await promises.lstat(path.join(tmp, "pack.json"));
+			await assertNoSymlinkAncestors(dest);
+			await promises.rm(dest, {
+				recursive: true,
+				force: true
+			}).catch(() => void 0);
+			await promises.rename(tmp, dest);
+			await options.guard.atomicWrite(markerPath, `${desired}\n`, { maxBytes: 4096 });
+			return dest;
+		} catch (err) {
+			await promises.rm(tmp, {
+				recursive: true,
+				force: true
+			}).catch(() => void 0);
+			options.warn?.(`anic-wiki: 知识包 git 缓存写入失败：${err instanceof Error ? err.message : String(err)}`);
+			throw new DomainError("AW_DEGRADED", "知识包 git 缓存更新失败", "检查 derived/cache 权限后重试，或稍后使用已有缓存");
+		}
+	};
+}
+// src/host/snapshot-store.ts
+/**
+* 可移植证据快照与启动重建：sources/<docId>.md + raw/<docId>.json 元数据。
+* 职责：portable 策略写归一化正文与 sha256；workspace_scan/pages_only 仅元数据；索引为空时由快照重建。
+* 边界：仅操作 16 位 hex docId 对应受管文件；不覆盖用户页面；校验哈希不等标 stale_source 并跳过。
+* 失败模式：快照写入失败仅返回 warning 并写 snapshot:false 指针，不阻断导入；重建单篇失败隔离。
+* 质量属性：FR-43、REL-04、REL-05、SEC-02、SEC-03。
+*/
+function snapshotRelPath(docId) {
+	return `sources/${docId}.md`;
+}
+function shouldWriteSnapshot(sourceType, policy) {
+	return policy === "portable" && sourceType !== "workspace_scan";
+}
+function buildRawPointer(info, snapshot, importedAt, sourcePath) {
+	return {
+		docId: info.docId,
+		sourceName: info.sourceName,
+		...sourcePath ? { sourcePath } : {},
+		sha256: info.sha256,
+		chunks: info.chunks,
+		importedAt,
+		kbId: info.kbId,
+		sourceType: info.sourceType,
+		sourceMeta: info.sourceMeta,
+		snapshot
+	};
+}
+async function writeSnapshot(input) {
+	const { docId, text, sourceType, policy, guard, sourcesDir } = input;
+	if (!/^[a-f0-9]{16}$/.test(docId)) return {
+		snapshot: false,
+		warning: "invalid_doc_id"
+	};
+	if (!shouldWriteSnapshot(sourceType, policy)) return { snapshot: false };
+	if (typeof text !== "string" || text.length === 0) return {
+		snapshot: false,
+		warning: "empty_text"
+	};
+	if (utf8ByteLength(text) > 8388608) return {
+		snapshot: false,
+		warning: "snapshot_too_large"
+	};
+	const normalized = text.replace(/\r\n/g, "\n");
+	const sha256 = sha256Hex(normalized);
+	const relPath = snapshotRelPath(docId);
+	const target = path.join(sourcesDir, `${docId}.md`);
+	try {
+		await guard.atomicWrite(target, normalized, { maxBytes: MAX_SOURCE_BYTES });
+		return { snapshot: {
+			path: relPath,
+			sha256,
+			bytes: utf8ByteLength(normalized)
+		} };
+	} catch (err) {
+		return {
+			snapshot: false,
+			warning: err instanceof Error ? err.message : String(err)
+		};
+	}
+}
+function parseSnapshot(raw, docId) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+	const obj = raw;
+	if (obj.path !== snapshotRelPath(docId)) return void 0;
+	if (typeof obj.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(obj.sha256)) return void 0;
+	if (typeof obj.bytes !== "number" || !Number.isInteger(obj.bytes) || obj.bytes <= 0) return void 0;
+	return {
+		path: obj.path,
+		sha256: obj.sha256,
+		bytes: obj.bytes
+	};
+}
+/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建缺失/变化的证据索引。 */
+async function rebuildIndexFromSnapshots(deps) {
+	const { importer, index, guard, paths, warn } = deps;
+	const stats = {
+		scanned: 0,
+		restored: 0,
+		unchanged: 0,
+		failed: 0,
+		stale: 0
+	};
+	let entries;
+	try {
+		entries = await guard.listDir(paths.rawDir);
+	} catch {
+		return stats;
+	}
+	const existing = /* @__PURE__ */ new Map();
+	try {
+		for (const doc of await index.listDocuments()) existing.set(doc.docId, { sha256: doc.sha256 });
+	} catch {}
+	for (const file of entries.sort()) {
+		if (!file.endsWith(".json")) continue;
+		const docId = file.slice(0, -5);
+		if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+		stats.scanned += 1;
+		try {
+			const rawText = await guard.readTextIfExists(path.join(paths.rawDir, file), { maxBytes: 524288 });
+			if (rawText === void 0) continue;
+			const raw = JSON.parse(rawText);
+			if (raw.docId !== void 0 && raw.docId !== docId) {
+				stats.stale += 1;
+				continue;
+			}
+			const snapshot = parseSnapshot(raw.snapshot, docId);
+			if (!snapshot) continue;
+			const snapPath = path.join(paths.sourcesDir, `${docId}.md`);
+			let text = await guard.readTextIfExists(snapPath, { maxBytes: MAX_SOURCE_BYTES });
+			if (text === void 0) {
+				const legacySnap = path.join(paths.vaultDir, "sources", `${docId}.md`);
+				if (legacySnap !== snapPath) text = await guard.readTextIfExists(legacySnap, { maxBytes: MAX_SOURCE_BYTES });
+			}
+			if (text === void 0) {
+				stats.stale += 1;
+				warn?.(`anic-wiki: 快照缺失 ${docId}`);
+				continue;
+			}
+			const normalized = text.replace(/\r\n/g, "\n");
+			if (sha256Hex(normalized) !== snapshot.sha256 || utf8ByteLength(normalized) !== snapshot.bytes) {
+				stats.stale += 1;
+				warn?.(`anic-wiki: 快照哈希不一致（stale_source）${docId}`);
+				continue;
+			}
+			const current = existing.get(docId);
+			if (current && current.sha256 === snapshot.sha256) {
+				stats.unchanged += 1;
+				continue;
+			}
+			const sourceType = normalizeDocumentSourceType(raw.sourceType);
+			const kbId = normalizeKnowledgeBaseId(raw.kbId) ?? "general";
+			const sourceName = typeof raw.sourceName === "string" && raw.sourceName.trim() ? raw.sourceName.trim().slice(0, 200) : `${docId}.md`;
+			const sourcePath = typeof raw.sourcePath === "string" && raw.sourcePath.trim() ? raw.sourcePath.trim().slice(0, 1024) : `snapshot:${docId}`;
+			const sourceMeta = sanitizeSourceMeta(raw.sourceMeta);
+			const plan = await importer.planSyntheticImport({
+				docId,
+				sourceName,
+				sourcePath,
+				sourceType,
+				sourceMeta,
+				text: normalized,
+				kbId,
+				replace: true
+			});
+			if (plan.kind === "unchanged") {
+				stats.unchanged += 1;
+				continue;
+			}
+			if ((await importer.executeImport(plan)).outcome === "unchanged") stats.unchanged += 1;
+			else stats.restored += 1;
+		} catch (err) {
+			stats.failed += 1;
+			warn?.(`anic-wiki: 快照重建失败 ${docId}：${err instanceof Error ? err.message : String(err)}`);
+		}
 	}
 	return stats;
+}
+// src/host/storage-runtime.ts
+/**
+* 存储运行期控制器：布局/守卫初始化、本地 git、知识包导入、快照重建、向量缓存与同步状态。
+* 职责：将存储配置落地为可释放的运行期能力；对可选 git/远端/向量缓存故障 fail-soft 降级。
+* 边界：不改写 Vault 治理通道；不保存凭据；不删除用户数据；不阻塞激活期同步。
+* 失败模式：布局非法回退本地；git 不可用/版本过新回退本地并标 degraded；单包/同步失败仅记录状态。
+* 质量属性：FR-42..FR-46、REL-05、SEC-02、COMPAT-02、OBS-02。
+*/
+function fallbackLocal(env, cwd, storage, keepDataRoot) {
+	return {
+		...DEFAULT_STORAGE_CONFIG,
+		...keepDataRoot && storage.dataRoot ? { dataRoot: storage.dataRoot } : {},
+		snapshotPolicy: storage.snapshotPolicy,
+		packs: storage.packs
+	};
+}
+function defaultDshHome(env) {
+	return env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
+}
+async function createStorageRuntime(options) {
+	const { env, cwd, degraded, now, emit } = options;
+	const warn = options.warn ?? ((message) => options.logger?.warn?.(message));
+	let config = options.storage;
+	let paths = resolvePaths(env, cwd, config);
+	const layoutIssues = validateStorageLayout(paths);
+	if (layoutIssues.length > 0) {
+		for (const issue of layoutIssues) degraded.push(issue);
+		warn("anic-wiki: 存储布局非法，已回退本地目录布局");
+		config = fallbackLocal(env, cwd, config, true);
+		paths = resolvePaths(env, cwd, config);
+	}
+	const legacyPaths = resolvePaths(env, cwd, void 0);
+	const guard = new FileGuard(storageGuardRoots(paths, [
+		legacyPaths.home,
+		cwd,
+		os.homedir(),
+		defaultDshHome(env)
+	]));
+	try {
+		await prepareStorageDirs(paths, guard);
+	} catch (err) {
+		warn(`anic-wiki: 存储目录不可用，回退默认目录：${err instanceof Error ? err.message : String(err)}`);
+		degraded.push("storage");
+		config = {
+			mode: "local",
+			snapshotPolicy: config.snapshotPolicy,
+			git: config.git,
+			packs: config.packs
+		};
+		paths = resolvePaths(env, cwd, config);
+		for (const root of storageGuardRoots(paths)) guard.addRoot(root);
+		await prepareStorageDirs(paths, guard);
+	}
+	let git;
+	if (paths.mode === "git") {
+		const repo = new GitRepository({
+			root: paths.knowledgeRoot,
+			guard,
+			branch: config.git.branch,
+			autoInit: config.git.autoInit,
+			snapshotPolicy: paths.snapshotPolicy,
+			remote: config.git.remote,
+			now,
+			...options.remoteUrlValidator ? { remoteUrlValidator: options.remoteUrlValidator } : {},
+			warn
+		});
+		try {
+			await repo.init();
+			git = repo;
+		} catch (err) {
+			const domain = asDomainError(err);
+			degraded.push(domain.code === "AW_STORAGE_GIT_UNAVAILABLE" ? "git_unavailable" : domain.code);
+			warn(`anic-wiki: git 知识根不可用，回退本地目录：${domain.message}`);
+			config = fallbackLocal(env, cwd, config, true);
+			paths = resolvePaths(env, cwd, config);
+			for (const root of storageGuardRoots(paths)) guard.addRoot(root);
+			await prepareStorageDirs(paths, guard);
+		}
+	}
+	let vectorCache;
+	if (options.vectorLane instanceof EmbeddingVectorLane) {
+		const cache = new SqliteVectorCache(paths.vectorCacheDb);
+		try {
+			await cache.open();
+			options.vectorLane.attachPersistence(cache);
+			vectorCache = cache;
+		} catch (err) {
+			degraded.push("vector_cache");
+			warn(`anic-wiki: 向量缓存不可用，仅使用内存缓存：${asDomainError(err).message}`);
+			cache.close();
+		}
+	}
+	const dynamic = /* @__PURE__ */ new Set();
+	let importer;
+	let index;
+	let lastPacks = [];
+	let disposed = false;
+	let runningSync = null;
+	const snapshotPolicy = paths.snapshotPolicy;
+	const activeConfig = config;
+	const setDynamic = (key, on) => {
+		if (on) dynamic.add(key);
+		else dynamic.delete(key);
+	};
+	const applySyncResult = (result) => {
+		setDynamic("sync_conflict", result.code === "AW_STORAGE_SYNC_CONFLICT" || result.status === "conflict");
+		setDynamic("sync_auth", result.reason === "auth");
+		setDynamic("sync_network", result.code === "AW_STORAGE_SYNC_NETWORK");
+		setDynamic("storage_repo_conflict", result.code === "AW_STORAGE_REPO_CONFLICT");
+		if (result.status === "degraded" || result.status === "conflict" || result.status === "blocked") emit({
+			ts: now().toISOString(),
+			type: "degrade",
+			scope: "storage_sync",
+			reason: result.reason ?? result.status,
+			code: result.code ?? "AW_DEGRADED"
+		});
+	};
+	const sync = async () => {
+		if (!git) return { status: "disabled" };
+		if (disposed) return {
+			status: "degraded",
+			reason: "disposed",
+			code: "AW_DEGRADED"
+		};
+		if (runningSync) return runningSync;
+		runningSync = git.sync();
+		try {
+			const result = await runningSync;
+			applySyncResult(result);
+			return result;
+		} finally {
+			runningSync = null;
+		}
+	};
+	const importPacks = async () => {
+		if (!importer) throw new DomainError("AW_DEGRADED", "导入服务尚未初始化", "稍后重试");
+		if (activeConfig.packs.length === 0) {
+			lastPacks = [];
+			setDynamic("knowledge_pack", false);
+			return {
+				packs: [],
+				imported: 0,
+				replaced: 0,
+				unchanged: 0,
+				failed: 0
+			};
+		}
+		const summary = await importKnowledgePacks(activeConfig.packs, {
+			importer,
+			guard,
+			cwd,
+			packsLockFile: paths.packsLockFile,
+			now,
+			warn,
+			materializeGitPack: createGitPackMaterializer({
+				cacheDir: paths.cacheDir,
+				guard,
+				warn
+			})
+		});
+		lastPacks = summary.packs;
+		setDynamic("knowledge_pack", summary.failed > 0);
+		return summary;
+	};
+	const rebuild = async () => {
+		if (!importer || !index) throw new DomainError("AW_DEGRADED", "导入服务/索引尚未初始化", "稍后重试");
+		const stats = await rebuildIndexFromSnapshots({
+			importer,
+			index,
+			guard,
+			paths,
+			warn
+		});
+		setDynamic("stale_source", stats.stale > 0);
+		setDynamic("snapshot_rebuild", stats.failed > 0);
+		return stats;
+	};
+	return {
+		paths,
+		guard,
+		bind(io) {
+			importer = io.importer;
+			index = io.index;
+		},
+		async runStartupKnowledgeTasks() {
+			if (!importer || !index) return;
+			try {
+				if (await index.documentCount() === 0) await rebuild();
+			} catch (err) {
+				degraded.push("snapshot_rebuild");
+				warn(`anic-wiki: 快照重建检查失败：${asDomainError(err).message}`);
+			}
+			try {
+				await importPacks();
+			} catch (err) {
+				setDynamic("knowledge_pack", true);
+				warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
+			}
+			if (git && activeConfig.git.remote.enabled && activeConfig.git.remote.syncMode === "onStartup") sync().catch(() => void 0);
+		},
+		importPacks,
+		rebuild,
+		async commit(message) {
+			if (!git) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "当前不是 git 存储模式", "启用 storage.mode=git 并重载插件后再提交");
+			const result = await git.commitManaged(message ?? "anic-wiki: manual update");
+			if (result.committed && activeConfig.git.remote.enabled && activeConfig.git.remote.syncMode === "afterCommit") sync().catch(() => void 0);
+			return result;
+		},
+		sync,
+		async onProposalCommitted(proposal) {
+			if (!git || activeConfig.git.commitStrategy !== "onApproval") return;
+			try {
+				const result = await git.commitManaged(`anic-wiki: ${proposal.patch.operation} ${proposal.targetPageId}`);
+				setDynamic("git_commit", false);
+				if (result.committed && activeConfig.git.remote.enabled && activeConfig.git.remote.syncMode === "afterCommit") sync().catch(() => void 0);
+			} catch (err) {
+				setDynamic("git_commit", true);
+				const code = err instanceof DomainError ? err.code : "AW_DEGRADED";
+				throw err instanceof DomainError ? err : new DomainError(code, "受管 git 提交失败", "检查仓库状态并手动提交/同步");
+			}
+		},
+		async status() {
+			const gitStatus = git ? await git.status() : void 0;
+			const cacheStats = vectorCache ? await vectorCache.stats() : void 0;
+			return {
+				mode: paths.mode === "git" && git ? "git" : "local",
+				snapshotPolicy,
+				packs: lastPacks.map((pack) => ({ ...pack })),
+				...gitStatus ? { git: {
+					initialized: gitStatus.initialized,
+					readOnly: gitStatus.readOnly,
+					branch: gitStatus.branch,
+					remoteEnabled: gitStatus.remoteEnabled,
+					syncMode: gitStatus.syncMode,
+					lastSync: gitStatus.lastSync
+				} } : {},
+				...cacheStats ? { vectorCache: cacheStats } : {}
+			};
+		},
+		degraded() {
+			return Array.from(dynamic);
+		},
+		dispose() {
+			disposed = true;
+			git?.markDisposed();
+			vectorCache?.close();
+		}
+	};
+}
+// src/host/import-hook.ts
+function createSnapshotImportHook(deps) {
+	const { guard, paths, wiki, degraded, logger, now } = deps;
+	return async (info, realPath, context) => {
+		let snapshot = false;
+		try {
+			const outcome = await writeSnapshot({
+				docId: info.docId,
+				text: context.text,
+				sourceType: info.sourceType,
+				policy: paths.snapshotPolicy,
+				guard,
+				sourcesDir: paths.sourcesDir
+			});
+			snapshot = outcome.snapshot;
+			if (outcome.warning && !degraded.includes("snapshot")) degraded.push("snapshot");
+		} catch (err) {
+			if (!degraded.includes("snapshot")) degraded.push("snapshot");
+			logger.warn?.(`anic-wiki: 证据快照写入失败（不阻断导入）：${err instanceof Error ? err.message : String(err)}`);
+		}
+		let portablePath;
+		if (info.sourceType !== "file" && realPath.length > 0 && realPath.length <= 1024 && !/^[A-Za-z]:[\\/]/.test(realPath) && !realPath.startsWith("/") && !realPath.startsWith("\\\\")) portablePath = realPath;
+		try {
+			await wiki.writeRawPointer(info.docId, buildRawPointer(info, snapshot, now().toISOString(), portablePath));
+		} catch {}
+	};
 }
 // src/host/session-workspace.ts
 /**
@@ -11857,6 +13777,7 @@ async function runCleanup(parts) {
 	if (!drain.drained) logger.warn?.(`anic-wiki: 卸载排空超时（剩余 ${drain.remaining} 个在途操作），继续完成资源释放`);
 	if (parts.observability) await step(logger, "观测运行期", () => parts.observability?.dispose());
 	if (parts.errorBook) await step(logger, "错误簿", () => parts.errorBook?.flush());
+	if (parts.storage) await step(logger, "存储运行期", () => parts.storage?.dispose());
 	if (parts.index) await step(logger, "证据索引", () => parts.index?.close());
 	lifecycle.complete();
 }
@@ -11985,9 +13906,10 @@ const SEARCH_SCHEMA = objectSchema({
 			"file",
 			"web",
 			"workspace_scan",
-			"session_review"
+			"session_review",
+			"pack"
 		],
-		description: "限定来源类型：file 本地文件、web 网页、workspace_scan 工作区基线、session_review 会话复盘"
+		description: "限定来源类型：file 本地文件、web 网页、workspace_scan 工作区基线、session_review 会话复盘、pack 知识包"
 	}
 }, ["query"]);
 const READ_SCHEMA = objectSchema({
@@ -12009,6 +13931,23 @@ const READ_SCHEMA = objectSchema({
 	}
 }, ["docId"]);
 const STATUS_SCHEMA = objectSchema({});
+const STORAGE_SCHEMA = objectSchema({
+	action: {
+		type: "string",
+		enum: [
+			"status",
+			"import-packs",
+			"rebuild",
+			"commit",
+			"sync"
+		],
+		description: "存储维护动作：status 查询、import-packs 导入知识包、rebuild 由快照重建索引、commit 提交知识变更到本地 git、sync 与远端同步"
+	},
+	message: {
+		type: "string",
+		description: "commit 动作的可选提交说明（≤200 字符）"
+	}
+}, ["action"]);
 // src/tools/types.ts
 const OUTPUT_SCHEMA = {
 	type: "object",
@@ -12255,7 +14194,8 @@ function createStatusTool(rt) {
 		const dto = await rt.status();
 		const last = dto.lastRecall ? `最近召回 ${dto.lastRecall.traceId}（${dto.lastRecall.route}/${dto.lastRecall.tokens.total}tk/${dto.lastRecall.latencyMs}ms）` : "尚无召回记录";
 		const deg = dto.degraded.length ? `；降级：${dto.degraded.join(", ")}` : "";
-		return okEnvelope([`anic-wiki ${dto.version}：证据 ${dto.evidence.backend}（${dto.evidence.documents} 文档/${dto.evidence.chunks} 片段），Wiki ${dto.compilation.vault}（${dto.compilation.pages} 页面/${dto.compilation.proposalsPending} 待审提案）。`, `工具已注册 ${dto.tools.registered}${dto.tools.failed ? `（失败 ${dto.tools.failed}）` : ""}；宿主能力 ${dto.host.caps.available}/${dto.host.caps.total}${dto.host.caps.missing.length ? `（缺 ${dto.host.caps.missing.join(",")}）` : ""}；${last}${deg}。`].join("\n"), dto, dto.degraded.length > 0);
+		const st = dto.storage ? `存储 ${dto.storage.mode}/${dto.storage.snapshotPolicy}，知识包 ${dto.storage.packs.length}${dto.storage.git ? `，git ${dto.storage.git.initialized ? dto.storage.git.readOnly ? "只读" : "就绪" : "未初始化"}` : ""}` : "";
+		return okEnvelope([`anic-wiki ${dto.version}：证据 ${dto.evidence.backend}（${dto.evidence.documents} 文档/${dto.evidence.chunks} 片段），Wiki ${dto.compilation.vault}（${dto.compilation.pages} 页面/${dto.compilation.proposalsPending} 待审提案）。`, `${st ? `${st}；` : ""}工具已注册 ${dto.tools.registered}${dto.tools.failed ? `（失败 ${dto.tools.failed}）` : ""}；宿主能力 ${dto.host.caps.available}/${dto.host.caps.total}${dto.host.caps.missing.length ? `（缺 ${dto.host.caps.missing.join(",")}）` : ""}；${last}${deg}。`].join("\n"), dto, dto.degraded.length > 0);
 	}));
 }
 // src/tools/import.ts
@@ -13266,6 +15206,48 @@ function createFeedbackTool(rt) {
 		});
 	}));
 }
+// src/tools/storage.ts
+/**
+* awiki_storage：存储维护入口（status / import-packs / rebuild / commit / sync）。
+* 职责：把存储运行期控制器的维护动作暴露为可审计工具；手动同步/提交由此触发。
+* 边界：不接收凭据与任意路径；不绕过治理提案通道写 Vault；commit 仅暂存受管路径。
+* 失败模式：动作失败返回带错误码与修复建议的信封；git 未启用时如实返回 skipped/disabled。
+* 质量属性：FR-42..FR-46、SEC-02、COMPAT-02、MNT-02。
+*/
+function parseArgs(args) {
+	const raw = args && typeof args === "object" ? args : {};
+	const action = raw.action;
+	if (action !== "status" && action !== "import-packs" && action !== "rebuild" && action !== "commit" && action !== "sync") throw new DomainError("AW_BAD_REQUEST", "action 必须为 status/import-packs/rebuild/commit/sync", "检查参数后重试");
+	const message = typeof raw.message === "string" ? raw.message.trim().slice(0, 200) : void 0;
+	return message ? {
+		action,
+		message
+	} : { action };
+}
+function createStorageTool(rt) {
+	return makeTool("awiki_storage", "维护 anic-wiki 知识存储：查询存储/知识包/git 同步状态，导入知识包，由证据快照重建索引，或手动提交/同步本地 git 仓库。", STORAGE_SCHEMA, (args) => guarded(async () => {
+		const { action, message } = parseArgs(args);
+		if (action === "status") {
+			const status = await rt.storage.status();
+			const packs = status.packs.length ? `知识包 ${status.packs.length} 个（${status.packs.filter((p) => p.ok).length} 正常）` : "未配置知识包";
+			return okEnvelope(`存储模式 ${status.mode}；证据快照策略 ${status.snapshotPolicy}；${packs}${status.git ? `；git ${status.git.initialized ? status.git.readOnly ? "只读回退" : "已启用" : "未初始化"}；远端 ${status.git.remoteEnabled ? `已启用/${status.git.syncMode}` : "未启用"}` : ""}。`, status, status.packs.some((p) => !p.ok));
+		}
+		if (action === "import-packs") {
+			const result = await rt.storage.importPacks();
+			return okEnvelope(`知识包导入完成：${result.packs.length} 个包，新增 ${result.imported}，替换 ${result.replaced}，未变 ${result.unchanged}，失败 ${result.failed}。`, result, result.failed > 0);
+		}
+		if (action === "rebuild") {
+			const stats = await rt.storage.rebuild();
+			return okEnvelope(`快照重建完成：恢复 ${stats.restored}，未变 ${stats.unchanged}，失效/跳过 ${stats.stale}，失败 ${stats.failed}。`, stats, stats.failed > 0 || stats.stale > 0);
+		}
+		if (action === "commit") {
+			const result = await rt.storage.commit(message);
+			return okEnvelope(result.committed ? `已提交到本地知识仓库：${result.hash ?? "已提交"}。` : "没有需要提交的知识变更（或未启用 git 模式）。", result, false);
+		}
+		const sync = await rt.storage.sync();
+		return okEnvelope(sync.status === "disabled" ? "远端同步未启用（仅本地存储）。" : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。`, sync, sync.status === "conflict" || sync.status === "degraded" || sync.status === "blocked");
+	}));
+}
 // src/tools/index.ts
 const LEGACY_ALIASES = {
 	kb_search: "awiki_search",
@@ -13288,7 +15270,8 @@ function buildTools(rt) {
 		createExplainTool(rt),
 		createCompileTool(rt),
 		createLintTool(rt),
-		createFeedbackTool(rt)
+		createFeedbackTool(rt),
+		createStorageTool(rt)
 	];
 }
 /** 工具执行生命周期包装：draining 期间拒绝新调用并在入口/工具内转发合并后的取消信号。 */
@@ -13402,6 +15385,7 @@ function registerCommands(ctx, rt, logger) {
 							`host: ${dto.host.caps.available}/${dto.host.caps.total}${dto.host.caps.missing.length ? ` missing=${dto.host.caps.missing.join(",")}` : ""}`,
 							`evidence: backend=${dto.evidence.backend} docs=${dto.evidence.documents} chunks=${dto.evidence.chunks}`,
 							`wiki: vault=${dto.compilation.vault} pages=${dto.compilation.pages} proposalsPending=${dto.compilation.proposalsPending}`,
+							...dto.storage ? [`storage: mode=${dto.storage.mode} snapshot=${dto.storage.snapshotPolicy} packs=${dto.storage.packs.length}${dto.storage.git ? ` git=${dto.storage.git.initialized ? dto.storage.git.readOnly ? "readonly" : "ready" : "uninitialized"} remote=${dto.storage.git.remoteEnabled ? dto.storage.git.syncMode : "off"}` : ""}`] : [],
 							`degraded: ${dto.degraded.length ? dto.degraded.join(",") : "none"}`
 						].join("\n")
 					};
@@ -13504,24 +15488,34 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		const live = createLiveConfig(rawConfig);
 		const cfg = live.config;
 		const kbDescriptors = () => buildKnowledgeBaseDescriptors(cfg.knowledgeBases.custom);
-		const paths = resolvePaths(env, cwd);
-		const vectorLane = options.vectorLane ?? new NoneVectorLane();
 		const degraded = [];
 		if (schemaState().degraded) degraded.push("schema");
+		let emit = () => void 0;
+		const storage = await createStorageRuntime({
+			env,
+			cwd,
+			storage: cfg.storage,
+			vectorLane: options.vectorLane,
+			degraded,
+			logger,
+			now,
+			emit: (event) => emit(event),
+			...options.remoteUrlValidator ? { remoteUrlValidator: options.remoteUrlValidator } : {}
+		});
+		cleanupParts.storage = storage;
+		const paths = storage.paths;
+		const guard = storage.guard;
+		const vectorLane = options.vectorLane ?? new NoneVectorLane();
 		const degradedNow = () => {
-			const list = [...live.degraded(), ...degraded];
+			const list = [
+				...live.degraded(),
+				...degraded,
+				...storage.degraded()
+			];
 			if (cfg.evidence.vector.enabled && vectorLane.kind !== "embedding") list.push("vector");
 			return Array.from(new Set(list));
 		};
-		const dshHome = env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
-		const guard = new FileGuard(Array.from(/* @__PURE__ */ new Set([
-			paths.home,
-			cwd,
-			os.homedir(),
-			dshHome
-		])));
 		const workspaceResolver = createWorkspaceResolver(guard, cwd);
-		await guard.ensureDir(paths.home);
 		let index;
 		try {
 			const sqlite = new SqliteFts5Index(paths.evidenceDb);
@@ -13534,7 +15528,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			await index.open();
 		}
 		cleanupParts.index = index;
-		const wiki = new VaultFsStore(paths.vaultDir, guard);
+		const wiki = new VaultFsStore(paths.vaultDir, guard, { rawDir: paths.rawDir });
 		const queueStore = new QueueStore(paths.queueFile, guard);
 		await queueStore.load(now().toISOString()).catch(() => void 0);
 		const proposals = new ProposalStore(paths.vaultDir, guard, {
@@ -13561,7 +15555,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		});
 		await observability.ready;
 		cleanupParts.observability = observability;
-		const emit = (event) => {
+		emit = (event) => {
 			observability.emit(event);
 		};
 		const idFactory = options.idSeed ? deterministicIdFactory(options.idSeed) : makeIdFactory(now);
@@ -13594,7 +15588,8 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			proposals,
 			wiki,
 			now,
-			emit
+			emit,
+			onCommitted: (proposal) => storage.onProposalCommitted(proposal)
 		});
 		const webFetch = createWebFetcher(ctx, logger);
 		const importer = new ImportService({
@@ -13606,25 +15601,20 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			extractor: createSubprocessExtractor(ctx, logger),
 			...webFetch ? { webFetch } : {},
 			workspaceDir: cwd,
-			onImported: async (info) => {
-				try {
-					await wiki.writeRawPointer(info.docId, {
-						docId: info.docId,
-						sourceName: info.sourceName,
-						sha256: info.sha256,
-						chunks: info.chunks,
-						importedAt: now().toISOString(),
-						kbId: info.kbId,
-						sourceType: info.sourceType,
-						sourceMeta: info.sourceMeta
-					});
-				} catch {}
-			}
+			onImported: createSnapshotImportHook({
+				guard,
+				paths,
+				wiki,
+				degraded,
+				logger,
+				now
+			})
 		});
-		if ((await seedOfflineKnowledge({
+		storage.bind({
 			importer,
-			logger
-		})).failed > 0 && !degraded.includes("offline_seed")) degraded.push("offline_seed");
+			index
+		});
+		await storage.runStartupKnowledgeTasks();
 		const queue = new CaptureQueue({
 			queue: queueStore,
 			proposals,
@@ -13669,7 +15659,8 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			ui: uiState,
 			hostVersion: () => hostVersion(ctx),
 			tools: () => ({ ...toolStats }),
-			knowledgeBases: kbDescriptors
+			knowledgeBases: kbDescriptors,
+			storage: () => storage.status()
 		});
 		const consoleService = createConsoleService({
 			ctx,
@@ -13718,6 +15709,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			resolveWorkspaceDir: workspaceResolver.resolve,
 			degraded: degradedNow,
 			status,
+			storage,
 			publishProposal
 		};
 		const saveRecord = options.saveSessionRecord ?? defaultSaveSessionRecord;

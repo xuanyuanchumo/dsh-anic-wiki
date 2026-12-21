@@ -8,7 +8,7 @@
 import type { AnicWikiConfig } from "../config";
 import type { LexicalIndex, ProposalStoreLike, WikiStoreLike } from "./status-types";
 import type { RecallEngine } from "../engines/recall";
-import type { StatusDto } from "../shared/dto";
+import type { StatusDto, StorageStatusDto } from "../shared/dto";
 import {
   BUILTIN_KNOWLEDGE_BASES,
   buildKnowledgeBaseSummaries,
@@ -34,16 +34,19 @@ export interface StatusDeps {
   tools?: () => { registered: number; failed: number };
   /** 当前知识库注册表（来自 volatile 配置）；缺省回退内置三类。 */
   knowledgeBases?: () => readonly KnowledgeBaseDescriptor[];
+  /** 存储运行期状态（v0.4）；旧调用方可缺省。 */
+  storage?: () => Promise<StorageStatusDto>;
 }
 
 export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto> {
   const { probe, config, degraded, index, wiki, proposals, recall } = deps;
   return async () => {
-    const [docList, chunks, pageList, pending] = await Promise.all([
+    const [docList, chunks, pageList, pending, storage] = await Promise.all([
       index.listDocuments().catch(() => []),
       index.chunkCount().catch(() => 0),
       wiki.listPages().catch(() => [] as unknown[]),
       proposals.pendingCount().catch(() => 0),
+      deps.storage ? deps.storage().catch(() => undefined) : Promise.resolve(undefined),
     ]);
     const documentCounts: Record<string, number> = {};
     for (const doc of docList) {
@@ -108,6 +111,7 @@ export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto>
       ui: { enabled: ui.enabled, reason: ui.reason },
       knowledgeBases,
       knowledgeBaseConfig: { defaultWrite, recallScope },
+      ...(storage ? { storage } : {}),
     };
   };
 }

@@ -199,6 +199,7 @@ export interface RuntimeCleanupParts {
   worker?: { stop: () => Promise<void> };
   observability?: { dispose: () => Promise<void> };
   errorBook?: { flush: () => Promise<void> };
+  storage?: { dispose: () => void };
   index?: { close: () => void };
   drainTimeoutMs?: number;
 }
@@ -230,6 +231,7 @@ async function runCleanup(parts: RuntimeCleanupParts): Promise<void> {
     await step(logger, "观测运行期", () => parts.observability?.dispose());
   }
   if (parts.errorBook) await step(logger, "错误簿", () => parts.errorBook?.flush());
+  if (parts.storage) await step(logger, "存储运行期", () => parts.storage?.dispose());
   if (parts.index) await step(logger, "证据索引", () => parts.index?.close());
   lifecycle.complete();
 }

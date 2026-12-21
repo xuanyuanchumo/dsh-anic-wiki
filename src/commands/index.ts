@@ -47,6 +47,11 @@ export function registerCommands(ctx: unknown, rt: ToolRuntime, logger?: HostLog
             `host: ${dto.host.caps.available}/${dto.host.caps.total}${dto.host.caps.missing.length ? ` missing=${dto.host.caps.missing.join(",")}` : ""}`,
             `evidence: backend=${dto.evidence.backend} docs=${dto.evidence.documents} chunks=${dto.evidence.chunks}`,
             `wiki: vault=${dto.compilation.vault} pages=${dto.compilation.pages} proposalsPending=${dto.compilation.proposalsPending}`,
+            ...(dto.storage
+              ? [
+                  `storage: mode=${dto.storage.mode} snapshot=${dto.storage.snapshotPolicy} packs=${dto.storage.packs.length}${dto.storage.git ? ` git=${dto.storage.git.initialized ? (dto.storage.git.readOnly ? "readonly" : "ready") : "uninitialized"} remote=${dto.storage.git.remoteEnabled ? dto.storage.git.syncMode : "off"}` : ""}`,
+                ]
+              : []),
             `degraded: ${dto.degraded.length ? dto.degraded.join(",") : "none"}`,
           ].join("\n");
           return { kind: "success", text };

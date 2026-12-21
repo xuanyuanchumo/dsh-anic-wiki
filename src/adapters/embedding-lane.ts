@@ -6,6 +6,7 @@
  */
 import type { VectorLane } from "../contracts/ports";
 import { sha256Hex } from "../core/hash";
+import type { VectorCachePort } from "./vector-cache-sqlite";
 
 export type EmbedText = (text: string) => Promise<number[] | null | undefined>;
 
@@ -25,6 +26,11 @@ export interface EmbeddingVectorLaneOptions {
   maxChunks?: number;
   maxCacheEntries?: number;
   minScore?: number;
+  /** 可选 modelKey（provider/model/dimensions 等摘要）；缺省 default，用于持久化缓存隔离。 */
+  modelKey?: string;
+  /** 可选持久化缓存（derived/vectors.sqlite）；缺省仅内存缓存。 */
+  persist?: VectorCachePort;
+  now?: () => Date;
 }
 
 export function cosineSimilarity(a: number[], b: number[]): number {
@@ -58,11 +64,26 @@ export class EmbeddingVectorLane implements VectorLane {
   private readonly maxChunks: number;
   private readonly maxCacheEntries: number;
   private readonly minScore: number;
+  private modelKey: string;
+  private persist: VectorCachePort | undefined;
+  private readonly now: () => Date;
 
   constructor(private readonly options: EmbeddingVectorLaneOptions) {
     this.maxChunks = options.maxChunks ?? 5000;
     this.maxCacheEntries = Math.max(1, Math.floor(options.maxCacheEntries ?? 5000));
     this.minScore = options.minScore ?? 0;
+    this.modelKey = options.modelKey ?? "default";
+    this.persist = options.persist;
+    this.now = options.now ?? (() => new Date());
+  }
+
+  /** 运行期挂载/替换持久化缓存（例如 derived/vectors.sqlite 打开成功后）。 */
+  attachPersistence(persist: VectorCachePort, modelKey = this.modelKey): void {
+    this.persist = persist;
+    if (modelKey && modelKey !== this.modelKey) {
+      this.cache.clear();
+      this.modelKey = modelKey;
+    }
   }
 
   invalidate(): void {
@@ -94,14 +115,23 @@ export class EmbeddingVectorLane implements VectorLane {
     }
     const hits: Array<{ docId: string; chunkId: number; score: number }> = [];
     for (const chunk of chunks.slice(0, this.maxChunks)) {
-      const key = `${chunk.docId}#${chunk.chunkId}#${sha256Hex(chunk.content)}`;
+      const chunkHash = sha256Hex(chunk.content);
+      const key = `${chunk.docId}#${chunk.chunkId}#${chunkHash}`;
       let vector = this.cache.get(key);
       if (vector) {
         this.cache.delete(key);
         this.cache.set(key, vector);
       } else {
-        vector = await this.embedSafe(chunk.content);
-        if (!vector) continue;
+        const cached = await this.persist?.get(this.modelKey, chunkHash).catch(() => undefined);
+        if (cached && cached.length === queryVector.length && validVector(cached)) {
+          vector = cached;
+        } else {
+          vector = await this.embedSafe(chunk.content);
+          if (!vector) continue;
+          await this.persist
+            ?.put(this.modelKey, chunkHash, vector, this.now().toISOString())
+            .catch(() => undefined);
+        }
         while (this.cache.size >= this.maxCacheEntries) {
           const oldest = this.cache.keys().next().value;
           if (typeof oldest !== "string") break;

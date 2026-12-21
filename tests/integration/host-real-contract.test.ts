@@ -126,8 +126,8 @@ describe("real DSH host contract", () => {
     );
     handles.push(handle);
     const dto = await handle.runtime.status();
-    expect(dto.tools).toEqual({ registered: 10, failed: 0 });
-    expect(fake.tools.size).toBe(10);
+    expect(dto.tools).toEqual({ registered: 11, failed: 0 });
+    expect(fake.tools.size).toBe(11);
     expect(dto.host.caps.missing).toContain("sessionRecords");
     expect(fake.routes[0]?.path).toBe("/api/custom-kb");
     expect(
