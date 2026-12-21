@@ -37,3 +37,47 @@ export interface StorageStatusDto {
   };
   vectorCache?: { entries: number; bytes: number; models: number };
 }
+
+export type StorageSnapshotIssueKindDto = "missing" | "stale";
+export type StoragePackDriftKindDto =
+  | "load_failed"
+  | "version_changed"
+  | "entries_changed"
+  | "not_recorded"
+  | "lock_invalid";
+
+export interface StorageHealthDto {
+  mode: "local" | "git";
+  snapshotPolicy: "portable" | "pages_only";
+  summary: {
+    snapshotMissing: number;
+    snapshotStale: number;
+    packDrift: number;
+    packFailed: number;
+    repoDiverged: boolean;
+    worktreeDirty: boolean;
+  };
+  snapshotIssues: Array<{
+    docId: string;
+    title: string;
+    kind: StorageSnapshotIssueKindDto;
+    detail: string;
+  }>;
+  packDrift: Array<{
+    packId: string;
+    version?: string;
+    kind: StoragePackDriftKindDto;
+    detail: string;
+  }>;
+  repo: {
+    initialized: boolean;
+    readOnly: boolean;
+    remoteEnabled: boolean;
+    branch: string | null;
+    dirty: boolean;
+    ahead: number;
+    behind: number;
+    diverged: boolean;
+    detail: string;
+  } | null;
+}

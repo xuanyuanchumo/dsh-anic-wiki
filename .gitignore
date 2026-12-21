@@ -1,6 +1,7 @@
 node_modules/
 coverage/
 *.tgz
+build/packs/
 *.log
 .anic-wiki/
 .DS_Store

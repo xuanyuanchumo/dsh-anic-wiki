@@ -13,6 +13,7 @@ import type {
   HealthMissingApplicabilityDto,
   HealthStaleDto,
 } from "../../shared/dto";
+import { StorageHealthSection } from "./StorageHealthSection";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import {
   HEALTH_BASELINE_LABELS as BASELINE_STATE_LABELS,
@@ -350,6 +351,7 @@ export function HealthPanel(props: HealthPanelProps) {
             健康巡检仅只读报告，不自动修改页面；冲突裁决与内容更新仍需经编译提案与宿主人工审批。
           </div>
           <BaselineSection drift={drift} onOpenKb={onOpenKb} />
+          {health.storage ? <StorageHealthSection storage={health.storage} /> : null}
           <section className={hp.section} aria-label="冲突候选">
             <div className={hp.sectionHead}>
               <h3 className={hp.sectionTitle}>冲突候选（{health.conflictCandidates.length}）</h3>

@@ -18,6 +18,15 @@ import { GitRepository, type GitCommitResult, type GitSyncResult } from "../adap
 import { SqliteVectorCache } from "../adapters/vector-cache-sqlite";
 import { FileGuard } from "../stores/file-guard";
 import type { HostLogger } from "./ctx-get";
+import { createStorageBackup, type BackupResult } from "./storage-backup";
+import {
+  migrateStorage,
+  type MigratePreview,
+  type MigrateRequest,
+  type MigrateResult,
+} from "./storage-migrate";
+import { buildStorageHealth } from "./storage-health-runtime";
+import type { StorageHealthDto } from "../shared/storage-dto";
 import {
   prepareStorageDirs,
   resolvePaths,
@@ -53,6 +62,9 @@ export interface StorageController {
   rebuild(): Promise<SnapshotRebuildStats>;
   commit(message?: string): Promise<GitCommitResult>;
   sync(): Promise<GitSyncResult>;
+  backup(): Promise<BackupResult>;
+  migrate(request: MigrateRequest): Promise<MigratePreview | MigrateResult>;
+  health(): Promise<StorageHealthDto>;
   onProposalCommitted(proposal: ProposalRecord): Promise<void>;
   status(): Promise<StorageRuntimeStatus>;
   degraded(): string[];
@@ -349,6 +361,29 @@ export async function createStorageRuntime(
           : {}),
         ...(cacheStats ? { vectorCache: cacheStats } : {}),
       };
+    },
+    backup() {
+      return createStorageBackup({
+        paths,
+        guard,
+        now,
+        mode: paths.mode === "git" && git ? "git" : "local",
+        snapshotPolicy,
+      });
+    },
+    migrate(request) {
+      return migrateStorage({ paths, guard, cwd, request });
+    },
+    async health() {
+      const gitStatus = git ? await git.status() : undefined;
+      return buildStorageHealth({
+        paths,
+        guard,
+        mode: paths.mode === "git" && git ? "git" : "local",
+        snapshotPolicy,
+        packs: lastPacks,
+        ...(gitStatus ? { gitStatus } : {}),
+      });
     },
     degraded() {
       return Array.from(dynamic);

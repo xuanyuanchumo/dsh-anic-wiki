@@ -84,6 +84,60 @@ export function StatusPanel(props: StatusPanelProps) {
       ) : null}
       {!status && loading ? <div className={styles.empty}>加载状态中…</div> : null}
       {!status && !loading && !err ? <div className={styles.empty}>暂无状态数据。</div> : null}
+      {status?.storage ? (
+        <section className={kbStyles.kbSection} aria-label="存储与知识包">
+          <div className={kbStyles.sectionHead}>
+            <h3 className={kbStyles.sectionTitle}>存储与知识包</h3>
+            <span className={styles.subtle}>
+              {status.storage.mode === "git" ? "本地 git" : "本地目录"} · 快照策略{" "}
+              {status.storage.snapshotPolicy}
+            </span>
+          </div>
+          <div className={kbStyles.kbConfigBar} data-storage-mode={status.storage.mode}>
+            <span>
+              git：
+              <strong>
+                {status.storage.git
+                  ? status.storage.git.initialized
+                    ? status.storage.git.readOnly
+                      ? "只读降级"
+                      : `已启用（${status.storage.git.syncMode}）`
+                    : "未初始化"
+                  : "未启用"}
+              </strong>
+            </span>
+            {status.storage.vectorCache ? (
+              <>
+                <span className={kbStyles.kbConfigDivider} aria-hidden="true">
+                  /
+                </span>
+                <span>
+                  向量缓存：
+                  <strong>{status.storage.vectorCache.entries} 条</strong>
+                </span>
+              </>
+            ) : null}
+          </div>
+          {status.storage.packs.length === 0 ? (
+            <div className={styles.subtle}>未配置外部知识包。</div>
+          ) : (
+            <div className={kbStyles.kbFlags}>
+              {status.storage.packs.map((pack) => (
+                <span
+                  key={pack.id}
+                  className={`${kbStyles.kbFlag}${pack.ok ? "" : ` ${kbStyles.kbFlagPrimary}`}`}
+                  data-pack-id={pack.id}
+                  data-pack-ok={pack.ok ? "1" : "0"}
+                >
+                  {pack.id}
+                  {pack.version ? ` ${pack.version}` : ""} ·{" "}
+                  {pack.ok ? `正常 ${pack.entries} 篇` : `失败（${pack.reason ?? "未知"}）`}
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
       <section className={kbStyles.kbSection} aria-label="知识库分型">
         <div className={kbStyles.sectionHead}>
           <h3 className={kbStyles.sectionTitle}>知识库分型</h3>

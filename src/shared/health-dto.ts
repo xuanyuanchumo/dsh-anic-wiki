@@ -3,6 +3,7 @@
  * 边界：纯类型，无运行时依赖；不下发完整基线哈希、文档路径或正文。
  */
 import type { PageTypeDto } from "./page-types";
+import type { StorageHealthDto } from "./storage-dto";
 
 export type HealthConflictKindDto = "version_variant" | "duplicate_topic";
 export type HealthStaleReasonDto = "valid_until_expired" | "inactive_long";
@@ -52,5 +53,7 @@ export interface HealthOverviewDto {
   missingApplicability: HealthMissingApplicabilityDto[];
   staleCandidates: HealthStaleDto[];
   baselineDrift: HealthBaselineDriftDto | null;
+  /** 存储体检扩展项（v0.5.0，可选）：旧 Host 可缺省。 */
+  storage?: StorageHealthDto;
   degraded: string[];
 }

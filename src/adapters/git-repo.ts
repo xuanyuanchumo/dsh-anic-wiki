@@ -10,6 +10,7 @@ import path from "node:path";
 import { DomainError } from "../contracts/errors";
 import {
   AW_REPO_SCHEMA_VERSION,
+  PLUGIN_VERSION,
   STORAGE_REPO_KIND,
   PACK_SCHEMA_VERSION,
 } from "../contracts/constants";
@@ -97,7 +98,7 @@ export class GitRepository {
     const manifest: RepoManifest = {
       schemaVersion: AW_REPO_SCHEMA_VERSION,
       repoKind: STORAGE_REPO_KIND,
-      createdBy: "dsh-anic-wiki@0.4.0",
+      createdBy: `dsh-anic-wiki@${PLUGIN_VERSION}`,
       snapshotPolicy: this.options.snapshotPolicy,
       packsLock: "packs.lock.json",
     };

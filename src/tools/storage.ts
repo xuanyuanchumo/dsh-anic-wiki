@@ -11,38 +11,62 @@ import { makeTool, type ToolRuntime } from "./types";
 import { guarded } from "./validate";
 
 interface StorageArgs {
-  action: "status" | "import-packs" | "rebuild" | "commit" | "sync";
+  action: "status" | "import-packs" | "rebuild" | "commit" | "sync" | "backup" | "migrate";
   message?: string;
+  targetRoot?: string;
+  targetMode?: "local" | "git";
+  confirm?: boolean;
+  planToken?: string;
 }
+
+const ACTIONS = new Set([
+  "status",
+  "import-packs",
+  "rebuild",
+  "commit",
+  "sync",
+  "backup",
+  "migrate",
+]);
 
 function parseArgs(args: unknown): StorageArgs {
   const raw = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
   const action = raw.action;
-  if (
-    action !== "status" &&
-    action !== "import-packs" &&
-    action !== "rebuild" &&
-    action !== "commit" &&
-    action !== "sync"
-  ) {
+  if (typeof action !== "string" || !ACTIONS.has(action)) {
     throw new DomainError(
       "AW_BAD_REQUEST",
-      "action 必须为 status/import-packs/rebuild/commit/sync",
+      "action 必须为 status/import-packs/rebuild/commit/sync/backup/migrate",
       "检查参数后重试",
     );
   }
+  const parsed: StorageArgs = { action: action as StorageArgs["action"] };
   const message = typeof raw.message === "string" ? raw.message.trim().slice(0, 200) : undefined;
-  return message ? { action, message } : { action };
+  if (message) parsed.message = message;
+  if (typeof raw.targetRoot === "string" && raw.targetRoot.trim() !== "") {
+    parsed.targetRoot = raw.targetRoot.trim().slice(0, 1024);
+  }
+  if (raw.targetMode !== undefined) {
+    if (raw.targetMode !== "local" && raw.targetMode !== "git") {
+      throw new DomainError("AW_BAD_REQUEST", "targetMode 仅支持 local 或 git", "检查迁移参数");
+    }
+    parsed.targetMode = raw.targetMode;
+  }
+  if (typeof raw.confirm === "boolean") parsed.confirm = raw.confirm;
+  if (typeof raw.planToken === "string" && raw.planToken.trim() !== "") {
+    parsed.planToken = raw.planToken.trim().slice(0, 64);
+  }
+  return parsed;
 }
 
 export function createStorageTool(rt: ToolRuntime) {
   return makeTool(
     "awiki_storage",
-    "维护 anic-wiki 知识存储：查询存储/知识包/git 同步状态，导入知识包，由证据快照重建索引，或手动提交/同步本地 git 仓库。",
+    "维护 anic-wiki 知识存储：查询存储/知识包/git 同步状态，导入知识包，由证据快照重建索引，手动提交/同步本地 git 仓库，导出备份归档，或按预览-确认向导迁移到新数据根。",
     STORAGE_SCHEMA,
     (args) =>
       guarded(async () => {
-        const { action, message } = parseArgs(args);
+        const parsed = parseArgs(args);
+        const { action, message } = parsed;
         if (action === "status") {
           const status = await rt.storage.status();
           const packs = status.packs.length
@@ -70,6 +94,25 @@ export function createStorageTool(rt: ToolRuntime) {
           const text = result.committed
             ? `已提交到本地知识仓库：${result.hash ?? "已提交"}。`
             : "没有需要提交的知识变更（或未启用 git 模式）。";
+          return okEnvelope(text, result, false);
+        }
+        if (action === "backup") {
+          const result = await rt.storage.backup();
+          const text = `备份完成：${result.file}（${result.fileCount} 个文件，${result.bytes} 字节，SHA-256 ${result.sha256.slice(0, 12)}…）。`;
+          return okEnvelope(text, result, false);
+        }
+        if (action === "migrate") {
+          const result = await rt.storage.migrate({
+            ...(parsed.targetRoot !== undefined ? { targetRoot: parsed.targetRoot } : {}),
+            ...(parsed.targetMode !== undefined ? { targetMode: parsed.targetMode } : {}),
+            ...(parsed.confirm !== undefined ? { confirm: parsed.confirm } : {}),
+            ...(parsed.planToken !== undefined ? { planToken: parsed.planToken } : {}),
+          });
+          if ("preview" in result) {
+            const text = `迁移预览：${result.fileCount} 个受管文件（页面 ${result.counts.pages}、快照 ${result.counts.snapshots}、raw ${result.counts.raw}、协议 ${result.counts.other}，共 ${result.totalBytes} 字节），目标模式 ${result.targetMode}；携带 planToken 且 confirm=true 后执行，旧目录保留。`;
+            return okEnvelope(text, result, false);
+          }
+          const text = `迁移完成：已复制并校验 ${result.verified}/${result.files} 个文件到目标知识根；旧数据根保留；请更新 storage.dataRoot（及 storage.mode）后重载插件。`;
           return okEnvelope(text, result, false);
         }
         const sync = await rt.storage.sync();

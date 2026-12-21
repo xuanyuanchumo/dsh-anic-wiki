@@ -472,6 +472,7 @@ function normalizeStorageConfig(raw, degraded) {
 	};
 }
 // src/contracts/constants.ts
+const PLUGIN_VERSION$1 = "0.5.0";
 const ROUTE_PREFIX = "/api/anic-wiki";
 const HOME_ENV = "ANIC_WIKI_HOME";
 const CHUNK_MAX_CHARS = 1200;
@@ -507,6 +508,7 @@ const ERRORBOOK_DIR = ".errorbook";
 const STORAGE_REPO_KIND = "anic-wiki-knowledge";
 const PACK_MAX_BYTES = 33554432;
 const PACK_ENTRY_MAX_BYTES = 1048576;
+const STORAGE_HEALTH_MAX_SCAN = 2e3;
 // src/shared/document-source.ts
 const DOCUMENT_SOURCE_TYPES = [
 	"file",
@@ -6961,7 +6963,7 @@ function probeHost(ctx) {
 * 质量属性：SEC-04、REL-03、REL-06、MNT-02。
 */
 const DEFAULT_READ_MAX_BYTES = 16777216;
-function denied(message) {
+function denied$1(message) {
 	return new DomainError("AW_PATH_DENIED", message, "改用允许目录内的普通文件");
 }
 var FileGuard = class {
@@ -6990,16 +6992,16 @@ var FileGuard = class {
 		} catch {
 			throw new DomainError("AW_NOT_FOUND", "文件不存在或不可读", "检查路径后重试");
 		}
-		if (lst.isSymbolicLink()) throw denied("拒绝读取符号链接");
+		if (lst.isSymbolicLink()) throw denied$1("拒绝读取符号链接");
 		let realPath;
 		try {
 			realPath = await promises.realpath(candidate);
 		} catch {
 			throw new DomainError("AW_NOT_FOUND", "文件不存在或不可读", "检查路径后重试");
 		}
-		if (!this.roots.some((root) => this.isInside(realPath, root))) throw denied("路径超出允许目录");
+		if (!this.roots.some((root) => this.isInside(realPath, root))) throw denied$1("路径超出允许目录");
 		const stat = await promises.stat(realPath);
-		if (!stat.isFile()) throw denied("不是普通文件");
+		if (!stat.isFile()) throw denied$1("不是普通文件");
 		if (stat.size > options.maxBytes) throw new DomainError("AW_IMPORT_TOO_LARGE", `文件超过 ${options.maxBytes} 字节上限`, "拆分文件或使用后台任务");
 		return {
 			realPath,
@@ -7008,24 +7010,24 @@ var FileGuard = class {
 	}
 	/** 校验 pageId 仅允许 kebab-case 且禁止路径穿越。 */
 	resolvePagePath(vaultDir, pageId) {
-		if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) throw denied("页面 ID 非法");
+		if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) throw denied$1("页面 ID 非法");
 		const target = path.resolve(vaultDir, `${pageId}.md`);
-		if (!this.isInside(target, path.resolve(vaultDir))) throw denied("页面路径越界");
+		if (!this.isInside(target, path.resolve(vaultDir))) throw denied$1("页面路径越界");
 		return target;
 	}
 	/** 逐段 lstat 校验根内路径：拒绝符号链接、非目录中间段与类型不符；缺失可按需放行。 */
 	async assertSafePath(target, kind, allowMissing) {
 		const abs = path.resolve(target);
 		const root = this.roots.find((r) => this.isInside(abs, r));
-		if (!root) throw denied("路径超出允许目录");
+		if (!root) throw denied$1("路径超出允许目录");
 		const rel = path.relative(root, abs);
 		const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
 		if (segs.length === 0) {
-			if (kind === "file") throw denied("不是普通文件");
+			if (kind === "file") throw denied$1("不是普通文件");
 			try {
 				const st = await promises.lstat(abs);
-				if (st.isSymbolicLink()) throw denied("拒绝符号链接");
-				if (!st.isDirectory()) throw denied("不是目录");
+				if (st.isSymbolicLink()) throw denied$1("拒绝符号链接");
+				if (!st.isDirectory()) throw denied$1("不是目录");
 			} catch (err) {
 				if (err.code === "ENOENT") {
 					if (allowMissing) return "missing";
@@ -7040,7 +7042,7 @@ var FileGuard = class {
 				if (err.code === "ENOENT" && allowMissing) return "missing";
 				throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
 			}
-			if (!this.roots.some((r) => this.isInside(realRoot, r))) throw denied("路径超出允许目录");
+			if (!this.roots.some((r) => this.isInside(realRoot, r))) throw denied$1("路径超出允许目录");
 			return "exists";
 		}
 		let cur = root;
@@ -7056,11 +7058,11 @@ var FileGuard = class {
 				}
 				throw err;
 			}
-			if (st.isSymbolicLink()) throw denied("拒绝符号链接");
+			if (st.isSymbolicLink()) throw denied$1("拒绝符号链接");
 			if (!(i === segs.length - 1)) {
-				if (!st.isDirectory()) throw denied("路径包含非目录组件");
-			} else if (kind === "file" && !st.isFile()) throw denied("不是普通文件");
-			else if (kind === "dir" && !st.isDirectory()) throw denied("不是目录");
+				if (!st.isDirectory()) throw denied$1("路径包含非目录组件");
+			} else if (kind === "file" && !st.isFile()) throw denied$1("不是普通文件");
+			else if (kind === "dir" && !st.isDirectory()) throw denied$1("不是目录");
 		}
 		let real;
 		try {
@@ -7069,7 +7071,7 @@ var FileGuard = class {
 			if (err.code === "ENOENT" && allowMissing) return "missing";
 			throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
 		}
-		if (!this.roots.some((r) => this.isInside(real, r))) throw denied("路径超出允许目录");
+		if (!this.roots.some((r) => this.isInside(real, r))) throw denied$1("路径超出允许目录");
 		return "exists";
 	}
 	async ensureDir(dir) {
@@ -7089,15 +7091,15 @@ var FileGuard = class {
 		} catch (err) {
 			if (err.code === "ENOENT") return void 0;
 			const code = err.code;
-			if (code === "ELOOP" || code === "EISDIR") throw denied("拒绝符号链接或目录");
+			if (code === "ELOOP" || code === "EISDIR") throw denied$1("拒绝符号链接或目录");
 			throw err;
 		}
 		try {
 			const st = await handle.stat();
-			if (!st.isFile()) throw denied("不是普通文件");
-			if (st.size > maxBytes) throw denied(`文件超过 ${maxBytes} 字节安全读取上限`);
+			if (!st.isFile()) throw denied$1("不是普通文件");
+			if (st.size > maxBytes) throw denied$1(`文件超过 ${maxBytes} 字节安全读取上限`);
 			const text = await handle.readFile({ encoding: "utf8" });
-			if (Buffer.byteLength(text, "utf8") > maxBytes) throw denied("文件超过安全读取上限");
+			if (Buffer.byteLength(text, "utf8") > maxBytes) throw denied$1("文件超过安全读取上限");
 			return text;
 		} finally {
 			await handle.close().catch(() => void 0);
@@ -10632,7 +10634,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.4.0";
+const PLUGIN_VERSION = "0.5.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -11660,6 +11662,7 @@ function buildHealthOverview(input) {
 			affectedPageIds: drift.affectedPageIds.slice(0, MAX_HEALTH_ITEMS).map((id) => clipText(id, 64)).filter(Boolean),
 			detail: clipText(drift.detail, 260)
 		} : null,
+		...input.storage ? { storage: input.storage } : {},
 		degraded: Array.from(new Set(input.degraded ?? []))
 	};
 }
@@ -11675,11 +11678,18 @@ async function loadHealthOverview(deps, kbId) {
 	} catch {
 		baseline = void 0;
 	}
+	let storage;
+	if (deps.probeStorage) try {
+		storage = await deps.probeStorage();
+	} catch {
+		storage = void 0;
+	}
 	return buildHealthOverview({
 		pages: await deps.listPages(),
 		...kbId ? { kbId } : {},
 		now: deps.now,
 		...baseline ? { baseline } : {},
+		...storage ? { storage } : {},
 		degraded: deps.degraded()
 	});
 }
@@ -12215,7 +12225,7 @@ var GitRepository = class {
 		const manifest = {
 			schemaVersion: 1,
 			repoKind: STORAGE_REPO_KIND,
-			createdBy: "dsh-anic-wiki@0.4.0",
+			createdBy: `dsh-anic-wiki@${PLUGIN_VERSION$1}`,
 			snapshotPolicy: this.options.snapshotPolicy,
 			packsLock: "packs.lock.json"
 		};
@@ -12565,6 +12575,903 @@ var SqliteVectorCache = class {
 		}
 	}
 };
+// src/host/backup-tar.ts
+/**
+* 确定性 tar.gz 归档写入：用于知识备份包，USTAR 头部、排序条目、固定 mtime 与权限。
+* 职责：把受控相对路径与字节内容编码为 gzip 压缩 tar；不读取外部路径、不执行命令。
+* 边界：仅允许规范相对路径；单条目与总大小沿用备份上限；不输出绝对路径。
+* 失败模式：路径非法或超限抛 AW_STORAGE_QUOTA / AW_PATH_DENIED。
+* 质量属性：FR-47、SEC-02、REL-05。
+*/
+const BLOCK = 512;
+function safeTarPath(raw) {
+	if (!raw || raw.startsWith("/") || raw.includes("\\") || raw.includes("\0")) throw new DomainError("AW_PATH_DENIED", "归档条目路径非法", "仅允许规范相对路径");
+	const parts = raw.split("/").filter((seg) => seg.length > 0);
+	if (parts.length === 0 || parts.some((seg) => seg === "." || seg === "..")) throw new DomainError("AW_PATH_DENIED", "归档条目路径包含穿越片段", "检查归档条目路径");
+	return parts.join("/");
+}
+function writeText(buf, offset, len, text) {
+	buf.write(text.slice(0, len), offset, len, "utf8");
+}
+function writeOctal(buf, offset, len, value) {
+	const octal = Math.max(0, Math.floor(value)).toString(8);
+	if (octal.length > len - 1) throw new DomainError("AW_STORAGE_QUOTA", "归档条目大小超出 tar 字段上限", "拆分备份内容");
+	writeText(buf, offset, len, `${octal.padStart(len - 1, "0")}\0`);
+}
+function splitName(rel) {
+	if (rel.length <= 100) return {
+		name: rel,
+		prefix: ""
+	};
+	const cut = rel.lastIndexOf("/", rel.length - 1);
+	if (cut <= 0) throw new DomainError("AW_PATH_DENIED", "归档条目路径过长", "缩短目录或文件名");
+	const prefix = rel.slice(0, cut);
+	const name = rel.slice(cut + 1);
+	if (prefix.length > 155 || name.length > 100) throw new DomainError("AW_PATH_DENIED", "归档条目路径过长", "缩短目录或文件名");
+	return {
+		name,
+		prefix
+	};
+}
+function headerFor(entry, mtimeSeconds) {
+	const { name, prefix } = splitName(safeTarPath(entry.path));
+	const header = Buffer.alloc(BLOCK, 0);
+	writeText(header, 0, 100, name);
+	writeOctal(header, 100, 8, 420);
+	writeOctal(header, 108, 8, 0);
+	writeOctal(header, 116, 8, 0);
+	writeOctal(header, 124, 12, entry.data.byteLength);
+	writeOctal(header, 136, 12, Math.max(0, Math.floor(mtimeSeconds)));
+	header.fill(32, 148, 156);
+	header[156] = 48;
+	writeText(header, 257, 6, "ustar");
+	writeText(header, 263, 2, "00");
+	writeText(header, 345, 155, prefix);
+	let checksum = 0;
+	for (const byte of header) checksum += byte;
+	writeText(header, 148, 8, `${checksum.toString(8).padStart(6, "0")}\0 `);
+	return header;
+}
+/** 生成确定性 tar.gz：条目按路径排序，mtime 固定，重复输入产生相同字节。 */
+function buildTarGz(entries, mtimeSeconds = 0) {
+	if (entries.length > 5001) throw new DomainError("AW_STORAGE_QUOTA", "归档条目数量超过上限", "拆分备份内容");
+	const sorted = [...entries].sort((a, b) => a.path.localeCompare(b.path));
+	const seen = /* @__PURE__ */ new Set();
+	const chunks = [];
+	let total = 0;
+	for (const entry of sorted) {
+		const rel = safeTarPath(entry.path);
+		if (seen.has(rel)) throw new DomainError("AW_BAD_REQUEST", "归档包含重复路径", "检查归档条目");
+		seen.add(rel);
+		total += entry.data.byteLength;
+		if (total > 0x8000000) throw new DomainError("AW_STORAGE_QUOTA", "备份内容超过 128 MiB 上限", "清理体积后重试");
+		const data = Buffer.from(entry.data);
+		chunks.push(headerFor(entry, mtimeSeconds));
+		chunks.push(data);
+		const pad = (BLOCK - data.byteLength % BLOCK) % BLOCK;
+		if (pad > 0) chunks.push(Buffer.alloc(pad, 0));
+	}
+	chunks.push(Buffer.alloc(BLOCK * 2, 0));
+	return zlib.gzipSync(Buffer.concat(chunks), { level: 9 });
+}
+// src/host/storage-assets.ts
+/**
+* 受管知识资产枚举：页面、证据快照、raw 元数据、知识包锁与仓库协议清单。
+* 职责：为备份与迁移提供确定性文件清单（相对路径 + 字节 + 哈希），不触碰派生库/队列/隐藏治理目录。
+* 边界：仅读取 guard 允许根内普通文件；拒绝符号链接；跳过隐藏目录与其他非受管文件。
+* 失败模式：路径越界/符号链接抛 AW_PATH_DENIED；条目或总量超限抛 AW_STORAGE_QUOTA。
+* 质量属性：FR-47、FR-48、SEC-02、REL-05。
+*/
+const MAX_DEPTH = 8;
+const ROOT_FILES = [{
+	name: "packs.lock.json",
+	kind: "lock"
+}, {
+	name: "anic-wiki-repo.json",
+	kind: "manifest"
+}];
+function denied(message, fix) {
+	return new DomainError("AW_PATH_DENIED", message, fix);
+}
+function toPosix(rel) {
+	return rel.split(path.sep).join("/");
+}
+function kindFor(rel) {
+	if (rel.startsWith("sources/") && rel.endsWith(".md")) return "snapshot";
+	if (rel.startsWith("vault/sources/") && rel.endsWith(".md")) return "snapshot";
+	if (rel.startsWith("raw/") && rel.endsWith(".json")) return "raw";
+	if (rel.startsWith("vault/") && rel.endsWith(".md")) return "page";
+}
+async function readAsset(guard, abs, rel, kind) {
+	let resolved;
+	try {
+		resolved = await guard.resolveReadable(abs, { maxBytes: MAX_SOURCE_BYTES });
+	} catch (err) {
+		if (err instanceof DomainError && err.code === "AW_PATH_DENIED") throw denied("受管知识目录包含符号链接或非普通文件", "移除符号链接后重新执行备份或迁移");
+		throw err;
+	}
+	const data = await promises.readFile(resolved.realPath);
+	return {
+		rel,
+		kind,
+		bytes: data.byteLength,
+		sha256: sha256Hex(data),
+		data
+	};
+}
+async function walk(guard, baseDir, relPrefix, depth, out, limits) {
+	if (depth > MAX_DEPTH) throw new DomainError("AW_STORAGE_QUOTA", "受管目录层级过深", "整理知识目录结构后重试");
+	const entries = await guard.listDir(baseDir);
+	for (const name of entries.sort()) {
+		if (name.startsWith(".")) continue;
+		const abs = path.join(baseDir, name);
+		const rel = toPosix(path.join(relPrefix, name));
+		let lstat;
+		try {
+			lstat = await promises.lstat(abs);
+		} catch {
+			continue;
+		}
+		if (lstat.isSymbolicLink()) throw denied("受管知识目录包含符号链接", "移除符号链接后重新执行备份或迁移");
+		if (lstat.isDirectory()) {
+			await walk(guard, abs, rel, depth + 1, out, limits);
+			continue;
+		}
+		if (!lstat.isFile()) continue;
+		const kind = kindFor(rel);
+		if (!kind) continue;
+		if (out.length >= 5e3) throw new DomainError("AW_STORAGE_QUOTA", "受管知识文件数量超过备份上限", "清理冗余文件后重试");
+		const asset = await readAsset(guard, abs, rel, kind);
+		limits.totalBytes += asset.bytes;
+		if (limits.totalBytes > 0x8000000) throw new DomainError("AW_STORAGE_QUOTA", "受管知识总量超过备份上限", "清理冗余文件后重试");
+		out.push(asset);
+	}
+}
+/** 枚举受管知识资产；页面/快照/raw 总量与文件数受备份上限约束。 */
+async function collectManagedAssets(deps) {
+	const { paths, guard } = deps;
+	const assets = [];
+	const limits = { totalBytes: 0 };
+	const roots = [
+		[paths.vaultDir, "vault"],
+		[paths.sourcesDir, "sources"],
+		[paths.rawDir, "raw"]
+	];
+	for (const [dir, prefix] of roots) await walk(guard, dir, prefix, 0, assets, limits);
+	for (const rootFile of ROOT_FILES) {
+		const abs = path.join(paths.knowledgeRoot, rootFile.name);
+		let stat;
+		try {
+			stat = await promises.lstat(abs);
+		} catch {
+			continue;
+		}
+		if (stat.isSymbolicLink()) throw denied("知识根协议文件是符号链接", "移除符号链接后重新执行备份或迁移");
+		if (!stat.isFile()) continue;
+		if (assets.length >= 5e3) throw new DomainError("AW_STORAGE_QUOTA", "受管知识文件数量超过备份上限", "清理冗余文件后重试");
+		const asset = await readAsset(guard, abs, rootFile.name, rootFile.kind);
+		limits.totalBytes += asset.bytes;
+		if (limits.totalBytes > 0x8000000) throw new DomainError("AW_STORAGE_QUOTA", "受管知识总量超过备份上限", "清理冗余文件后重试");
+		assets.push(asset);
+	}
+	assets.sort((a, b) => a.rel.localeCompare(b.rel));
+	const counts = {
+		pages: 0,
+		snapshots: 0,
+		raw: 0,
+		other: 0
+	};
+	for (const asset of assets) if (asset.kind === "page") counts.pages += 1;
+	else if (asset.kind === "snapshot") counts.snapshots += 1;
+	else if (asset.kind === "raw") counts.raw += 1;
+	else counts.other += 1;
+	return {
+		assets,
+		totalBytes: limits.totalBytes,
+		counts
+	};
+}
+// src/host/storage-backup.ts
+/**
+* 知识备份导出：把页面、证据快照、raw 元数据与协议清单打成确定性 tar.gz，并写入清单索引。
+* 职责：显式备份动作；生成 backups/anic-wiki-backup-<时间>.tar.gz；返回相对路径与哈希。
+* 边界：不包含 derived 派生库、向量缓存、队列、隐藏治理目录、绝对路径或凭据；不删除旧备份。
+* 失败模式：超限抛 AW_STORAGE_QUOTA；写入/编码失败抛 AW_DEGRADED；不触碰源文件。
+* 质量属性：FR-47、REL-05、SEC-02、SEC-03。
+*/
+function stampFor(date) {
+	return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+async function pickBackupName(guard, backupsDir, base) {
+	for (let i = 0; i < 20; i += 1) {
+		const name = i === 0 ? `${base}.tar.gz` : `${base}-${i + 1}.tar.gz`;
+		try {
+			await promises.lstat(path.join(backupsDir, name));
+		} catch {
+			return name;
+		}
+	}
+	throw new DomainError("AW_STORAGE_QUOTA", "同时间戳备份数量过多", "稍后重试或清理旧备份");
+}
+/** 生成备份归档；只读源知识资产，写入 <dataRoot>/backups。 */
+async function createStorageBackup(input) {
+	const { paths, guard } = input;
+	const createdAtDate = input.now();
+	const createdAt = createdAtDate.toISOString();
+	const assetSet = await collectManagedAssets({
+		paths,
+		guard
+	});
+	const files = assetSet.assets.map((asset) => ({
+		path: asset.rel,
+		kind: asset.kind,
+		sha256: asset.sha256,
+		bytes: asset.bytes
+	}));
+	const manifest = {
+		schemaVersion: 1,
+		kind: "anic-wiki-backup",
+		createdAt,
+		mode: input.mode,
+		snapshotPolicy: input.snapshotPolicy,
+		counts: {
+			files: assetSet.assets.length,
+			bytes: assetSet.totalBytes,
+			pages: assetSet.counts.pages,
+			snapshots: assetSet.counts.snapshots,
+			raw: assetSet.counts.raw,
+			other: assetSet.counts.other
+		},
+		files
+	};
+	const entries = [{
+		path: "manifest.json",
+		data: Buffer.from(`${canonicalJson(manifest)}\n`, "utf8")
+	}, ...assetSet.assets.map((asset) => ({
+		path: `files/${asset.rel}`,
+		data: asset.data
+	}))];
+	let archive;
+	try {
+		archive = buildTarGz(entries, Math.floor(createdAtDate.getTime() / 1e3));
+	} catch (err) {
+		throw asDomainError(err);
+	}
+	const backupsDir = path.join(paths.dataRoot, "backups");
+	try {
+		await guard.ensureDir(backupsDir);
+		const name = await pickBackupName(guard, backupsDir, `anic-wiki-backup-${stampFor(createdAtDate)}`);
+		await guard.atomicWrite(path.join(backupsDir, name), archive, { maxBytes: 0x8100000 });
+		return {
+			file: `backups/${name}`,
+			createdAt,
+			bytes: archive.byteLength,
+			sha256: sha256Hex(archive),
+			fileCount: assetSet.assets.length,
+			totalBytes: assetSet.totalBytes,
+			counts: { ...assetSet.counts }
+		};
+	} catch (err) {
+		if (err instanceof DomainError) throw err;
+		throw new DomainError("AW_DEGRADED", "备份归档写入失败", "检查数据根 backups 目录权限与磁盘空间后重试");
+	}
+}
+// src/host/storage-migrate.ts
+/**
+* 知识存储迁移向导：预览 → 确认（planToken）→ 复制受管资产 → 逐文件哈希校验；保留旧目录。
+* 职责：支持 local/git 目标数据根迁移；不复制派生库、缓存、队列、观测与 .git 历史。
+* 边界：目标必须在授权根内、不得与现有根重叠、必须不存在或为空目录；失败只清理本次新建内容。
+* 失败模式：token 过期/目标冲突抛 AW_STORAGE_REPO_CONFLICT；越权抛 AW_PATH_DENIED；校验失败抛 AW_DEGRADED。
+* 质量属性：FR-48、REL-05、SEC-02、SEC-03。
+*/
+function conflict(message, fix) {
+	return new DomainError("AW_STORAGE_REPO_CONFLICT", message, fix);
+}
+function parseTargetMode(raw, fallback) {
+	if (raw === void 0 || raw === null || raw === "") return fallback;
+	if (raw === "local" || raw === "git") return raw;
+	throw new DomainError("AW_BAD_REQUEST", "targetMode 仅支持 local 或 git", "检查迁移参数");
+}
+function parseTargetRoot(raw, cwd) {
+	if (typeof raw !== "string" || raw.trim() === "" || raw.length > 1024 || raw.includes("\0")) throw new DomainError("AW_BAD_REQUEST", "migrate 需要合法的 targetRoot", "传入目标数据根目录");
+	const resolved = path.resolve(cwd, raw.trim());
+	if (!path.isAbsolute(resolved)) throw new DomainError("AW_PATH_DENIED", "目标路径必须是绝对路径或相对工作区的路径", "检查 targetRoot");
+	return resolved;
+}
+function overlaps(guard, a, b) {
+	return guard.isInside(a, b) || guard.isInside(b, a);
+}
+async function assertTargetEmpty(targetRoot) {
+	try {
+		const stat = await promises.lstat(targetRoot);
+		if (stat.isSymbolicLink() || !stat.isDirectory()) throw conflict("目标数据根不是普通目录", "选择新的空目录作为迁移目标");
+		if ((await promises.readdir(targetRoot)).length > 0) throw conflict("目标数据根非空，拒绝覆盖", "选择不存在或空目录作为迁移目标");
+		return true;
+	} catch (err) {
+		if (err instanceof DomainError) throw err;
+		if (err.code === "ENOENT") return false;
+		throw err;
+	}
+}
+async function cleanupPartial(input) {
+	for (const file of [...input.written].reverse()) await input.guard.remove(file).catch(() => void 0);
+	const dirs = [...input.dirs].sort((a, b) => b.length - a.length);
+	for (const dir of dirs) {
+		if (dir === input.targetRoot) continue;
+		await promises.rmdir(dir).catch(() => void 0);
+	}
+	if (!input.targetExisted) await input.guard.removeDir(input.targetRoot).catch(() => void 0);
+}
+/** 执行迁移预览或确认复制；旧数据根与旧知识根始终保留。 */
+async function migrateStorage(input) {
+	const { paths, guard, cwd, request } = input;
+	const targetMode = parseTargetMode(request.targetMode, paths.mode);
+	const targetRoot = parseTargetRoot(request.targetRoot, cwd);
+	const targetKnowledgeRoot = targetMode === "git" ? path.join(targetRoot, "knowledge") : targetRoot;
+	const currentRoots = [
+		paths.dataRoot,
+		paths.knowledgeRoot,
+		paths.derivedDir
+	];
+	for (const current of currentRoots) if (overlaps(guard, targetRoot, current) || overlaps(guard, targetKnowledgeRoot, current)) throw conflict("目标目录与当前存储/派生目录重叠", "选择与现有存储目录分离的新目录");
+	if (!guard.roots.some((root) => guard.isInside(targetRoot, root))) throw new DomainError("AW_PATH_DENIED", "迁移目标不在授权根内", "选择工作区、用户主目录或 DSH_HOME 内的目录");
+	await assertNoSymlinkAncestors(targetRoot);
+	await assertNoSymlinkAncestors(targetKnowledgeRoot);
+	const targetExisted = await assertTargetEmpty(targetRoot);
+	const assetSet = await collectManagedAssets({
+		paths,
+		guard
+	});
+	const planToken = sha256Hex(canonicalJson({
+		from: paths.knowledgeRoot,
+		to: targetRoot,
+		mode: targetMode,
+		files: assetSet.assets.map((asset) => [asset.rel, asset.sha256])
+	})).slice(0, 32);
+	const warnings = ["不复制 derived 派生库、向量缓存、队列、观测与本地治理目录；切换后首次启动将按证据快照重建索引。", "旧知识根与旧数据目录保持不变，不会自动删除。"];
+	if (paths.mode === "git") warnings.push("不复制旧 .git 提交历史；如需保留历史请继续使用原仓库或从远端重新克隆。");
+	const configPatch = { storage: {
+		dataRoot: targetRoot,
+		mode: targetMode
+	} };
+	const preview = {
+		preview: true,
+		targetRoot,
+		targetKnowledgeRoot,
+		targetMode,
+		fileCount: assetSet.assets.length,
+		totalBytes: assetSet.totalBytes,
+		counts: { ...assetSet.counts },
+		warnings,
+		planToken,
+		configPatch
+	};
+	if (request.confirm !== true) return preview;
+	if (typeof request.planToken !== "string" || request.planToken !== planToken) throw conflict("迁移确认 token 缺失或已过期（源知识可能已变化）", "重新执行 migrate 预览后再确认");
+	if (await assertTargetEmpty(targetRoot) !== targetExisted) throw conflict("目标目录状态在预览后发生变化", "重新执行 migrate 预览");
+	guard.addRoot(targetRoot);
+	const written = [];
+	const dirs = /* @__PURE__ */ new Set([targetRoot, targetKnowledgeRoot]);
+	let verified = 0;
+	try {
+		await guard.ensureDir(targetRoot);
+		await guard.ensureDir(targetKnowledgeRoot);
+		for (const asset of assetSet.assets) {
+			const dest = path.join(targetKnowledgeRoot, ...asset.rel.split("/"));
+			let cur = path.dirname(dest);
+			while (cur.length > targetRoot.length) {
+				dirs.add(cur);
+				if (cur === path.dirname(cur)) break;
+				cur = path.dirname(cur);
+			}
+			await guard.atomicWrite(dest, asset.data, { maxBytes: MAX_SOURCE_BYTES });
+			written.push(dest);
+		}
+		for (let i = 0; i < written.length; i += 1) {
+			const asset = assetSet.assets[i];
+			const resolved = await guard.resolveReadable(written[i], { maxBytes: MAX_SOURCE_BYTES });
+			const bytes = await promises.readFile(resolved.realPath);
+			if (bytes.byteLength !== asset.bytes || sha256Hex(bytes) !== asset.sha256) throw new DomainError("AW_DEGRADED", "迁移校验失败：目标文件哈希不一致", "检查磁盘/权限后重试");
+			verified += 1;
+		}
+	} catch (err) {
+		await cleanupPartial({
+			guard,
+			written,
+			dirs,
+			targetRoot,
+			targetExisted
+		});
+		if (err instanceof DomainError) throw err;
+		throw new DomainError("AW_DEGRADED", "迁移复制失败，已清理本次写入内容", "检查目标目录权限与磁盘空间后重试");
+	}
+	const nextSteps = [`在插件设置中把 storage.dataRoot 更新为 ${targetRoot}，storage.mode 设为 ${targetMode}，然后重载插件。`, "确认新根运行正常后再自行归档或清理旧目录；插件不会删除旧数据。"];
+	return {
+		migrated: true,
+		targetRoot,
+		targetKnowledgeRoot,
+		targetMode,
+		files: assetSet.assets.length,
+		totalBytes: assetSet.totalBytes,
+		verified,
+		oldRootRetained: true,
+		configPatch,
+		nextSteps
+	};
+}
+// src/adapters/git-health.ts
+/**
+* 本地 git 体检只读探测：工作区脏状态与相对 tracking ref 的 ahead/behind/分叉候选。
+* 职责：只执行只读 git 命令（status/rev-parse/rev-list），不 fetch、不写仓库。
+* 边界：不读取远端网络、不返回路径或提交内容；失败时返回保守的 unknown 摘要。
+* 失败模式：git 不可用或命令失败时 detail 说明原因，不抛异常到健康巡检。
+* 质量属性：FR-49、REL-05、SEC-02。
+*/
+async function probeGitWorktree(input) {
+	let dirty = false;
+	try {
+		const status = await runGit(["status", "--porcelain"], {
+			cwd: input.root,
+			timeoutMs: 5e3
+		});
+		if (status.ok) dirty = status.stdout.trim().length > 0;
+	} catch {}
+	const dirtyPrefix = dirty ? "工作区有未提交改动；" : "";
+	if (!input.remoteEnabled) return {
+		dirty,
+		ahead: 0,
+		behind: 0,
+		diverged: false,
+		detail: `${dirtyPrefix}未启用远端同步；仅本地版本管理`
+	};
+	if (!input.branch) return {
+		dirty,
+		ahead: 0,
+		behind: 0,
+		diverged: false,
+		detail: `${dirtyPrefix}未找到当前分支`
+	};
+	const ref = `refs/remotes/origin/${input.branch}`;
+	try {
+		const exists = await runGit([
+			"rev-parse",
+			"--verify",
+			"--quiet",
+			ref
+		], {
+			cwd: input.root,
+			timeoutMs: 5e3
+		});
+		if (!exists.ok || exists.stdout.trim() === "") return {
+			dirty,
+			ahead: 0,
+			behind: 0,
+			diverged: false,
+			detail: `${dirtyPrefix}未建立远端跟踪分支或尚未同步`
+		};
+		const counts = await runGit([
+			"rev-list",
+			"--left-right",
+			"--count",
+			`HEAD...${ref}`
+		], {
+			cwd: input.root,
+			timeoutMs: 5e3
+		});
+		const match = counts.ok ? /^(\d+)\s+(\d+)$/.exec(counts.stdout.trim()) : null;
+		if (!match) return {
+			dirty,
+			ahead: 0,
+			behind: 0,
+			diverged: false,
+			detail: `${dirtyPrefix}无法读取与远端基线的差值`
+		};
+		const ahead = Number(match[1]);
+		const behind = Number(match[2]);
+		const diverged = ahead > 0 && behind > 0;
+		const detail = diverged ? `${dirtyPrefix}与上次同步基线分叉：本地领先 ${ahead} 个提交且落后 ${behind} 个提交，需人工审阅后同步` : ahead > 0 ? `${dirtyPrefix}本地领先 ${ahead} 个提交，待同步` : behind > 0 ? `${dirtyPrefix}远端基线领先 ${behind} 个提交，待同步` : `${dirtyPrefix}与上次同步基线一致`;
+		return {
+			dirty,
+			ahead,
+			behind,
+			diverged,
+			detail
+		};
+	} catch {
+		return {
+			dirty,
+			ahead: 0,
+			behind: 0,
+			diverged: false,
+			detail: `${dirtyPrefix}git 状态不可读`
+		};
+	}
+}
+// src/host/snapshot-store.ts
+/**
+* 可移植证据快照与启动重建：sources/<docId>.md + raw/<docId>.json 元数据。
+* 职责：portable 策略写归一化正文与 sha256；workspace_scan/pages_only 仅元数据；索引为空时由快照重建。
+* 边界：仅操作 16 位 hex docId 对应受管文件；不覆盖用户页面；校验哈希不等标 stale_source 并跳过。
+* 失败模式：快照写入失败仅返回 warning 并写 snapshot:false 指针，不阻断导入；重建单篇失败隔离。
+* 质量属性：FR-43、REL-04、REL-05、SEC-02、SEC-03。
+*/
+function snapshotRelPath(docId) {
+	return `sources/${docId}.md`;
+}
+function shouldWriteSnapshot(sourceType, policy) {
+	return policy === "portable" && sourceType !== "workspace_scan";
+}
+function buildRawPointer(info, snapshot, importedAt, sourcePath) {
+	return {
+		docId: info.docId,
+		sourceName: info.sourceName,
+		...sourcePath ? { sourcePath } : {},
+		sha256: info.sha256,
+		chunks: info.chunks,
+		importedAt,
+		kbId: info.kbId,
+		sourceType: info.sourceType,
+		sourceMeta: info.sourceMeta,
+		snapshot
+	};
+}
+async function writeSnapshot(input) {
+	const { docId, text, sourceType, policy, guard, sourcesDir } = input;
+	if (!/^[a-f0-9]{16}$/.test(docId)) return {
+		snapshot: false,
+		warning: "invalid_doc_id"
+	};
+	if (!shouldWriteSnapshot(sourceType, policy)) return { snapshot: false };
+	if (typeof text !== "string" || text.length === 0) return {
+		snapshot: false,
+		warning: "empty_text"
+	};
+	if (utf8ByteLength(text) > 8388608) return {
+		snapshot: false,
+		warning: "snapshot_too_large"
+	};
+	const normalized = text.replace(/\r\n/g, "\n");
+	const sha256 = sha256Hex(normalized);
+	const relPath = snapshotRelPath(docId);
+	const target = path.join(sourcesDir, `${docId}.md`);
+	try {
+		await guard.atomicWrite(target, normalized, { maxBytes: MAX_SOURCE_BYTES });
+		return { snapshot: {
+			path: relPath,
+			sha256,
+			bytes: utf8ByteLength(normalized)
+		} };
+	} catch (err) {
+		return {
+			snapshot: false,
+			warning: err instanceof Error ? err.message : String(err)
+		};
+	}
+}
+function parseSnapshot(raw, docId) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+	const obj = raw;
+	if (obj.path !== snapshotRelPath(docId)) return void 0;
+	if (typeof obj.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(obj.sha256)) return void 0;
+	if (typeof obj.bytes !== "number" || !Number.isInteger(obj.bytes) || obj.bytes <= 0) return void 0;
+	return {
+		path: obj.path,
+		sha256: obj.sha256,
+		bytes: obj.bytes
+	};
+}
+/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建缺失/变化的证据索引。 */
+async function rebuildIndexFromSnapshots(deps) {
+	const { importer, index, guard, paths, warn } = deps;
+	const stats = {
+		scanned: 0,
+		restored: 0,
+		unchanged: 0,
+		failed: 0,
+		stale: 0
+	};
+	let entries;
+	try {
+		entries = await guard.listDir(paths.rawDir);
+	} catch {
+		return stats;
+	}
+	const existing = /* @__PURE__ */ new Map();
+	try {
+		for (const doc of await index.listDocuments()) existing.set(doc.docId, { sha256: doc.sha256 });
+	} catch {}
+	for (const file of entries.sort()) {
+		if (!file.endsWith(".json")) continue;
+		const docId = file.slice(0, -5);
+		if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+		stats.scanned += 1;
+		try {
+			const rawText = await guard.readTextIfExists(path.join(paths.rawDir, file), { maxBytes: 524288 });
+			if (rawText === void 0) continue;
+			const raw = JSON.parse(rawText);
+			if (raw.docId !== void 0 && raw.docId !== docId) {
+				stats.stale += 1;
+				continue;
+			}
+			const snapshot = parseSnapshot(raw.snapshot, docId);
+			if (!snapshot) continue;
+			const snapPath = path.join(paths.sourcesDir, `${docId}.md`);
+			let text = await guard.readTextIfExists(snapPath, { maxBytes: MAX_SOURCE_BYTES });
+			if (text === void 0) {
+				const legacySnap = path.join(paths.vaultDir, "sources", `${docId}.md`);
+				if (legacySnap !== snapPath) text = await guard.readTextIfExists(legacySnap, { maxBytes: MAX_SOURCE_BYTES });
+			}
+			if (text === void 0) {
+				stats.stale += 1;
+				warn?.(`anic-wiki: 快照缺失 ${docId}`);
+				continue;
+			}
+			const normalized = text.replace(/\r\n/g, "\n");
+			if (sha256Hex(normalized) !== snapshot.sha256 || utf8ByteLength(normalized) !== snapshot.bytes) {
+				stats.stale += 1;
+				warn?.(`anic-wiki: 快照哈希不一致（stale_source）${docId}`);
+				continue;
+			}
+			const current = existing.get(docId);
+			if (current && current.sha256 === snapshot.sha256) {
+				stats.unchanged += 1;
+				continue;
+			}
+			const sourceType = normalizeDocumentSourceType(raw.sourceType);
+			const kbId = normalizeKnowledgeBaseId(raw.kbId) ?? "general";
+			const sourceName = typeof raw.sourceName === "string" && raw.sourceName.trim() ? raw.sourceName.trim().slice(0, 200) : `${docId}.md`;
+			const sourcePath = typeof raw.sourcePath === "string" && raw.sourcePath.trim() ? raw.sourcePath.trim().slice(0, 1024) : `snapshot:${docId}`;
+			const sourceMeta = sanitizeSourceMeta(raw.sourceMeta);
+			const plan = await importer.planSyntheticImport({
+				docId,
+				sourceName,
+				sourcePath,
+				sourceType,
+				sourceMeta,
+				text: normalized,
+				kbId,
+				replace: true
+			});
+			if (plan.kind === "unchanged") {
+				stats.unchanged += 1;
+				continue;
+			}
+			if ((await importer.executeImport(plan)).outcome === "unchanged") stats.unchanged += 1;
+			else stats.restored += 1;
+		} catch (err) {
+			stats.failed += 1;
+			warn?.(`anic-wiki: 快照重建失败 ${docId}：${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+	return stats;
+}
+// src/host/storage-health.ts
+/**
+* 存储体检只读探测：证据快照缺失/失效、packs.lock 与当前知识包漂移、仓库分叉候选。
+* 职责：只读扫描 raw/sources 与 packs.lock.json，汇总受限 DTO 供 /health 与状态面板展示。
+* 边界：不重建索引、不修复文件、不删除数据、不 fetch 网络；仅返回计数、ID 与裁剪说明。
+* 失败模式：单文件读取/解析失败计入对应问题；扫描上限内保守返回，不抛异常到健康巡检。
+* 质量属性：FR-49、FR-50、REL-05、SEC-03。
+*/
+const MAX_ITEMS = 20;
+const MAX_TITLE = 120;
+const MAX_DETAIL = 220;
+function clip(text, max) {
+	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+function parsePackLocks(text) {
+	let raw;
+	try {
+		raw = JSON.parse(text);
+	} catch {
+		return null;
+	}
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const packs = raw.packs;
+	if (!Array.isArray(packs)) return null;
+	const map = /* @__PURE__ */ new Map();
+	for (const item of packs) {
+		if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+		const lock = item;
+		if (typeof lock.id !== "string" || typeof lock.version !== "string") continue;
+		map.set(lock.id, {
+			version: lock.version,
+			entries: Array.isArray(lock.entries) ? lock.entries.length : 0
+		});
+	}
+	return map;
+}
+async function probeSnapshots(deps) {
+	const { paths, guard } = deps;
+	const issues = [];
+	let missing = 0;
+	let stale = 0;
+	let files;
+	try {
+		files = (await guard.listDir(paths.rawDir)).filter((name) => name.endsWith(".json")).sort().slice(0, STORAGE_HEALTH_MAX_SCAN);
+	} catch {
+		return {
+			issues,
+			missing,
+			stale
+		};
+	}
+	for (const file of files) {
+		const docId = file.slice(0, -5);
+		if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+		let raw;
+		try {
+			const rawText = await guard.readTextIfExists(path.join(paths.rawDir, file), { maxBytes: 524288 });
+			if (rawText === void 0) continue;
+			const parsed = JSON.parse(rawText);
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+			raw = parsed;
+		} catch {
+			continue;
+		}
+		if (raw.snapshot === void 0 || raw.snapshot === null) continue;
+		const title = typeof raw.sourceName === "string" && raw.sourceName.trim() ? clip(raw.sourceName.trim(), MAX_TITLE) : `${docId}.md`;
+		const snapshot = parseSnapshot(raw.snapshot, docId);
+		if (!snapshot) {
+			stale += 1;
+			if (issues.length < MAX_ITEMS) issues.push({
+				docId,
+				title,
+				kind: "stale",
+				detail: "快照元数据非法或路径不匹配，需重新导入来源修复"
+			});
+			continue;
+		}
+		const snapPath = path.join(paths.sourcesDir, `${docId}.md`);
+		let text = await guard.readTextIfExists(snapPath, { maxBytes: MAX_SOURCE_BYTES }).catch(() => void 0);
+		if (text === void 0) {
+			const legacy = path.join(paths.vaultDir, "sources", `${docId}.md`);
+			if (legacy !== snapPath) text = await guard.readTextIfExists(legacy, { maxBytes: MAX_SOURCE_BYTES }).catch(() => void 0);
+		}
+		if (text === void 0) {
+			missing += 1;
+			if (issues.length < MAX_ITEMS) issues.push({
+				docId,
+				title,
+				kind: "missing",
+				detail: "证据快照文件缺失，索引重建将跳过该文档（stale_source）"
+			});
+			continue;
+		}
+		const normalized = text.replace(/\r\n/g, "\n");
+		if (sha256Hex(normalized) !== snapshot.sha256 || utf8ByteLength(normalized) !== snapshot.bytes) {
+			stale += 1;
+			if (issues.length < MAX_ITEMS) issues.push({
+				docId,
+				title,
+				kind: "stale",
+				detail: "证据快照哈希/字节数与元数据不一致，需重新导入来源修复"
+			});
+		}
+	}
+	return {
+		issues,
+		missing,
+		stale
+	};
+}
+function probePacks(packs, lockText) {
+	const drift = [];
+	let locks = /* @__PURE__ */ new Map();
+	if (lockText === void 0) locks = /* @__PURE__ */ new Map();
+	else {
+		locks = parsePackLocks(lockText);
+		if (locks === null) return [{
+			packId: "packs.lock",
+			kind: "lock_invalid",
+			detail: "packs.lock.json 无法解析，建议重新执行 import-packs"
+		}];
+	}
+	for (const pack of packs) {
+		if (!pack.ok) {
+			drift.push({
+				packId: pack.id,
+				...pack.version ? { version: pack.version } : {},
+				kind: "load_failed",
+				detail: clip(`知识包加载或导入失败（${pack.reason ?? "AW_PACK_INVALID"}）`, MAX_DETAIL)
+			});
+			continue;
+		}
+		const lock = locks.get(pack.id);
+		if (!lock) {
+			drift.push({
+				packId: pack.id,
+				...pack.version ? { version: pack.version } : {},
+				kind: "not_recorded",
+				detail: "当前运行包未记录在 packs.lock.json，建议重新执行 import-packs"
+			});
+			continue;
+		}
+		if (pack.version && lock.version !== pack.version) {
+			drift.push({
+				packId: pack.id,
+				...pack.version ? { version: pack.version } : {},
+				kind: "version_changed",
+				detail: clip(`运行版本 ${pack.version} 与锁定版本 ${lock.version} 不一致`, MAX_DETAIL)
+			});
+			continue;
+		}
+		if (lock.entries !== pack.entries) drift.push({
+			packId: pack.id,
+			...pack.version ? { version: pack.version } : {},
+			kind: "entries_changed",
+			detail: clip(`运行条目数 ${pack.entries} 与锁定条目数 ${lock.entries} 不一致`, MAX_DETAIL)
+		});
+	}
+	return drift.slice(0, MAX_ITEMS);
+}
+/** 执行只读存储体检；repo 由运行期结合 git 状态注入。 */
+async function probeStorageHealth(deps) {
+	const snapshots = await probeSnapshots({
+		paths: deps.paths,
+		guard: deps.guard
+	});
+	let lockText;
+	try {
+		lockText = await deps.guard.readTextIfExists(deps.paths.packsLockFile, { maxBytes: 2097152 });
+	} catch {
+		lockText = void 0;
+	}
+	const packDrift = probePacks(deps.packs, lockText);
+	const packFailed = deps.packs.filter((pack) => !pack.ok).length;
+	return {
+		mode: deps.mode,
+		snapshotPolicy: deps.snapshotPolicy,
+		summary: {
+			snapshotMissing: snapshots.missing,
+			snapshotStale: snapshots.stale,
+			packDrift: packDrift.length,
+			packFailed,
+			repoDiverged: deps.repo?.diverged ?? false,
+			worktreeDirty: deps.repo?.dirty ?? false
+		},
+		snapshotIssues: snapshots.issues,
+		packDrift,
+		repo: deps.repo ?? null
+	};
+}
+// src/host/storage-health-runtime.ts
+/**
+* 运行期存储体检组装：把 git 状态与只读工作区探测降级合并为 HealthOverviewDto.storage。
+* 职责：仓库状态探测失败不阻断快照/知识包体检；不 fetch、不写仓库。
+* 边界：只输出受控计数与裁剪说明，不含绝对路径。
+* 质量属性：FR-49、REL-05、SEC-03。
+*/
+async function buildStorageHealth(input) {
+	let repo = null;
+	if (input.gitStatus) {
+		const status = input.gitStatus;
+		const worktree = await probeGitWorktree({
+			root: input.paths.knowledgeRoot,
+			branch: status.branch,
+			remoteEnabled: status.remoteEnabled
+		});
+		repo = {
+			initialized: status.initialized,
+			readOnly: status.readOnly,
+			remoteEnabled: status.remoteEnabled,
+			branch: status.branch,
+			dirty: worktree.dirty,
+			ahead: worktree.ahead,
+			behind: worktree.behind,
+			diverged: worktree.diverged,
+			detail: status.readOnly ? `只读降级；${worktree.detail}` : worktree.detail
+		};
+	}
+	return probeStorageHealth({
+		paths: input.paths,
+		guard: input.guard,
+		mode: input.mode,
+		snapshotPolicy: input.snapshotPolicy,
+		packs: input.packs,
+		...repo ? { repo } : {}
+	});
+}
 // src/knowledge/pack-manifest.ts
 const PACK_ID_RE = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
@@ -13120,164 +14027,6 @@ function createGitPackMaterializer(options) {
 		}
 	};
 }
-// src/host/snapshot-store.ts
-/**
-* 可移植证据快照与启动重建：sources/<docId>.md + raw/<docId>.json 元数据。
-* 职责：portable 策略写归一化正文与 sha256；workspace_scan/pages_only 仅元数据；索引为空时由快照重建。
-* 边界：仅操作 16 位 hex docId 对应受管文件；不覆盖用户页面；校验哈希不等标 stale_source 并跳过。
-* 失败模式：快照写入失败仅返回 warning 并写 snapshot:false 指针，不阻断导入；重建单篇失败隔离。
-* 质量属性：FR-43、REL-04、REL-05、SEC-02、SEC-03。
-*/
-function snapshotRelPath(docId) {
-	return `sources/${docId}.md`;
-}
-function shouldWriteSnapshot(sourceType, policy) {
-	return policy === "portable" && sourceType !== "workspace_scan";
-}
-function buildRawPointer(info, snapshot, importedAt, sourcePath) {
-	return {
-		docId: info.docId,
-		sourceName: info.sourceName,
-		...sourcePath ? { sourcePath } : {},
-		sha256: info.sha256,
-		chunks: info.chunks,
-		importedAt,
-		kbId: info.kbId,
-		sourceType: info.sourceType,
-		sourceMeta: info.sourceMeta,
-		snapshot
-	};
-}
-async function writeSnapshot(input) {
-	const { docId, text, sourceType, policy, guard, sourcesDir } = input;
-	if (!/^[a-f0-9]{16}$/.test(docId)) return {
-		snapshot: false,
-		warning: "invalid_doc_id"
-	};
-	if (!shouldWriteSnapshot(sourceType, policy)) return { snapshot: false };
-	if (typeof text !== "string" || text.length === 0) return {
-		snapshot: false,
-		warning: "empty_text"
-	};
-	if (utf8ByteLength(text) > 8388608) return {
-		snapshot: false,
-		warning: "snapshot_too_large"
-	};
-	const normalized = text.replace(/\r\n/g, "\n");
-	const sha256 = sha256Hex(normalized);
-	const relPath = snapshotRelPath(docId);
-	const target = path.join(sourcesDir, `${docId}.md`);
-	try {
-		await guard.atomicWrite(target, normalized, { maxBytes: MAX_SOURCE_BYTES });
-		return { snapshot: {
-			path: relPath,
-			sha256,
-			bytes: utf8ByteLength(normalized)
-		} };
-	} catch (err) {
-		return {
-			snapshot: false,
-			warning: err instanceof Error ? err.message : String(err)
-		};
-	}
-}
-function parseSnapshot(raw, docId) {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
-	const obj = raw;
-	if (obj.path !== snapshotRelPath(docId)) return void 0;
-	if (typeof obj.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(obj.sha256)) return void 0;
-	if (typeof obj.bytes !== "number" || !Number.isInteger(obj.bytes) || obj.bytes <= 0) return void 0;
-	return {
-		path: obj.path,
-		sha256: obj.sha256,
-		bytes: obj.bytes
-	};
-}
-/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建缺失/变化的证据索引。 */
-async function rebuildIndexFromSnapshots(deps) {
-	const { importer, index, guard, paths, warn } = deps;
-	const stats = {
-		scanned: 0,
-		restored: 0,
-		unchanged: 0,
-		failed: 0,
-		stale: 0
-	};
-	let entries;
-	try {
-		entries = await guard.listDir(paths.rawDir);
-	} catch {
-		return stats;
-	}
-	const existing = /* @__PURE__ */ new Map();
-	try {
-		for (const doc of await index.listDocuments()) existing.set(doc.docId, { sha256: doc.sha256 });
-	} catch {}
-	for (const file of entries.sort()) {
-		if (!file.endsWith(".json")) continue;
-		const docId = file.slice(0, -5);
-		if (!/^[a-f0-9]{16}$/.test(docId)) continue;
-		stats.scanned += 1;
-		try {
-			const rawText = await guard.readTextIfExists(path.join(paths.rawDir, file), { maxBytes: 524288 });
-			if (rawText === void 0) continue;
-			const raw = JSON.parse(rawText);
-			if (raw.docId !== void 0 && raw.docId !== docId) {
-				stats.stale += 1;
-				continue;
-			}
-			const snapshot = parseSnapshot(raw.snapshot, docId);
-			if (!snapshot) continue;
-			const snapPath = path.join(paths.sourcesDir, `${docId}.md`);
-			let text = await guard.readTextIfExists(snapPath, { maxBytes: MAX_SOURCE_BYTES });
-			if (text === void 0) {
-				const legacySnap = path.join(paths.vaultDir, "sources", `${docId}.md`);
-				if (legacySnap !== snapPath) text = await guard.readTextIfExists(legacySnap, { maxBytes: MAX_SOURCE_BYTES });
-			}
-			if (text === void 0) {
-				stats.stale += 1;
-				warn?.(`anic-wiki: 快照缺失 ${docId}`);
-				continue;
-			}
-			const normalized = text.replace(/\r\n/g, "\n");
-			if (sha256Hex(normalized) !== snapshot.sha256 || utf8ByteLength(normalized) !== snapshot.bytes) {
-				stats.stale += 1;
-				warn?.(`anic-wiki: 快照哈希不一致（stale_source）${docId}`);
-				continue;
-			}
-			const current = existing.get(docId);
-			if (current && current.sha256 === snapshot.sha256) {
-				stats.unchanged += 1;
-				continue;
-			}
-			const sourceType = normalizeDocumentSourceType(raw.sourceType);
-			const kbId = normalizeKnowledgeBaseId(raw.kbId) ?? "general";
-			const sourceName = typeof raw.sourceName === "string" && raw.sourceName.trim() ? raw.sourceName.trim().slice(0, 200) : `${docId}.md`;
-			const sourcePath = typeof raw.sourcePath === "string" && raw.sourcePath.trim() ? raw.sourcePath.trim().slice(0, 1024) : `snapshot:${docId}`;
-			const sourceMeta = sanitizeSourceMeta(raw.sourceMeta);
-			const plan = await importer.planSyntheticImport({
-				docId,
-				sourceName,
-				sourcePath,
-				sourceType,
-				sourceMeta,
-				text: normalized,
-				kbId,
-				replace: true
-			});
-			if (plan.kind === "unchanged") {
-				stats.unchanged += 1;
-				continue;
-			}
-			if ((await importer.executeImport(plan)).outcome === "unchanged") stats.unchanged += 1;
-			else stats.restored += 1;
-		} catch (err) {
-			stats.failed += 1;
-			warn?.(`anic-wiki: 快照重建失败 ${docId}：${err instanceof Error ? err.message : String(err)}`);
-		}
-	}
-	return stats;
-}
 // src/host/storage-runtime.ts
 /**
 * 存储运行期控制器：布局/守卫初始化、本地 git、知识包导入、快照重建、向量缓存与同步状态。
@@ -13516,6 +14265,34 @@ async function createStorageRuntime(options) {
 				} } : {},
 				...cacheStats ? { vectorCache: cacheStats } : {}
 			};
+		},
+		backup() {
+			return createStorageBackup({
+				paths,
+				guard,
+				now,
+				mode: paths.mode === "git" && git ? "git" : "local",
+				snapshotPolicy
+			});
+		},
+		migrate(request) {
+			return migrateStorage({
+				paths,
+				guard,
+				cwd,
+				request
+			});
+		},
+		async health() {
+			const gitStatus = git ? await git.status() : void 0;
+			return buildStorageHealth({
+				paths,
+				guard,
+				mode: paths.mode === "git" && git ? "git" : "local",
+				snapshotPolicy,
+				packs: lastPacks,
+				...gitStatus ? { gitStatus } : {}
+			});
 		},
 		degraded() {
 			return Array.from(dynamic);
@@ -13939,13 +14716,32 @@ const STORAGE_SCHEMA = objectSchema({
 			"import-packs",
 			"rebuild",
 			"commit",
-			"sync"
+			"sync",
+			"backup",
+			"migrate"
 		],
-		description: "存储维护动作：status 查询、import-packs 导入知识包、rebuild 由快照重建索引、commit 提交知识变更到本地 git、sync 与远端同步"
+		description: "存储维护动作：status 查询、import-packs 导入知识包、rebuild 由快照重建索引、commit 提交知识变更到本地 git、sync 与远端同步、backup 导出备份 tar.gz、migrate 预览或确认迁移到新数据根"
 	},
 	message: {
 		type: "string",
 		description: "commit 动作的可选提交说明（≤200 字符）"
+	},
+	targetRoot: {
+		type: "string",
+		description: "migrate 目标数据根目录（必须位于授权根内且不存在或为空）"
+	},
+	targetMode: {
+		type: "string",
+		enum: ["local", "git"],
+		description: "migrate 目标存储模式（缺省沿用当前模式）"
+	},
+	confirm: {
+		type: "boolean",
+		description: "migrate 是否确认执行复制（缺省 false 仅返回预览与 planToken）"
+	},
+	planToken: {
+		type: "string",
+		description: "migrate 预览返回的确认 token，确认时必须原样携带"
 	}
 }, ["action"]);
 // src/tools/types.ts
@@ -15214,19 +16010,35 @@ function createFeedbackTool(rt) {
 * 失败模式：动作失败返回带错误码与修复建议的信封；git 未启用时如实返回 skipped/disabled。
 * 质量属性：FR-42..FR-46、SEC-02、COMPAT-02、MNT-02。
 */
+const ACTIONS = /* @__PURE__ */ new Set([
+	"status",
+	"import-packs",
+	"rebuild",
+	"commit",
+	"sync",
+	"backup",
+	"migrate"
+]);
 function parseArgs(args) {
 	const raw = args && typeof args === "object" ? args : {};
 	const action = raw.action;
-	if (action !== "status" && action !== "import-packs" && action !== "rebuild" && action !== "commit" && action !== "sync") throw new DomainError("AW_BAD_REQUEST", "action 必须为 status/import-packs/rebuild/commit/sync", "检查参数后重试");
+	if (typeof action !== "string" || !ACTIONS.has(action)) throw new DomainError("AW_BAD_REQUEST", "action 必须为 status/import-packs/rebuild/commit/sync/backup/migrate", "检查参数后重试");
+	const parsed = { action };
 	const message = typeof raw.message === "string" ? raw.message.trim().slice(0, 200) : void 0;
-	return message ? {
-		action,
-		message
-	} : { action };
+	if (message) parsed.message = message;
+	if (typeof raw.targetRoot === "string" && raw.targetRoot.trim() !== "") parsed.targetRoot = raw.targetRoot.trim().slice(0, 1024);
+	if (raw.targetMode !== void 0) {
+		if (raw.targetMode !== "local" && raw.targetMode !== "git") throw new DomainError("AW_BAD_REQUEST", "targetMode 仅支持 local 或 git", "检查迁移参数");
+		parsed.targetMode = raw.targetMode;
+	}
+	if (typeof raw.confirm === "boolean") parsed.confirm = raw.confirm;
+	if (typeof raw.planToken === "string" && raw.planToken.trim() !== "") parsed.planToken = raw.planToken.trim().slice(0, 64);
+	return parsed;
 }
 function createStorageTool(rt) {
-	return makeTool("awiki_storage", "维护 anic-wiki 知识存储：查询存储/知识包/git 同步状态，导入知识包，由证据快照重建索引，或手动提交/同步本地 git 仓库。", STORAGE_SCHEMA, (args) => guarded(async () => {
-		const { action, message } = parseArgs(args);
+	return makeTool("awiki_storage", "维护 anic-wiki 知识存储：查询存储/知识包/git 同步状态，导入知识包，由证据快照重建索引，手动提交/同步本地 git 仓库，导出备份归档，或按预览-确认向导迁移到新数据根。", STORAGE_SCHEMA, (args) => guarded(async () => {
+		const parsed = parseArgs(args);
+		const { action, message } = parsed;
 		if (action === "status") {
 			const status = await rt.storage.status();
 			const packs = status.packs.length ? `知识包 ${status.packs.length} 个（${status.packs.filter((p) => p.ok).length} 正常）` : "未配置知识包";
@@ -15243,6 +16055,20 @@ function createStorageTool(rt) {
 		if (action === "commit") {
 			const result = await rt.storage.commit(message);
 			return okEnvelope(result.committed ? `已提交到本地知识仓库：${result.hash ?? "已提交"}。` : "没有需要提交的知识变更（或未启用 git 模式）。", result, false);
+		}
+		if (action === "backup") {
+			const result = await rt.storage.backup();
+			return okEnvelope(`备份完成：${result.file}（${result.fileCount} 个文件，${result.bytes} 字节，SHA-256 ${result.sha256.slice(0, 12)}…）。`, result, false);
+		}
+		if (action === "migrate") {
+			const result = await rt.storage.migrate({
+				...parsed.targetRoot !== void 0 ? { targetRoot: parsed.targetRoot } : {},
+				...parsed.targetMode !== void 0 ? { targetMode: parsed.targetMode } : {},
+				...parsed.confirm !== void 0 ? { confirm: parsed.confirm } : {},
+				...parsed.planToken !== void 0 ? { planToken: parsed.planToken } : {}
+			});
+			if ("preview" in result) return okEnvelope(`迁移预览：${result.fileCount} 个受管文件（页面 ${result.counts.pages}、快照 ${result.counts.snapshots}、raw ${result.counts.raw}、协议 ${result.counts.other}，共 ${result.totalBytes} 字节），目标模式 ${result.targetMode}；携带 planToken 且 confirm=true 后执行，旧目录保留。`, result, false);
+			return okEnvelope(`迁移完成：已复制并校验 ${result.verified}/${result.files} 个文件到目标知识根；旧数据根保留；请更新 storage.dataRoot（及 storage.mode）后重载插件。`, result, false);
 		}
 		const sync = await rt.storage.sync();
 		return okEnvelope(sync.status === "disabled" ? "远端同步未启用（仅本地存储）。" : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。`, sync, sync.status === "conflict" || sync.status === "degraded" || sync.status === "blocked");
@@ -15673,6 +16499,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 				listPages: () => wiki.listPages(),
 				now,
 				probeBaseline: () => probeWorkspaceBaseline(importer, index, workspaceResolver.currentDir()),
+				probeStorage: () => storage.health(),
 				degraded: degradedNow
 			}),
 			degraded: degradedNow,
