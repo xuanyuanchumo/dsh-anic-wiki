@@ -33,9 +33,14 @@ export function createLintTool(rt: ToolRuntime) {
         const args = raw === undefined ? {} : asObject(raw);
         const fix = optBool(args, "fix", false);
         const pageId = optStr(args, "pageId", 64);
+        const workspace =
+          typeof rt.resolveWorkspaceDir === "function"
+            ? await rt.resolveWorkspaceDir(exec)
+            : undefined;
         const workspaceBaseline: WorkspaceBaselineProbe | undefined = await probeWorkspaceBaseline(
           rt.importer,
           rt.index,
+          workspace?.dir,
         );
         const full = await lintVault({
           wiki: rt.wiki,

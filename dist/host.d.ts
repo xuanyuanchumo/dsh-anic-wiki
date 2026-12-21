@@ -404,6 +404,8 @@ declare class FileGuard {
   readonly roots: string[];
   private tmpCounter;
   constructor(roots: string[]);
+  /** 追加只读允许根（仅由宿主会话 cwd 的真实目录经 resolver 调用；单调扩展、去重）。 */
+  addRoot(root: string): void;
   isInside(target: string, base: string): boolean;
   /** 解析真实路径并确认位于某个允许根下、不是符号链接、是普通文件且不超限。 */
   resolveReadable(input: string, options: {
@@ -1161,6 +1163,8 @@ declare class ImportService {
     format?: ImportFormat;
     replace?: boolean;
     kbId?: string;
+    /** 本次调用的工作区根（优先于 deps.workspaceDir / process.cwd）；相对路径按此解析。 */
+    workspaceDir?: string;
   }): Promise<ImportPlan>;
   /** 网页导入计划（实现委托 import-plans，保持单文件 ≤400 行）。 */
   planUrlImport(input: {
@@ -1180,12 +1184,14 @@ declare class ImportService {
     replace?: boolean;
   }): Promise<ImportPlan>;
   /** 扫描当前工作区生成 workspace_scan 事实基线证据计划（默认落 project 库，仍走正常编译审批）。 */
-  planWorkspaceBaseline(): Promise<{
+  planWorkspaceBaseline(options?: {
+    workspaceDir?: string;
+  }): Promise<{
     plan: ImportPlan;
     baseline: WorkspaceBaseline;
   }>;
   /** 只读探测当前工作区基线（不导入、不抛错；无可用工作区或扫描失败返回 undefined）。 */
-  peekWorkspaceBaseline(): Promise<WorkspaceBaseline | undefined>;
+  peekWorkspaceBaseline(workspaceDir?: string): Promise<WorkspaceBaseline | undefined>;
   private extendedCtx;
   /** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
   executeImport(plan: PreparedImport): Promise<ImportResult>;
@@ -1195,6 +1201,7 @@ declare class ImportService {
     format?: ImportFormat;
     replace?: boolean;
     kbId?: string;
+    workspaceDir?: string;
   }): Promise<ImportResult>;
   importUrl(input: {
     url: string;
@@ -1238,6 +1245,10 @@ interface SessionReviewResult {
   available: boolean;
   degradedReasons: string[];
   sessionWindow: number;
+  /** 是否按当前会话工作区限定复盘范围（宿主缺少 cwd 时 false，保持全量兼容）。 */
+  workspaceScoped: boolean;
+  /** 因 header.cwd 与当前会话工作区不一致而排除的已结束会话数。 */
+  sessionsExcludedByWorkspace: number;
   sessionsScanned: number;
   sessionsUsed: number;
   turnsConsidered: number;
@@ -1250,7 +1261,13 @@ interface SessionReviewRunner {
   generate(opts?: {
     sessionWindow?: number;
     maxCandidates?: number;
+    /** 当前会话工作区根；仅排除声明了不同 header.cwd 的会话，缺 cwd 的历史会话保留兼容。 */
+    workspaceDir?: string;
   }): Promise<SessionReviewResult>;
+}
+interface WorkspaceRootResolution {
+  dir: string;
+  source: "session" | "default";
 }
 interface PublishResult {
   status: "committed" | "denied" | "pending" | "unavailable";
@@ -1277,6 +1294,8 @@ interface ToolRuntime {
   governance: GovernanceEngine;
   queue: CaptureQueue;
   sessionReview: SessionReviewRunner;
+  /** 解析当前工具执行对应的会话工作区根（exec.agent.session.header.cwd → 默认 cwd）。 */
+  resolveWorkspaceDir: (exec?: unknown) => Promise<WorkspaceRootResolution>;
   degraded: () => string[];
   status: () => Promise<StatusDto>;
   publishProposal: (proposal: ProposalRecord, hostExec?: unknown) => Promise<PublishResult>;

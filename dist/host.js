@@ -813,6 +813,12 @@ var FileGuard = class {
 		this.roots = roots;
 		this.roots = roots.map((r) => path.resolve(r));
 	}
+	/** 追加只读允许根（仅由宿主会话 cwd 的真实目录经 resolver 调用；单调扩展、去重）。 */
+	addRoot(root) {
+		if (!path.isAbsolute(root)) return;
+		const abs = path.resolve(root);
+		if (!this.roots.includes(abs)) this.roots.push(abs);
+	}
 	isInside(target, base) {
 		const rel = path.relative(base, target);
 		return rel === "" || !rel.startsWith("..") && !path.isAbsolute(rel);
@@ -5537,7 +5543,7 @@ var ImportService = class {
 		if (format === "docx" || format === "pdf") {
 			if (!(this.deps.extractor?.canExtract?.(format) ?? this.deps.extractor?.available ?? false)) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${format} 需要可选 DocumentExtractor 适配器（宿主 subprocess 不可用）`, "转成 md/txt 后导入，或在 DSH 宿主启用 subprocess 并安装 pandoc/pdftotext");
 		}
-		const requestedPath = path.isAbsolute(input.path) ? input.path : path.resolve(this.deps.workspaceDir ?? process.cwd(), input.path);
+		const requestedPath = path.isAbsolute(input.path) ? input.path : path.resolve(input.workspaceDir ?? this.deps.workspaceDir ?? process.cwd(), input.path);
 		const { realPath } = await this.deps.guard.resolveReadable(requestedPath, { maxBytes: this.deps.config.evidence.maxSourceBytes });
 		const bytes = await promises.readFile(realPath);
 		const sha256 = sha256Hex(bytes);
@@ -5600,8 +5606,8 @@ var ImportService = class {
 		return planSyntheticImportWith(this.extendedCtx(), input);
 	}
 	/** 扫描当前工作区生成 workspace_scan 事实基线证据计划（默认落 project 库，仍走正常编译审批）。 */
-	async planWorkspaceBaseline() {
-		const baseline = await scanWorkspaceBaseline(this.deps.guard, this.deps.workspaceDir ?? process.cwd(), this.deps.now().toISOString());
+	async planWorkspaceBaseline(options = {}) {
+		const baseline = await scanWorkspaceBaseline(this.deps.guard, options.workspaceDir ?? this.deps.workspaceDir ?? process.cwd(), this.deps.now().toISOString());
 		return {
 			plan: await this.planSyntheticImport({
 				docId: baseline.docId,
@@ -5617,9 +5623,9 @@ var ImportService = class {
 		};
 	}
 	/** 只读探测当前工作区基线（不导入、不抛错；无可用工作区或扫描失败返回 undefined）。 */
-	async peekWorkspaceBaseline() {
+	async peekWorkspaceBaseline(workspaceDir) {
 		try {
-			return await scanWorkspaceBaseline(this.deps.guard, this.deps.workspaceDir ?? process.cwd(), this.deps.now().toISOString());
+			return await scanWorkspaceBaseline(this.deps.guard, workspaceDir ?? this.deps.workspaceDir ?? process.cwd(), this.deps.now().toISOString());
 		} catch {
 			return;
 		}
@@ -9744,20 +9750,30 @@ function buildSessionReviewProposals(input) {
 // src/host/session-review-service.ts
 const MAX_EVENT_TEXT_CHARS = 1600;
 const MAX_REJECTED_OUTPUT = 20;
+function workspaceKey(dir) {
+	const normalized = path.resolve(dir.trim());
+	return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
 function clampWindow(raw) {
 	if (raw === void 0 || !Number.isFinite(raw)) return 3;
 	return Math.max(2, Math.min(20, Math.floor(raw)));
 }
-function eligibleSession(record) {
+function classifySession(record, scopeKey) {
 	if (!record || typeof record !== "object") return void 0;
 	const rec = record;
 	if (rec.live === true || rec.persisted === false) return void 0;
 	const id = rec.header?.id;
 	const createdAt = rec.header?.createdAt;
 	const origin = typeof rec.header?.origin === "string" ? rec.header.origin : "";
+	const depth = rec.header?.delegationDepth;
 	if (typeof id !== "string" || !id || typeof createdAt !== "number" || !Number.isFinite(createdAt)) return;
 	const originLower = origin.toLowerCase();
 	if (originLower === "subagent" || originLower === "side") return void 0;
+	if (typeof depth === "number" && Number.isFinite(depth) && depth > 0) return void 0;
+	const cwd = rec.header?.cwd;
+	if (scopeKey && typeof cwd === "string" && cwd.trim() !== "") {
+		if (workspaceKey(cwd) !== scopeKey) return "workspace_mismatch";
+	}
 	return {
 		id,
 		createdAt
@@ -9787,10 +9803,13 @@ function createSessionReviewService(deps) {
 		const sessionWindow = clampWindow(opts.sessionWindow);
 		const degradedReasons = ["deterministic_only"];
 		if (config.compilation.llm.enabled) degradedReasons.push("llm_unavailable");
+		const scopeKey = typeof opts.workspaceDir === "string" && opts.workspaceDir.trim() !== "" ? workspaceKey(opts.workspaceDir) : void 0;
 		const base = {
 			available: false,
 			degradedReasons,
 			sessionWindow,
+			workspaceScoped: scopeKey !== void 0,
+			sessionsExcludedByWorkspace: 0,
 			sessionsScanned: 0,
 			sessionsUsed: 0,
 			turnsConsidered: 0,
@@ -9817,7 +9836,13 @@ function createSessionReviewService(deps) {
 			degradedReasons.push("session_list_invalid");
 			return base;
 		}
-		const eligible = rawSessions.map(eligibleSession).filter((s) => s !== void 0).sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		const eligible = [];
+		for (const record of rawSessions) {
+			const classified = classifySession(record, scopeKey);
+			if (classified === "workspace_mismatch") base.sessionsExcludedByWorkspace += 1;
+			else if (classified) eligible.push(classified);
+		}
+		eligible.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 		base.sessionsScanned = eligible.length;
 		const selected = eligible.slice(0, sessionWindow);
 		const digests = [];
@@ -9899,7 +9924,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.2.7";
+const PLUGIN_VERSION = "0.2.8";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -10711,9 +10736,9 @@ async function loadHealthOverview(deps, kbId) {
 }
 // src/host/workspace-baseline-probe.ts
 /** 探测当前工作区基线；不可用或任意读取失败返回 undefined。 */
-async function probeWorkspaceBaseline(importer, index) {
+async function probeWorkspaceBaseline(importer, index, workspaceDir) {
 	try {
-		const baseline = await importer.peekWorkspaceBaseline();
+		const baseline = await importer.peekWorkspaceBaseline(workspaceDir);
 		if (!baseline) return void 0;
 		const indexed = await index.getDocument(baseline.docId).catch(() => void 0);
 		const indexedHash = (indexed?.sourceMeta && typeof indexed.sourceMeta === "object" ? indexed.sourceMeta : void 0)?.workspaceHash;
@@ -10726,6 +10751,69 @@ async function probeWorkspaceBaseline(importer, index) {
 	} catch {
 		return;
 	}
+}
+// src/host/session-workspace.ts
+/**
+* 会话工作区根解析：从 DSH 工具执行上下文 `exec.agent.session.header.cwd` 读取宿主提供的会话目录。
+* 职责：限制为宿主提供的绝对路径 → realpath/目录校验 → 动态授予 FileGuard 只读根 → 记录最近一次会话工作区。
+* 边界：只信任 exec 宿主对象（agent/session/header），绝不从工具参数取路径；失败静默回退运行时默认 cwd。
+* 失败模式：exec 缺失/路径非法/目录不存在/realpath 失败 → 返回默认工作区（source:"default"）。
+* 质量属性：FR-37、FR-25、SEC-04、COMPAT-02、REL-04。
+*/
+const MAX_CWD_CHARS = 4096;
+function readHeaderCwd(container) {
+	if (!container || typeof container !== "object") return void 0;
+	const session = container.session;
+	if (!session || typeof session !== "object") return void 0;
+	const header = session.header;
+	if (!header || typeof header !== "object") return void 0;
+	return header.cwd;
+}
+/** 从宿主 ToolExecution 形状中提取会话 cwd；拒绝相对路径、空串、超长与控制字符。 */
+function extractSessionCwd(exec) {
+	if (!exec || typeof exec !== "object") return void 0;
+	const rec = exec;
+	const ownHeader = rec.header && typeof rec.header === "object" ? rec.header : void 0;
+	const rawCandidates = [
+		readHeaderCwd(rec.agent),
+		readHeaderCwd(rec),
+		ownHeader?.cwd
+	];
+	for (const raw of rawCandidates) {
+		if (typeof raw !== "string") continue;
+		const trimmed = raw.trim();
+		if (!trimmed || trimmed.length > MAX_CWD_CHARS || trimmed.includes("\0")) continue;
+		if (!path.isAbsolute(trimmed)) continue;
+		return path.resolve(trimmed);
+	}
+}
+/** 构造工作区解析器；动态授予的根仅来自宿主会话 cwd 的真实目录。 */
+function createWorkspaceResolver(guard, fallbackDir) {
+	const fallback = path.resolve(fallbackDir);
+	let lastSessionDir;
+	return {
+		async resolve(exec) {
+			const candidate = extractSessionCwd(exec);
+			if (candidate) try {
+				const real = await promises.realpath(candidate);
+				if ((await promises.stat(real)).isDirectory()) {
+					guard.addRoot(real);
+					lastSessionDir = real;
+					return {
+						dir: real,
+						source: "session"
+					};
+				}
+			} catch {}
+			return {
+				dir: fallback,
+				source: "default"
+			};
+		},
+		currentDir() {
+			return lastSessionDir ?? fallback;
+		}
+	};
 }
 // src/host/session-records.ts
 /**
@@ -11168,11 +11256,13 @@ function createImportTool(rt) {
 		if (url && format !== "auto") throw new DomainError("AW_BAD_REQUEST", "url 导入自动识别 HTML/文本，不支持显式 format", "移除 format 参数后重试");
 		const replace = optBool(args, "replace", false);
 		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
+		const workspace = filePath && typeof rt.resolveWorkspaceDir === "function" ? await rt.resolveWorkspaceDir(exec) : void 0;
 		const plan = filePath ? await rt.importer.planImport({
 			path: filePath,
 			...format !== "auto" ? { format } : {},
 			replace,
-			...kb ? { kbId: kb } : {}
+			...kb ? { kbId: kb } : {},
+			...workspace ? { workspaceDir: workspace.dir } : {}
 		}) : await rt.importer.planUrlImport({
 			url: url ?? "",
 			replace,
@@ -11567,7 +11657,11 @@ function parseSessionWindow(args) {
 async function runSessionReviewCompile(rt, args, exec) {
 	validateOnlySessionKeys(args);
 	const sessionWindow = parseSessionWindow(args);
-	const result = await rt.sessionReview.generate({ sessionWindow });
+	const workspace = typeof rt.resolveWorkspaceDir === "function" ? await rt.resolveWorkspaceDir(exec) : void 0;
+	const result = await rt.sessionReview.generate({
+		sessionWindow,
+		...workspace?.source === "session" ? { workspaceDir: workspace.dir } : {}
+	});
 	const published = [];
 	for (const item of result.items) {
 		await rt.proposals.save(item.proposal);
@@ -11582,6 +11676,8 @@ async function runSessionReviewCompile(rt, args, exec) {
 		available: result.available,
 		degradedReasons: result.degradedReasons,
 		sessionWindow: result.sessionWindow,
+		workspaceScoped: result.workspaceScoped,
+		sessionsExcludedByWorkspace: result.sessionsExcludedByWorkspace,
 		sessionsScanned: result.sessionsScanned,
 		sessionsUsed: result.sessionsUsed,
 		turnsConsidered: result.turnsConsidered,
@@ -11737,7 +11833,8 @@ function createCompileTool(rt) {
 		let baselineMeta;
 		if (workspaceBaseline) {
 			if (docId || args.chunkIds !== void 0 || summary) throw new DomainError("AW_BAD_REQUEST", "workspaceBaseline 是独立来源，不能与 docId/chunkIds/summary 同时使用", "仅传 workspaceBaseline:true，或移除它改用文档/摘要来源");
-			const prepared = await rt.importer.planWorkspaceBaseline();
+			const workspace = typeof rt.resolveWorkspaceDir === "function" ? await rt.resolveWorkspaceDir(exec) : void 0;
+			const prepared = await rt.importer.planWorkspaceBaseline(workspace ? { workspaceDir: workspace.dir } : {});
 			const plan = prepared.plan;
 			const previous = await rt.index.getDocument(prepared.baseline.docId).catch(() => void 0);
 			const imported = plan.kind === "unchanged" ? plan.result : await rt.importer.executeImport(plan);
@@ -11747,6 +11844,8 @@ function createCompileTool(rt) {
 			baselineMeta = {
 				docId,
 				workspaceHash: prepared.baseline.workspaceHash,
+				workspaceSource: workspace?.source ?? "default",
+				...typeof prepared.baseline.sourceMeta.workspaceName === "string" ? { workspaceName: prepared.baseline.sourceMeta.workspaceName } : {},
 				capturedAt: imported.sourceMeta?.capturedAt ?? prepared.baseline.sourceMeta.capturedAt,
 				scannedFiles: prepared.baseline.scannedFiles,
 				unchanged: plan.kind === "unchanged",
@@ -11998,7 +12097,8 @@ function createLintTool(rt) {
 		const args = raw === void 0 ? {} : asObject(raw);
 		const fix = optBool(args, "fix", false);
 		const pageId = optStr(args, "pageId", 64);
-		const workspaceBaseline = await probeWorkspaceBaseline(rt.importer, rt.index);
+		const workspace = typeof rt.resolveWorkspaceDir === "function" ? await rt.resolveWorkspaceDir(exec) : void 0;
+		const workspaceBaseline = await probeWorkspaceBaseline(rt.importer, rt.index, workspace?.dir);
 		const full = await lintVault({
 			wiki: rt.wiki,
 			index: rt.index,
@@ -12337,6 +12437,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		os.homedir(),
 		dshHome
 	])));
+	const workspaceResolver = createWorkspaceResolver(guard, cwd);
 	await guard.ensureDir(paths.home);
 	let index;
 	try {
@@ -12489,7 +12590,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		health: createHealthLoader({
 			listPages: () => wiki.listPages(),
 			now,
-			probeBaseline: () => probeWorkspaceBaseline(importer, index),
+			probeBaseline: () => probeWorkspaceBaseline(importer, index, workspaceResolver.currentDir()),
 			degraded: degradedNow
 		}),
 		degraded: degradedNow,
@@ -12521,6 +12622,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		governance,
 		queue,
 		sessionReview,
+		resolveWorkspaceDir: workspaceResolver.resolve,
 		degraded: degradedNow,
 		status,
 		publishProposal

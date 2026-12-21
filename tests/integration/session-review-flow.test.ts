@@ -233,6 +233,56 @@ describe("session review compile mode", () => {
     expect(JSON.stringify(env)).not.toContain("side-1");
   });
 
+  it("filters sessions by current session cwd and delegationDepth while keeping legacy cwd-less sessions", async () => {
+    const root = await makeTemp();
+    const wsA = path.join(root, "ws-a");
+    const wsB = path.join(root, "ws-b");
+    await fs.mkdir(wsA, { recursive: true });
+    await fs.mkdir(wsB, { recursive: true });
+    const { state, tool } = await setup({
+      sessions: [
+        {
+          header: { id: "s3", createdAt: 3000, cwd: wsB },
+          live: false,
+          persisted: true,
+        },
+        {
+          header: { id: "child-1", createdAt: 2500, cwd: wsA, delegationDepth: 1 },
+          live: false,
+          persisted: true,
+        },
+        {
+          header: { id: "s2", createdAt: 2000, cwd: wsA },
+          live: false,
+          persisted: true,
+        },
+        {
+          header: { id: "s1", createdAt: 1000, cwd: wsA },
+          live: false,
+          persisted: true,
+        },
+        { header: { id: "legacy-1", createdAt: 500 }, live: false, persisted: true },
+      ],
+    });
+    const env = await tool.execute(
+      { sessionReview: true, sessionWindow: 3 },
+      { agent: { id: "a", session: { header: { cwd: wsA } } } },
+    );
+    expect(env.ok).toBe(true);
+    const review = (env.data as any).sessionReview;
+    expect(review.workspaceScoped).toBe(true);
+    expect(review.sessionsExcludedByWorkspace).toBe(1);
+    expect(review.sessionsScanned).toBe(3);
+    expect(review.sessionsUsed).toBe(2);
+    expect(review.generated).toBe(1);
+    expect(state.filterCalls.map((call) => call.id).sort()).toEqual(["legacy-1", "s1", "s2"]);
+    const serialized = JSON.stringify(env);
+    expect(serialized).not.toContain('"s3"');
+    expect(serialized).not.toContain('"child-1"');
+    expect(serialized).not.toContain(wsA);
+    expect(serialized).not.toContain(wsB);
+  });
+
   it("rejects mixed arguments and out-of-range sessionWindow", async () => {
     const { tool } = await setup();
     const mixed = await tool.execute({ sessionReview: true, summary: "x" });

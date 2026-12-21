@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无。
 
+## [0.2.8] - 2026-12-21
+
+### Added
+
+- 2026-12-21 会话工作区根感知与复盘作用域闭环（Issue #40，分支 `feature/ANIC-40-session-workspace-scope`）：
+  - 会话工作区解析：新增 `src/host/session-workspace.ts`，`extractSessionCwd(exec)` 仅从宿主可信 `exec.agent.session.header.cwd`（兼容 `exec.session/header.cwd`、`exec.header.cwd`）提取非空绝对路径（≤4096 字符、拒绝 NUL/相对/空白）；`createWorkspaceResolver(guard, fallbackDir)` 经 `fs.realpath` + `stat.isDirectory()` 校验后返回 `{dir, source:"session"}`、调用 `FileGuard.addRoot(real)` 单调追加只读根并记录 `currentDir()`，缺失/非法/异常回退运行时 cwd（`source:"default"`）；不新增宿主服务依赖、`engines.dsh` 保持仅下界无上界，旧 Host/裁剪 `agent` 字段 fail-soft。
+  - 动态只读根与工具路由：`FileGuard.addRoot` 仅接受绝对路径、去重、单调扩展；`planImport`/`importDocument`/`planWorkspaceBaseline`/`peekWorkspaceBaseline`/`probeWorkspaceBaseline` 支持可选 `workspaceDir`；`ToolRuntime.resolveWorkspaceDir(exec)` 使 `awiki_import` 本地相对路径、`awiki_compile({workspaceBaseline:true})`（`baselineMeta.workspaceSource`/`workspaceName`）与 `awiki_lint` 基线探测按当前会话工作区执行；runtime 健康基线探测使用 `workspaceResolver.currentDir()`（最近解析的会话工作区或运行时 cwd）；旧 partial mock 缺 `resolveWorkspaceDir` 时 fail-soft 回退。
+  - 会话复盘作用域：`awiki_compile({sessionReview:true})` 仅在 `workspace.source==="session"` 时传入 `workspaceDir`；`SessionReviewService` 按 `SessionHeader.cwd`（`path.resolve`、win32 小写）过滤异工作区会话，输出 `workspaceScoped`/`sessionsExcludedByWorkspace`；缺失 `cwd` 的历史会话保留兼容；`origin=subagent|side` 与 `delegationDepth>0` 历史子代理一律排除；结果不含绝对路径或原始会话 ID。
+  - 测试与验证：新增 `tests/unit/session-workspace.test.ts`（5 项）、`tests/integration/session-workspace-flow.test.ts`（1 项），扩展 `tests/integration/session-review-flow.test.ts`（6 项）；全量测试 64 个文件 352 项通过 + 基准 1 项跳过（共 65 文件 / 353 项）；覆盖率 All files 93.13/82.6/97.05/95.92；`vp check` 258 文件 0 lint/type/格式告警；`dist/host.js` 467,943 B、`dist/host.d.ts` 41,751 B、`dist/client.js` 170,068 B（客户端预算 180,224 B=176 KiB，gzip 41,418 B ≤50 KiB）；`pnpm run verify` 17 道门禁全绿（含 `check-build`、`check-dist-sync`、`check-docs` 29 份 0.2.8、`check-trace` FR-01..FR-37、`check-boundaries` 163 源文件无环、`check-size` 263 文件）；构建产物沙箱探针 8/8 通过，隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 17/17 通过（宿主冒烟记录 §2.23）；发布数据待回填。
+  - 文档：SRS 新增 FR-37 并更新 FR-25/FR-33/FR-36；验收新增 UC-19；追溯矩阵 FR-01..FR-37、M11 与 R-22；数据设计新增 `WorkspaceRootResolution` 与 `SessionReviewResult` 扩展；宿主契约 §3 补会话工作区根解析依据（DSH 官方 KB `persistence.md`/`tools.md`）；核心算法 §10.4、数学模型 §12.5、研究卷 07、测试计划、开发指南、发布检查清单、README/文档中心与宿主冒烟记录 §2.23 同步。
+
 ## [0.2.7] - 2026-12-21
 
 ### Added

@@ -76,12 +76,17 @@ export function createImportTool(rt: ToolRuntime) {
         }
         const replace = optBool(args, "replace", false);
         const kb = optToolKb(rt.config, optStr(args, "kb", 40));
+        const workspace =
+          filePath && typeof rt.resolveWorkspaceDir === "function"
+            ? await rt.resolveWorkspaceDir(exec)
+            : undefined;
         const plan = filePath
           ? await rt.importer.planImport({
               path: filePath,
               ...(format !== "auto" ? { format } : {}),
               replace,
               ...(kb ? { kbId: kb } : {}),
+              ...(workspace ? { workspaceDir: workspace.dir } : {}),
             })
           : await rt.importer.planUrlImport({
               url: url ?? "",

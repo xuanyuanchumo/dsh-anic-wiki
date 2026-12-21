@@ -146,7 +146,13 @@ export function createCompileTool(rt: ToolRuntime) {
               "仅传 workspaceBaseline:true，或移除它改用文档/摘要来源",
             );
           }
-          const prepared = await rt.importer.planWorkspaceBaseline();
+          const workspace =
+            typeof rt.resolveWorkspaceDir === "function"
+              ? await rt.resolveWorkspaceDir(exec)
+              : undefined;
+          const prepared = await rt.importer.planWorkspaceBaseline(
+            workspace ? { workspaceDir: workspace.dir } : {},
+          );
           const plan = prepared.plan;
           const previous = await rt.index
             .getDocument(prepared.baseline.docId)
@@ -162,6 +168,10 @@ export function createCompileTool(rt: ToolRuntime) {
           baselineMeta = {
             docId,
             workspaceHash: prepared.baseline.workspaceHash,
+            workspaceSource: workspace?.source ?? "default",
+            ...(typeof prepared.baseline.sourceMeta.workspaceName === "string"
+              ? { workspaceName: prepared.baseline.sourceMeta.workspaceName }
+              : {}),
             capturedAt: imported.sourceMeta?.capturedAt ?? prepared.baseline.sourceMeta.capturedAt,
             scannedFiles: prepared.baseline.scannedFiles,
             unchanged: plan.kind === "unchanged",

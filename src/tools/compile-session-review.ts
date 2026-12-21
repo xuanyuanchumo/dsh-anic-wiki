@@ -61,7 +61,13 @@ export async function runSessionReviewCompile(
 ): Promise<ToolEnvelope> {
   validateOnlySessionKeys(args);
   const sessionWindow = parseSessionWindow(args);
-  const result = await rt.sessionReview.generate({ sessionWindow });
+  const workspace =
+    typeof rt.resolveWorkspaceDir === "function" ? await rt.resolveWorkspaceDir(exec) : undefined;
+  // 仅当宿主提供会话 cwd 时限定复盘工作区；无会话上下文时保持全量兼容
+  const result = await rt.sessionReview.generate({
+    sessionWindow,
+    ...(workspace?.source === "session" ? { workspaceDir: workspace.dir } : {}),
+  });
   const published: PublishedItem[] = [];
   for (const item of result.items) {
     await rt.proposals.save(item.proposal);
@@ -77,6 +83,8 @@ export async function runSessionReviewCompile(
       available: result.available,
       degradedReasons: result.degradedReasons,
       sessionWindow: result.sessionWindow,
+      workspaceScoped: result.workspaceScoped,
+      sessionsExcludedByWorkspace: result.sessionsExcludedByWorkspace,
       sessionsScanned: result.sessionsScanned,
       sessionsUsed: result.sessionsUsed,
       turnsConsidered: result.turnsConsidered,
