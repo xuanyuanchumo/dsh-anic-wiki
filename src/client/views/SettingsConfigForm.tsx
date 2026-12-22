@@ -63,7 +63,7 @@ export function SettingsConfigForm({ settings, onSaveConfig }: SettingsConfigFor
         <div>
           <h4 className={settingsPanel.cardTitle}>相关配置</h4>
           <p className={settingsPanel.cardHint}>
-            仅显示可安全调整的字段；文件系统路径、密钥与审批强制项不在界面暴露；结构性变更保存后需重载生效。
+            仅显示可安全调整的字段；路径、密钥与审批强制项不在界面暴露；结构性变更需重载生效。
           </p>
         </div>
         <span className={panel.codeChip}>
@@ -87,6 +87,7 @@ export function SettingsConfigForm({ settings, onSaveConfig }: SettingsConfigFor
               storage={cfg.storage}
               draft={draft.storage}
               disabled={!editable || savingConfig}
+              restartRequired={settings.restartRequired ?? []}
               onDraftChange={(storage) => updateDraft({ storage })}
             />
           ) : null}

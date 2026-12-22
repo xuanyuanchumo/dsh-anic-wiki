@@ -2,7 +2,7 @@
   "manifestVersion": "0.15",
   "id": "dsh-anic-wiki",
   "name": "dsh-anic-wiki",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "MIT",
   "facets": {
     "host": {
@@ -31,7 +31,7 @@
     {
       "name": "anic-wiki.data.write",
       "scope": "plugin-data-write",
-      "reason": "仅写 $DSH_HOME/anic-wiki 下的证据库、Vault、队列与观测目录（可由 ANIC_WIKI_HOME 重定向）；关闭观测后零持久化，不写任意路径。"
+      "reason": "仅写 $DSH_HOME/anic-wiki（可由 ANIC_WIKI_HOME 重定向）或用户显式配置且经 FileGuard 校验的存储根（dataRoot/git.localDir）；关闭观测后零持久化，不写任意路径。"
     }
   ],
   "contributes": {
@@ -64,9 +64,10 @@
           "explain",
           "compile",
           "lint",
-          "feedback"
+          "feedback",
+          "storage"
         ],
-        "shellPermission": "无子进程；读取受 FileGuard 约束，写入仅经审批后的 Vault 原子提交与插件数据目录。"
+        "shellPermission": "不直接联网；读取受 FileGuard 约束；存储维护经系统 git 子进程执行固定参数、禁交互与 hooks，仅操作用户配置的本地/私有仓库；写入仅经审批后的 Vault 原子提交与允许的存储/数据目录。"
       }
     ],
     "x-components": [
@@ -86,7 +87,8 @@
           "awiki_explain",
           "awiki_compile",
           "awiki_lint",
-          "awiki_feedback"
+          "awiki_feedback",
+          "awiki_storage"
         ],
         "notes": "单包单组件；能力缺失逐面降级不抛错；清单描述可能的能力与权限，不真正注册工具。"
       }

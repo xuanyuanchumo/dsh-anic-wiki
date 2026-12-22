@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 （暂无变更）
 
+## [0.7.0] - 2026-12-22
+
+### Added
+
+- 2026-12-22 私有仓库隐私守护与存储可观测闭环（分支 `feat/storage-remote-guard-observability`，FR-53..FR-54）：
+  - GitHub 私有仓库同步前可见性守护（FR-53）：新增 `src/adapters/git-visibility.ts`（`gitHubHttpsProbeUrl` 由 `normalizeGitHubRepoUrl` 派生无凭据探测地址，`probeGitHubVisibility` 执行 `git -c credential.helper= -c core.askPass= ls-remote <httpsUrl> HEAD`，8s 超时；公开成功含空仓库→`public`，认证失败/仓库不存在→`non_public`，超时/不可用/网络类失败→`unknown`，本地 bare repo 等非 GitHub 地址跳过探测）；`runGitSyncOnce` 在检查 `index.lock` 后、读取/改写 `origin` 与任何 fetch/push 前探测，`public` 立即返回 `{status:"blocked",reason:"public_remote",code:"AW_STORAGE_REMOTE_PUBLIC"}`，零 git 副作用且不误阻断私有/未知路径；`ERROR_CODES` 新增 `AW_STORAGE_REMOTE_PUBLIC`（共 25 项），不新增权限、网络 scope 或运行时依赖。
+  - 远端与最近同步可观测（FR-54）：`StorageStatusDto.remote?`/`StorageRuntimeStatus.remote?` 新增 `{enabled,urlConfigured,syncMode,active}` 安全摘要（无 URL/路径/凭据，`active` 需运行期真实模式为 `git`、仓库已初始化且非只读、远端启用且地址已配置）；`storage-runtime.status()` 先计算 `pendingRestart()`/`refreshLive()` 后投影；状态页新增「远端：…」中文摘要（未启用/未配置地址/已启用（同步时机）/需切 Git 模式并重载/仓库只读降级/仓库未初始化/待生效）与「最近同步：…」（中文状态、code/reason、领先/落后、尝试次数），旧 Host 缺 `remote` 回退原 `git` 摘要。
+  - 设置页优化：`StorageConfigGroup` 接收 `restartRequired?`，对 `storage.mode`/`storage.snapshotPolicy`/`storage.git.branch` 显示字段级“需重载”徽标；启用远端草稿按形态与重载态动态提示“本地目录不启用私有仓库；切 Git 并重载后生效。”/“保存并重载为 Git 模式后私有仓库才生效。”，生效后提示消失；`settings-panel-shared.ts` 增加 `SYNC_MODE_TEXT`/`SYNC_STATUS_TEXT`，`settings-panel.module.css` 增加 `.pendingTag`。
+  - 清单与预算门禁：`dsh-plugin.json` 的 `x-tool-namespaces.tools` 与 `x-components.tools` 补全 `storage`/`awiki_storage`（各 11 项），`scripts/validate-manifest.mjs` 校验数量与包含关系；`plugin-data-write` 原因文案更新为用户显式配置且经 FileGuard 校验的存储根，权限仍仅 `filesystem-read` + `plugin-data-write`；client raw 维持 200 KiB（204,800 B），gzip 因状态页/设置页可观测 UI 由 50 KiB 调整为 52 KiB（53,248 B），同步更新 `scripts/check-build.mjs` 与 `tests/unit/client-bundle.test.ts`。
+  - 测试：新增 `tests/unit/git-visibility.test.ts`（3 项）；扩展 `tests/integration/live-settings.test.ts`（`remote` 投影）、`tests/client/settings-storage-panel.test.tsx`（远端草稿动态提示与 3 个“需重载”徽标）、`tests/client/storage-panels.test.tsx`（远端/最近同步摘要与本地模式预配置提示）；同步 `runtime` 等版本断言。
+  - 验证：`pnpm exec vp check` 349 文件格式化通过 / 327 文件 0 lint/type 告警；`pnpm run verify` 17 道门禁全绿（86 测试文件 421 项通过 + 1 项跳过，共 87 文件 / 422 项；覆盖率 93.18/82.5/97.08/95.91；`dist/host.js` 625,666 B、`dist/host.d.ts` 848 B、`dist/client.js` 203,478 B / gzip 51,631 B，预算 204,800 B / 53,248 B；`awiki_compile` schema 827/1600、`awiki_storage` 324、11 工具、提示段 99/400）；构建产物沙箱探针 28/28、隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 32/32、Git 模式真实公开仓库启动同步探针 9/9 通过（宿主冒烟记录 §2.29）。
+
+### Docs
+
+- 2026-12-22 文档套件同步至 0.7.0：SRS 新增 FR-53/FR-54 与 §9.1 变更影响摘要，验收新增 UC-25，追溯矩阵更新 FR-01..FR-54、PERF-05 与 M17；更新 ADR-010 §7、研究卷 08 §12.1/§13、数据与存储设计 §16、宿主契约 §17（错误码补 `AW_STORAGE_REMOTE_PUBLIC`、工具清单 10→11）、核心算法 §10.10、数学模型 §12.11、开发指南 §13、测试计划 §16、宿主冒烟记录 §2.29、发布清单 §12、README、文档中心与 `doc-manifest.json`（32 份文档 frontmatter 0.7.0）。
+
 ## [0.6.0] - 2026-12-22
 
 ### Added
