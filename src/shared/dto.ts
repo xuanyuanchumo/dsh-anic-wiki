@@ -90,8 +90,13 @@ export interface ProposalDto {
   degraded: string[];
 }
 
-import type { StorageStatusDto } from "./storage-dto";
-export type { StorageHealthDto, StorageStatusDto } from "./storage-dto";
+import type { StorageSettingsDto, StorageSettingsPatchDto, StorageStatusDto } from "./storage-dto";
+export type {
+  StorageHealthDto,
+  StorageSettingsDto,
+  StorageSettingsPatchDto,
+  StorageStatusDto,
+} from "./storage-dto";
 
 export interface StatusDto {
   version: string;
@@ -242,6 +247,8 @@ export interface SettingsConfigDto {
   };
   evidence: { maxSourceBytes: number; vectorEnabled: boolean };
   compat: { legacyToolNames: boolean };
+  /** 存储/Git 配置投影；旧 Host 可缺省（客户端据此隐藏存储分组）。 */
+  storage?: StorageSettingsDto;
 }
 
 export interface ModelReasoningEffortDto {
@@ -292,6 +299,8 @@ export interface SettingsDto {
   degraded: string[];
   config: SettingsConfigDto;
   model: ModelSettingsDto;
+  /** 已保存但需重载插件后生效的结构性配置字段路径（如 storage.mode）；旧 Host 可缺省。 */
+  restartRequired?: string[];
 }
 
 export interface SettingsPatchDto {
@@ -307,6 +316,7 @@ export interface SettingsPatchDto {
   observability?: { enabled?: boolean; retentionDays?: number };
   audit?: { sessionRecords?: boolean };
   ui?: { maxSearchResults?: number; refreshIntervalMs?: number };
+  storage?: StorageSettingsPatchDto;
 }
 
 export interface FeedbackRequestDto {
@@ -326,7 +336,6 @@ export interface FeedbackResultDto extends FeedbackRecordDto {
   recorded: true;
 }
 
-/** 反馈历史（GET /feedback）：只含类型、目标 ID、说明哈希与时间，不含说明原文。 */
 export interface FeedbackListDto {
   items: FeedbackRecordDto[];
 }

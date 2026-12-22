@@ -4,6 +4,7 @@
  * 质量属性：FR-28、REL-05、MNT-01。
  */
 import styles from "../workbench.module.css";
+import panel from "./console-panel.module.css";
 import kbStyles from "./status-panel.module.css";
 import type { StatusDto } from "../../shared/dto";
 import {
@@ -12,6 +13,7 @@ import {
 } from "../../shared/knowledge-bases";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon, type IconName } from "./Icon";
+import { restartRequiredText } from "./settings-panel-shared";
 
 const KB_ICONS: Record<string, IconName> = {
   general: "general",
@@ -118,6 +120,12 @@ export function StatusPanel(props: StatusPanelProps) {
               </>
             ) : null}
           </div>
+          {status.storage.restartRequired && status.storage.restartRequired.length > 0 ? (
+            <div className={panel.notice} role="status">
+              待重载生效：{restartRequiredText(status.storage.restartRequired)}
+              。重载前继续使用原布局/分支。
+            </div>
+          ) : null}
           {status.storage.packs.length === 0 ? (
             <div className={styles.subtle}>未配置外部知识包。</div>
           ) : (

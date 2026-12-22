@@ -50,7 +50,7 @@ const BUILTIN_KNOWLEDGE_BASES = Object.freeze([
 		captureMode: "proposal"
 	})
 ]);
-function isObj$6(v) {
+function isObj$7(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function sliceChars(text, max) {
@@ -64,7 +64,7 @@ function normalizeKnowledgeBaseId(value) {
 }
 /** 校验自定义知识库条目；失败返回 { ok:false, reason }，不抛异常。 */
 function normalizeCustomKnowledgeBase(raw) {
-	if (!isObj$6(raw)) return {
+	if (!isObj$7(raw)) return {
 		ok: false,
 		reason: "entry_not_object"
 	};
@@ -277,7 +277,6 @@ function resolveCaptureTarget(descriptors, defaultWrite) {
 		captureMode: "proposal"
 	};
 }
-// src/shared/storage-config.ts
 const DEFAULT_STORAGE_CONFIG = {
 	mode: "local",
 	snapshotPolicy: "portable",
@@ -302,7 +301,7 @@ const PACK_ID_RE$1 = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,80}$/;
 const GITHUB_HTTPS_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
 const GITHUB_SSH_RE = /^git@github\.com:([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
-function isObj$5(v) {
+function isObj$6(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function cleanString$1(raw, maxLen) {
@@ -343,8 +342,20 @@ function cleanBranch(raw) {
 	if (value.includes("..") || value.includes("//") || value === "." || value === "..") return void 0;
 	return value;
 }
+/** 校验并规范化受管分支名；供设置 patch 与配置规范化共用同一口径。 */
+function normalizeStorageBranch(raw) {
+	return cleanBranch(raw);
+}
+/** 同步失败重试次数（0–10 的整数）。 */
+function isValidStorageRetryMax(value) {
+	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 10;
+}
+/** 退避毫秒（100–60000 之间的有限数，规范化时向下取整）。 */
+function isValidStorageRetryBackoffMs(value) {
+	return typeof value === "number" && Number.isFinite(value) && value >= 100 && value <= 6e4;
+}
 function normalizePackEntry(raw) {
-	if (!isObj$5(raw)) return void 0;
+	if (!isObj$6(raw)) return void 0;
 	const id = cleanString$1(raw.id, 61);
 	if (!id || !PACK_ID_RE$1.test(id)) return void 0;
 	const source = raw.source === "local-dir" || raw.source === "git" || raw.source === "release-asset" ? raw.source : void 0;
@@ -377,7 +388,7 @@ function normalizePackEntry(raw) {
 }
 /** 规范化存储配置；非法字段回默认并通过 degraded 输出具体键名。 */
 function normalizeStorageConfig(raw, degraded) {
-	const src = isObj$5(raw) ? raw : {};
+	const src = isObj$6(raw) ? raw : {};
 	const mode = src.mode === "local" || src.mode === "git" ? src.mode : "local";
 	if (src.mode !== void 0 && src.mode !== "local" && src.mode !== "git") degraded.push("config:storage.mode");
 	let dataRoot;
@@ -392,7 +403,7 @@ function normalizeStorageConfig(raw, degraded) {
 		derivedDir = cleanPath(src.derivedDir, 1024);
 		if (!derivedDir) degraded.push("config:storage.derivedDir");
 	}
-	const gitRaw = isObj$5(src.git) ? src.git : {};
+	const gitRaw = isObj$6(src.git) ? src.git : {};
 	let localDir;
 	if (gitRaw.localDir !== void 0 && gitRaw.localDir !== "") {
 		localDir = cleanPath(gitRaw.localDir, 1024);
@@ -404,7 +415,7 @@ function normalizeStorageConfig(raw, degraded) {
 	if (gitRaw.autoInit !== void 0 && typeof gitRaw.autoInit !== "boolean") degraded.push("config:storage.git.autoInit");
 	const commitStrategy = gitRaw.commitStrategy === "manual" || gitRaw.commitStrategy === "onApproval" ? gitRaw.commitStrategy : "onApproval";
 	if (gitRaw.commitStrategy !== void 0 && gitRaw.commitStrategy !== "manual" && gitRaw.commitStrategy !== "onApproval") degraded.push("config:storage.git.commitStrategy");
-	const remoteRaw = isObj$5(gitRaw.remote) ? gitRaw.remote : {};
+	const remoteRaw = isObj$6(gitRaw.remote) ? gitRaw.remote : {};
 	let remoteUrl = "";
 	if (remoteRaw.url !== void 0 && remoteRaw.url !== "") {
 		const rawUrl = cleanString$1(remoteRaw.url, 512);
@@ -420,15 +431,15 @@ function normalizeStorageConfig(raw, degraded) {
 	}
 	const syncMode = remoteRaw.syncMode === "manual" || remoteRaw.syncMode === "onStartup" || remoteRaw.syncMode === "afterCommit" ? remoteRaw.syncMode : "manual";
 	if (remoteRaw.syncMode !== void 0 && remoteRaw.syncMode !== "manual" && remoteRaw.syncMode !== "onStartup" && remoteRaw.syncMode !== "afterCommit") degraded.push("config:storage.git.remote.syncMode");
-	const retryRaw = isObj$5(remoteRaw.retry) ? remoteRaw.retry : {};
+	const retryRaw = isObj$6(remoteRaw.retry) ? remoteRaw.retry : {};
 	let retryMax = 3;
 	if (retryRaw.max !== void 0) {
-		if (typeof retryRaw.max !== "number" || !Number.isInteger(retryRaw.max) || retryRaw.max < 0 || retryRaw.max > 10) degraded.push("config:storage.git.remote.retry.max");
+		if (!isValidStorageRetryMax(retryRaw.max)) degraded.push("config:storage.git.remote.retry.max");
 		else retryMax = retryRaw.max;
 	}
 	let retryBackoffMs = 500;
 	if (retryRaw.backoffMs !== void 0) {
-		if (typeof retryRaw.backoffMs !== "number" || !Number.isFinite(retryRaw.backoffMs) || retryRaw.backoffMs < 100 || retryRaw.backoffMs > 6e4) degraded.push("config:storage.git.remote.retry.backoffMs");
+		if (!isValidStorageRetryBackoffMs(retryRaw.backoffMs)) degraded.push("config:storage.git.remote.retry.backoffMs");
 		else retryBackoffMs = Math.floor(retryRaw.backoffMs);
 	}
 	const packs = [];
@@ -588,7 +599,7 @@ function describeDocumentSource(sourceType, meta) {
 * 边界：仅类型判断与只读集合；不抛异常、不做 IO。
 * 质量属性：SEC-06、MNT-01。
 */
-function isObj$4(v) {
+function isObj$5(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 // src/shared/kb-study.ts
@@ -603,15 +614,15 @@ const KB_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$2 = /^[a-f0-9]{16}$/;
 const CONTROL_RE$2 = /[\u0000-\u001f\u007f]/;
-function isObj$3(v) {
+function isObj$4(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
-function ownKeysWithin$2(raw, allowed) {
+function ownKeysWithin$3(raw, allowed) {
 	return Object.keys(raw).every((key) => allowed.includes(key));
 }
 /** 校验并归一化学习辅助请求：按 targetType 只允许对应 ID 字段，阻止未知字段夹带。 */
 function validateKnowledgeBaseStudyRequest(raw) {
-	if (!isObj$3(raw)) return {
+	if (!isObj$4(raw)) return {
 		ok: false,
 		reason: "invalid_body"
 	};
@@ -620,7 +631,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 		ok: false,
 		reason: "invalid_target"
 	};
-	if (!ownKeysWithin$2(raw, targetType === "page" ? [
+	if (!ownKeysWithin$3(raw, targetType === "page" ? [
 		"targetType",
 		"kbId",
 		"pageId",
@@ -731,7 +742,7 @@ function parseIntParam(raw, fallback, max) {
 	return Math.min(n, Math.max(1, Math.floor(max)));
 }
 // src/config-normalize.ts
-function isObj$2(v) {
+function isObj$3(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 /** 解包 DSH Schemastery volatile 引用（.get()）；普通值原样返回。 */
@@ -751,7 +762,7 @@ function unwrap(v) {
 }
 function obj(v) {
 	const u = unwrap(v);
-	return isObj$2(u) ? u : {};
+	return isObj$3(u) ? u : {};
 }
 function num$1(v, fallback, min, max, degraded, key) {
 	const value = unwrap(v);
@@ -814,7 +825,7 @@ function normalizeConfig(input) {
 	if (recallScopeParsed.degraded) degraded.push("config:knowledgeBases.recallScope");
 	return {
 		cfg: {
-			storage: normalizeStorageConfig(raw.storage, degraded),
+			storage: normalizeStorageConfig(obj(raw.storage), degraded),
 			evidence: {
 				maxSourceBytes: num$1(evidence.maxSourceBytes, MAX_SOURCE_BYTES, 1024, 67108864, degraded, "evidence.maxSourceBytes"),
 				vector: { enabled: bool(vector.enabled, false, degraded, "evidence.vector.enabled") }
@@ -919,7 +930,7 @@ function buildSchema() {
 				version: Schema.string().default("").description("可选固定版本（git tag/分支）"),
 				enabled: Schema.boolean().default(true).description("是否启用导入")
 			})).default([]).description("外部 starter/自定义知识包（最多 16 个）")
-		}).default({}),
+		}).default({}).volatile(),
 		evidence: Schema.object({
 			maxSourceBytes: Schema.number().default(MAX_SOURCE_BYTES).volatile().description("单文档导入上限（字节）"),
 			vector: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane") }).default({})
@@ -7932,7 +7943,7 @@ function hasControlChars$1(text) {
 }
 /** 严格校验单条自定义知识库写入：拒绝未知键、超长截断、控制字符与内置占用。 */
 function validateCustomKnowledgeBaseEntry(raw) {
-	if (!isObj$4(raw)) return {
+	if (!isObj$5(raw)) return {
 		ok: false,
 		reason: "not_object"
 	};
@@ -8021,7 +8032,7 @@ function validateCustomKnowledgeBaseList(raw) {
 	};
 }
 // src/shared/settings-kb-patch.ts
-function ownKeysWithin$1(obj, allowed) {
+function ownKeysWithin$2(obj, allowed) {
 	const set = new Set(allowed);
 	return Object.keys(obj).every((key) => set.has(key));
 }
@@ -8031,7 +8042,7 @@ function ownKeysWithin$1(obj, allowed) {
 * 移除仍被引用且未同步改写的自定义库返回 kb_in_use。
 */
 function validateKnowledgeBasesPatch(raw, context) {
-	if (!isObj$4(raw) || !ownKeysWithin$1(raw, [
+	if (!isObj$5(raw) || !ownKeysWithin$2(raw, [
 		"defaultWrite",
 		"recallScope",
 		"custom"
@@ -8095,6 +8106,206 @@ function validateKnowledgeBasesPatch(raw, context) {
 			reason: "kb_in_use"
 		};
 	}
+	return {
+		ok: true,
+		value: out,
+		fields
+	};
+}
+// src/shared/settings-storage-patch.ts
+function isObj$2(v) {
+	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function ownKeysWithin$1(obj, allowed) {
+	return Object.keys(obj).every((key) => allowed.includes(key));
+}
+/** 把完整存储配置投影为设置页安全的可序列化子集（不含路径原文与知识包内容）。 */
+function projectStorageSettings(storage) {
+	return {
+		mode: storage.mode,
+		snapshotPolicy: storage.snapshotPolicy,
+		git: {
+			branch: storage.git.branch,
+			autoInit: storage.git.autoInit,
+			commitStrategy: storage.git.commitStrategy,
+			remote: {
+				enabled: storage.git.remote.enabled,
+				url: storage.git.remote.url,
+				syncMode: storage.git.remote.syncMode,
+				retry: {
+					max: storage.git.remote.retry.max,
+					backoffMs: storage.git.remote.retry.backoffMs
+				}
+			}
+		},
+		packsCount: storage.packs.length,
+		pathsCustomized: Boolean(storage.dataRoot || storage.derivedDir || storage.git.localDir)
+	};
+}
+function validateRemote(raw, outRemote) {
+	if (!isObj$2(raw) || !ownKeysWithin$1(raw, [
+		"enabled",
+		"url",
+		"syncMode",
+		"retry"
+	])) return {
+		ok: false,
+		reason: "invalid_storage_remote"
+	};
+	let fields = 0;
+	if (raw.enabled !== void 0) {
+		if (typeof raw.enabled !== "boolean") return {
+			ok: false,
+			reason: "invalid_storage_remote_enabled"
+		};
+		outRemote.enabled = raw.enabled;
+		fields += 1;
+	}
+	if (raw.url !== void 0) {
+		if (typeof raw.url !== "string") return {
+			ok: false,
+			reason: "invalid_storage_remote_url"
+		};
+		const trimmed = raw.url.trim();
+		if (trimmed === "") outRemote.url = "";
+		else {
+			const normalized = normalizeGitHubRepoUrl(trimmed);
+			if (!normalized) return {
+				ok: false,
+				reason: "invalid_storage_remote_url"
+			};
+			outRemote.url = normalized;
+		}
+		fields += 1;
+	}
+	if (raw.syncMode !== void 0) {
+		if (raw.syncMode !== "manual" && raw.syncMode !== "onStartup" && raw.syncMode !== "afterCommit") return {
+			ok: false,
+			reason: "invalid_storage_sync_mode"
+		};
+		outRemote.syncMode = raw.syncMode;
+		fields += 1;
+	}
+	if (raw.retry !== void 0) {
+		if (!isObj$2(raw.retry) || !ownKeysWithin$1(raw.retry, ["max", "backoffMs"])) return {
+			ok: false,
+			reason: "invalid_storage_retry"
+		};
+		const retryOut = {};
+		if (raw.retry.max !== void 0) {
+			if (!isValidStorageRetryMax(raw.retry.max)) return {
+				ok: false,
+				reason: "invalid_storage_retry"
+			};
+			retryOut.max = raw.retry.max;
+		}
+		if (raw.retry.backoffMs !== void 0) {
+			if (!isValidStorageRetryBackoffMs(raw.retry.backoffMs)) return {
+				ok: false,
+				reason: "invalid_storage_retry"
+			};
+			retryOut.backoffMs = Math.floor(raw.retry.backoffMs);
+		}
+		if (Object.keys(retryOut).length === 0) return {
+			ok: false,
+			reason: "invalid_storage_retry"
+		};
+		outRemote.retry = retryOut;
+		fields += Object.keys(retryOut).length;
+	}
+	if (fields === 0) return {
+		ok: false,
+		reason: "invalid_storage_remote"
+	};
+	return {
+		ok: true,
+		fields
+	};
+}
+/**
+* 校验 storage 子 patch：字段白名单、枚举/分支/URL/重试范围，并核对合并后的远端启用与 URL 一致性。
+* 结构性字段（路径、autoInit、packs）不在此 patch 范围，继续由配置文件/宿主系统设置维护。
+*/
+function validateStorageSettingsPatch(raw, context = {}) {
+	if (!isObj$2(raw) || !ownKeysWithin$1(raw, [
+		"mode",
+		"snapshotPolicy",
+		"git"
+	])) return {
+		ok: false,
+		reason: "invalid_storage"
+	};
+	const out = {};
+	let fields = 0;
+	if (raw.mode !== void 0) {
+		if (raw.mode !== "local" && raw.mode !== "git") return {
+			ok: false,
+			reason: "invalid_storage_mode"
+		};
+		out.mode = raw.mode;
+		fields += 1;
+	}
+	if (raw.snapshotPolicy !== void 0) {
+		if (raw.snapshotPolicy !== "portable" && raw.snapshotPolicy !== "pages_only") return {
+			ok: false,
+			reason: "invalid_storage_snapshot_policy"
+		};
+		out.snapshotPolicy = raw.snapshotPolicy;
+		fields += 1;
+	}
+	if (raw.git !== void 0) {
+		if (!isObj$2(raw.git) || !ownKeysWithin$1(raw.git, [
+			"branch",
+			"commitStrategy",
+			"remote"
+		])) return {
+			ok: false,
+			reason: "invalid_storage_git"
+		};
+		const gitOut = {};
+		let gitFields = 0;
+		if (raw.git.branch !== void 0) {
+			const branch = normalizeStorageBranch(raw.git.branch);
+			if (!branch) return {
+				ok: false,
+				reason: "invalid_storage_branch"
+			};
+			gitOut.branch = branch;
+			gitFields += 1;
+		}
+		if (raw.git.commitStrategy !== void 0) {
+			if (raw.git.commitStrategy !== "onApproval" && raw.git.commitStrategy !== "manual") return {
+				ok: false,
+				reason: "invalid_storage_commit_strategy"
+			};
+			gitOut.commitStrategy = raw.git.commitStrategy;
+			gitFields += 1;
+		}
+		if (raw.git.remote !== void 0) {
+			const remoteOut = {};
+			const parsed = validateRemote(raw.git.remote, remoteOut);
+			if (!parsed.ok) return parsed;
+			gitOut.remote = remoteOut;
+			gitFields += parsed.fields;
+		}
+		if (gitFields === 0) return {
+			ok: false,
+			reason: "invalid_storage_git"
+		};
+		out.git = gitOut;
+		fields += gitFields;
+	}
+	if (fields === 0) return {
+		ok: false,
+		reason: "invalid_storage"
+	};
+	const current = context.current ?? DEFAULT_STORAGE_CONFIG;
+	const rawUrl = out.git?.remote?.url;
+	const effectiveUrl = rawUrl !== void 0 ? rawUrl : current.git.remote.url;
+	if ((out.git?.remote?.enabled ?? current.git.remote.enabled) && (!effectiveUrl || !normalizeGitHubRepoUrl(effectiveUrl))) return {
+		ok: false,
+		reason: "invalid_storage_remote_url"
+	};
 	return {
 		ok: true,
 		value: out,
@@ -8172,7 +8383,8 @@ function buildSettingsConfigDto(cfg, descriptors) {
 			maxSourceBytes: cfg.evidence.maxSourceBytes,
 			vectorEnabled: cfg.evidence.vector.enabled
 		},
-		compat: { legacyToolNames: cfg.compat.legacyToolNames }
+		compat: { legacyToolNames: cfg.compat.legacyToolNames },
+		storage: projectStorageSettings(cfg.storage)
 	};
 }
 function isIntInRange(value, min, max) {
@@ -8201,7 +8413,8 @@ function validateSettingsPatch(raw, context) {
 		"governance",
 		"observability",
 		"audit",
-		"ui"
+		"ui",
+		"storage"
 	])) return {
 		ok: false,
 		reason: "unknown_field"
@@ -8375,6 +8588,12 @@ function validateSettingsPatch(raw, context) {
 			fields += 1;
 		}
 		if (Object.keys(out).length > 0) patch.ui = out;
+	}
+	if (patchRaw.storage !== void 0) {
+		const storageParsed = validateStorageSettingsPatch(patchRaw.storage, context.storage ? { current: context.storage } : {});
+		if (!storageParsed.ok) return storageParsed;
+		patch.storage = storageParsed.value;
+		fields += storageParsed.fields;
 	}
 	if (fields === 0) return {
 		ok: false,
@@ -10634,7 +10853,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.5.0";
+const PLUGIN_VERSION = "0.6.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -11369,13 +11588,15 @@ var ConsoleService = class {
 		const found = findNamespace(settings);
 		const writable = found.descriptor ? isWritableDescribe(settings, found.descriptor) : false;
 		const editable = found.reason === "ok" && writable;
+		const restart = this.deps.restartRequired?.() ?? [];
 		return {
 			editable,
 			settingsReason: editable ? "ok" : found.reason === "ok" ? "settings_readonly" : found.reason,
 			...found.descriptor ? { revision: found.descriptor.revision } : {},
 			degraded: Array.from(new Set(this.deps.degraded())),
 			config: buildSettingsConfigDto(this.deps.config, this.descriptors()),
-			model: await readModelSettings(this.deps.ctx)
+			model: await readModelSettings(this.deps.ctx),
+			...restart.length > 0 ? { restartRequired: restart } : {}
 		};
 	}
 	async updateConfig(rawBody) {
@@ -11391,7 +11612,8 @@ var ConsoleService = class {
 		const parsed = validateSettingsPatch(rawBody, {
 			descriptors: this.descriptors(),
 			defaultWrite: currentKb.defaultWrite,
-			recallScope: currentKb.recallScope
+			recallScope: currentKb.recallScope,
+			storage: this.deps.config.storage
 		});
 		if (!parsed.ok) throw new ConsoleError(400, parsed.reason === "unknown_kb" ? "unknown_kb" : parsed.reason === "kb_in_use" ? "kb_in_use" : "invalid_patch", parsed.reason);
 		try {
@@ -11920,13 +12142,17 @@ async function gitAvailable(cwd) {
 	return res.ok && res.stdout.startsWith("git version ");
 }
 // src/adapters/git-protocol.ts
-/**
-* git 知识仓库协议常量与提交信息净化。
-* 职责：集中管理受管路径、忽略规则、gitattributes 与提交说明清洗。
-* 边界：不访问文件系统、不调用 git。
-* 失败模式：N/A。
-* 质量属性：FR-44、SEC-02、MNT-02。
-*/
+function cloneRemoteConfig(remote) {
+	return {
+		enabled: remote.enabled,
+		url: remote.url,
+		syncMode: remote.syncMode,
+		retry: {
+			max: remote.retry.max,
+			backoffMs: remote.retry.backoffMs
+		}
+	};
+}
 const MANAGED_PATHS = [
 	"vault",
 	"sources",
@@ -12204,9 +12430,20 @@ var GitRepository = class {
 	initialized = false;
 	lastSync = null;
 	disposed = false;
+	remoteConfig;
 	constructor(options) {
 		this.options = options;
 		this.root = options.root;
+		this.remoteConfig = cloneRemoteConfig(options.remote);
+	}
+	/** 运行期热更新远端配置（URL/启用/同步时机/重试）；配置变化时清空上一次同步结果。 */
+	reconfigure(next) {
+		if (!next.remote) return false;
+		const incoming = cloneRemoteConfig(next.remote);
+		if (canonicalJson(incoming) === canonicalJson(this.remoteConfig)) return false;
+		this.remoteConfig = incoming;
+		this.lastSync = null;
+		return true;
 	}
 	get isReadOnly() {
 		return this.readOnly;
@@ -12255,7 +12492,6 @@ var GitRepository = class {
 			packsLock: typeof obj.packsLock === "string" ? obj.packsLock.slice(0, 80) : "packs.lock.json"
 		};
 	}
-	/** 启动初始化/校验：空目录可按 autoInit 初始化；已有目录无协议清单时拒绝自动接管。 */
 	async init() {
 		await this.options.guard.ensureDir(this.root);
 		if (!await gitAvailable(this.root)) throw new DomainError("AW_STORAGE_GIT_UNAVAILABLE", "系统未安装 git 或 git 不可执行", "安装 git 后重载插件，或改用 storage.mode=local");
@@ -12295,7 +12531,6 @@ var GitRepository = class {
 		if (this.readOnly) throw new DomainError("AW_STORAGE_SCHEMA_TOO_NEW", "仓库协议版本高于当前插件支持，已进入只读降级", "升级插件后再写入");
 		if (!this.initialized) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "本地 git 仓库尚未初始化", "检查 storage.mode 与 git 配置后重载插件");
 	}
-	/** 仅暂存受管路径并提交；空 diff 不产生提交；禁用 hooks 与编辑器。 */
 	async commitManaged(message) {
 		await this.ensureWritable();
 		if (await exists(path.join(this.root, ".git", "index.lock"))) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "检测到 git index.lock 残留", "确认无其他 git 进程运行后手动清理 index.lock");
@@ -12346,7 +12581,7 @@ var GitRepository = class {
 			git: (args, timeoutMs) => this.git(args, timeoutMs),
 			root: this.root,
 			branch: this.options.branch,
-			remote: this.options.remote,
+			remote: this.remoteConfig,
 			...this.options.remoteUrlValidator ? { remoteUrlValidator: this.options.remoteUrlValidator } : {},
 			ensureWritable: () => this.ensureWritable(),
 			exists
@@ -12354,8 +12589,8 @@ var GitRepository = class {
 	}
 	/** 手动/启动/提交后同步：网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。 */
 	async sync() {
-		if (!this.options.remote.enabled) return { status: "disabled" };
-		const retry = this.options.remote.retry;
+		if (!this.remoteConfig.enabled) return { status: "disabled" };
+		const retry = this.remoteConfig.retry;
 		const maxAttempts = Math.max(1, retry.max + 1);
 		let result = {
 			status: "degraded",
@@ -12397,8 +12632,8 @@ var GitRepository = class {
 			initialized: this.initialized,
 			readOnly: this.readOnly,
 			branch,
-			remoteEnabled: this.options.remote.enabled,
-			syncMode: this.options.remote.syncMode,
+			remoteEnabled: this.remoteConfig.enabled,
+			syncMode: this.remoteConfig.syncMode,
 			lastSync: this.lastSync
 		};
 	}
@@ -14027,6 +14262,34 @@ function createGitPackMaterializer(options) {
 		}
 	};
 }
+// src/host/storage-live-config.ts
+/** 规范化实时存储配置；getter 缺失或抛错时沿用 fallback。 */
+function resolveLiveStorage(getLive, fallback) {
+	if (!getLive) return fallback;
+	try {
+		return normalizeStorageConfig(getLive(), []);
+	} catch {
+		return fallback;
+	}
+}
+/**
+* 对比启动时请求的配置与当前期望配置，返回需重载后生效的结构性字段路径。
+* 仅返回影响布局/初始化/知识包导入的字段；远端 URL/同步时机/重试/提交策略可热生效，不在此列。
+*/
+function diffStorageRestartFields(bootRequested, live) {
+	const fields = [];
+	if (bootRequested.mode !== live.mode) fields.push("storage.mode");
+	if (bootRequested.snapshotPolicy !== live.snapshotPolicy) fields.push("storage.snapshotPolicy");
+	if ((bootRequested.dataRoot ?? "") !== (live.dataRoot ?? "")) fields.push("storage.dataRoot");
+	if ((bootRequested.derivedDir ?? "") !== (live.derivedDir ?? "")) fields.push("storage.derivedDir");
+	if (bootRequested.mode === "git" || live.mode === "git") {
+		if ((bootRequested.git.localDir ?? "") !== (live.git.localDir ?? "")) fields.push("storage.git.localDir");
+		if (bootRequested.git.branch !== live.git.branch) fields.push("storage.git.branch");
+		if (bootRequested.git.autoInit !== live.git.autoInit) fields.push("storage.git.autoInit");
+	}
+	if (canonicalJson(bootRequested.packs) !== canonicalJson(live.packs)) fields.push("storage.packs");
+	return fields;
+}
 // src/host/storage-runtime.ts
 /**
 * 存储运行期控制器：布局/守卫初始化、本地 git、知识包导入、快照重建、向量缓存与同步状态。
@@ -14048,6 +14311,7 @@ function defaultDshHome(env) {
 }
 async function createStorageRuntime(options) {
 	const { env, cwd, degraded, now, emit } = options;
+	const requestedStorage = options.storage;
 	const warn = options.warn ?? ((message) => options.logger?.warn?.(message));
 	let config = options.storage;
 	let paths = resolvePaths(env, cwd, config);
@@ -14131,6 +14395,21 @@ async function createStorageRuntime(options) {
 		if (on) dynamic.add(key);
 		else dynamic.delete(key);
 	};
+	let liveConfig = requestedStorage;
+	const refreshLive = () => {
+		liveConfig = resolveLiveStorage(options.getLiveStorage, liveConfig);
+		if (git?.reconfigure({ remote: liveConfig.git.remote })) for (const key of [
+			"sync_conflict",
+			"sync_auth",
+			"sync_network",
+			"storage_repo_conflict"
+		]) setDynamic(key, false);
+		return liveConfig;
+	};
+	const pendingRestart = () => {
+		refreshLive();
+		return diffStorageRestartFields(requestedStorage, liveConfig);
+	};
 	const applySyncResult = (result) => {
 		setDynamic("sync_conflict", result.code === "AW_STORAGE_SYNC_CONFLICT" || result.status === "conflict");
 		setDynamic("sync_auth", result.reason === "auth");
@@ -14151,6 +14430,7 @@ async function createStorageRuntime(options) {
 			reason: "disposed",
 			code: "AW_DEGRADED"
 		};
+		refreshLive();
 		if (runningSync) return runningSync;
 		runningSync = git.sync();
 		try {
@@ -14225,23 +14505,26 @@ async function createStorageRuntime(options) {
 				setDynamic("knowledge_pack", true);
 				warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
 			}
-			if (git && activeConfig.git.remote.enabled && activeConfig.git.remote.syncMode === "onStartup") sync().catch(() => void 0);
+			const live = refreshLive();
+			if (git && live.git.remote.enabled && live.git.remote.syncMode === "onStartup") sync().catch(() => void 0);
 		},
 		importPacks,
 		rebuild,
 		async commit(message) {
 			if (!git) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "当前不是 git 存储模式", "启用 storage.mode=git 并重载插件后再提交");
 			const result = await git.commitManaged(message ?? "anic-wiki: manual update");
-			if (result.committed && activeConfig.git.remote.enabled && activeConfig.git.remote.syncMode === "afterCommit") sync().catch(() => void 0);
+			const live = refreshLive();
+			if (result.committed && live.git.remote.enabled && live.git.remote.syncMode === "afterCommit") sync().catch(() => void 0);
 			return result;
 		},
 		sync,
 		async onProposalCommitted(proposal) {
-			if (!git || activeConfig.git.commitStrategy !== "onApproval") return;
+			const live = refreshLive();
+			if (!git || live.git.commitStrategy !== "onApproval") return;
 			try {
 				const result = await git.commitManaged(`anic-wiki: ${proposal.patch.operation} ${proposal.targetPageId}`);
 				setDynamic("git_commit", false);
-				if (result.committed && activeConfig.git.remote.enabled && activeConfig.git.remote.syncMode === "afterCommit") sync().catch(() => void 0);
+				if (result.committed && live.git.remote.enabled && live.git.remote.syncMode === "afterCommit") sync().catch(() => void 0);
 			} catch (err) {
 				setDynamic("git_commit", true);
 				const code = err instanceof DomainError ? err.code : "AW_DEGRADED";
@@ -14249,6 +14532,7 @@ async function createStorageRuntime(options) {
 			}
 		},
 		async status() {
+			const restartRequired = pendingRestart();
 			const gitStatus = git ? await git.status() : void 0;
 			const cacheStats = vectorCache ? await vectorCache.stats() : void 0;
 			return {
@@ -14263,7 +14547,8 @@ async function createStorageRuntime(options) {
 					syncMode: gitStatus.syncMode,
 					lastSync: gitStatus.lastSync
 				} } : {},
-				...cacheStats ? { vectorCache: cacheStats } : {}
+				...cacheStats ? { vectorCache: cacheStats } : {},
+				...restartRequired.length > 0 ? { restartRequired } : {}
 			};
 		},
 		backup() {
@@ -14284,6 +14569,7 @@ async function createStorageRuntime(options) {
 			});
 		},
 		async health() {
+			refreshLive();
 			const gitStatus = git ? await git.status() : void 0;
 			return buildStorageHealth({
 				paths,
@@ -14294,6 +14580,7 @@ async function createStorageRuntime(options) {
 				...gitStatus ? { gitStatus } : {}
 			});
 		},
+		pendingRestart,
 		degraded() {
 			return Array.from(dynamic);
 		},
@@ -16321,6 +16608,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			env,
 			cwd,
 			storage: cfg.storage,
+			getLiveStorage: () => cfg.storage,
 			vectorLane: options.vectorLane,
 			degraded,
 			logger,
@@ -16503,6 +16791,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 				degraded: degradedNow
 			}),
 			degraded: degradedNow,
+			restartRequired: () => storage.pendingRestart(),
 			llm,
 			now,
 			logger

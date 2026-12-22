@@ -3,8 +3,19 @@
  * 职责：集中管理受管路径、忽略规则、gitattributes 与提交说明清洗。
  * 边界：不访问文件系统、不调用 git。
  * 失败模式：N/A。
- * 质量属性：FR-44、SEC-02、MNT-02。
+ * 质量属性：FR-44、FR-45、SEC-02、MNT-02。
  */
+import type { AnicWikiGitRemoteConfig } from "../shared/storage-config";
+
+export function cloneRemoteConfig(remote: AnicWikiGitRemoteConfig): AnicWikiGitRemoteConfig {
+  return {
+    enabled: remote.enabled,
+    url: remote.url,
+    syncMode: remote.syncMode,
+    retry: { max: remote.retry.max, backoffMs: remote.retry.backoffMs },
+  };
+}
+
 export const MANAGED_PATHS = [
   "vault",
   "sources",

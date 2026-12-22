@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 （暂无变更）
 
+## [0.6.0] - 2026-12-22
+
+### Added
+
+- 2026-12-22 设置页配置私有仓库地址与 Git 选项，并补全热更新/重载提示闭环（分支 `feat/settings-storage-git-config`，FR-51..FR-52）：
+  - 存储配置投影与受控写入（FR-51）：`AnicWikiConfig.storage` 顶层改为 DSH volatile 对象，设置页与宿主原生设置共享同一真源；`SettingsConfigDto.storage?` 新增 `StorageSettingsDto` 安全投影（`mode`/`snapshotPolicy`/`git.{branch,autoInit,commitStrategy,remote.{enabled,url,syncMode,retry.{max,backoffMs}}}`/`packsCount`/`pathsCustomized`），不回显 `dataRoot`/`derivedDir`/`git.localDir` 路径原文、知识包源码或凭据；`SettingsPatchDto.storage?` 仅开放安全子集，`dataRoot`/`derivedDir`/`git.localDir`/`git.autoInit`/`packs` 不可经 Web patch。新增 `src/shared/settings-storage-patch.ts` 严格白名单、枚举、分支名、GitHub 无凭据 HTTPS/SSH 与重试范围校验（`max` 0–10 整数、`backoffMs` 100–60000 取整），并做跨字段约束（启用远端须有有效 URL、启用状态不可清空 URL）；未知/路径/知识包字段一律 400 `invalid_patch`。
+  - 客户端设置页（FR-51）：新增 `src/client/settings-storage-form.ts`（同口径校验、规范化 URL 补 `.git`、最小嵌套 diff、无差异省略）与 `StorageConfigGroup.tsx` 全宽响应式「存储与私有仓库」分组（存储形态/快照策略/受管分支/提交策略；启用私有仓库/地址/同步时机/重试次数/退避；只读 `autoInit`/`packsCount`/`pathsCustomized`，不展示路径原文；提示迁移与凭据边界；只读权限下全部控件禁用、旧 Host 缺 `storage` 投影时隐藏分组）；`SettingsConfigForm` 保存成功文案更新为“配置已保存；带“需重载生效”提示的项目在重载插件后生效。”。
+  - 热更新与结构性变更隔离（FR-52）：新增 `src/host/storage-live-config.ts`（`resolveLiveStorage`、`diffStorageRestartFields`）与 `storage-controller-types.ts`；`GitRepository.reconfigure({remote})` 在运行期热替换远端启用/URL/同步时机/重试并清空旧 `lastSync` 与同步类动态降级，不改写本地 `origin`、不自动联网同步；`git.commitStrategy` 在审批/提交/状态/健康读取实时配置立即生效；结构性字段 `mode`/`snapshotPolicy`/`dataRoot`/`derivedDir`/`git.localDir`/`git.branch`/`git.autoInit`/`packs` 不静默换根/切分支，`StorageController.pendingRestart()` 对比启动请求配置与实时配置返回固定顺序字段路径，经 `SettingsDto.restartRequired?` 与 `StorageStatusDto.restartRequired?` 输出；设置页顶部与状态页展示中文“需重载生效”提示，切回原值自动消失；`onStartup` 仅重载/启动触发，保存设置不触发隐式网络同步；旧 Host 缺字段 fail-soft；`engines.dsh` 仍仅下界 `>=0.3.0-rc.3` 无上界、不新增权限、不新增工具（仍 11 个）。
+  - 测试：新增 `tests/unit/settings-storage.test.ts`（5 项）、`tests/client/settings-storage-form.test.ts`（4 项）、`tests/client/settings-storage-panel.test.tsx`（2 项）；扩展 `tests/unit/console-service.test.ts`、`tests/unit/git-repo.test.ts`、`tests/integration/live-settings.test.ts`（4 项）；同步 `knowledge-settings-panel` 保存成功文案与 `runtime`/`storage-panels` 版本断言。
+  - 验证：`pnpm exec vp check` 347 文件格式化通过 / 325 文件 0 lint/type 告警；`pnpm run verify` 17 道门禁全绿（85 测试文件 417 项通过 + 基准 1 项跳过，共 86 文件 418 项；覆盖率 93.18/82.45/97.08/95.91；`dist/host.js` 622,989 B、`dist/host.d.ts` 848 B、`dist/client.js` 201,800 B / gzip 51,047 B，预算 204,800 B / 51,200 B；`awiki_compile` schema 827/1600、`awiki_storage` 324、11 工具、提示段 99/400）；`build` 内 `pack-starter --check` 通过（8 条、7,531 B、sha256 `53b0b1121ab66bf1d354386aba61050d4dbbcbedc81f0462dc929510a9da3d57`）；构建产物沙箱探针 19/19 与隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 21/21 通过（宿主冒烟记录 §2.28）。
+
+### Docs
+
+- 2026-12-22 文档套件同步至 0.6.0：SRS 新增 FR-51/FR-52 与 §9 变更影响摘要，验收新增 UC-24，追溯矩阵更新 FR-01..FR-52 与 M16；更新 ADR-008 §5、ADR-010 §6、研究卷 08 §12、数据与存储设计 §15、宿主契约 §16、核心算法 §10.9、数学模型 §12.10、开发指南 §12、测试计划 §15、宿主冒烟记录 §2.28、发布清单 §11、README、文档中心与 `doc-manifest.json`（32 份文档 frontmatter 0.6.0）。
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

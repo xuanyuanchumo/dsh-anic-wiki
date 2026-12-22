@@ -21,7 +21,7 @@ import { FeedbackCard } from "./FeedbackCard";
 import { Icon } from "./Icon";
 import { ModelSwitchCard } from "./ModelSwitchCard";
 import { SettingsConfigForm } from "./SettingsConfigForm";
-import { SETTINGS_REASON_TEXT } from "./settings-panel-shared";
+import { SETTINGS_REASON_TEXT, restartRequiredText } from "./settings-panel-shared";
 
 export interface SettingsPanelProps {
   idPrefix?: string;
@@ -106,6 +106,13 @@ export function SettingsPanel(props: SettingsPanelProps) {
           <span>{loading ? "刷新中…" : "重新加载设置"}</span>
         </button>
       </div>
+
+      {settings.restartRequired && settings.restartRequired.length > 0 ? (
+        <div className={panel.notice} role="status">
+          需重载插件后生效：{restartRequiredText(settings.restartRequired)}
+          。重载前继续使用原布局/分支；切换形态前先执行 awiki_storage migrate。
+        </div>
+      ) : null}
 
       <SettingsConfigForm settings={settings} onSaveConfig={onSaveConfig} />
       <ModelSwitchCard

@@ -11,6 +11,10 @@ export type PackSource = "local-dir" | "git" | "release-asset";
 export type CommitStrategy = "onApproval" | "manual";
 export type SyncMode = "manual" | "onStartup" | "afterCommit";
 
+export const STORAGE_RETRY_MAX_LIMIT = 10;
+export const STORAGE_RETRY_BACKOFF_MIN_MS = 100;
+export const STORAGE_RETRY_BACKOFF_MAX_MS = 60_000;
+
 export interface AnicWikiPackConfig {
   id: string;
   source: PackSource;
@@ -127,6 +131,31 @@ function cleanBranch(raw: unknown): string | undefined {
   if (value.includes("..") || value.includes("//") || value === "." || value === "..")
     return undefined;
   return value;
+}
+
+/** 校验并规范化受管分支名；供设置 patch 与配置规范化共用同一口径。 */
+export function normalizeStorageBranch(raw: unknown): string | undefined {
+  return cleanBranch(raw);
+}
+
+/** 同步失败重试次数（0–10 的整数）。 */
+export function isValidStorageRetryMax(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= STORAGE_RETRY_MAX_LIMIT
+  );
+}
+
+/** 退避毫秒（100–60000 之间的有限数，规范化时向下取整）。 */
+export function isValidStorageRetryBackoffMs(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= STORAGE_RETRY_BACKOFF_MIN_MS &&
+    value <= STORAGE_RETRY_BACKOFF_MAX_MS
+  );
 }
 
 function normalizePackEntry(raw: unknown): AnicWikiPackConfig | undefined {
@@ -251,12 +280,7 @@ export function normalizeStorageConfig(raw: unknown, degraded: string[]): AnicWi
   const retryRaw = isObj(remoteRaw.retry) ? remoteRaw.retry : {};
   let retryMax = 3;
   if (retryRaw.max !== undefined) {
-    if (
-      typeof retryRaw.max !== "number" ||
-      !Number.isInteger(retryRaw.max) ||
-      retryRaw.max < 0 ||
-      retryRaw.max > 10
-    ) {
+    if (!isValidStorageRetryMax(retryRaw.max)) {
       degraded.push("config:storage.git.remote.retry.max");
     } else {
       retryMax = retryRaw.max;
@@ -264,12 +288,7 @@ export function normalizeStorageConfig(raw: unknown, degraded: string[]): AnicWi
   }
   let retryBackoffMs = 500;
   if (retryRaw.backoffMs !== undefined) {
-    if (
-      typeof retryRaw.backoffMs !== "number" ||
-      !Number.isFinite(retryRaw.backoffMs) ||
-      retryRaw.backoffMs < 100 ||
-      retryRaw.backoffMs > 60_000
-    ) {
+    if (!isValidStorageRetryBackoffMs(retryRaw.backoffMs)) {
       degraded.push("config:storage.git.remote.retry.backoffMs");
     } else {
       retryBackoffMs = Math.floor(retryRaw.backoffMs);

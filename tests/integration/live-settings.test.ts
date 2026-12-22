@@ -9,6 +9,7 @@ import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Config } from "../../src/config";
 import { createRuntime, type RuntimeHandle } from "../../src/host/runtime";
+import { runGit } from "../../src/adapters/git-cli";
 
 const tempDirs: string[] = [];
 const handles: RuntimeHandle[] = [];
@@ -176,6 +177,94 @@ describe("DSH volatile settings integration", () => {
     expect(dto.degraded.filter((d) => d.startsWith("config:"))).toEqual([]);
   });
 
+  it("hot-applies git remote/commitStrategy and flags structural storage changes for reload", async () => {
+    const dir = await makeTemp();
+    const raw = realConfig();
+    const storageBox = raw.storage as Box<Record<string, any>>;
+    const initial = storageBox.get();
+    writeBox(storageBox, {
+      ...initial,
+      mode: "git",
+      git: {
+        ...initial.git,
+        localDir: "knowledge",
+        branch: "main",
+        commitStrategy: "manual",
+      },
+    });
+    const { ctx } = makeCtx();
+    const handle = await createRuntime(ctx, raw, {
+      env: tempEnv(dir),
+      cwd: dir,
+      idSeed: "storage-live",
+    });
+    handles.push(handle);
+    const storage = handle.runtime.storage;
+    const before = await storage.status();
+    expect(before.mode).toBe("git");
+    expect(before.git?.initialized).toBe(true);
+    expect(before.git?.remoteEnabled).toBe(false);
+    expect(before.restartRequired).toBeUndefined();
+
+    const current = storageBox.get();
+    writeBox(storageBox, {
+      ...current,
+      git: {
+        ...current.git,
+        remote: {
+          enabled: true,
+          url: "https://github.com/owner/repo.git",
+          syncMode: "manual",
+          retry: { max: 4, backoffMs: 800 },
+        },
+      },
+    });
+    const hotRemote = await storage.status();
+    expect(hotRemote.git?.remoteEnabled).toBe(true);
+    expect(hotRemote.restartRequired).toBeUndefined();
+
+    const live = storageBox.get();
+    writeBox(storageBox, { ...live, git: { ...live.git, branch: "feature/dev" } });
+    const branchChanged = await storage.status();
+    expect(branchChanged.restartRequired).toEqual(["storage.git.branch"]);
+    expect(branchChanged.git?.branch).toBe("main");
+
+    const branchLive = storageBox.get();
+    writeBox(storageBox, { ...branchLive, mode: "local" });
+    const modeChanged = await storage.status();
+    expect(modeChanged.mode).toBe("git");
+    expect(modeChanged.restartRequired).toEqual(["storage.mode", "storage.git.branch"]);
+
+    const backToBoot = storageBox.get();
+    writeBox(storageBox, {
+      ...backToBoot,
+      mode: "git",
+      git: { ...backToBoot.git, branch: "main" },
+    });
+    expect((await storage.status()).restartRequired).toBeUndefined();
+
+    // 提交策略热更新：manual 不自动提交，切到 onApproval 后审批回调即时提交
+    const vaultFile = path.join(dir, "knowledge", "vault", "general", "concept", "live.md");
+    await fs.mkdir(path.dirname(vaultFile), { recursive: true });
+    await fs.writeFile(vaultFile, "# live\n\nhot commit strategy\n", "utf8");
+    const proposal = {
+      targetPageId: "general/concept/live",
+      patch: { operation: "create" },
+    } as never;
+    await storage.onProposalCommitted(proposal);
+    const logBefore = await runGit(["log", "--oneline"], { cwd: path.join(dir, "knowledge") });
+    expect(logBefore.stdout).not.toContain("anic-wiki: create general/concept/live");
+
+    const manualLive = storageBox.get();
+    writeBox(storageBox, {
+      ...manualLive,
+      git: { ...manualLive.git, commitStrategy: "onApproval" },
+    });
+    await storage.onProposalCommitted(proposal);
+    const logAfter = await runGit(["log", "--oneline"], { cwd: path.join(dir, "knowledge") });
+    expect(logAfter.stdout).toContain("anic-wiki: create general/concept/live");
+  });
+
   it("gates the read-only UI route live via ui.enabled and re-mounts on prefix change", async () => {
     const dir = await makeTemp();
     const raw = realConfig();
@@ -197,7 +286,7 @@ describe("DSH volatile settings integration", () => {
     emit("loader/volatile-update");
     const res = await invoke(routes[0]!, "/api/anic-wiki/status");
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.body).version).toBe("0.5.0");
+    expect(JSON.parse(res.body).version).toBe("0.6.0");
     dto = await handle.runtime.status();
     expect(dto.ui).toEqual({ enabled: true, reason: "" });
 

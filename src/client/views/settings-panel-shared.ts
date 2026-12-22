@@ -21,6 +21,22 @@ export const RECALL_ROUTE_OPTIONS = [
   { value: "both", label: "证据 + Wiki" },
 ] as const;
 
+const RESTART_FIELD_LABELS: Readonly<Record<string, string>> = {
+  "storage.mode": "存储形态",
+  "storage.snapshotPolicy": "证据快照策略",
+  "storage.dataRoot": "数据根目录",
+  "storage.derivedDir": "派生目录",
+  "storage.git.localDir": "本地 Git 知识根",
+  "storage.git.branch": "Git 受管分支",
+  "storage.git.autoInit": "Git 自动初始化",
+  "storage.packs": "外部知识包",
+};
+
+/** 把需重载生效的字段路径转换为中文短标签；未知字段保留原文。 */
+export function restartRequiredText(fields: readonly string[]): string {
+  return fields.map((field) => RESTART_FIELD_LABELS[field] ?? field).join("、");
+}
+
 export const FEEDBACK_KIND_OPTIONS: ReadonlyArray<{
   value: FeedbackRequestDto["kind"];
   label: string;

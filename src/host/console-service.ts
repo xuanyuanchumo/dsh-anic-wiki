@@ -58,6 +58,8 @@ export interface ConsoleServiceDeps {
   /** 只读健康巡检提供者（按知识库范围过滤）；缺失时 /health 返回 503 health_unavailable。 */
   health?: (kbId?: string) => Promise<HealthOverviewDto>;
   degraded: () => string[];
+  /** 已保存但需重载插件后生效的结构性配置字段路径；缺省不返回该字段（旧测试/旧 Host fail-soft）。 */
+  restartRequired?: () => string[];
   /** 学习辅助宿主模型适配器；缺失时 /kb/study 返回 503 llm_unavailable。 */
   llm?: LlmTextCompleter;
   now?: () => Date;
@@ -143,6 +145,7 @@ export class ConsoleService {
     const found = findNamespace(settings);
     const writable = found.descriptor ? isWritableDescribe(settings, found.descriptor) : false;
     const editable = found.reason === "ok" && writable;
+    const restart = this.deps.restartRequired?.() ?? [];
     return {
       editable,
       settingsReason: editable ? "ok" : found.reason === "ok" ? "settings_readonly" : found.reason,
@@ -150,6 +153,7 @@ export class ConsoleService {
       degraded: Array.from(new Set(this.deps.degraded())),
       config: buildSettingsConfigDto(this.deps.config, this.descriptors()),
       model: await readModelSettings(this.deps.ctx),
+      ...(restart.length > 0 ? { restartRequired: restart } : {}),
     };
   }
 
@@ -189,6 +193,7 @@ export class ConsoleService {
       descriptors: this.descriptors(),
       defaultWrite: currentKb.defaultWrite,
       recallScope: currentKb.recallScope,
+      storage: this.deps.config.storage,
     });
     if (!parsed.ok) {
       const code =

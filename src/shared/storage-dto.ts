@@ -3,8 +3,45 @@
  * 职责：供 awiki_status / Web UI 投影；旧 Host 可缺省字段。
  * 边界：只含计数/状态/原因，不含任何绝对路径或凭据。
  * 失败模式：N/A。
- * 质量属性：FR-42..FR-46、COMPAT-02。
+ * 质量属性：FR-42..FR-46、FR-51、COMPAT-02。
  */
+import type { CommitStrategy, SnapshotPolicy, StorageMode, SyncMode } from "./storage-config";
+
+/** 设置页可安全配置的存储/Git 字段投影；不包含文件系统路径、凭据或知识包源码。 */
+export interface StorageSettingsDto {
+  mode: StorageMode;
+  snapshotPolicy: SnapshotPolicy;
+  git: {
+    branch: string;
+    autoInit: boolean;
+    commitStrategy: CommitStrategy;
+    remote: {
+      enabled: boolean;
+      url: string;
+      syncMode: SyncMode;
+      retry: { max: number; backoffMs: number };
+    };
+  };
+  packsCount: number;
+  /** 是否通过配置文件/环境变量覆盖了 dataRoot/derivedDir/localDir（只给布尔值，不回显路径）。 */
+  pathsCustomized: boolean;
+}
+
+export interface StorageSettingsPatchDto {
+  mode?: StorageMode;
+  snapshotPolicy?: SnapshotPolicy;
+  git?: {
+    branch?: string;
+    commitStrategy?: CommitStrategy;
+    remote?: {
+      enabled?: boolean;
+      url?: string;
+      syncMode?: SyncMode;
+      retry?: { max?: number; backoffMs?: number };
+    };
+  };
+}
+
 export interface StorageStatusDto {
   mode: "local" | "git";
   snapshotPolicy: "portable" | "pages_only";
@@ -36,6 +73,8 @@ export interface StorageStatusDto {
     } | null;
   };
   vectorCache?: { entries: number; bytes: number; models: number };
+  /** 已保存但需重载插件后生效的结构性字段路径（如 storage.mode）；旧 Host 可缺省。 */
+  restartRequired?: string[];
 }
 
 export type StorageSnapshotIssueKindDto = "missing" | "stale";

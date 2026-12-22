@@ -15,6 +15,11 @@ import {
   type KnowledgeBaseCustomConfig,
 } from "../shared/knowledge-bases";
 import { validateCustomKnowledgeBaseList } from "../shared/kb-validation";
+import {
+  buildStorageSettingsPatch,
+  storageDraftFromConfig,
+  type StorageDraft,
+} from "./settings-storage-form";
 
 export interface SettingsDraft {
   defaultWrite: string;
@@ -34,6 +39,7 @@ export interface SettingsDraft {
   sessionRecords: boolean;
   maxSearchResults: number;
   refreshIntervalMs: number;
+  storage: StorageDraft;
 }
 
 export type DraftPatchResult =
@@ -88,6 +94,7 @@ export function draftFromSettingsConfig(cfg: SettingsConfigDto): SettingsDraft {
     sessionRecords: cfg.audit.sessionRecords,
     maxSearchResults: cfg.ui.maxSearchResults,
     refreshIntervalMs: cfg.ui.refreshIntervalMs,
+    storage: storageDraftFromConfig(cfg.storage),
   };
 }
 
@@ -202,6 +209,12 @@ export function buildSettingsPatch(draft: SettingsDraft, cfg: SettingsConfigDto)
     uiOut.refreshIntervalMs = draft.refreshIntervalMs;
   }
   if (Object.keys(uiOut).length > 0) patch.ui = uiOut;
+
+  if (cfg.storage) {
+    const storageParsed = buildStorageSettingsPatch(draft.storage, cfg.storage);
+    if (!storageParsed.ok) return { ok: false, reason: storageParsed.reason };
+    if (storageParsed.patch) patch.storage = storageParsed.patch;
+  }
 
   if (Object.keys(patch).length === 0) return { ok: false, reason: "没有未保存的配置修改" };
   return { ok: true, patch };

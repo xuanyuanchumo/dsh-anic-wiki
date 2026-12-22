@@ -150,4 +150,46 @@ describe("GitRepository", () => {
     expect(await fs.stat(path.join(root, ".git", "rebase-merge")).catch(() => null)).toBeNull();
     expect(DEFAULT_STORAGE_CONFIG.git.remote.enabled).toBe(false);
   }, 30_000);
+
+  it("reconfigures remote live, clears stale lastSync, and disables sync without rewriting origin", async () => {
+    if (process.env.ANIC_WIKI_SKIP_GIT_TESTS === "1") return;
+    const dir = await temp();
+    const bare = path.join(dir, "remote.git");
+    const initBare = await runGit(["init", "--bare", bare], { cwd: dir });
+    if (!initBare.ok) return;
+    await runGit(["symbolic-ref", "HEAD", "refs/heads/main"], { cwd: bare });
+    const root = path.join(dir, "knowledge");
+    const repo = makeRepo(
+      root,
+      remoteConfig({ enabled: true, url: bare }),
+      (url) => url === bare || url === "https://github.com/o/r2.git",
+    );
+    await repo.init();
+    await fs.mkdir(path.join(root, "vault"), { recursive: true });
+    await fs.writeFile(path.join(root, "vault", "page.md"), "line-1\n", "utf8");
+    expect((await repo.commitManaged("base")).committed).toBe(true);
+    expect((await repo.sync()).status).toBe("pushed");
+    expect((await repo.status()).lastSync?.status).toBe("pushed");
+
+    expect(repo.reconfigure({ remote: remoteConfig({ enabled: true, url: bare }) })).toBe(false);
+    expect(
+      repo.reconfigure({
+        remote: remoteConfig({
+          enabled: true,
+          url: "https://github.com/o/r2.git",
+          syncMode: "afterCommit",
+        }),
+      }),
+    ).toBe(true);
+    const status = await repo.status();
+    expect(status.remoteEnabled).toBe(true);
+    expect(status.syncMode).toBe("afterCommit");
+    expect(status.lastSync).toBeNull();
+    const origin = await runGit(["remote", "get-url", "origin"], { cwd: root });
+    expect(origin.stdout.trim()).toBe(bare);
+
+    repo.reconfigure({ remote: remoteConfig({ enabled: false, url: "" }) });
+    expect((await repo.sync()).status).toBe("disabled");
+    expect((await repo.status()).remoteEnabled).toBe(false);
+  }, 30_000);
 });

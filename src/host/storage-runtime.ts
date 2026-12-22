@@ -11,65 +11,30 @@ import type { AnicWikiStorageConfig } from "../shared/storage-config";
 import { DEFAULT_STORAGE_CONFIG } from "../shared/storage-config";
 import type { ActivityEvent } from "../contracts/events";
 import type { ImportService } from "../engines/import-service";
-import type { LexicalIndex, ProposalRecord } from "../contracts/ports";
+import type { LexicalIndex } from "../contracts/ports";
 import { DomainError, asDomainError, type ErrorCode } from "../contracts/errors";
 import { EmbeddingVectorLane } from "../adapters/embedding-lane";
-import { GitRepository, type GitCommitResult, type GitSyncResult } from "../adapters/git-repo";
+import { GitRepository } from "../adapters/git-repo";
+import type { GitSyncResult } from "../adapters/git-repo";
 import { SqliteVectorCache } from "../adapters/vector-cache-sqlite";
 import { FileGuard } from "../stores/file-guard";
 import type { HostLogger } from "./ctx-get";
-import { createStorageBackup, type BackupResult } from "./storage-backup";
-import {
-  migrateStorage,
-  type MigratePreview,
-  type MigrateRequest,
-  type MigrateResult,
-} from "./storage-migrate";
+import { createStorageBackup } from "./storage-backup";
+import { migrateStorage } from "./storage-migrate";
 import { buildStorageHealth } from "./storage-health-runtime";
-import type { StorageHealthDto } from "../shared/storage-dto";
 import {
   prepareStorageDirs,
   resolvePaths,
   storageGuardRoots,
   validateStorageLayout,
-  type RuntimePaths,
 } from "./storage-paths";
 import { importKnowledgePacks, type PackImportSummary, type PackStatus } from "./pack-loader";
 import { createGitPackMaterializer } from "./pack-git";
 import { rebuildIndexFromSnapshots, type SnapshotRebuildStats } from "./snapshot-store";
+import { diffStorageRestartFields, resolveLiveStorage } from "./storage-live-config";
+import type { StorageController } from "./storage-controller-types";
 
-export interface StorageRuntimeStatus {
-  mode: "local" | "git";
-  snapshotPolicy: "portable" | "pages_only";
-  packs: PackStatus[];
-  git?: {
-    initialized: boolean;
-    readOnly: boolean;
-    branch: string | null;
-    remoteEnabled: boolean;
-    syncMode: string;
-    lastSync: GitSyncResult | null;
-  };
-  vectorCache?: { entries: number; bytes: number; models: number };
-}
-
-export interface StorageController {
-  readonly paths: RuntimePaths;
-  readonly guard: FileGuard;
-  bind(io: { importer: ImportService; index: LexicalIndex }): void;
-  runStartupKnowledgeTasks(): Promise<void>;
-  importPacks(): Promise<PackImportSummary>;
-  rebuild(): Promise<SnapshotRebuildStats>;
-  commit(message?: string): Promise<GitCommitResult>;
-  sync(): Promise<GitSyncResult>;
-  backup(): Promise<BackupResult>;
-  migrate(request: MigrateRequest): Promise<MigratePreview | MigrateResult>;
-  health(): Promise<StorageHealthDto>;
-  onProposalCommitted(proposal: ProposalRecord): Promise<void>;
-  status(): Promise<StorageRuntimeStatus>;
-  degraded(): string[];
-  dispose(): void;
-}
+export type { StorageController, StorageRuntimeStatus } from "./storage-controller-types";
 
 export interface StorageRuntimeOptions {
   env: NodeJS.ProcessEnv;
@@ -82,6 +47,8 @@ export interface StorageRuntimeOptions {
   emit: (event: ActivityEvent) => void;
   /** 测试可注入远端 URL 策略（例如本地 bare repo）；生产缺省仅允许 GitHub。 */
   remoteUrlValidator?: (url: string) => boolean;
+  /** 实时读取最新存储配置（volatile 热更新）；缺省沿用启动配置。 */
+  getLiveStorage?: () => AnicWikiStorageConfig;
   warn?: (message: string) => void;
 }
 
@@ -109,6 +76,7 @@ export async function createStorageRuntime(
   options: StorageRuntimeOptions,
 ): Promise<StorageController> {
   const { env, cwd, degraded, now, emit } = options;
+  const requestedStorage = options.storage;
   const warn = options.warn ?? ((message: string) => options.logger?.warn?.(message));
   let config = options.storage;
   let paths = resolvePaths(env, cwd, config);
@@ -196,6 +164,21 @@ export async function createStorageRuntime(
     else dynamic.delete(key);
   };
 
+  let liveConfig = requestedStorage;
+  const refreshLive = (): AnicWikiStorageConfig => {
+    liveConfig = resolveLiveStorage(options.getLiveStorage, liveConfig);
+    if (git?.reconfigure({ remote: liveConfig.git.remote })) {
+      for (const key of ["sync_conflict", "sync_auth", "sync_network", "storage_repo_conflict"]) {
+        setDynamic(key, false);
+      }
+    }
+    return liveConfig;
+  };
+  const pendingRestart = (): string[] => {
+    refreshLive();
+    return diffStorageRestartFields(requestedStorage, liveConfig);
+  };
+
   const applySyncResult = (result: GitSyncResult): void => {
     setDynamic(
       "sync_conflict",
@@ -222,6 +205,7 @@ export async function createStorageRuntime(
   const sync = async (): Promise<GitSyncResult> => {
     if (!git) return { status: "disabled" };
     if (disposed) return { status: "degraded", reason: "disposed", code: "AW_DEGRADED" };
+    refreshLive();
     if (runningSync) return runningSync;
     runningSync = git.sync();
     try {
@@ -289,11 +273,8 @@ export async function createStorageRuntime(
         setDynamic("knowledge_pack", true);
         warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
       }
-      if (
-        git &&
-        activeConfig.git.remote.enabled &&
-        activeConfig.git.remote.syncMode === "onStartup"
-      ) {
+      const live = refreshLive();
+      if (git && live.git.remote.enabled && live.git.remote.syncMode === "onStartup") {
         void sync().catch(() => undefined);
       }
     },
@@ -308,10 +289,11 @@ export async function createStorageRuntime(
         );
       }
       const result = await git.commitManaged(message ?? "anic-wiki: manual update");
+      const live = refreshLive();
       if (
         result.committed &&
-        activeConfig.git.remote.enabled &&
-        activeConfig.git.remote.syncMode === "afterCommit"
+        live.git.remote.enabled &&
+        live.git.remote.syncMode === "afterCommit"
       ) {
         void sync().catch(() => undefined);
       }
@@ -319,7 +301,8 @@ export async function createStorageRuntime(
     },
     sync,
     async onProposalCommitted(proposal) {
-      if (!git || activeConfig.git.commitStrategy !== "onApproval") return;
+      const live = refreshLive();
+      if (!git || live.git.commitStrategy !== "onApproval") return;
       try {
         const result = await git.commitManaged(
           `anic-wiki: ${proposal.patch.operation} ${proposal.targetPageId}`,
@@ -327,8 +310,8 @@ export async function createStorageRuntime(
         setDynamic("git_commit", false);
         if (
           result.committed &&
-          activeConfig.git.remote.enabled &&
-          activeConfig.git.remote.syncMode === "afterCommit"
+          live.git.remote.enabled &&
+          live.git.remote.syncMode === "afterCommit"
         ) {
           void sync().catch(() => undefined);
         }
@@ -341,6 +324,7 @@ export async function createStorageRuntime(
       }
     },
     async status() {
+      const restartRequired = pendingRestart();
       const gitStatus = git ? await git.status() : undefined;
       const cacheStats = vectorCache ? await vectorCache.stats() : undefined;
       return {
@@ -360,6 +344,7 @@ export async function createStorageRuntime(
             }
           : {}),
         ...(cacheStats ? { vectorCache: cacheStats } : {}),
+        ...(restartRequired.length > 0 ? { restartRequired } : {}),
       };
     },
     backup() {
@@ -375,6 +360,7 @@ export async function createStorageRuntime(
       return migrateStorage({ paths, guard, cwd, request });
     },
     async health() {
+      refreshLive();
       const gitStatus = git ? await git.status() : undefined;
       return buildStorageHealth({
         paths,
@@ -385,6 +371,7 @@ export async function createStorageRuntime(
         ...(gitStatus ? { gitStatus } : {}),
       });
     },
+    pendingRestart,
     degraded() {
       return Array.from(dynamic);
     },
