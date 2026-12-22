@@ -108,6 +108,7 @@ export function isKnowledgeBaseDetailDto(v: unknown): v is KnowledgeBaseDetailDt
 
 export function isKnowledgeBaseDocumentDetailDto(v: unknown): v is KnowledgeBaseDocumentDetailDto {
   if (!isObj(v) || !isSlicePaginationDto(v.pagination)) return false;
+  if (v.focusChunkId !== undefined && !isNum(v.focusChunkId)) return false;
   if (
     !isStr(v.kbId) ||
     !isStr(v.docId) ||

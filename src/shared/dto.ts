@@ -19,6 +19,8 @@ export type {
   KnowledgeBaseDocumentChunkDto,
   KnowledgeBaseDocumentDetailDto,
   KnowledgeBaseStudyAction,
+  KnowledgeBaseStudyCitationDto,
+  KnowledgeBaseStudyHistoryTurn,
   KnowledgeBaseStudyRequestDto,
   KnowledgeBaseStudyResultDto,
   KnowledgeBaseStudyTarget,
@@ -35,6 +37,8 @@ export interface SearchItemDto {
   /** 来源类型与受控元数据（网页 URL/站点/抓取时间、工作区哈希等）；旧索引可缺省。 */
   sourceType?: DocumentSourceType;
   sourceMeta?: DocumentSourceMeta;
+  /** 文档归属知识库（v0.8.0 起由检索增强提供）；旧 Host 可缺省，客户端 fail-soft。 */
+  kbId?: string;
 }
 
 export interface SearchResultDto {

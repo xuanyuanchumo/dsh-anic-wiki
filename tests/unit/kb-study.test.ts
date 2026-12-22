@@ -18,7 +18,12 @@ import { buildKnowledgeBaseDescriptors } from "../../src/shared/knowledge-bases"
 import {
   KB_STUDY_NOTICE,
   MAX_STUDY_CONTENT_CHARS,
+  MAX_STUDY_HISTORY_ANSWER_CHARS,
+  MAX_STUDY_HISTORY_TOTAL_CHARS,
+  MAX_STUDY_HISTORY_TURNS,
+  buildStudyHistory,
   validateKnowledgeBaseStudyRequest,
+  validateStudyHistory,
 } from "../../src/shared/kb-study";
 
 function hexId(n: number): string {
@@ -73,8 +78,11 @@ function makeDeps() {
     listDocuments: vi.fn(async () => docs),
     getDocument: vi.fn(async (id: string) => docs.find((doc) => doc.docId === id)),
     listChunks: vi.fn(async () => chunks),
+    getChunk: vi.fn(async (docId: string, chunkId: number) =>
+      docId === hexId(1) ? chunks.find((chunk) => chunk.chunkId === chunkId) : undefined,
+    ),
   } as unknown as Pick<LexicalIndex, "listDocuments"> &
-    Partial<Pick<LexicalIndex, "getDocument" | "listChunks">>;
+    Partial<Pick<LexicalIndex, "getDocument" | "listChunks" | "getChunk">>;
   const wiki = {
     kind: "fs",
     listPages: vi.fn(async () => pages),
@@ -181,6 +189,53 @@ describe("knowledge base pagination and document detail", () => {
       400,
     );
   });
+
+  it("resolves the page containing a requested chunkId for citation jumps", async () => {
+    const { kbDeps } = makeDeps();
+    const focus = await getKnowledgeBaseDocumentDetail(kbDeps, "general", hexId(1), 1, 3, 5);
+    expect(focus.pagination).toMatchObject({
+      page: 2,
+      pageSize: 3,
+      total: 7,
+      totalPages: 3,
+      hasPrev: true,
+      hasNext: true,
+    });
+    expect(focus.chunks.map((chunk) => chunk.chunkId)).toEqual([4, 5, 6]);
+    expect(focus.focusChunkId).toBe(5);
+
+    const lastPage = await getKnowledgeBaseDocumentDetail(kbDeps, "general", hexId(1), 1, 3, 7);
+    expect(lastPage.pagination.page).toBe(3);
+    expect(lastPage.chunks.map((chunk) => chunk.chunkId)).toEqual([7]);
+    expect(lastPage.focusChunkId).toBe(7);
+
+    const bigLimit = await getKnowledgeBaseDocumentDetail(kbDeps, "general", hexId(1), 2, 10, 1);
+    expect(bigLimit.pagination.page).toBe(1);
+    expect(bigLimit.chunks.map((chunk) => chunk.chunkId)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(bigLimit.focusChunkId).toBe(1);
+
+    const plain = await getKnowledgeBaseDocumentDetail(kbDeps, "general", hexId(1), 1, 3);
+    expect(plain.focusChunkId).toBeUndefined();
+
+    await expectConsoleError(
+      () => getKnowledgeBaseDocumentDetail(kbDeps, "general", hexId(1), 1, 3, 99),
+      "chunk_not_found",
+      404,
+    );
+    for (const bad of [-1, 1.5, Number.NaN, 1_000_000_000, "5" as unknown as number]) {
+      await expectConsoleError(
+        () => getKnowledgeBaseDocumentDetail(kbDeps, "general", hexId(1), 1, 3, bad),
+        "invalid_chunk_id",
+        400,
+      );
+    }
+    // 跨库归属校验优先于 chunkId 定位：不泄露其他知识库的片段是否存在
+    await expectConsoleError(
+      () => getKnowledgeBaseDocumentDetail(kbDeps, "project", hexId(1), 1, 3, 5),
+      "document_not_found",
+      404,
+    );
+  });
 });
 
 describe("study request validation", () => {
@@ -253,6 +308,99 @@ describe("study request validation", () => {
       expect(res.ok, reason).toBe(false);
       if (!res.ok) expect(res.reason).toBe(reason);
     }
+  });
+
+  it("validates bounded multi-turn history and only allows it on explain", () => {
+    const turn = { question: "什么是 JVM？", answer: "JVM 是 Java 虚拟机。" };
+    const base = {
+      targetType: "page",
+      kbId: "general",
+      pageId: "page-0",
+      action: "explain",
+      question: "能再举例吗？",
+    };
+    const ok = validateKnowledgeBaseStudyRequest({
+      ...base,
+      history: [turn, { question: "第二问", answer: "第二答\n换行也允许\t制表符" }],
+    });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.value.history).toHaveLength(2);
+      expect(ok.value.history?.[1]?.answer).toBe("第二答\n换行也允许\t制表符");
+    }
+    const empty = validateKnowledgeBaseStudyRequest({ ...base, history: [] });
+    expect(empty.ok).toBe(true);
+    if (empty.ok) expect(empty.value.history).toBeUndefined();
+
+    const valid: Array<[unknown, string]> = [
+      [
+        { targetType: "page", kbId: "general", pageId: "p", action: "summary", history: [turn] },
+        "unexpected_history",
+      ],
+      [{ ...base, history: "nope" }, "invalid_history"],
+      [{ ...base, history: [turn, turn, turn, turn, turn] }, "invalid_history"],
+      [{ ...base, history: [{ ...turn, extra: 1 }] }, "invalid_history"],
+      [{ ...base, history: [{ question: "q", answer: "" }] }, "invalid_history"],
+      [{ ...base, history: [{ question: "", answer: "a" }] }, "invalid_history"],
+      [{ ...base, history: [{ question: "q\u0000", answer: "a" }] }, "invalid_history"],
+      [{ ...base, history: [{ question: "q", answer: "a\u0000b" }] }, "invalid_history"],
+      [{ ...base, history: [{ question: "q", answer: "a".repeat(601) }] }, "invalid_history"],
+      [{ ...base, history: [{ question: "q".repeat(501), answer: "a" }] }, "invalid_history"],
+      [
+        {
+          ...base,
+          history: [
+            { question: "q", answer: "a".repeat(500) },
+            { question: "q".repeat(400), answer: "b".repeat(500) },
+            { question: "x".repeat(201), answer: "c" },
+          ],
+        },
+        "history_too_long",
+      ],
+    ];
+    for (const [raw, reason] of valid) {
+      const res = validateKnowledgeBaseStudyRequest(raw);
+      expect(res.ok, reason).toBe(false);
+      if (!res.ok) expect(res.reason).toBe(reason);
+    }
+  });
+
+  it("builds history within turns/answer/total budgets and stays valid for the host guard", () => {
+    const turns = Array.from({ length: 6 }, (_, i) => ({
+      question: `问题 ${i}`,
+      answer: `回答 ${i} `.repeat(160),
+    }));
+    const history = buildStudyHistory(turns);
+    expect(history.length).toBeGreaterThan(0);
+    expect(history.length).toBeLessThanOrEqual(MAX_STUDY_HISTORY_TURNS);
+    expect(history[history.length - 1]?.question).toBe("问题 5");
+    expect(history[0]?.question).not.toBe("问题 0");
+    const total = history.reduce(
+      (sum, item) => sum + Array.from(item.question).length + Array.from(item.answer).length,
+      0,
+    );
+    expect(total).toBeLessThanOrEqual(MAX_STUDY_HISTORY_TOTAL_CHARS);
+    for (const item of history) {
+      expect(Array.from(item.answer).length).toBeLessThanOrEqual(MAX_STUDY_HISTORY_ANSWER_CHARS);
+    }
+    expect(validateStudyHistory(history).ok).toBe(true);
+    expect(buildStudyHistory(undefined)).toEqual([]);
+    expect(buildStudyHistory([])).toEqual([]);
+    expect(buildStudyHistory([{ question: "q\u0000 ", answer: "a\r\nb" }])).toEqual([
+      { question: "q", answer: "a\nb" },
+    ]);
+    // 每轮都接近上限时，总预算会裁剪掉更早的轮次
+    const heavy = Array.from({ length: 4 }, (_, i) => ({
+      question: `${i}`.repeat(500),
+      answer: "b".repeat(600),
+    }));
+    const clipped = buildStudyHistory(heavy);
+    const clippedTotal = clipped.reduce(
+      (sum, item) => sum + Array.from(item.question).length + Array.from(item.answer).length,
+      0,
+    );
+    expect(clippedTotal).toBeLessThanOrEqual(MAX_STUDY_HISTORY_TOTAL_CHARS);
+    expect(validateStudyHistory(clipped).ok).toBe(true);
   });
 });
 

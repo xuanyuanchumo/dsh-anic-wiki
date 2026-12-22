@@ -141,6 +141,8 @@ export function Workbench(props: WorkbenchProps = {}) {
             studyErr={wb.studyErr}
             studyLoading={wb.studyLoading}
             onStudy={wb.studyKnowledge}
+            focusChunkId={wb.focusChunkId}
+            onOpenCitation={wb.openCitationInKb}
           />
         ) : null}
         {wb.tab === "search" ? (
@@ -162,6 +164,7 @@ export function Workbench(props: WorkbenchProps = {}) {
             onKbFilterChange={wb.changeKbFilter}
             sourceTypeFilter={wb.sourceTypeFilter}
             onSourceTypeFilterChange={wb.changeSourceTypeFilter}
+            onOpenSource={wb.openDocumentInKb}
           />
         ) : null}
         {wb.tab === "recall" ? (

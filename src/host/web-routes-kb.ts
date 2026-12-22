@@ -23,12 +23,13 @@ export interface KbReadServices {
   ): Promise<KnowledgeBaseDetailDto>;
   /** 单页只读正文（/kb/page?kb=&pageId=）；缺失时返回 503。 */
   kbPage?(kbId: string, pageId: string): Promise<KnowledgeBasePageDetailDto>;
-  /** 单文档只读分页正文（/kb/document?kb=&docId=&page=&limit=）；缺失时返回 503。 */
+  /** 单文档只读分页正文（/kb/document?kb=&docId=&page=&limit=&chunkId=）；缺失时返回 503。 */
   kbDocument?(
     kbId: string,
     docId: string,
     page?: number,
     limit?: number,
+    focusChunkId?: number,
   ): Promise<KnowledgeBaseDocumentDetailDto>;
 }
 
@@ -110,9 +111,26 @@ export async function handleKbReadRoute(ctx: KbRouteContext): Promise<void> {
       sendJson(res, 503, { error: "unavailable" }, headOnly);
       return;
     }
+    const rawChunkId = url.searchParams.get("chunkId");
+    let focusChunkId: number | undefined;
+    if (rawChunkId !== null && rawChunkId.trim() !== "") {
+      const trimmed = rawChunkId.trim();
+      const parsedChunkId = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+      if (
+        !Number.isSafeInteger(parsedChunkId) ||
+        parsedChunkId < 0 ||
+        parsedChunkId > 999_999_999
+      ) {
+        sendJson(res, 400, { error: "invalid_chunk_id" }, headOnly);
+        return;
+      }
+      focusChunkId = parsedChunkId;
+    }
     const page = parseIntParam(url.searchParams.get("page"), 1, 9999);
     const limit = parseIntParam(url.searchParams.get("limit"), 3, 10);
-    sendJson(res, 200, await services.kbDocument(parsedKb.kb, docId, page, limit), headOnly);
+    const docArgs: [string, string, number, number, number?] = [parsedKb.kb, docId, page, limit];
+    if (focusChunkId !== undefined) docArgs.push(focusChunkId);
+    sendJson(res, 200, await services.kbDocument(...docArgs), headOnly);
     return;
   }
   if (sub === "/kb") {

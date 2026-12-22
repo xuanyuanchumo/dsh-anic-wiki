@@ -3,9 +3,10 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import { abs, exists, fail, finish, ok, read } from "./lib.mjs";
 
-// v0.3.0 7 页签+阅读器 raw 176→200 KiB；v0.7.0 远端/最近同步可观测 UI gzip 50→52 KiB（PERF-05）。
-const MAX_CLIENT = 200 * 1024;
-const MAX_CLIENT_GZIP = 52 * 1024;
+// v0.3.0 7 页签+阅读器 raw 176→200 KiB；v0.7.0 远端/最近同步可观测 UI gzip 50→52 KiB；
+// v0.8.0 引用锚点/片段定位/多轮追问线程 raw 200→216 KiB、gzip 52→56 KiB（PERF-05）。
+const MAX_CLIENT = 216 * 1024;
+const MAX_CLIENT_GZIP = 56 * 1024;
 const required = ["dist/host.js", "dist/host.d.ts", "dist/client.js"];
 for (const file of required) {
   if (!exists(file)) fail(`missing ${file}`);

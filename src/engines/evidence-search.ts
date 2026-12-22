@@ -8,6 +8,7 @@
 import type { AnicWikiConfig } from "../config";
 import type { DocumentSourceType, LexicalIndex, VectorLane } from "../contracts/ports";
 import { normalizeDocumentSourceType } from "../shared/document-source";
+import { documentKnowledgeBaseId } from "../shared/knowledge-bases";
 import type { SearchItemDto, SearchResultDto } from "../shared/dto";
 import { normalizeQuery, queryTerms } from "../core/tokenize";
 import { makeSnippet } from "../core/snippet";
@@ -66,7 +67,7 @@ async function buildVectorFilter(
     try {
       const doc = await sources.index.getDocument(docId);
       meta.set(docId, {
-        kbId: doc?.kbId ?? "general",
+        kbId: doc ? documentKnowledgeBaseId(doc) : "general",
         sourceType: normalizeDocumentSourceType(doc?.sourceType),
       });
     } catch {
@@ -88,7 +89,11 @@ async function enrichSourceMeta(
   if (items.length === 0) return items;
   const meta = new Map<
     string,
-    { sourceType: DocumentSourceType; sourceMeta?: NonNullable<SearchItemDto["sourceMeta"]> }
+    {
+      kbId: string;
+      sourceType: DocumentSourceType;
+      sourceMeta?: NonNullable<SearchItemDto["sourceMeta"]>;
+    }
   >();
   for (const docId of new Set(items.map((i) => i.docId))) {
     try {
@@ -96,6 +101,7 @@ async function enrichSourceMeta(
       if (doc) {
         const sourceMeta = doc.sourceMeta as NonNullable<SearchItemDto["sourceMeta"]> | undefined;
         meta.set(docId, {
+          kbId: documentKnowledgeBaseId(doc),
           sourceType: normalizeDocumentSourceType(doc.sourceType),
           ...(sourceMeta && Object.keys(sourceMeta).length > 0 ? { sourceMeta } : {}),
         });
@@ -107,7 +113,7 @@ async function enrichSourceMeta(
   return items.map((item) => {
     const m = meta.get(item.docId);
     if (!m) return item;
-    const enriched: SearchItemDto = { ...item, sourceType: m.sourceType };
+    const enriched: SearchItemDto = { ...item, sourceType: m.sourceType, kbId: m.kbId };
     if (m.sourceMeta) enriched.sourceMeta = m.sourceMeta;
     return enriched;
   });

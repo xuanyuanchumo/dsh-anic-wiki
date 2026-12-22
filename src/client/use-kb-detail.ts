@@ -1,9 +1,7 @@
 /**
- * 知识库详情页数据 Hook：按选中知识库懒加载分页详情、页面/文档只读阅读器、上限与状态刷新下线回退。
- * 职责：同源 GET /kb、/kb/page、/kb/document 请求取消；错误保留旧详情；选中态与状态列表对齐；联动学习辅助重置。
- * 边界：不 import node:*；不直接读写存储；不发起模型调用（委托 useKbStudy，仅显式操作触发）。
- * 失败模式：错误归一为 {code, fix}，保留上次成功详情；卸载/切换终止在途请求。
- * 质量属性：FR-29、FR-31、FR-39、FR-40、FR-41、REL-05、MNT-01。
+ * 知识库详情页数据 Hook：按选中知识库懒加载分页详情、页面/文档只读阅读器、引用定位与状态刷新下线回退。
+ * 职责：同源 GET /kb、/kb/page、/kb/document 请求取消；错误保留旧详情；联动学习辅助重置；不直接读写存储、不发起模型调用。
+ * 失败模式：错误归一为 {code, fix}，保留上次成功详情；卸载/切换终止在途请求。质量属性：FR-29/31/39/40/41/55、REL-05、MNT-01。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiApi } from "./api";
@@ -11,7 +9,6 @@ import type {
   KnowledgeBaseDetailDto,
   KnowledgeBaseDocumentDetailDto,
   KnowledgeBasePageDetailDto,
-  KnowledgeBaseStudyRequestDto,
   StatusDto,
 } from "../shared/dto";
 import { DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE } from "../shared/kb-study";
@@ -47,6 +44,8 @@ export function useKbDetail(opts: UseKbDetailOptions) {
   const [docDetail, setDocDetail] = useState<KnowledgeBaseDocumentDetailDto | null>(null);
   const [docErr, setDocErr] = useState<ErrorInfo | null>(null);
   const [docLoading, setDocLoading] = useState(false);
+  /** 引用定位目标片段：仅在命中的当前页高亮；手动翻页/切换文档/关闭时清除。 */
+  const [focusChunkId, setFocusChunkId] = useState<number | null>(null);
   const docAbort = useRef<AbortController | null>(null);
   const {
     studyResult,
@@ -63,6 +62,7 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setSelectedDocId(null);
     setDocDetail(null);
     setDocErr(null);
+    setFocusChunkId(null);
   }, []);
 
   const closePage = useCallback(() => {
@@ -127,17 +127,28 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     async (
       kbId: string,
       docId: string,
-      page: number = 1,
-      limit: number = DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
+      page = 1,
+      limit = DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
+      focusChunkIdRaw?: number | null,
     ) => {
       cancelController(docAbort);
       const ac = new AbortController();
       docAbort.current = ac;
       setDocLoading(true);
       try {
-        const dto = await api.kbDocument(kbId, docId, page, limit, ac.signal);
+        const dto = await api.kbDocument(
+          kbId,
+          docId,
+          page,
+          limit,
+          ac.signal,
+          focusChunkIdRaw ?? undefined,
+        );
         if (ac.signal.aborted || !aliveRef.current) return;
         setDocDetail(dto);
+        const landed = dto.focusChunkId ?? focusChunkIdRaw;
+        const hit = landed != null && dto.chunks.some((chunk) => chunk.chunkId === landed);
+        setFocusChunkId(hit ? landed : null);
         setDocErr(null);
       } catch (err) {
         if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
@@ -235,7 +246,34 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setSelectedDocId(docId);
     setDocDetail(null);
     setDocErr(null);
+    setFocusChunkId(null);
     void loadDocDetail(selectedKbId, docId, 1, DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE);
+  };
+
+  /** 从检索结果/引用锚点打开指定知识库的文档并定位片段：同步切换知识库与页，按 chunkId 解析所在页。 */
+  const openDocumentInKb = (kbId: string, docId: string, chunkId?: number): void => {
+    setTab("kb");
+    closePage();
+    resetStudy();
+    if (kbId !== selectedKbId || kbDetail?.kb.id !== kbId) {
+      setSelectedKbId(kbId);
+      setKbDetail(null);
+      setKbErr(null);
+      setKbPage(1);
+      setKbDocPage(1);
+      void loadKbDetail(kbId, kbLimit, 1, 1);
+    }
+    cancelController(docAbort);
+    setSelectedDocId(docId);
+    setDocDetail(null);
+    setDocErr(null);
+    setFocusChunkId(chunkId ?? null);
+    void loadDocDetail(kbId, docId, 1, DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE, chunkId ?? null);
+  };
+
+  /** 打开当前知识库内的引用片段（页面正文/学习辅助引用锚点）：同库归属已由 Host 校验。 */
+  const openCitationInKb = (docId: string, chunkId: number): void => {
+    openDocumentInKb(selectedKbId, docId, chunkId);
   };
 
   /** 从健康巡检等跨视图入口打开指定知识库的只读页面：同步切换知识库并加载页面。 */
@@ -270,6 +308,7 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     if (!selectedDocId) return;
     const page = Math.max(1, Math.floor(next));
     if (page === docDetail?.pagination.page) return;
+    setFocusChunkId(null);
     void loadDocDetail(selectedKbId, selectedDocId, page, DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE);
   };
 
@@ -291,19 +330,24 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     }
   };
 
+  /** 重试/刷新当前文档：保留当前页与引用定位片段。 */
+  const reloadSelectedDoc = useCallback(async (): Promise<void> => {
+    if (!selectedDocId) return;
+    await loadDocDetail(
+      selectedKbId,
+      selectedDocId,
+      docDetail?.pagination.page ?? 1,
+      DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
+      focusChunkId,
+    );
+  }, [selectedDocId, selectedKbId, docDetail, focusChunkId, loadDocDetail]);
+
   const cancelKb = useCallback(() => {
     cancelController(kbAbort);
     cancelController(pageAbort);
     cancelController(docAbort);
     cancelStudy();
   }, [cancelStudy]);
-
-  const studyKnowledge = useCallback(
-    async (input: KnowledgeBaseStudyRequestDto) => {
-      await runStudy(input);
-    },
-    [runStudy],
-  );
 
   return {
     selectedKbId,
@@ -335,35 +379,20 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     docErr,
     docLoading,
     openDocument,
+    openDocumentInKb,
+    openCitationInKb,
     closeDocument: () => {
       closeDoc();
       resetStudy();
     },
-    retryDocument: () => {
-      if (selectedDocId) {
-        void loadDocDetail(
-          selectedKbId,
-          selectedDocId,
-          docDetail?.pagination.page ?? 1,
-          DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
-        );
-      }
-    },
+    retryDocument: () => void reloadSelectedDoc(),
     changeDocumentPage,
-    reloadDocument: async () => {
-      if (selectedDocId) {
-        await loadDocDetail(
-          selectedKbId,
-          selectedDocId,
-          docDetail?.pagination.page ?? 1,
-          DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
-        );
-      }
-    },
+    focusChunkId,
+    reloadDocument: reloadSelectedDoc,
     studyResult,
     studyErr,
     studyLoading,
-    studyKnowledge,
+    studyKnowledge: runStudy,
     resetStudy,
   };
 }

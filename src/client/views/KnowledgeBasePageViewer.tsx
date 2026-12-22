@@ -7,6 +7,7 @@ import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
 import chrome from "./chrome.module.css";
 import kbPanel from "./kb-panel.module.css";
+import kbReader from "./kb-reader.module.css";
 import type {
   KnowledgeBasePageDetailDto,
   KnowledgeBaseStudyRequestDto,
@@ -15,8 +16,17 @@ import type {
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { formatLocalTime } from "../workbench-utils";
 import { PAGE_TYPE_LABELS } from "./kb-view-meta";
-import { MarkdownLite, extractOutline } from "./MarkdownLite";
+import { MarkdownLite, extractOutline, type CitationClickHandler } from "./MarkdownLite";
 import { StudyAssistant } from "./StudyAssistant";
+
+const SOURCE_ANCHOR_RE = /^([a-f0-9]{16})#(\d{1,9})(?:@[a-f0-9]{16})?$/;
+
+/** 解析 frontmatter 来源引用（docId#chunkId[@contentHash16]）为可定位锚点；非法格式返回 null。 */
+function parseSourceAnchor(source: string): { docId: string; chunkId: number } | null {
+  const match = SOURCE_ANCHOR_RE.exec(source.trim());
+  if (!match?.[1] || match[2] === undefined) return null;
+  return { docId: match[1], chunkId: Number(match[2]) };
+}
 
 export interface PageNavItem {
   pageId: string;
@@ -38,6 +48,8 @@ export interface KnowledgeBasePageViewerProps {
   studyErr?: ErrorInfo | null;
   studyLoading?: boolean;
   onStudy?: (input: KnowledgeBaseStudyRequestDto) => void | Promise<void>;
+  /** 点击来源引用/正文引用锚点/学习辅助引用依据时定位原文片段（同库）。 */
+  onOpenCitation?: CitationClickHandler;
 }
 
 export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
@@ -56,6 +68,7 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
     studyErr = null,
     studyLoading = false,
     onStudy,
+    onOpenCitation,
   } = props;
   const appliesChips: string[] = [];
   if (detail?.appliesTo) {
@@ -73,7 +86,7 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
   const readingMinutes = charCount > 0 ? Math.max(1, Math.ceil(charCount / 400)) : 0;
 
   return (
-    <section className={kbPanel.pageDetail} aria-label="页面内容">
+    <section className={kbPanel.pageDetail} aria-label="页面内容" aria-busy={loading}>
       <div className={kbPanel.pageDetailHead}>
         <div className={kbPanel.pageDetailTitleBlock}>
           <span className={kbPanel.readerEyebrow}>学习与审阅 · 页面</span>
@@ -174,11 +187,25 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
                 <div className={kbPanel.pageMetaRow}>
                   <span className={kbPanel.pageMetaLabel}>来源</span>
                   <span className={panel.badgeRow}>
-                    {detail.sources.map((source) => (
-                      <span key={`source-${source}`} className={panel.codeChip}>
-                        {source}
-                      </span>
-                    ))}
+                    {detail.sources.map((source) => {
+                      const anchor = onOpenCitation ? parseSourceAnchor(source) : null;
+                      return anchor ? (
+                        <button
+                          key={`source-${source}`}
+                          type="button"
+                          className={kbReader.sourceCite}
+                          title={`定位来源片段 ${anchor.docId}#${anchor.chunkId}`}
+                          aria-label={`定位来源片段 ${source}`}
+                          onClick={() => onOpenCitation?.(anchor.docId, anchor.chunkId)}
+                        >
+                          {source}
+                        </button>
+                      ) : (
+                        <span key={`source-${source}`} className={panel.codeChip}>
+                          {source}
+                        </span>
+                      );
+                    })}
                   </span>
                 </div>
               ) : null}
@@ -237,7 +264,11 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
             ) : null}
             <article className={kbPanel.readerBody} aria-label="页面正文">
               {body ? (
-                <MarkdownLite text={body} idPrefix="kb-md" />
+                <MarkdownLite
+                  text={body}
+                  idPrefix="kb-md"
+                  {...(onOpenCitation ? { onCitationClick: onOpenCitation } : {})}
+                />
               ) : (
                 <div className={styles.empty}>（空页面）</div>
               )}
@@ -253,6 +284,7 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
               err={studyErr}
               loading={studyLoading}
               onStudy={onStudy}
+              {...(onOpenCitation ? { onOpenCitation } : {})}
             />
           ) : null}
         </>

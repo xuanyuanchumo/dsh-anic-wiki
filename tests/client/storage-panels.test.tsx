@@ -9,7 +9,7 @@ import { StatusPanel } from "../../src/client/views/StatusPanel";
 import type { HealthOverviewDto, StatusDto } from "../../src/shared/dto";
 
 const status: StatusDto = {
-  version: "0.7.0",
+  version: "0.8.0",
   host: {
     version: "0.3.0-rc.4",
     caps: { available: 14, total: 14, missing: [] },

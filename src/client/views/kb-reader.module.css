@@ -167,3 +167,141 @@
   color: var(--dsw-alias-label-secondary, #57606a);
   overflow-wrap: anywhere;
 }
+.docChunkFocus {
+  border-color: var(--dsw-alias-state-business-primary, #0969da);
+  box-shadow: 0 0 0 1px var(--dsw-alias-state-business-primary, #0969da);
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+}
+/* 正文/来源引用锚点：可点击定位原文片段（无回调时保持纯文本或普通徽标）。 */
+.mdCite,
+.sourceCite {
+  display: inline;
+  margin: 0;
+  padding: 1px 5px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 5px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  color: var(--dsw-alias-label-secondary, #57606a);
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  line-height: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.mdCite:focus-visible,
+.sourceCite:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #0969da));
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .mdCite:hover,
+  .sourceCite:hover {
+    border-color: var(--dsw-alias-state-business-primary, #0969da);
+    color: var(--dsw-alias-state-business-primary, #0969da);
+  }
+}
+/* 多轮追问线程（仅组件内存保留）。 */
+.studyThread {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 0.5px dashed var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 8px;
+  min-width: 0;
+}
+.studyThreadHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.studyThreadList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.studyTurn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.studyTurnQ {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.studyTurnDetails {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  min-width: 0;
+}
+.studyTurnDetails > summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+.studyTurnDetails[open] > summary {
+  margin-bottom: 4px;
+}
+/* 学习辅助引用依据：Host 校验过的同库锚点，仅展示标题/编号，不展示 sourcePath。 */
+.studyCitations {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.studyCitationsLabel {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  line-height: 24px;
+}
+.studyCitationList {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.studyCitation {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin: 0;
+  padding: 2px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2328);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+button.studyCitation {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  button.studyCitation:hover {
+    border-color: var(--dsw-alias-state-business-primary, #0969da);
+    color: var(--dsw-alias-state-business-primary, #0969da);
+  }
+}
+button.studyCitation:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #0969da));
+  outline-offset: 1px;
+}
