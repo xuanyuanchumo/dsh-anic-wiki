@@ -86,7 +86,7 @@ export function createStorageTool(rt: ToolRuntime) {
         }
         if (action === "rebuild") {
           const stats = await rt.storage.rebuild();
-          const text = `快照重建完成：恢复 ${stats.restored}，未变 ${stats.unchanged}，失效/跳过 ${stats.stale}，失败 ${stats.failed}。`;
+          const text = `快照重建完成：恢复 ${stats.restored}，移除 ${stats.removed}，未变 ${stats.unchanged}，失效/跳过 ${stats.stale}，失败 ${stats.failed}。`;
           return okEnvelope(text, stats, stats.failed > 0 || stats.stale > 0);
         }
         if (action === "commit") {

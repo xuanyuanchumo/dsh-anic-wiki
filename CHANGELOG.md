@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 （暂无变更）
 
+## [0.10.0] - 2026-12-22
+
+### Added
+
+- 2026-12-22 仓库快照对账移除、同步后索引刷新、版本单一来源修复与 anic-wiki 测试知识仓库（分支 `feat/repo-reconcile-anic-wiki`，FR-60，ADR-012）：
+  - 快照对账移除（FR-60）：`SnapshotRebuildStats` 新增 `removed`；`src/host/snapshot-store.ts#rebuildIndexFromSnapshots` 在扫描 `raw/*.json` / `sources/<docId>.md` 校验哈希并重建后，计算 `raw/` 中 16 位 hex docId 全集，对索引中存在但已无 raw 指针的孤儿文档调用可选 `LexicalIndex.deleteDocument`，仅移出证据索引（返回 true 计 `removed`、异常计 `failed` 并告警、无删除能力时告警跳过不伪装成功、`listDocuments` 不可用时保守不移除）；`awiki_storage rebuild` 摘要新增「移除 N」。
+  - 同步后索引刷新（FR-60）：新增 `src/host/sync-reconcile.ts#reconcileAfterSync(result, rebuild)`，仅 `status === "pulled"` 触发重建；`src/host/storage-runtime.ts#sync` 在并发合并的同一 Promise 管线内调用，对账失败设置 `snapshot_rebuild` 动态降级并告警，不改变同步结果，`rebuild` 同步刷新 `stale_source`/`snapshot_rebuild` 标记。
+  - 版本单一来源修复：删除 `src/contracts/constants.ts` 残留的 `PLUGIN_VERSION = "0.5.0"` 重复常量（导致 `anic-wiki-repo.json#createdBy` 自 v0.6.0 起漂移），`src/adapters/git-repo.ts` 改从 `src/version.ts` 导入；`scripts/sync-version.mjs` 扫描 `src/**/*.ts`，拒绝除 `src/version.ts` 外任何重复 `PLUGIN_VERSION = "..."` 声明。
+  - 私有测试知识仓库：新建私有 GitHub 仓库 `xuanyuanchumo/anic-wiki`，内容含协议清单 `anic-wiki-repo.json`（`schemaVersion:1`、`repoKind=anic-wiki-knowledge`、`snapshotPolicy=portable`、`packsLock=packs.lock.json`、`createdBy=dsh-anic-wiki@0.10.0`）、`.gitignore`/`.gitattributes`、`vault/concepts/` 5 篇页面、`raw/` + `sources/` 6 篇由插件真实导入生成的可移植快照、空 `packs.lock.json`、`samples/` 原始语料与 README；离线条目沉淀为 `fixtures/anic-wiki-repo/`。
+  - 测试：新增 `tests/unit/sync-reconcile.test.ts`（2 项：仅 pulled 触发/异常上抛）、`tests/unit/snapshot-reconcile.test.ts`（3 项：无删除能力告警跳过/删除异常计 failed/仅 true 计 removed）、`tests/integration/anic-wiki-repo.test.ts`（2 项：git 模式启动重建 6 篇/5 页 + 检索命中 + 删除后 rebuild 移除 1 篇；fixture 无 `.git`/`evidence`/`cache` 且 `createdBy` 与包版本一致）；版本断言同步 0.10.0。
+  - 兼容与边界：`engines.dsh` 保持仅下界 `>=0.3.0-rc.3` 无上界；不新增工具（仍 11 个）、权限、运行时依赖或客户端预算；sources 中无 raw 的孤立快照文件不做物理清理，用户页面不被触碰。
+
+### Docs
+
+- 2026-12-22 文档套件同步至 0.10.0（34 份 manifest / 33 篇 docs）：新增 ADR-012、SRS FR-60 与 §9 变更影响摘要（v0.10.0）、验收 UC-30、研究卷 08 §15、数据与存储设计 §18.6、追溯矩阵 §8、测试计划 §19、开发指南 §16（并修正 §14 过时未落地说明）、README 与文档中心导航。
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

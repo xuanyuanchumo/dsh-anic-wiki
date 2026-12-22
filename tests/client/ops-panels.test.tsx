@@ -90,7 +90,7 @@ const recall: RecallTraceDto = {
       degraded: false,
       createdAt: "2026-12-22T00:00:00.000Z",
       kbScope: ["general"],
-      queryContext: { language: "zh-CN", version: "0.9.0", environment: "prod" },
+      queryContext: { language: "zh-CN", version: "0.10.0", environment: "prod" },
       asOf: "2026-12-22T00:00:00.000Z",
       applicabilityNotes: [{ pageId: "p-old", reasons: ["version_mismatch"] }],
       ineligiblePageIds: ["p-superseded"],
@@ -198,7 +198,7 @@ describe("RecallPanel detail expansion", () => {
     const text = document.body.textContent ?? "";
     expect(text).toContain("查看检索详情");
     expect(text).toContain("语言 zh-CN");
-    expect(text).toContain("版本 0.9.0");
+    expect(text).toContain("版本 0.10.0");
     expect(text).toContain("as-of：2026-12-22T00:00:00.000Z");
     expect(text).toContain("p-superseded");
     expect(text).toContain("软降权 p-old：version_mismatch");
@@ -208,7 +208,7 @@ describe("RecallPanel detail expansion", () => {
 
 describe("StatusPanel configuredPacks compatibility", () => {
   const baseStatus = {
-    version: "0.9.0",
+    version: "0.10.0",
     degraded: [],
     host: { version: "0.3.0", degraded: [], caps: { available: 14, total: 14, missing: [] } },
     tools: { registered: 11, failed: 0, names: [] },

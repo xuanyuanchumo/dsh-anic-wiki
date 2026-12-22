@@ -483,7 +483,6 @@ function normalizeStorageConfig(raw, degraded) {
 	};
 }
 // src/contracts/constants.ts
-const PLUGIN_VERSION$1 = "0.5.0";
 const ROUTE_PREFIX = "/api/anic-wiki";
 const HOME_ENV = "ANIC_WIKI_HOME";
 const CHUNK_MAX_CHARS = 1200;
@@ -11381,7 +11380,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.9.0";
+const PLUGIN_VERSION = "0.10.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -13370,7 +13369,7 @@ var GitRepository = class {
 		const manifest = {
 			schemaVersion: 1,
 			repoKind: STORAGE_REPO_KIND,
-			createdBy: `dsh-anic-wiki@${PLUGIN_VERSION$1}`,
+			createdBy: `dsh-anic-wiki@${PLUGIN_VERSION}`,
 			snapshotPolicy: this.options.snapshotPolicy,
 			packsLock: "packs.lock.json"
 		};
@@ -14303,7 +14302,7 @@ function parseSnapshot(raw, docId) {
 		bytes: obj.bytes
 	};
 }
-/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建缺失/变化的证据索引。 */
+/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建/更新索引，同时移除 no-longer-present 的孤儿文档（FR-60）。 */
 async function rebuildIndexFromSnapshots(deps) {
 	const { importer, index, guard, paths, warn } = deps;
 	const stats = {
@@ -14311,7 +14310,8 @@ async function rebuildIndexFromSnapshots(deps) {
 		restored: 0,
 		unchanged: 0,
 		failed: 0,
-		stale: 0
+		stale: 0,
+		removed: 0
 	};
 	let entries;
 	try {
@@ -14384,6 +14384,25 @@ async function rebuildIndexFromSnapshots(deps) {
 		} catch (err) {
 			stats.failed += 1;
 			warn?.(`anic-wiki: 快照重建失败 ${docId}：${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+	const presentDocIds = /* @__PURE__ */ new Set();
+	for (const file of entries) {
+		if (!file.endsWith(".json")) continue;
+		const docId = file.slice(0, -5);
+		if (/^[a-f0-9]{16}$/.test(docId)) presentDocIds.add(docId);
+	}
+	const orphans = [...existing.keys()].filter((docId) => !presentDocIds.has(docId));
+	for (const docId of orphans.sort()) {
+		if (typeof index.deleteDocument !== "function") {
+			warn?.(`anic-wiki: 当前索引不支持删除文档，跳过孤儿对账 ${docId}`);
+			continue;
+		}
+		try {
+			if (await index.deleteDocument(docId)) stats.removed += 1;
+		} catch (err) {
+			stats.failed += 1;
+			warn?.(`anic-wiki: 移除孤儿文档失败 ${docId}：${err instanceof Error ? err.message : String(err)}`);
 		}
 	}
 	return stats;
@@ -14614,6 +14633,12 @@ async function buildStorageHealth(input) {
 		packs: input.packs,
 		...repo ? { repo } : {}
 	});
+}
+// src/host/sync-reconcile.ts
+async function reconcileAfterSync(result, rebuild) {
+	if (result.status !== "pulled") return false;
+	await rebuild();
+	return true;
 }
 // src/host/storage-live-config.ts
 /** 规范化实时存储配置；getter 缺失或抛错时沿用 fallback。 */
@@ -15688,11 +15713,19 @@ async function createStorageRuntime(options) {
 		};
 		refreshLive();
 		if (runningSync) return runningSync;
-		runningSync = git.sync();
-		try {
-			const result = await runningSync;
+		runningSync = (async () => {
+			const result = await git.sync();
 			applySyncResult(result);
+			try {
+				await reconcileAfterSync(result, rebuild);
+			} catch (err) {
+				setDynamic("snapshot_rebuild", true);
+				warn(`anic-wiki: 同步后索引对账失败：${asDomainError(err).message}`);
+			}
 			return result;
+		})();
+		try {
+			return await runningSync;
 		} finally {
 			runningSync = null;
 		}
@@ -17576,7 +17609,7 @@ function createStorageTool(rt) {
 		}
 		if (action === "rebuild") {
 			const stats = await rt.storage.rebuild();
-			return okEnvelope(`快照重建完成：恢复 ${stats.restored}，未变 ${stats.unchanged}，失效/跳过 ${stats.stale}，失败 ${stats.failed}。`, stats, stats.failed > 0 || stats.stale > 0);
+			return okEnvelope(`快照重建完成：恢复 ${stats.restored}，移除 ${stats.removed}，未变 ${stats.unchanged}，失效/跳过 ${stats.stale}，失败 ${stats.failed}。`, stats, stats.failed > 0 || stats.stale > 0);
 		}
 		if (action === "commit") {
 			const result = await rt.storage.commit(message);
