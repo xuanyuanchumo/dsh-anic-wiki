@@ -10,6 +10,7 @@ import { canonicalGitHubRepoUrl, normalizeGitHubRepoUrl } from "../shared/storag
 import type { AnicWikiGitRemoteConfig } from "../shared/storage-config";
 import type { ErrorCode } from "../contracts/errors";
 import type { GitRunResult } from "./git-cli";
+import { probeGitHubVisibility, type RemoteVisibility } from "./git-visibility";
 
 export interface GitSyncResult {
   status: "disabled" | "idle" | "pushed" | "pulled" | "conflict" | "degraded" | "blocked";
@@ -26,6 +27,8 @@ export interface GitSyncContext {
   branch: string;
   remote: AnicWikiGitRemoteConfig;
   remoteUrlValidator?: (url: string) => boolean;
+  /** 可注入的仓库可见性探测（测试用）；缺省使用无凭据 git ls-remote 探测 GitHub 仓库是否公开。 */
+  remoteVisibilityProbe?: (url: string) => Promise<RemoteVisibility>;
   ensureWritable: () => Promise<void>;
   exists: (p: string) => Promise<boolean>;
 }
@@ -72,7 +75,16 @@ function originMatches(
 }
 
 export async function runGitSyncOnce(ctx: GitSyncContext): Promise<GitSyncResult> {
-  const { git, root, branch, remote, remoteUrlValidator, ensureWritable, exists } = ctx;
+  const {
+    git,
+    root,
+    branch,
+    remote,
+    remoteUrlValidator,
+    remoteVisibilityProbe,
+    ensureWritable,
+    exists,
+  } = ctx;
   if (!remote.enabled) return { status: "disabled" };
   if (!remote.url || !remoteAllowed(remote.url, remoteUrlValidator)) {
     return { status: "blocked", reason: "remote_url_denied", code: "AW_PACK_SOURCE_DENIED" };
@@ -80,6 +92,17 @@ export async function runGitSyncOnce(ctx: GitSyncContext): Promise<GitSyncResult
   await ensureWritable();
   if (await exists(path.join(root, ".git", "index.lock"))) {
     return { status: "degraded", reason: "index_lock", code: "AW_STORAGE_REPO_CONFLICT" };
+  }
+  // 私有仓库约定：公开仓库拒绝同步且不写入 origin；探测未知时不阻断，继续按原网络/认证分类处理。
+  const probe = remoteVisibilityProbe ?? ((url: string) => probeGitHubVisibility(url, git));
+  let visibility: RemoteVisibility = "unknown";
+  try {
+    visibility = await probe(remote.url);
+  } catch {
+    visibility = "unknown";
+  }
+  if (visibility === "public") {
+    return { status: "blocked", reason: "public_remote", code: "AW_STORAGE_REMOTE_PUBLIC" };
   }
   const originRes = await git(["remote", "get-url", "origin"], 5000);
   if (!originRes.ok) {

@@ -72,6 +72,13 @@ export interface StorageStatusDto {
       attempts?: number;
     } | null;
   };
+  /** 远端配置摘要（含本地模式预配置状态）；不包含 URL/凭据；旧 Host 可缺省。 */
+  remote?: {
+    enabled: boolean;
+    urlConfigured: boolean;
+    syncMode: SyncMode;
+    active: boolean;
+  };
   vectorCache?: { entries: number; bytes: number; models: number };
   /** 已保存但需重载插件后生效的结构性字段路径（如 storage.mode）；旧 Host 可缺省。 */
   restartRequired?: string[];

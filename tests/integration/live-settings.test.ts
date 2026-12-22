@@ -204,6 +204,12 @@ describe("DSH volatile settings integration", () => {
     expect(before.mode).toBe("git");
     expect(before.git?.initialized).toBe(true);
     expect(before.git?.remoteEnabled).toBe(false);
+    expect(before.remote).toEqual({
+      enabled: false,
+      urlConfigured: false,
+      syncMode: "manual",
+      active: false,
+    });
     expect(before.restartRequired).toBeUndefined();
 
     const current = storageBox.get();
@@ -221,6 +227,12 @@ describe("DSH volatile settings integration", () => {
     });
     const hotRemote = await storage.status();
     expect(hotRemote.git?.remoteEnabled).toBe(true);
+    expect(hotRemote.remote).toEqual({
+      enabled: true,
+      urlConfigured: true,
+      syncMode: "manual",
+      active: true,
+    });
     expect(hotRemote.restartRequired).toBeUndefined();
 
     const live = storageBox.get();
@@ -286,7 +298,7 @@ describe("DSH volatile settings integration", () => {
     emit("loader/volatile-update");
     const res = await invoke(routes[0]!, "/api/anic-wiki/status");
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.body).version).toBe("0.6.0");
+    expect(JSON.parse(res.body).version).toBe("0.7.0");
     dto = await handle.runtime.status();
     expect(dto.ui).toEqual({ enabled: true, reason: "" });
 

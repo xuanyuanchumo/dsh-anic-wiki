@@ -13,7 +13,7 @@ import {
 } from "../../shared/knowledge-bases";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon, type IconName } from "./Icon";
-import { restartRequiredText } from "./settings-panel-shared";
+import { restartRequiredText, SYNC_MODE_TEXT, SYNC_STATUS_TEXT } from "./settings-panel-shared";
 
 const KB_ICONS: Record<string, IconName> = {
   general: "general",
@@ -33,6 +33,40 @@ export interface StatusPanelProps {
   onSearchKb?: (kbId: string) => void;
   /** 从知识库卡片打开独立知识库页。 */
   onOpenKb?: (kbId: string) => void;
+}
+
+function remoteSummary(storage: NonNullable<StatusDto["storage"]>): string {
+  const remote = storage.remote;
+  if (!remote) {
+    const git = storage.git;
+    if (!git) return "未启用";
+    if (!git.initialized) return "未初始化";
+    if (git.readOnly) return "只读降级";
+    const mode = SYNC_MODE_TEXT[git.syncMode] ?? git.syncMode;
+    return `已启用（${mode}）`;
+  }
+  if (!remote.enabled) return "未启用";
+  if (!remote.urlConfigured) return "未配置地址";
+  if (remote.active) {
+    return `已启用（${SYNC_MODE_TEXT[remote.syncMode] ?? remote.syncMode}）`;
+  }
+  if (storage.mode === "local") return "需切 Git 模式并重载";
+  if (storage.git?.readOnly) return "仓库只读降级";
+  if (storage.git && !storage.git.initialized) return "仓库未初始化";
+  return "待生效";
+}
+
+function lastSyncSummary(storage: NonNullable<StatusDto["storage"]>): string | null {
+  const sync = storage.git?.lastSync;
+  if (!sync) return null;
+  let text = SYNC_STATUS_TEXT[sync.status] ?? sync.status;
+  if (sync.code) text += ` · ${sync.code}`;
+  else if (sync.reason) text += ` · ${sync.reason}`;
+  if (sync.ahead || sync.behind) {
+    text += ` · 领先 ${sync.ahead ?? 0}/落后 ${sync.behind ?? 0}`;
+  }
+  if (sync.attempts && sync.attempts > 1) text += ` · 尝试 ${sync.attempts} 次`;
+  return text;
 }
 
 function healthWarnings(status: StatusDto): string[] {
@@ -97,15 +131,19 @@ export function StatusPanel(props: StatusPanelProps) {
           </div>
           <div className={kbStyles.kbConfigBar} data-storage-mode={status.storage.mode}>
             <span>
-              git：
-              <strong>
-                {status.storage.git
-                  ? status.storage.git.initialized
-                    ? status.storage.git.readOnly
-                      ? "只读降级"
-                      : `已启用（${status.storage.git.syncMode}）`
-                    : "未初始化"
-                  : "未启用"}
+              {status.storage.remote ? "远端" : "git"}：
+              <strong
+                data-storage-remote={
+                  status.storage.remote
+                    ? status.storage.remote.active
+                      ? "active"
+                      : status.storage.remote.enabled
+                        ? "inactive"
+                        : "disabled"
+                    : undefined
+                }
+              >
+                {remoteSummary(status.storage)}
               </strong>
             </span>
             {status.storage.vectorCache ? (
@@ -120,6 +158,11 @@ export function StatusPanel(props: StatusPanelProps) {
               </>
             ) : null}
           </div>
+          {lastSyncSummary(status.storage) ? (
+            <div className={styles.subtle} data-storage-last-sync>
+              最近同步：{lastSyncSummary(status.storage)}
+            </div>
+          ) : null}
           {status.storage.restartRequired && status.storage.restartRequired.length > 0 ? (
             <div className={panel.notice} role="status">
               待重载生效：{restartRequiredText(status.storage.restartRequired)}

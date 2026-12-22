@@ -12,6 +12,7 @@ import type { FileGuard } from "../stores/file-guard";
 import type { BackupResult } from "./storage-backup";
 import type { MigratePreview, MigrateRequest, MigrateResult } from "./storage-migrate";
 import type { StorageHealthDto } from "../shared/storage-dto";
+import type { AnicWikiGitRemoteConfig } from "../shared/storage-config";
 import type { PackImportSummary, PackStatus } from "./pack-loader";
 import type { SnapshotRebuildStats } from "./snapshot-store";
 
@@ -19,6 +20,12 @@ export interface StorageRuntimeStatus {
   mode: "local" | "git";
   snapshotPolicy: "portable" | "pages_only";
   packs: PackStatus[];
+  remote?: {
+    enabled: boolean;
+    urlConfigured: boolean;
+    syncMode: AnicWikiGitRemoteConfig["syncMode"];
+    active: boolean;
+  };
   git?: {
     initialized: boolean;
     readOnly: boolean;

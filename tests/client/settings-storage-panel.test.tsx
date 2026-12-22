@@ -14,7 +14,7 @@ import { buildSettingsConfigDto } from "../../src/shared/settings";
 import type { SettingsConfigDto, SettingsDto, StatusDto } from "../../src/shared/dto";
 
 const statusDto: StatusDto = {
-  version: "0.6.0",
+  version: "0.7.0",
   host: {
     version: "0.3.0-rc.4",
     caps: { available: 12, total: 12, missing: [] },
@@ -168,8 +168,10 @@ describe("settings storage and private repository panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     expect((await screen.findByRole("alert")).textContent).toContain("启用私有仓库同步前");
     expect(posts).toHaveLength(0);
+    expect(screen.getByText(/本地目录不启用私有仓库/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("存储形态"), { target: { value: "git" } });
+    expect(screen.getByText(/保存并重载为 Git 模式后私有仓库才生效/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("证据快照策略"), { target: { value: "pages_only" } });
     fireEvent.change(screen.getByLabelText("Git 受管分支"), { target: { value: "feature/kb" } });
     fireEvent.change(screen.getByLabelText("提交策略（Git 模式）"), {
@@ -209,6 +211,7 @@ describe("settings storage and private repository panel", () => {
     expect(
       await screen.findByText(/需重载插件后生效：存储形态、证据快照策略、Git 受管分支/),
     ).toBeTruthy();
+    expect(screen.getAllByText("需重载")).toHaveLength(3);
   });
 
   it("hides storage group for old host DTOs and disables controls when read-only", async () => {

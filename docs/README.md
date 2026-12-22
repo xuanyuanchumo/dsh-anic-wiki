@@ -2,7 +2,7 @@
 title: 文档中心
 doc_id: docs-index
 status: current
-version: 0.6.0
+version: 0.7.0
 updated: 2026-12-22
 owner: research
 source_of_truth:
@@ -14,7 +14,9 @@ derived_from: []
 
 > 本目录是 `dsh-anic-wiki` 研究卷与开发文档集的唯一入口。阅读顺序：**研究（为什么这么设计）→ 需求（做什么/验收标准）→ 总体设计 → 详细设计（含数学模型）→ 开发指南 → 测试计划 → 发布流程 → 决策记录**。
 >
-> 当前状态（文档集 0.6.0 / 包版本 0.6.0）：**设置页存储与私有仓库配置、热更新与重载提示闭环**——`AnicWikiConfig.storage` 顶层 volatile，设置页与宿主原生设置共享真源；`SettingsConfigDto.storage?` 仅投影安全字段（`mode`/`snapshotPolicy`/`git.{branch,autoInit,commitStrategy,remote.{enabled,url,syncMode,retry.{max,backoffMs}}}`/`packsCount`/`pathsCustomized`），永不回显路径原文、知识包源码或凭据；`StorageSettingsPatchDto` 仅开放安全子集，路径/`autoInit`/`packs` 不可经 Web patch；服务端与客户端同口径校验（白名单/枚举/分支/GitHub 无凭据 HTTPS/SSH/重试范围/启用远端须有地址且不可清空），未知或路径字段 400 `invalid_patch`；客户端新增全宽响应式「存储与私有仓库」分组（`StorageConfigGroup`）与最小 diff 表单，支持配置私有仓库地址与 Git 选项，只读权限禁用、旧 Host 隐藏分组；`git.remote.*` 与 `git.commitStrategy` 经 `GitRepository.reconfigure`/实时配置热生效（清空旧 `lastSync`、不改写 `origin`、保存设置不自动联网同步）；`mode`/`snapshotPolicy`/`dataRoot`/`derivedDir`/`git.localDir`/`git.branch`/`git.autoInit`/`packs` 等结构性变更返回 `restartRequired` 字段路径并在设置页顶部与状态页展示中文“需重载生效”提示，切回原值消失、重载后生效；旧 Host 缺字段 fail-soft，`engines.dsh` 保持仅下界无上界。详见 SRS FR-51/FR-52、UC-24、ADR-008 §5、ADR-010 §6、研究卷 08 §12 与 CHANGELOG `[0.6.0]`。**已发布** [GitHub Release v0.6.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.6.0)（annotated tag `v0.6.0` 对象 `f6e86b75a48d358ee2ee0793827f04fe17809018`，资产 `dsh-anic-wiki-0.6.0.tgz` 314,336 B / SHA-256 `2aebe77718f5873b9c27bbcf1310686bc51f6dfb588ed7f5806b3c9479dc9650`、`dsh-anic-wiki.starter-1.0.0.tar.gz` 7,531 B、`SHA256SUMS` 193 B；`verify` 17/17、沙箱探针 19/19、隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 21/21、隔离 `sb-verify` GitHub 直装通过；详见 [宿主冒烟记录](05-测试/宿主冒烟记录.md) §2.28）。
+> 当前状态（文档集 0.7.0 / 包版本 0.7.0）：**私有仓库隐私守护与存储可观测闭环**——同步前以无凭据 `git ls-remote` 探测 GitHub 目标可见性，公开仓库在修改 `origin` 或推送前阻断并返回 `AW_STORAGE_REMOTE_PUBLIC`（探测超时/网络异常归 `unknown` 不误阻断，非 GitHub 本地仓库跳过探测）；`StorageStatusDto.remote?` 只投影 `{enabled,urlConfigured,syncMode,active}` 安全摘要，状态页展示远端状态与最近同步中文摘要（状态/code/领先落后/重试次数）；设置页对 `storage.mode`/`snapshotPolicy`/`git.branch` 显示字段级“需重载”徽标，并按草稿与重载态给出远端动态提示；`dsh-plugin.json` 两个工具清单补全 `storage`/`awiki_storage`（各 11 项）并纳入 `validate-manifest` 门禁；旧 Host 缺字段 fail-soft、`engines.dsh` 保持仅下界无上界；client raw 维持 200 KiB、gzip 预算由 50 KiB 调整为 52 KiB（53,248 B）。详见 SRS FR-53/FR-54、UC-25、ADR-010 §7、研究卷 08 §12.1 与 CHANGELOG `[0.7.0]`。**待发布** v0.7.0（发布闭环完成后回填 Release 与复验记录）。
+>
+> 上一轮状态（文档集 0.6.0 / 包版本 0.6.0）：**设置页存储与私有仓库配置、热更新与重载提示闭环**——`AnicWikiConfig.storage` 顶层 volatile，设置页与宿主原生设置共享真源；`SettingsConfigDto.storage?` 仅投影安全字段（`mode`/`snapshotPolicy`/`git.{branch,autoInit,commitStrategy,remote.{enabled,url,syncMode,retry.{max,backoffMs}}}`/`packsCount`/`pathsCustomized`），永不回显路径原文、知识包源码或凭据；`StorageSettingsPatchDto` 仅开放安全子集，路径/`autoInit`/`packs` 不可经 Web patch；服务端与客户端同口径校验（白名单/枚举/分支/GitHub 无凭据 HTTPS/SSH/重试范围/启用远端须有地址且不可清空），未知或路径字段 400 `invalid_patch`；客户端新增全宽响应式「存储与私有仓库」分组（`StorageConfigGroup`）与最小 diff 表单，支持配置私有仓库地址与 Git 选项，只读权限禁用、旧 Host 隐藏分组；`git.remote.*` 与 `git.commitStrategy` 经 `GitRepository.reconfigure`/实时配置热生效（清空旧 `lastSync`、不改写 `origin`、保存设置不自动联网同步）；`mode`/`snapshotPolicy`/`dataRoot`/`derivedDir`/`git.localDir`/`git.branch`/`git.autoInit`/`packs` 等结构性变更返回 `restartRequired` 字段路径并在设置页顶部与状态页展示中文“需重载生效”提示，切回原值消失、重载后生效；旧 Host 缺字段 fail-soft，`engines.dsh` 保持仅下界无上界。详见 SRS FR-51/FR-52、UC-24、ADR-008 §5、ADR-010 §6、研究卷 08 §12 与 CHANGELOG `[0.6.0]`。**已发布** [GitHub Release v0.6.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.6.0)（annotated tag `v0.6.0` 对象 `f6e86b75a48d358ee2ee0793827f04fe17809018`，资产 `dsh-anic-wiki-0.6.0.tgz` 314,336 B / SHA-256 `2aebe77718f5873b9c27bbcf1310686bc51f6dfb588ed7f5806b3c9479dc9650`、`dsh-anic-wiki.starter-1.0.0.tar.gz` 7,531 B、`SHA256SUMS` 193 B；`verify` 17/17、沙箱探针 19/19、隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 21/21、隔离 `sb-verify` GitHub 直装通过；详见 [宿主冒烟记录](05-测试/宿主冒烟记录.md) §2.28）。
 >
 > 上一轮状态（文档集 0.5.0 / 包版本 0.5.0）：**存储 P5 闭环（备份/迁移向导、健康巡检 storage 扩展、只读存储/知识包面板与 starter 独立资产）**——`awiki_storage` 动作扩展为 `status/import-packs/rebuild/commit/sync/backup/migrate`（工具总数仍 11）；`GET /health` 新增可选 `HealthOverviewDto.storage`；客户端状态页与健康页新增只读存储摘要/体检区；`scripts/pack-starter.mjs` 生成确定性 starter `.tar.gz` 独立 Release 资产；详见 CHANGELOG `[0.5.0]`、ADR-010 与宿主冒烟记录 §2.27。
 >
@@ -42,40 +44,40 @@ derived_from: []
 
 | 阶段 | 文档 | 状态 | 版本 |
 | ---- | ---- | ---- | ---- |
-| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-52、NFR、去糟粕清单） | current | 0.6.0 |
-| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-24、金标 fixture） | current | 0.6.0 |
-| 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.6.0 |
-| 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.6.0 |
-| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、设置分区、只读 API 与受控写） | current | 0.6.0 |
-| 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.6.0 |
-| 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.6.0 |
-| 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、17 道门禁、S5 沙箱） | current | 0.6.0 |
-| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api/设置写路由、45+10 验收 ID、UC-14..UC-21、FR-29..FR-41、S5-9） | current | 0.6.0 |
-| 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.6.0 |
+| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-54、NFR、去糟粕清单） | current | 0.7.0 |
+| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-25、金标 fixture） | current | 0.7.0 |
+| 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.7.0 |
+| 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.7.0 |
+| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、设置分区、只读 API 与受控写） | current | 0.7.0 |
+| 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.7.0 |
+| 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.7.0 |
+| 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、17 道门禁、S5 沙箱） | current | 0.7.0 |
+| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api/设置写路由、45+10 验收 ID、UC-14..UC-21、FR-29..FR-41、S5-9） | current | 0.7.0 |
+| 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.7.0 |
 
 ### 1.2 研究卷与决策（设计依据）
 
 | 阶段 | 文档 | 状态 | 版本 |
 | ---- | ---- | ---- | ---- |
-| 入口 | [README.md](../README.md)、[文档中心](README.md) | current | 0.6.0 |
-| 研究 | [01 · 质量属性研究](01-研究/01-质量属性研究.md) | current | 0.6.0 |
-| 研究 | [02 · 参考对标与宿主契约](01-研究/02-参考对标与宿主契约.md) | current | 0.6.0 |
-| 研究 | [03 · 开发与发布工作流规范](01-研究/03-开发与发布工作流规范.md) | current | 0.6.0 |
-| 研究 | [04 · 追溯矩阵与路线图](01-研究/04-追溯矩阵与路线图.md) | current | 0.6.0 |
-| 研究 | [05 · 上游源码解剖与整合方案](01-研究/05-上游源码解剖与整合方案.md) | current | 0.6.0 |
-| 研究 | [06 · 多知识库分型与宿主入口能力差异](01-研究/06-多知识库分型与宿主入口能力差异.md) | current | 0.6.0 |
-| 研究 | [07 · 知识演进与多源治理愿景评估](01-研究/07-知识演进与多源治理愿景评估.md) | current | 0.6.0 |
-| 研究 | [08 · 知识库存储维护与外部仓库形态研究](01-研究/08-知识库存储维护与外部仓库形态研究.md) | current | 0.6.0 |
-| 决策 | [ADR-001 双平面分治与单裁决器](07-决策/ADR-001-双平面分治与单裁决器.md) | current | 0.6.0 |
-| 决策 | [ADR-002 证据存储可插拔与降级可见](07-决策/ADR-002-证据存储可插拔与降级可见.md) | current | 0.6.0 |
-| 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.6.0 |
-| 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.6.0 |
-| 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.6.0 |
-| 决策 | [ADR-006 客户端双入口：会话页签与左侧栏全局面板](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | current | 0.6.0 |
-| 决策 | [ADR-007 多知识库分型与无表情现代前端](07-决策/ADR-007-多知识库分型与无表情现代前端.md) | current | 0.6.0 |
-| 决策 | [ADR-008 受控设置与宿主设置分区](07-决策/ADR-008-受控设置与宿主设置分区.md) | current | 0.6.0 |
-| 决策 | [ADR-009 知识分页学习阅读器与离线知识种子](07-决策/ADR-009-知识分页学习阅读器与离线知识种子.md) | current | 0.6.0 |
-| 决策 | [ADR-010 知识外置为 starter 知识包与可选外部存储形态](07-决策/ADR-010-知识外置与可选外部存储形态.md) | current | 0.6.0 |
+| 入口 | [README.md](../README.md)、[文档中心](README.md) | current | 0.7.0 |
+| 研究 | [01 · 质量属性研究](01-研究/01-质量属性研究.md) | current | 0.7.0 |
+| 研究 | [02 · 参考对标与宿主契约](01-研究/02-参考对标与宿主契约.md) | current | 0.7.0 |
+| 研究 | [03 · 开发与发布工作流规范](01-研究/03-开发与发布工作流规范.md) | current | 0.7.0 |
+| 研究 | [04 · 追溯矩阵与路线图](01-研究/04-追溯矩阵与路线图.md) | current | 0.7.0 |
+| 研究 | [05 · 上游源码解剖与整合方案](01-研究/05-上游源码解剖与整合方案.md) | current | 0.7.0 |
+| 研究 | [06 · 多知识库分型与宿主入口能力差异](01-研究/06-多知识库分型与宿主入口能力差异.md) | current | 0.7.0 |
+| 研究 | [07 · 知识演进与多源治理愿景评估](01-研究/07-知识演进与多源治理愿景评估.md) | current | 0.7.0 |
+| 研究 | [08 · 知识库存储维护与外部仓库形态研究](01-研究/08-知识库存储维护与外部仓库形态研究.md) | current | 0.7.0 |
+| 决策 | [ADR-001 双平面分治与单裁决器](07-决策/ADR-001-双平面分治与单裁决器.md) | current | 0.7.0 |
+| 决策 | [ADR-002 证据存储可插拔与降级可见](07-决策/ADR-002-证据存储可插拔与降级可见.md) | current | 0.7.0 |
+| 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.7.0 |
+| 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.7.0 |
+| 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.7.0 |
+| 决策 | [ADR-006 客户端双入口：会话页签与左侧栏全局面板](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | current | 0.7.0 |
+| 决策 | [ADR-007 多知识库分型与无表情现代前端](07-决策/ADR-007-多知识库分型与无表情现代前端.md) | current | 0.7.0 |
+| 决策 | [ADR-008 受控设置与宿主设置分区](07-决策/ADR-008-受控设置与宿主设置分区.md) | current | 0.7.0 |
+| 决策 | [ADR-009 知识分页学习阅读器与离线知识种子](07-决策/ADR-009-知识分页学习阅读器与离线知识种子.md) | current | 0.7.0 |
+| 决策 | [ADR-010 知识外置为 starter 知识包与可选外部存储形态](07-决策/ADR-010-知识外置与可选外部存储形态.md) | current | 0.7.0 |
 
 > 说明：文档链按阶段组织（`01-研究`、`01-需求`、`02-总体设计`、`03-详细设计`、`04-开发`、`05-测试`、`06-发布`、`07-决策`）。实现期产生的 `宿主冒烟记录.md`、`基准记录.md`、`发布记录.md` 在首次执行时创建并登记到本页与 manifest。研究卷保留不删；实现期设计变更以“新增 ADR + 更新详细设计”方式记录。
 

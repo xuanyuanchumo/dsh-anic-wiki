@@ -1,13 +1,14 @@
 /**
  * 设置页「存储与私有仓库」分组：受控编辑存储模式/快照策略/Git 分支/提交策略与 GitHub 私有远端。
  * 边界：只编辑安全白名单字段；路径/知识包/autoInit 仅只读提示；不展示或保存凭据；不直接发请求。
- * 质量属性：FR-51、FR-52、SEC-02/03、RD-04、MNT-01。
+ * 质量属性：FR-51..FR-53、SEC-02/03、RD-04、MNT-01。
  */
 import type { ReactNode } from "react";
 import type { StorageSettingsDto } from "../../shared/dto";
 import type { StorageDraft } from "../settings-storage-form";
 import panel from "./console-panel.module.css";
 import settingsPanel from "./settings-panel.module.css";
+import { SYNC_MODE_TEXT } from "./settings-panel-shared";
 
 type Option = readonly [value: string, label: string];
 
@@ -24,15 +25,26 @@ const COMMITS: readonly Option[] = [
   ["manual", "仅手动提交"],
 ];
 const SYNCS: readonly Option[] = [
-  ["manual", "仅手动同步（默认）"],
-  ["onStartup", "启动时同步"],
-  ["afterCommit", "提交后同步"],
+  ["manual", `${SYNC_MODE_TEXT.manual}（默认）`],
+  ["onStartup", SYNC_MODE_TEXT.onStartup!],
+  ["afterCommit", SYNC_MODE_TEXT.afterCommit!],
 ];
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({
+  label,
+  pending = false,
+  children,
+}: {
+  label: string;
+  pending?: boolean;
+  children: ReactNode;
+}) {
   return (
     <label className={settingsPanel.field}>
-      <span className={settingsPanel.label}>{label}</span>
+      <span className={settingsPanel.label}>
+        {label}
+        {pending ? <span className={settingsPanel.pendingTag}>需重载</span> : null}
+      </span>
       {children}
     </label>
   );
@@ -43,10 +55,11 @@ function SelectField(props: {
   value: string;
   options: readonly Option[];
   disabled: boolean;
+  pending?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
-    <Field label={props.label}>
+    <Field label={props.label} pending={props.pending === true}>
       <select
         className={panel.select}
         aria-label={props.label}
@@ -68,6 +81,7 @@ export interface StorageConfigGroupProps {
   storage: StorageSettingsDto;
   draft: StorageDraft;
   disabled: boolean;
+  restartRequired?: readonly string[];
   onDraftChange: (next: StorageDraft) => void;
 }
 
@@ -75,16 +89,26 @@ export function StorageConfigGroup({
   storage,
   draft,
   disabled,
+  restartRequired = [],
   onDraftChange,
 }: StorageConfigGroupProps) {
   const set = (partial: Partial<StorageDraft>): void => onDraftChange({ ...draft, ...partial });
+  const pending = (field: string): boolean => restartRequired.includes(field);
+  const modePending = pending("storage.mode");
+  const activeGitAfterReload = storage.mode === "git" && !modePending;
+  const remoteHint = !draft.remoteEnabled
+    ? null
+    : draft.mode !== "git"
+      ? "本地目录不启用私有仓库；切 Git 并重载后生效。"
+      : !activeGitAfterReload || draft.mode !== storage.mode
+        ? "保存并重载为 Git 模式后私有仓库才生效。"
+        : null;
   const hint = (text: string): ReactNode => <span className={settingsPanel.fieldHint}>{text}</span>;
   return (
     <div className={`${settingsPanel.group} ${settingsPanel.groupWide}`}>
       <h5 className={settingsPanel.groupTitle}>存储与私有仓库</h5>
       <p className={settingsPanel.fieldHint}>
-        存储形态、快照策略、受管分支为结构性配置，保存后需重载生效；切换前建议先执行 awiki_storage
-        migrate。远端、重试与提交策略即时生效。
+        形态/快照/分支需重载；远端/重试/提交策略即时生效。切换形态前执行 awiki_storage migrate。
       </p>
       <div className={settingsPanel.storageSubGrid}>
         <SelectField
@@ -92,6 +116,7 @@ export function StorageConfigGroup({
           value={draft.mode}
           options={MODES}
           disabled={disabled}
+          pending={modePending}
           onChange={(v) => set({ mode: v as StorageDraft["mode"] })}
         />
         <SelectField
@@ -99,9 +124,10 @@ export function StorageConfigGroup({
           value={draft.snapshotPolicy}
           options={SNAPSHOTS}
           disabled={disabled}
+          pending={pending("storage.snapshotPolicy")}
           onChange={(v) => set({ snapshotPolicy: v as StorageDraft["snapshotPolicy"] })}
         />
-        <Field label="Git 受管分支">
+        <Field label="Git 受管分支" pending={pending("storage.git.branch")}>
           <input
             className={panel.input}
             type="text"
@@ -143,9 +169,12 @@ export function StorageConfigGroup({
             disabled={disabled}
             onChange={(e) => set({ remoteUrl: e.target.value })}
           />
-          {hint(
-            "仅支持无凭据 GitHub HTTPS/SSH（git@github.com:owner/repo.git）；请自行建库并配置系统 git 凭据。不保存令牌、不代建仓库、不强制推送。",
-          )}
+          {hint("仅支持无凭据 GitHub HTTPS/SSH；用系统 git 凭据；不存令牌、不代建/强推。")}
+          {remoteHint ? (
+            <span className={settingsPanel.fieldHint} data-storage-remote-hint>
+              {remoteHint}
+            </span>
+          ) : null}
         </Field>
         <div className={settingsPanel.storageSubGrid}>
           <Field label="远端同步时机">
@@ -164,7 +193,7 @@ export function StorageConfigGroup({
                 </option>
               ))}
             </select>
-            {hint("启动时同步仅在重载/启动触发；保存设置不联网。")}
+            {hint("启动同步仅启动/重载触发；保存不联网。")}
           </Field>
           <Field label="网络重试次数（0–10）">
             <input
@@ -197,8 +226,7 @@ export function StorageConfigGroup({
         <span className={settingsPanel.label}>只读信息</span>
         <span className={settingsPanel.valueText}>
           自动初始化 {storage.git.autoInit ? "开启" : "关闭"} · 外部知识包 {storage.packsCount} 个 ·
-          路径覆盖 {storage.pathsCustomized ? "已配置" : "默认"}
-          （路径与知识包仅由配置文件维护）
+          路径覆盖 {storage.pathsCustomized ? "已配置" : "默认"}（路径/知识包由配置维护）
         </span>
       </div>
     </div>

@@ -325,12 +325,26 @@ export async function createStorageRuntime(
     },
     async status() {
       const restartRequired = pendingRestart();
+      const live = refreshLive();
       const gitStatus = git ? await git.status() : undefined;
       const cacheStats = vectorCache ? await vectorCache.stats() : undefined;
+      const urlConfigured = Boolean(live.git.remote.url);
+      const remote = {
+        enabled: live.git.remote.enabled,
+        urlConfigured,
+        syncMode: live.git.remote.syncMode,
+        active:
+          paths.mode === "git" &&
+          Boolean(gitStatus?.initialized) &&
+          !gitStatus?.readOnly &&
+          live.git.remote.enabled &&
+          urlConfigured,
+      };
       return {
         mode: paths.mode === "git" && git ? "git" : "local",
         snapshotPolicy,
         packs: lastPacks.map((pack) => ({ ...pack })),
+        remote,
         ...(gitStatus
           ? {
               git: {

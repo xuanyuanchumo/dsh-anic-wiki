@@ -9,7 +9,7 @@ import { StatusPanel } from "../../src/client/views/StatusPanel";
 import type { HealthOverviewDto, StatusDto } from "../../src/shared/dto";
 
 const status: StatusDto = {
-  version: "0.6.0",
+  version: "0.7.0",
   host: {
     version: "0.3.0-rc.4",
     caps: { available: 14, total: 14, missing: [] },
@@ -109,6 +109,55 @@ const health: HealthOverviewDto = {
 };
 
 describe("storage panels", () => {
+  it("renders remote summary and last sync outcome in StatusPanel", () => {
+    const withRemote: StatusDto = {
+      ...status,
+      storage: {
+        mode: "git",
+        snapshotPolicy: "portable",
+        packs: status.storage?.packs ?? [],
+        remote: { enabled: true, urlConfigured: true, syncMode: "manual", active: true },
+        git: {
+          initialized: true,
+          readOnly: false,
+          branch: "main",
+          remoteEnabled: true,
+          syncMode: "manual",
+          lastSync: {
+            status: "degraded",
+            code: "AW_STORAGE_SYNC_NETWORK",
+            ahead: 1,
+            behind: 0,
+            attempts: 2,
+          },
+        },
+        vectorCache: { entries: 12, bytes: 2048, models: 1 },
+      },
+    };
+    const { unmount } = render(
+      <StatusPanel status={withRemote} err={null} loading={false} onRetry={() => undefined} />,
+    );
+    expect(screen.getByText("已启用（仅手动）")).toBeTruthy();
+    expect(
+      screen.getByText(/最近同步：降级 · AW_STORAGE_SYNC_NETWORK · 领先 1\/落后 0 · 尝试 2 次/),
+    ).toBeTruthy();
+    unmount();
+
+    const localConfigured: StatusDto = {
+      ...status,
+      storage: {
+        mode: "local",
+        snapshotPolicy: "portable",
+        packs: [],
+        remote: { enabled: true, urlConfigured: true, syncMode: "onStartup", active: false },
+      },
+    };
+    render(
+      <StatusPanel status={localConfigured} err={null} loading={false} onRetry={() => undefined} />,
+    );
+    expect(screen.getByText("需切 Git 模式并重载")).toBeTruthy();
+  });
+
   it("renders storage mode, packs and vector cache summary in StatusPanel", () => {
     render(<StatusPanel status={status} err={null} loading={false} onRetry={() => undefined} />);
     expect(screen.getByText("存储与知识包")).toBeTruthy();

@@ -14,6 +14,22 @@ export const SETTINGS_REASON_TEXT: Readonly<Record<string, string>> = {
     "宿主默认模型切换不可用（缺少 agentDefaultModel.saveSelection 或模型目录）。",
 };
 
+export const SYNC_MODE_TEXT: Readonly<Record<string, string>> = {
+  manual: "仅手动",
+  onStartup: "启动时",
+  afterCommit: "提交后",
+};
+
+export const SYNC_STATUS_TEXT: Readonly<Record<string, string>> = {
+  disabled: "已停用",
+  idle: "已同步",
+  pushed: "已推送",
+  pulled: "已拉取",
+  conflict: "冲突中止",
+  degraded: "降级",
+  blocked: "已阻止",
+};
+
 export const RECALL_ROUTE_OPTIONS = [
   { value: "auto", label: "自动（按问题选择证据/Wiki）" },
   { value: "evidence", label: "仅证据检索" },
