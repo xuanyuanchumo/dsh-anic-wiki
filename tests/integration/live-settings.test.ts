@@ -298,7 +298,7 @@ describe("DSH volatile settings integration", () => {
     emit("loader/volatile-update");
     const res = await invoke(routes[0]!, "/api/anic-wiki/status");
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.body).version).toBe("0.7.0");
+    expect(JSON.parse(res.body).version).toBe("0.8.0");
     dto = await handle.runtime.status();
     expect(dto.ui).toEqual({ enabled: true, reason: "" });
 

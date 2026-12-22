@@ -3,6 +3,7 @@
  * 边界：仅渲染白名单 DTO；不展示 sourcePath/哈希；不提供内容写入、审批或删除按钮。
  * 质量属性：FR-40、FR-41、FR-39、SEC-03、SEC-06、MNT-01。
  */
+import { useEffect, useRef } from "react";
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
 import chrome from "./chrome.module.css";
@@ -16,7 +17,7 @@ import type {
 import { documentSourceTypeLabel } from "../../shared/document-source";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { formatLocalTime } from "../workbench-utils";
-import { MarkdownLite } from "./MarkdownLite";
+import { MarkdownLite, type CitationClickHandler } from "./MarkdownLite";
 import { StudyAssistant } from "./StudyAssistant";
 
 export interface DocNavItem {
@@ -40,6 +41,10 @@ export interface KnowledgeBaseDocumentViewerProps {
   studyErr?: ErrorInfo | null;
   studyLoading?: boolean;
   onStudy?: (input: KnowledgeBaseStudyRequestDto) => void | Promise<void>;
+  /** 引用定位目标片段（v0.8.0）：在当前页内高亮并滚动到该片段。 */
+  focusChunkId?: number | null;
+  /** 点击正文引用锚点 `[kb:docId#chunkId]` 或学习辅助引用依据时定位原文。 */
+  onOpenCitation?: CitationClickHandler;
 }
 
 export function KnowledgeBaseDocumentViewer(props: KnowledgeBaseDocumentViewerProps) {
@@ -59,12 +64,26 @@ export function KnowledgeBaseDocumentViewer(props: KnowledgeBaseDocumentViewerPr
     studyErr = null,
     studyLoading = false,
     onStudy,
+    focusChunkId = null,
+    onOpenCitation,
   } = props;
   const pagination = detail?.pagination;
   const chunks = detail?.chunks ?? [];
+  const chunksRef = useRef<HTMLDivElement | null>(null);
+
+  // 定位到引用片段：仅当目标片段出现在当前页时滚动到可视区域（旧 Host 忽略 chunkId 时静默不滚动）。
+  useEffect(() => {
+    if (focusChunkId === null) return;
+    const root = chunksRef.current;
+    if (!root) return;
+    const target = root.querySelector<HTMLElement>(`[data-chunk-id="${focusChunkId}"]`);
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "center" });
+    }
+  }, [detail?.docId, pagination?.page, focusChunkId]);
 
   return (
-    <section className={kbPanel.pageDetail} aria-label="文档内容">
+    <section className={kbPanel.pageDetail} aria-label="文档内容" aria-busy={loading}>
       <div className={kbPanel.pageDetailHead}>
         <div className={kbPanel.pageDetailTitleBlock}>
           <span className={kbPanel.readerEyebrow}>学习与审阅 · 文档</span>
@@ -150,25 +169,37 @@ export function KnowledgeBaseDocumentViewer(props: KnowledgeBaseDocumentViewerPr
           {chunks.length === 0 ? (
             <div className={styles.empty}>该文档暂无可展示的正文片段。</div>
           ) : (
-            <div className={kbReader.docChunks}>
-              {chunks.map((chunk) => (
-                <article
-                  key={`${detail.docId}-${chunk.chunkId}`}
-                  className={kbReader.docChunk}
-                  aria-label={`文档片段 ${chunk.ordinal + 1}`}
-                >
-                  <div className={kbReader.docChunkHead}>
-                    <span className={panel.badge}>
-                      片段 {chunk.ordinal + 1}
-                      {detail.chunkCount > 0 ? ` / ${detail.chunkCount}` : ""}
-                    </span>
-                    {chunk.headingPath ? (
-                      <span className={kbReader.docChunkHeading}>{chunk.headingPath}</span>
-                    ) : null}
-                  </div>
-                  <MarkdownLite text={chunk.content} idPrefix={`kb-doc-${chunk.chunkId}`} />
-                </article>
-              ))}
+            <div className={kbReader.docChunks} ref={chunksRef}>
+              {chunks.map((chunk) => {
+                const focused = focusChunkId !== null && chunk.chunkId === focusChunkId;
+                return (
+                  <article
+                    key={`${detail.docId}-${chunk.chunkId}`}
+                    className={
+                      focused ? `${kbReader.docChunk} ${kbReader.docChunkFocus}` : kbReader.docChunk
+                    }
+                    aria-label={`文档片段 ${chunk.ordinal + 1}`}
+                    data-chunk-id={chunk.chunkId}
+                    data-focused={focused ? "1" : undefined}
+                  >
+                    <div className={kbReader.docChunkHead}>
+                      <span className={panel.badge}>
+                        片段 {chunk.ordinal + 1}
+                        {detail.chunkCount > 0 ? ` / ${detail.chunkCount}` : ""}
+                      </span>
+                      {focused ? <span className={panel.badgeStrong}>引用定位</span> : null}
+                      {chunk.headingPath ? (
+                        <span className={kbReader.docChunkHeading}>{chunk.headingPath}</span>
+                      ) : null}
+                    </div>
+                    <MarkdownLite
+                      text={chunk.content}
+                      idPrefix={`kb-doc-${chunk.chunkId}`}
+                      {...(onOpenCitation ? { onCitationClick: onOpenCitation } : {})}
+                    />
+                  </article>
+                );
+              })}
             </div>
           )}
           {pagination && onChunkPageChange ? (
@@ -207,6 +238,7 @@ export function KnowledgeBaseDocumentViewer(props: KnowledgeBaseDocumentViewerPr
               err={studyErr}
               loading={studyLoading}
               onStudy={onStudy}
+              {...(onOpenCitation ? { onOpenCitation } : {})}
             />
           ) : null}
         </>

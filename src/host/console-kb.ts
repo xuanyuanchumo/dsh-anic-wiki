@@ -46,10 +46,12 @@ export interface ConsoleKbDeps {
   config: AnicWikiConfig;
   descriptors: () => readonly KnowledgeBaseDescriptor[];
   index: Pick<LexicalIndex, "listDocuments"> &
-    Partial<Pick<LexicalIndex, "getDocument" | "listChunks">>;
+    Partial<Pick<LexicalIndex, "getDocument" | "listChunks" | "getChunk">>;
   wiki: WikiStoreLike;
   degraded: () => string[];
 }
+
+const MAX_FOCUS_CHUNK_ID = 999_999_999;
 
 function asPositiveInt(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 1
@@ -273,10 +275,31 @@ export async function getKnowledgeBaseDocumentDetail(
   docIdRaw: unknown,
   pageRaw: number = 1,
   limitRaw: number = DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
+  focusChunkIdRaw?: unknown,
 ): Promise<KnowledgeBaseDocumentDetailDto> {
   const { descriptor, doc, docId } = await loadOwnedDocument(deps, kbIdRaw, docIdRaw);
   const chunksAll = await listDocumentChunks(deps, docId);
-  const slice = paginateSlice(chunksAll, limitRaw, pageRaw, {
+  let resolvedPage = pageRaw;
+  if (focusChunkIdRaw !== undefined) {
+    if (
+      typeof focusChunkIdRaw !== "number" ||
+      !Number.isInteger(focusChunkIdRaw) ||
+      focusChunkIdRaw < 0 ||
+      focusChunkIdRaw > MAX_FOCUS_CHUNK_ID
+    ) {
+      throw new ConsoleError(400, "invalid_chunk_id");
+    }
+    const index = chunksAll.findIndex((chunk) => chunk.chunkId === focusChunkIdRaw);
+    if (index < 0) throw new ConsoleError(404, "chunk_not_found");
+    const pageSize = clampInt(
+      limitRaw,
+      DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
+      1,
+      MAX_DOCUMENT_CHUNK_PAGE_SIZE,
+    );
+    resolvedPage = Math.floor(index / pageSize) + 1;
+  }
+  const slice = paginateSlice(chunksAll, limitRaw, resolvedPage, {
     limit: DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
     maxLimit: MAX_DOCUMENT_CHUNK_PAGE_SIZE,
   });
@@ -299,15 +322,22 @@ export async function getKnowledgeBaseDocumentDetail(
     chunks,
     pagination: slice.pagination,
     degraded: Array.from(new Set(deps.degraded())),
+    ...(focusChunkIdRaw !== undefined ? { focusChunkId: focusChunkIdRaw as number } : {}),
   };
 }
 
-/** 学习辅助用：读取文档标题与拼接正文（不带 sourcePath，不截断由上层控制）。 */
+/** 学习辅助用：读取文档标题、拼接正文与分块列表（不带 sourcePath，不截断由上层控制）。 */
 export async function loadKnowledgeBaseDocumentText(
   deps: ConsoleKbDeps,
   kbIdRaw: unknown,
   docIdRaw: unknown,
-): Promise<{ kbId: string; docId: string; title: string; text: string }> {
+): Promise<{
+  kbId: string;
+  docId: string;
+  title: string;
+  text: string;
+  sections: Array<{ chunkId: number; headingPath: string; content: string }>;
+}> {
   const { descriptor, doc, docId } = await loadOwnedDocument(deps, kbIdRaw, docIdRaw);
   const chunks = await listDocumentChunks(deps, docId);
   const title =
@@ -317,5 +347,15 @@ export async function loadKnowledgeBaseDocumentText(
   const text = chunks
     .map((chunk) => `${chunk.headingPath ? `## ${chunk.headingPath}\n` : ""}${chunk.content}`)
     .join("\n\n");
-  return { kbId: descriptor.id, docId, title, text };
+  return {
+    kbId: descriptor.id,
+    docId,
+    title,
+    text,
+    sections: chunks.map((chunk) => ({
+      chunkId: chunk.chunkId,
+      headingPath: chunk.headingPath,
+      content: chunk.content,
+    })),
+  };
 }

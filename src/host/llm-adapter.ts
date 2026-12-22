@@ -56,10 +56,10 @@ function cleanInline(text: string, maxChars: number): string {
 }
 
 function escapeBoundary(text: string): string {
-  return text.replace(/<\/?(?:untrusted-data|user-question)>/gi, "[tag]");
+  return text.replace(/<\/?(?:untrusted-data|user-question|conversation-history)>/gi, "[tag]");
 }
 
-/** 导出边界转义供学习辅助等模块复用：阻止知识内容逃逸 <untrusted-data> 包裹。 */
+/** 导出边界转义供学习辅助等模块复用：阻止知识内容/追问历史逃逸其只读包裹标签。 */
 export function escapeUntrustedBoundary(text: string): string {
   return escapeBoundary(text);
 }

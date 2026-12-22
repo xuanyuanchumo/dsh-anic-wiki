@@ -65,6 +65,10 @@ export interface KnowledgeBasePanelProps {
   studyErr?: ErrorInfo | null;
   studyLoading?: boolean;
   onStudy?: (input: KnowledgeBaseStudyRequestDto) => void | Promise<void>;
+  /** 引用定位目标片段（v0.8.0）：由上层检索定位/引用跳转设置，文档阅读器高亮对应片段。 */
+  focusChunkId?: number | null;
+  /** 点击页面正文/来源/学习辅助中的引用锚点时定位同库原文片段。 */
+  onOpenCitation?: (docId: string, chunkId: number) => void;
 }
 
 export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
@@ -105,6 +109,8 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
     studyErr = null,
     studyLoading = false,
     onStudy,
+    focusChunkId = null,
+    onOpenCitation,
   } = props;
   const kbs: KnowledgeBaseSummaryDto[] =
     status?.knowledgeBases && status.knowledgeBases.length > 0
@@ -362,6 +368,8 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
               studyErr={studyErr}
               studyLoading={studyLoading}
               {...(onStudy ? { onStudy } : {})}
+              focusChunkId={focusChunkId}
+              {...(onOpenCitation ? { onOpenCitation } : {})}
             />
           ) : pagePanelOpen ? (
             <KnowledgeBasePageViewer
@@ -379,6 +387,7 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
               studyErr={studyErr}
               studyLoading={studyLoading}
               {...(onStudy ? { onStudy } : {})}
+              {...(onOpenCitation ? { onOpenCitation } : {})}
             />
           ) : null}
           <span className={styles.subtle}>

@@ -14,7 +14,7 @@ import { buildSettingsConfigDto } from "../../src/shared/settings";
 import type { SettingsConfigDto, SettingsDto, StatusDto } from "../../src/shared/dto";
 
 const statusDto: StatusDto = {
-  version: "0.7.0",
+  version: "0.8.0",
   host: {
     version: "0.3.0-rc.4",
     caps: { available: 12, total: 12, missing: [] },

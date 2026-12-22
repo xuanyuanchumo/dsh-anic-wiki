@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 （暂无变更）
 
+## [0.8.0] - 2026-12-22
+
+### Added
+
+- 2026-12-22 学习辅助多轮追问、引用锚点与块级定位（分支 `feat/study-followup-citation-anchors`，FR-55..FR-56）：
+  - 块级定位（FR-55）：`GET/HEAD /api/anic-wiki/kb/document` 新增可选 `chunkId`（去空白后空串视为未传；否则严格 `/^\d+$/` 且 `0..999999999`，非法 400 `invalid_chunk_id`；不属于该文档 404 `chunk_not_found`），命中时定位到片段所在页并回显 `focusChunkId`；`web-errors.ts` 映射表补 `invalid_chunk_id:400`/`chunk_not_found:404`；`loadKnowledgeBaseDocumentText` 返回 `sections`（`chunkId/headingPath/content`）供页面/块锚点提示复用；旧请求未传 `chunkId` 时响应与 v0.3.0 同构。
+  - 检索来源库与「定位原文」（FR-55）：`SearchItemDto` 新增可选 `kbId?`，`engines/evidence-search.ts#enrichSourceMeta` 用 `documentKnowledgeBaseId(doc)` 为每条检索结果补充所属知识库（元数据缺失回落 `general`）并同步用于向量过滤；渲染 `SearchPanel` 仅在 `kbId` 存在、回调存在且属于已加载 `kbOptions` 时显示「定位原文」按钮，点击跨库打开文档并定位片段（旧 Host 无 `kbId` 隐藏按钮 fail-soft）。
+  - 引用锚点与服务端校验（FR-55）：`POST /kb/study` 按动作生成 system prompt（要求仅依据资料并只引用资料中真实出现的 `[kb:docId#chunkId]`）；页面目标从 `sources`/正文收集锚点（上限 24），文档目标为每个片段前置 `[kb:docId#chunkId]` 并受 8000 字符预算约束；新增 `console-study.ts#extractStudyCitations` 从模型输出解析锚点（去重保序、候选扫描上限 24、输出上限 8），逐条按可用索引能力校验 `getDocument` 同库归属与 `getChunk` 片段存在，两者皆缺时 fail-closed 返回空数组，`label` 优先取文档标题（≤80 字符）否则 `docId#chunkId`；响应新增 `citations` 与 `historyUsed`。
+  - 多轮追问（FR-56）：`POST /kb/study` 的 `explain` 新增可选 `history[]`（最多 4 轮；单轮 `question` 1..500 字符且无控制字符、`answer` 1..600 字符且无控制字符；合计 ≤1600 字符；空数组按未携带处理）；`summary`/`quiz` 携带返回校验原因 `unexpected_history`，结构/超轮次/空字段/控制字符/超长原因 `invalid_history`，合计超预算 `history_too_long`（均经既有校验失败路径以 HTTP 400 `invalid_body` 返回）；历史以 `<conversation-history>` 包裹，`llm-adapter.ts#escapeBoundary` 统一转义 `untrusted-data`/`user-question`/`conversation-history` 三类标签；`src/shared/kb-study.ts` 新增常量 `MAX_STUDY_HISTORY_TURNS=4`、`MAX_STUDY_HISTORY_ANSWER_CHARS=600`、`MAX_STUDY_HISTORY_TOTAL_CHARS=1600` 与 `validateStudyHistory`/`buildStudyHistory`，`isKnowledgeBaseStudyResultDto` 校验 `citations`/`historyUsed`。
+  - 客户端交互（FR-55/FR-56）：`MarkdownLite` 新增 `onCitationClick`，`[kb:16hex#num]` 内联引用渲染为按钮（可见文本 `[kb:前8位…#n]`，`aria-label="定位引用片段 docId#chunkId"`，无回调时保持原文本/链接语义，零 `innerHTML`）；`KnowledgeBasePageViewer` 把来源锚点 `docId#chunkId[@hash16]` 与正文内联引用变为可点击；`KnowledgeBaseDocumentViewer` 接收 `focusChunkId`，用 `[data-chunk-id]` 存在性守卫滚动定位并高亮命中片段（`data-focused="1"`、「引用定位」徽标、`aria-busy`）；`use-kb-detail` 新增 `focusChunkId` 状态、`openDocumentInKb(kbId, docId, chunkId?)` 与 `openCitationInKb(docId, chunkId)`，手动翻页/关闭/切文档/切库清焦点，`retryDocument`/`reloadDocument` 复用 `reloadSelectedDoc` 保留当前页与焦点；`StudyAssistant` 内存维护追问线程（展示最多 6 轮，仅 `explain` 回传 `buildStudyHistory` 最近 4 轮，`summary`/`quiz` 不带），支持展开此前回答、清除追问记录、显示「已结合 N 轮追问」、「引用依据 N」按钮与内联引用定位，旧 Host 缺 `citations`/`historyUsed` fail-soft；`kb-reader.module.css` 新增 `.docChunkFocus`/`.mdCite`/`.sourceCite`/`.studyThread*`/`.studyCitations*`（307 行，hover 均位于 `@media (hover: hover)` 并保留 `focus-visible`）。
+  - 预算与拆分：`scripts/check-build.mjs` 与 `tests/unit/client-bundle.test.ts` client raw 预算 200→216 KiB（221,184 B）、gzip 52→56 KiB（57,344 B）；`use-kb-detail.ts` 抽出 `reloadSelectedDoc` 并精简签名至 399 行（≤400）；`tests/unit/kb-study.test.ts` 拆出 `tests/unit/kb-study-citations.test.ts`（各 ≤600 行）。
+  - 测试：扩展 `tests/unit/kb-study.test.ts`（8 项）、新增 `tests/unit/kb-study-citations.test.ts`（2 项）；扩展 `tests/unit/web-console-kb-study.test.ts`（`chunkId` 透传/空值/非法 400/`chunk_not_found` 404）、`tests/unit/hardening-0.2.6.test.ts`（检索项 `kbId`）、`tests/unit/client-bundle.test.ts`；新增 `tests/client/kb-citation-navigation.test.tsx`（3 项）；同步版本断言 `0.8.0`。
+  - 验证：`pnpm exec vp check` 0 告警/0 错误（329 文件格式化通过）；`pnpm run verify` 17 道门禁全绿；测试 88 文件通过 + 1 skipped（89 文件），430 项通过 + 1 skipped（431）；覆盖率 Stmts 93.18% / Branch 82.5% / Funcs 97.08% / Lines 95.91%；`dist/host.js` 633,484 B、`dist/host.d.ts` 848 B、`dist/client.js` 213,325 B / gzip 54,158 B（预算 221,184 / 57,344 B）；`pack-starter` 8 条目 7,531 B；`measure-schemas` 最大工具 schema 827 tokens（预算 1600，11 工具）、system prompt 快照 99 tokens（预算 400）；构建产物沙箱探针 36/36；隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 30/30（宿主冒烟记录 §2.30.1/§2.30.2）。
+  - 已知未落地（如实记录）：研究卷 08 §8.2 P1「知识包管理 UI（只读列表 + 启用/更新/停用受控写 + 审计事件）」与离线知识官方版本定期维护/版本比对自动化仍未实现，留作后续项。
+
+### Docs
+
+- 2026-12-22 文档套件同步至 0.8.0：SRS 新增 FR-55/FR-56、§9 变更影响摘要（v0.7.0 摘要移至 §9.1）与性能预算（raw 216 KiB=221,184 B、gzip 56 KiB=57,344 B），验收新增 UC-26，追溯矩阵更新 FR-01..FR-56、PERF-05 与 M18；研究卷 07 标注 Phase 3B 部分落地与剩余项，研究卷 08 §8.2/§13 如实标注 P1 知识包管理 UI 未落地；更新 ADR-009 修订说明（v0.8.0）、数据与存储设计 §17、宿主契约 §18、核心算法 §10.11、数学模型 §12.12、开发指南 §14、测试计划 §17、发布清单 §13、宿主冒烟记录 §2.30、README、文档中心与 `doc-manifest.json`（32 份文档 frontmatter 0.8.0）。
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

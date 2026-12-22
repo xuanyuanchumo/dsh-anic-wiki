@@ -36,6 +36,8 @@ export interface SearchPanelProps {
   onKbFilterChange?: (kb: string) => void;
   sourceTypeFilter?: string;
   onSourceTypeFilterChange?: (sourceType: string) => void;
+  /** 定位到知识库阅读器中的对应文档片段（v0.8.0；旧 Host 结果缺 kbId 或知识库不可用时隐藏入口）。 */
+  onOpenSource?: (kbId: string, docId: string, chunkId: number) => void;
 }
 
 function limitOptions(maxResults: number, current: number): number[] {
@@ -64,6 +66,7 @@ export function SearchPanel(props: SearchPanelProps) {
     onKbFilterChange,
     sourceTypeFilter = "all",
     onSourceTypeFilterChange,
+    onOpenSource,
   } = props;
   const [copyState, setCopyState] = useState<{
     key: string;
@@ -211,12 +214,27 @@ export function SearchPanel(props: SearchPanelProps) {
               const key = `${it.docId}#${it.chunkId}`;
               const ref = `[kb:${it.docId}#${it.chunkId}]`;
               const parts = highlightParts(it.snippet, explainQuery);
+              const sourceKbId =
+                it.kbId && onOpenSource && kbOptions.some((kb) => kb.id === it.kbId)
+                  ? it.kbId
+                  : null;
               return (
                 <li key={key} className={styles.item}>
                   <div className={styles.itemHead}>
                     <span className={styles.mono}>{ref}</span>
                     <span className={styles.itemActions}>
                       <span className={styles.badge}>score {it.score.toFixed(3)}</span>
+                      {sourceKbId ? (
+                        <button
+                          type="button"
+                          className={chrome.smallButton}
+                          aria-label={`定位原文 ${ref}`}
+                          title="在知识库阅读器中打开对应文档片段"
+                          onClick={() => onOpenSource?.(sourceKbId, it.docId, it.chunkId)}
+                        >
+                          定位原文
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className={chrome.smallButton}

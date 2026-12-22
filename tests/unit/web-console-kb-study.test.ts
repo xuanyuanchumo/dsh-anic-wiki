@@ -61,6 +61,38 @@ describe("web routes: KB pagination and document reader", () => {
     expect(doc.status).toBe(200);
     expect(services.kbDocument).toHaveBeenCalledWith("general", DOC_ID, 2, 10);
 
+    const focus = await fetch(
+      `${base}/api/anic-wiki/kb/document?kb=general&docId=${DOC_ID}&page=3&limit=3&chunkId=5`,
+    );
+    expect(focus.status).toBe(200);
+    expect(services.kbDocument).toHaveBeenLastCalledWith("general", DOC_ID, 3, 3, 5);
+
+    const emptyChunk = await fetch(
+      `${base}/api/anic-wiki/kb/document?kb=general&docId=${DOC_ID}&chunkId=`,
+    );
+    expect(emptyChunk.status).toBe(200);
+    expect(services.kbDocument).toHaveBeenLastCalledWith("general", DOC_ID, 1, 3);
+
+    for (const bad of ["abc", "-1", "1.5", "9999999999", "5a"]) {
+      const res = await fetch(
+        `${base}/api/anic-wiki/kb/document?kb=general&docId=${DOC_ID}&chunkId=${bad}`,
+      );
+      expect(res.status, bad).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid_chunk_id" });
+    }
+
+    const notFound = baseServices({
+      kbDocument: vi.fn(async () => {
+        throw new ConsoleError(404, "chunk_not_found");
+      }),
+    });
+    const base3 = await start(notFound);
+    const missingChunk = await fetch(
+      `${base3}/api/anic-wiki/kb/document?kb=general&docId=${DOC_ID}&chunkId=99`,
+    );
+    expect(missingChunk.status).toBe(404);
+    expect(await missingChunk.json()).toEqual({ error: "chunk_not_found" });
+
     const badDoc = await fetch(`${base}/api/anic-wiki/kb/document?kb=general&docId=bad`);
     expect(badDoc.status).toBe(400);
     expect(await badDoc.json()).toEqual({ error: "invalid_doc_id" });

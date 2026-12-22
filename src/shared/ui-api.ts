@@ -50,7 +50,8 @@ export function isSearchResultDto(v: unknown): v is SearchResultDto {
       isNum(it.score) &&
       isObj(it.offsets) &&
       isNum(it.offsets.start) &&
-      isNum(it.offsets.end),
+      isNum(it.offsets.end) &&
+      (it.kbId === undefined || isStr(it.kbId)),
   );
 }
 

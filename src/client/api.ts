@@ -82,6 +82,7 @@ export interface UiApi {
     page: number,
     limit: number,
     signal?: AbortSignal,
+    focusChunkId?: number,
   ): Promise<KnowledgeBaseDocumentDetailDto>;
   kbStudy(
     input: KnowledgeBaseStudyRequestDto,
@@ -226,8 +227,19 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
       ),
     kbPage: (kbId, pageId, signal) =>
       get("kbPage", { kb: kbId, pageId }, isKnowledgeBasePageDetailDto, signal),
-    kbDocument: (kbId, docId, page, limit, signal) =>
-      get("kbDocument", { kb: kbId, docId, page, limit }, isKnowledgeBaseDocumentDetailDto, signal),
+    kbDocument: (kbId, docId, page, limit, signal, focusChunkId) =>
+      get(
+        "kbDocument",
+        {
+          kb: kbId,
+          docId,
+          page,
+          limit,
+          ...(focusChunkId !== undefined ? { chunkId: focusChunkId } : {}),
+        },
+        isKnowledgeBaseDocumentDetailDto,
+        signal,
+      ),
     kbStudy: (input, signal) => {
       const parsed = validateKnowledgeBaseStudyRequest(input);
       if (!parsed.ok) {

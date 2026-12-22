@@ -1,7 +1,8 @@
 /**
- * 轻量安全 Markdown 渲染：标题/段落/列表/代码块/引用/分隔线/行内代码/粗体/HTTP(S) 链接。
- * 边界：完全使用 React 文本节点渲染，不使用 innerHTML；原始 HTML 一律按纯文本展示；拒绝非 http(s) 链接。
- * 质量属性：FR-39、SEC-03、SEC-06、RD-04、MNT-01。
+ * 轻量安全 Markdown 渲染：标题/段落/列表/代码块/引用/分隔线/行内代码/粗体/HTTP(S) 链接/引用锚点。
+ * 边界：完全使用 React 文本节点渲染，不使用 innerHTML；原始 HTML 一律按纯文本展示；拒绝非 http(s) 链接；
+ * 引用锚点 [kb:docId#chunkId] 仅在提供 onCitationClick 时渲染为按钮，否则保持纯文本。
+ * 质量属性：FR-39、FR-55、SEC-03、SEC-06、RD-04、MNT-01。
  */
 import { Fragment, type ReactNode } from "react";
 import kbReader from "./kb-reader.module.css";
@@ -11,6 +12,10 @@ export interface OutlineItem {
   level: number;
   text: string;
 }
+
+export type CitationClickHandler = (docId: string, chunkId: number) => void;
+
+const CITATION_TOKEN_RE = /^\[kb:([a-f0-9]{16})#(\d{1,9})\]$/;
 
 function headingText(raw: string): string {
   return raw
@@ -49,9 +54,14 @@ export function extractOutline(markdown: string, idPrefix = "kb-md"): OutlineIte
   return items;
 }
 
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  onCitationClick?: CitationClickHandler,
+): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\((https?:\/\/[^\s)]+)\))/g;
+  const pattern =
+    /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\((https?:\/\/[^\s)]+)\)|\[kb:[a-f0-9]{16}#\d{1,9}\])/g;
   let last = 0;
   let match: RegExpExecArray | null;
   let index = 0;
@@ -67,6 +77,27 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       );
     } else if (token.startsWith("**")) {
       nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("[kb:")) {
+      const cite = CITATION_TOKEN_RE.exec(token);
+      if (cite?.[1] && cite[2] !== undefined && onCitationClick) {
+        const docId = cite[1];
+        const chunkId = Number(cite[2]);
+        const short = `[kb:${docId.slice(0, 8)}…#${chunkId}]`;
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            className={kbReader.mdCite}
+            title={`定位引用片段 ${docId}#${chunkId}`}
+            aria-label={`定位引用片段 ${docId}#${chunkId}`}
+            onClick={() => onCitationClick(docId, chunkId)}
+          >
+            {short}
+          </button>,
+        );
+      } else {
+        nodes.push(token);
+      }
     } else {
       const label = match[1] ?? "链接";
       nodes.push(
@@ -183,8 +214,12 @@ function parseBlocks(markdown: string): Block[] {
   return blocks;
 }
 
-export function MarkdownLite(props: { text: string; idPrefix?: string }) {
-  const { text, idPrefix = "kb-md" } = props;
+export function MarkdownLite(props: {
+  text: string;
+  idPrefix?: string;
+  onCitationClick?: CitationClickHandler;
+}) {
+  const { text, idPrefix = "kb-md", onCitationClick } = props;
   const blocks = parseBlocks(text);
   return (
     <div className={kbReader.markdown}>
@@ -192,7 +227,7 @@ export function MarkdownLite(props: { text: string; idPrefix?: string }) {
         const key = `${idPrefix}-b${index}`;
         if (block.kind === "heading") {
           const id = `${idPrefix}-h${block.headingIndex ?? 0}`;
-          const content = renderInline(block.lines[0] ?? "", key);
+          const content = renderInline(block.lines[0] ?? "", key, onCitationClick);
           const level = block.level ?? 1;
           if (level === 1)
             return (
@@ -218,7 +253,7 @@ export function MarkdownLite(props: { text: string; idPrefix?: string }) {
               {block.lines.map((line, lineIndex) => (
                 <Fragment key={`${key}-l${lineIndex}`}>
                   {lineIndex > 0 ? <br /> : null}
-                  {renderInline(line, `${key}-l${lineIndex}`)}
+                  {renderInline(line, `${key}-l${lineIndex}`, onCitationClick)}
                 </Fragment>
               ))}
             </p>
@@ -229,7 +264,9 @@ export function MarkdownLite(props: { text: string; idPrefix?: string }) {
           return (
             <ListTag key={key} className={kbReader.mdList}>
               {block.lines.map((line, lineIndex) => (
-                <li key={`${key}-li${lineIndex}`}>{renderInline(line, `${key}-li${lineIndex}`)}</li>
+                <li key={`${key}-li${lineIndex}`}>
+                  {renderInline(line, `${key}-li${lineIndex}`, onCitationClick)}
+                </li>
               ))}
             </ListTag>
           );
@@ -245,7 +282,9 @@ export function MarkdownLite(props: { text: string; idPrefix?: string }) {
           return (
             <blockquote key={key} className={kbReader.mdQuote}>
               {block.lines.map((line, lineIndex) => (
-                <p key={`${key}-q${lineIndex}`}>{renderInline(line, `${key}-q${lineIndex}`)}</p>
+                <p key={`${key}-q${lineIndex}`}>
+                  {renderInline(line, `${key}-q${lineIndex}`, onCitationClick)}
+                </p>
               ))}
             </blockquote>
           );

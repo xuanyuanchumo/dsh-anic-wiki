@@ -17,6 +17,20 @@ export interface SlicePaginationDto {
 export type KnowledgeBaseStudyAction = "summary" | "quiz" | "explain";
 export type KnowledgeBaseStudyTarget = "page" | "document";
 
+/** 多轮追问的一轮历史（仅 explain 可用）：由客户端在内存中回传，不落盘、不写入知识库。 */
+export interface KnowledgeBaseStudyHistoryTurn {
+  question: string;
+  answer: string;
+}
+
+/** 学习辅助引用锚点（[kb:docId#chunkId]）：同库且经索引校验真实存在，可定位原文片段。 */
+export interface KnowledgeBaseStudyCitationDto {
+  docId: string;
+  chunkId: number;
+  /** 可读标签：来源标题（截断）或 docId#chunkId；不含 sourcePath。 */
+  label: string;
+}
+
 export interface KnowledgeBaseStudyRequestDto {
   targetType: KnowledgeBaseStudyTarget;
   kbId: string;
@@ -24,6 +38,8 @@ export interface KnowledgeBaseStudyRequestDto {
   docId?: string;
   action: KnowledgeBaseStudyAction;
   question?: string;
+  /** 可选的多轮追问历史（仅 explain；最多 4 轮、总字符受预算约束）；旧 Host 忽略该字段。 */
+  history?: KnowledgeBaseStudyHistoryTurn[];
 }
 
 /** 学习辅助只读结果（POST /kb/study）：不持久化、不写入知识库，不含 sourcePath。 */
@@ -39,6 +55,10 @@ export interface KnowledgeBaseStudyResultDto {
   generatedAt: string;
   notice: string;
   degraded: string[];
+  /** v0.8.0 起由 Host 从输出中确定性提取并校验的引用锚点；旧 Host 缺省。 */
+  citations?: KnowledgeBaseStudyCitationDto[];
+  /** v0.8.0 起实际采用的追问历史轮数；旧 Host 缺省。 */
+  historyUsed?: number;
 }
 
 export interface KnowledgeBaseDocumentChunkDto {
@@ -62,4 +82,6 @@ export interface KnowledgeBaseDocumentDetailDto {
   chunks: KnowledgeBaseDocumentChunkDto[];
   pagination: SlicePaginationDto;
   degraded: string[];
+  /** v0.8.0 起按 chunkId 定位命中时回显的目标片段；未传 chunkId 的请求缺省（旧 Host 同样缺省）。 */
+  focusChunkId?: number;
 }

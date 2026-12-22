@@ -52,7 +52,7 @@ export interface ConsoleServiceDeps {
   config: AnicWikiConfig;
   descriptors: () => readonly KnowledgeBaseDescriptor[];
   index: Pick<LexicalIndex, "listDocuments"> &
-    Partial<Pick<LexicalIndex, "getDocument" | "listChunks">>;
+    Partial<Pick<LexicalIndex, "getDocument" | "listChunks" | "getChunk">>;
   wiki: WikiStoreLike;
   governance: GovernanceEngine;
   /** 只读健康巡检提供者（按知识库范围过滤）；缺失时 /health 返回 503 health_unavailable。 */
@@ -110,8 +110,16 @@ export class ConsoleService {
     docIdRaw: unknown,
     pageRaw: number = 1,
     limitRaw: number = 3,
+    focusChunkIdRaw?: unknown,
   ): Promise<KnowledgeBaseDocumentDetailDto> {
-    return getKnowledgeBaseDocumentDetail(this.kbDeps(), kbIdRaw, docIdRaw, pageRaw, limitRaw);
+    return getKnowledgeBaseDocumentDetail(
+      this.kbDeps(),
+      kbIdRaw,
+      docIdRaw,
+      pageRaw,
+      limitRaw,
+      focusChunkIdRaw,
+    );
   }
 
   async studyKnowledgeBasePage(

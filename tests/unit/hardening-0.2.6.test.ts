@@ -199,4 +199,29 @@ describe("search and import hardening", () => {
     });
     expect(await index.documentCount()).toBe(0);
   });
+
+  it("enriches search items with the owning kbId for citation jumps", async () => {
+    const memory = new MemoryLexicalIndex();
+    await memory.open();
+    try {
+      const doc: DocumentInput = {
+        ...sampleDoc({ pageTitle: "项目手册" }),
+        docId: "fedcba9876543210",
+        kbId: "project",
+        chunks: splitDocument("# 项目手册\n\n项目部署流程与回滚步骤说明。", {}),
+      };
+      await memory.replaceDocument(doc, "2026-12-20T00:00:00.000Z");
+      const cfg = normalizeConfig({}).cfg;
+      const res = await searchEvidenceHybrid({ index: memory, config: cfg }, "项目部署流程", {
+        mode: "lexical",
+        topK: 3,
+      });
+      expect(res.dto.items.length).toBeGreaterThan(0);
+      expect(res.dto.items[0]?.docId).toBe("fedcba9876543210");
+      expect(res.dto.items[0]?.kbId).toBe("project");
+      expect(res.dto.items[0]?.sourceType).toBe("web");
+    } finally {
+      memory.close();
+    }
+  });
 });
