@@ -26,6 +26,7 @@ type HarnessOverrides = {
   withServices?: boolean;
   catalogEmpty?: boolean;
   health?: (kbId?: string) => Promise<any>;
+  restartRequired?: () => string[];
 };
 
 function makeHarness(overrides: HarnessOverrides = {}) {
@@ -163,6 +164,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
     wiki,
     governance,
     ...(overrides.health ? { health: overrides.health } : {}),
+    ...(overrides.restartRequired ? { restartRequired: overrides.restartRequired } : {}),
     degraded: () => ["host:jobs"],
   });
   return {
@@ -312,6 +314,53 @@ describe("ConsoleService settings snapshot and update", () => {
     expect(next.editable).toBe(true);
     expect(next.revision).toBe(4);
     expect(next.config.knowledgeBases.defaultWrite).toBe("general");
+  });
+
+  it("updates storage/git config through settings.update and reports restart-required fields", async () => {
+    const { service, update, liveCfg } = makeHarness({
+      restartRequired: () => (liveCfg().storage.mode === "git" ? ["storage.mode"] : []),
+    });
+    const initial = await service.readSettingsSnapshot();
+    expect(initial.restartRequired).toBeUndefined();
+    expect(initial.config.storage?.mode).toBe("local");
+
+    const next = await service.updateConfig({
+      expectedRevision: 3,
+      patch: {
+        storage: {
+          mode: "git",
+          git: {
+            branch: "feature/kb",
+            remote: { enabled: true, url: "https://github.com/owner/repo" },
+          },
+        },
+      },
+    });
+    expect(update).toHaveBeenCalledWith(
+      "dsh-anic-wiki",
+      {
+        storage: {
+          mode: "git",
+          git: {
+            branch: "feature/kb",
+            remote: { enabled: true, url: "https://github.com/owner/repo.git" },
+          },
+        },
+      },
+      3,
+    );
+    expect(liveCfg().storage.git.remote.url).toBe("https://github.com/owner/repo.git");
+    expect(next.restartRequired).toEqual(["storage.mode"]);
+    expect(next.config.storage?.mode).toBe("git");
+    expect(JSON.stringify(next)).not.toContain("dataRoot");
+
+    const bad = await service
+      .updateConfig({
+        expectedRevision: 4,
+        patch: { storage: { git: { remote: { url: "https://user:pat@github.com/o/r.git" } } } },
+      })
+      .catch((e) => e as ConsoleError);
+    expect(bad).toMatchObject({ code: "invalid_patch" });
   });
 
   it("maps revision conflicts and rejects malformed/unknown patches without calling host", async () => {

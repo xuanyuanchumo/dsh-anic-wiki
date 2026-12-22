@@ -16,6 +16,7 @@ import type {
 } from "./dto";
 import { normalizeKnowledgeBaseId, type KnowledgeBaseDescriptor } from "./knowledge-bases";
 import { validateKnowledgeBasesPatch, type SettingsPatchContext } from "./settings-kb-patch";
+import { projectStorageSettings, validateStorageSettingsPatch } from "./settings-storage-patch";
 import { isValidMaxSearchResults, isValidRefreshIntervalMs } from "./ui-api";
 
 export type { SettingsPatchContext } from "./settings-kb-patch";
@@ -104,6 +105,7 @@ export function buildSettingsConfigDto(
       vectorEnabled: cfg.evidence.vector.enabled,
     },
     compat: { legacyToolNames: cfg.compat.legacyToolNames },
+    storage: projectStorageSettings(cfg.storage),
   };
 }
 
@@ -135,6 +137,7 @@ export function validateSettingsPatch(
       "observability",
       "audit",
       "ui",
+      "storage",
     ])
   ) {
     return { ok: false, reason: "unknown_field" };
@@ -295,6 +298,16 @@ export function validateSettingsPatch(
       fields += 1;
     }
     if (Object.keys(out).length > 0) patch.ui = out;
+  }
+
+  if (patchRaw.storage !== undefined) {
+    const storageParsed = validateStorageSettingsPatch(
+      patchRaw.storage,
+      context.storage ? { current: context.storage } : {},
+    );
+    if (!storageParsed.ok) return storageParsed;
+    patch.storage = storageParsed.value;
+    fields += storageParsed.fields;
   }
 
   if (fields === 0) return { ok: false, reason: "empty_patch" };

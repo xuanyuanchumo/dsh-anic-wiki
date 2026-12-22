@@ -4,6 +4,7 @@
  * 质量属性：FR-29、FR-31、SEC-03、MNT-01。
  */
 import type { SettingsPatchDto } from "./dto";
+import type { AnicWikiStorageConfig } from "./storage-config";
 import { isObj } from "./guards-core";
 import { validateCustomKnowledgeBaseList } from "./kb-validation";
 import {
@@ -20,6 +21,8 @@ export interface SettingsPatchContext {
   defaultWrite?: string;
   /** 当前生效逐轮召回范围；空数组表示全部知识库。 */
   recallScope?: readonly string[];
+  /** 当前生效存储配置；用于校验 storage 子 patch 的跨字段约束。 */
+  storage?: AnicWikiStorageConfig;
 }
 
 export type KnowledgeBasesSubPatch = NonNullable<SettingsPatchDto["knowledgeBases"]>;

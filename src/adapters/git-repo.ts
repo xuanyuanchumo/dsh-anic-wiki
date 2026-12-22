@@ -18,7 +18,13 @@ import type { AnicWikiGitRemoteConfig, SnapshotPolicy } from "../shared/storage-
 import { canonicalJson, sha256Hex } from "../core/hash";
 import type { FileGuard } from "../stores/file-guard";
 import { runGit, gitAvailable, redactGitError, type GitRunResult } from "./git-cli";
-import { cleanMessage, GITATTRIBUTES, GITIGNORE, MANAGED_PATHS } from "./git-protocol";
+import {
+  cleanMessage,
+  cloneRemoteConfig,
+  GITATTRIBUTES,
+  GITIGNORE,
+  MANAGED_PATHS,
+} from "./git-protocol";
 import { runGitSyncOnce, type GitSyncResult } from "./git-sync";
 export type { GitSyncResult } from "./git-sync";
 
@@ -38,7 +44,6 @@ export interface GitRepoOptions {
   snapshotPolicy: SnapshotPolicy;
   remote: AnicWikiGitRemoteConfig;
   now: () => Date;
-  /** 测试可注入远端 URL 校验策略；生产缺省仅允许 GitHub https/SSH。 */
   remoteUrlValidator?: (url: string) => boolean;
   warn?: (message: string) => void;
 }
@@ -72,9 +77,21 @@ export class GitRepository {
   private initialized = false;
   private lastSync: GitSyncResult | null = null;
   private disposed = false;
+  private remoteConfig: AnicWikiGitRemoteConfig;
 
   constructor(private readonly options: GitRepoOptions) {
     this.root = options.root;
+    this.remoteConfig = cloneRemoteConfig(options.remote);
+  }
+
+  /** 运行期热更新远端配置（URL/启用/同步时机/重试）；配置变化时清空上一次同步结果。 */
+  reconfigure(next: { remote?: AnicWikiGitRemoteConfig }): boolean {
+    if (!next.remote) return false;
+    const incoming = cloneRemoteConfig(next.remote);
+    if (canonicalJson(incoming) === canonicalJson(this.remoteConfig)) return false;
+    this.remoteConfig = incoming;
+    this.lastSync = null;
+    return true;
   }
 
   get isReadOnly(): boolean {
@@ -153,7 +170,6 @@ export class GitRepository {
     };
   }
 
-  /** 启动初始化/校验：空目录可按 autoInit 初始化；已有目录无协议清单时拒绝自动接管。 */
   async init(): Promise<void> {
     await this.options.guard.ensureDir(this.root);
     if (!(await gitAvailable(this.root))) {
@@ -250,7 +266,6 @@ export class GitRepository {
     }
   }
 
-  /** 仅暂存受管路径并提交；空 diff 不产生提交；禁用 hooks 与编辑器。 */
   async commitManaged(message: string): Promise<GitCommitResult> {
     await this.ensureWritable();
     if (await exists(path.join(this.root, ".git", "index.lock"))) {
@@ -311,7 +326,7 @@ export class GitRepository {
       git: (args, timeoutMs) => this.git(args, timeoutMs),
       root: this.root,
       branch: this.options.branch,
-      remote: this.options.remote,
+      remote: this.remoteConfig,
       ...(this.options.remoteUrlValidator
         ? { remoteUrlValidator: this.options.remoteUrlValidator }
         : {}),
@@ -322,8 +337,8 @@ export class GitRepository {
 
   /** 手动/启动/提交后同步：网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。 */
   async sync(): Promise<GitSyncResult> {
-    if (!this.options.remote.enabled) return { status: "disabled" };
-    const retry = this.options.remote.retry;
+    if (!this.remoteConfig.enabled) return { status: "disabled" };
+    const retry = this.remoteConfig.retry;
     const maxAttempts = Math.max(1, retry.max + 1);
     let result: GitSyncResult = { status: "degraded", reason: "not_run", code: "AW_DEGRADED" };
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -362,8 +377,8 @@ export class GitRepository {
       initialized: this.initialized,
       readOnly: this.readOnly,
       branch,
-      remoteEnabled: this.options.remote.enabled,
-      syncMode: this.options.remote.syncMode,
+      remoteEnabled: this.remoteConfig.enabled,
+      syncMode: this.remoteConfig.syncMode,
       lastSync: this.lastSync,
     };
   }

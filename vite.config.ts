@@ -6,6 +6,9 @@ import { dshClientLoader } from "./build/plugins/dsh-client-loader";
 
 export default defineConfig({
   plugins: [dshClientLoader()],
+  css: {
+    modules: { generateScopedName: "_[hash:base64:4]" },
+  },
   build: {
     lib: {
       entry: "src/client/index.tsx",

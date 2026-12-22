@@ -63,6 +63,33 @@
   letter-spacing: 0.01em;
   color: var(--dsw-alias-label-primary, #1f2328);
 }
+.groupWide {
+  grid-column: 1 / -1;
+}
+.storageSubGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+.subGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  min-width: 0;
+}
+.subGroupTitle {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
 .field {
   display: flex;
   flex-direction: column;

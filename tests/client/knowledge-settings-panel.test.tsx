@@ -259,7 +259,9 @@ describe("settings page", () => {
     // 合法最小差异保存
     fireEvent.click(screen.getByLabelText("启用宿主 LLM 增强编译（失败自动回退确定性编译）"));
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
-    expect(await screen.findByText("配置已保存并即时生效。")).toBeTruthy();
+    expect(
+      await screen.findByText("配置已保存；带“需重载生效”提示的项目在重载插件后生效。"),
+    ).toBeTruthy();
     expect(posts).toHaveLength(1);
     expect(posts[0]!.url).toContain("/api/anic-wiki/config");
     expect(posts[0]!.body).toEqual({
@@ -426,7 +428,9 @@ describe("settings page", () => {
     expect(screen.getByLabelText("自定义知识库 team-notes 名称")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("默认写入知识库"), { target: { value: "team-notes" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
-    expect(await screen.findByText("配置已保存并即时生效。")).toBeTruthy();
+    expect(
+      await screen.findByText("配置已保存；带“需重载生效”提示的项目在重载插件后生效。"),
+    ).toBeTruthy();
     expect(posts.at(-1)?.body).toEqual({
       expectedRevision: 7,
       patch: {

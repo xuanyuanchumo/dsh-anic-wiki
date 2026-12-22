@@ -152,7 +152,7 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
   const rawRecallScope = unwrap(knowledgeBases.recallScope);
   const recallScopeParsed = normalizeKnowledgeBaseScope(rawRecallScope, kbDescriptors);
   if (recallScopeParsed.degraded) degraded.push("config:knowledgeBases.recallScope");
-  const storage = normalizeStorageConfig(raw.storage, degraded);
+  const storage = normalizeStorageConfig(obj(raw.storage), degraded);
   const cfg: AnicWikiConfig = {
     storage,
     evidence: {

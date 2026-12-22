@@ -12,6 +12,7 @@ import chrome from "./chrome.module.css";
 import panel from "./console-panel.module.css";
 import settingsPanel from "./settings-panel.module.css";
 import { KnowledgeBaseConfigGroup } from "./KnowledgeBaseConfigGroup";
+import { StorageConfigGroup } from "./StorageConfigGroup";
 import { RECALL_ROUTE_OPTIONS, type InlineMessage } from "./settings-panel-shared";
 
 export interface SettingsConfigFormProps {
@@ -49,7 +50,7 @@ export function SettingsConfigForm({ settings, onSaveConfig }: SettingsConfigFor
     setConfigMsg(null);
     const outcome = await onSaveConfig(res.patch);
     if (outcome.ok) {
-      setConfigMsg({ kind: "ok", text: "配置已保存并即时生效。" });
+      setConfigMsg({ kind: "ok", text: "配置已保存；带“需重载生效”提示的项目在重载插件后生效。" });
     } else {
       setConfigMsg({ kind: "err", text: outcome.err.text, fix: outcome.err.fix });
     }
@@ -62,7 +63,7 @@ export function SettingsConfigForm({ settings, onSaveConfig }: SettingsConfigFor
         <div>
           <h4 className={settingsPanel.cardTitle}>相关配置</h4>
           <p className={settingsPanel.cardHint}>
-            仅显示可安全调整的字段；敏感/结构性字段（路径、密钥、审批强制项）不在界面暴露。
+            仅显示可安全调整的字段；文件系统路径、密钥与审批强制项不在界面暴露；结构性变更保存后需重载生效。
           </p>
         </div>
         <span className={panel.codeChip}>
@@ -80,6 +81,15 @@ export function SettingsConfigForm({ settings, onSaveConfig }: SettingsConfigFor
             disabled={!editable || savingConfig}
             onDraftChange={updateDraft}
           />
+
+          {cfg.storage ? (
+            <StorageConfigGroup
+              storage={cfg.storage}
+              draft={draft.storage}
+              disabled={!editable || savingConfig}
+              onDraftChange={(storage) => updateDraft({ storage })}
+            />
+          ) : null}
 
           <div className={settingsPanel.group}>
             <h5 className={settingsPanel.groupTitle}>编译与捕获</h5>

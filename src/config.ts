@@ -1,6 +1,6 @@
 /**
  * 配置 Schema 与 fail-soft 规范化（配置键 SSOT）。
- * 职责：Schemastery Config（全部叶子 volatile）+ normalizeConfig 非法值回默认。
+ * 职责：Schemastery Config（storage 顶层 volatile + 其余运行期叶子 volatile）+ normalizeConfig 非法值回默认。
  * 边界：不读环境变量（路径解析在 host 层）；不访问文件系统。
  * 失败模式：Schema 构建失败降级为空 schema；非法输入回默认并记入 degraded。
  * 质量属性：MNT-01、COMPAT-02、SEC-02。
@@ -103,7 +103,9 @@ function buildSchema(): unknown {
       )
         .default([])
         .description("外部 starter/自定义知识包（最多 16 个）"),
-    }).default({}),
+    })
+      .default({})
+      .volatile(),
     evidence: Schema.object({
       maxSourceBytes: Schema.number()
         .default(MAX_SOURCE_BYTES)
