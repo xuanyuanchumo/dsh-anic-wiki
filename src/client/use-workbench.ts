@@ -19,6 +19,7 @@ import { useKbDetail } from "./use-kb-detail";
 import { useHealth } from "./use-health";
 import { useConsoleSettings } from "./use-console-settings";
 import { useStatusPoll } from "./use-status-poll";
+import { useOps } from "./use-ops";
 
 export type { MutationOutcome } from "./workbench-utils";
 
@@ -86,6 +87,14 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     aliveRef,
     tab,
     onConfigSaved: refreshStatusSilently,
+  });
+  const opsState = useOps({
+    api,
+    aliveRef,
+    tab,
+    storageReady:
+      status?.storage !== undefined &&
+      (status.storage.configuredPacks ?? status.storage.packs.length) > 0,
   });
 
   const loadRecall = useCallback(
@@ -294,6 +303,10 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
       if (kbState.selectedPageId) tasks.push(kbState.reloadPage());
       if (kbState.selectedDocId) tasks.push(kbState.reloadDocument());
     }
+    if (tab === "status" && opsState.packs !== null) tasks.push(opsState.loadPacks());
+    if (tab === "compile" && opsState.compileOverview !== null) {
+      tasks.push(opsState.loadCompileOverview(opsState.compileKb || undefined));
+    }
     if (tab === "settings" || consoleState.settingsData !== null) {
       tasks.push(consoleState.loadSettings());
       if (tab === "settings" || consoleState.feedbackHistory !== null) {
@@ -313,6 +326,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
   return {
     ...healthState,
     ...kbState,
+    ...opsState,
     apiPrefix: api.prefix,
     tab,
     setTab,

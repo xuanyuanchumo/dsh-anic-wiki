@@ -1,9 +1,5 @@
 /**
- * SQLite FTS5（external-content + trigram）主词法索引（数学模型 §5.2/5.3）。
- * 职责：单事务整文档替换、FTS5 BM25 主路径、短词/异常 LIKE 回退、同契约输出。
- * 边界：仅在 open() 动态加载 node:sqlite；不读写其他文件；不执行原始查询拼接。
- * 失败模式：sqlite/fts5 不可用由调用方降级 MemoryLexicalIndex；SQL 错误转 LIKE。
- * 质量属性：UP-02、PERF-02、SEC-06、COMPAT-02。
+ * SQLite FTS5（external-content + trigram）主词法索引（数学模型 §5.2/5.3）：整文档替换/删除、BM25 与 LIKE 回退；仅 open() 加载 node:sqlite，失败由调用方降级。
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -181,6 +177,25 @@ export class SqliteFts5Index implements LexicalIndex {
   async listDocuments(): Promise<StoredDocument[]> {
     const rows = this.requireDb().prepare("SELECT * FROM documents ORDER BY doc_id ASC").all();
     return rows.map((row) => this.mapDocument(row));
+  }
+
+  /** 删除文档与片段（知识包停用时撤销索引）；单事务保证一致。 */
+  async deleteDocument(docId: string): Promise<boolean> {
+    const db = this.requireDb();
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      db.prepare("DELETE FROM chunks WHERE doc_id = ?").run(docId);
+      const res = db.prepare("DELETE FROM documents WHERE doc_id = ?").run(docId);
+      db.exec("COMMIT;");
+      return Number((res as { changes?: number | bigint }).changes ?? 0) > 0;
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // rollback failure leaves original error as primary
+      }
+      throw err;
+    }
   }
 
   async getChunk(docId: string, chunkId: number): Promise<StoredChunk | undefined> {

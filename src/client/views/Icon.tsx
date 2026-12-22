@@ -11,6 +11,7 @@ export type IconName =
   | "search"
   | "recall"
   | "proposals"
+  | "compile"
   | "refresh"
   | "back"
   | "general"
@@ -54,6 +55,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M5 5.5h14v13H5z" />
       <path d="M8.5 9h7M8.5 12.5h7M8.5 16h4" />
+    </>
+  ),
+  compile: (
+    <>
+      <path d="M6 4.5h9l3 3v12H6z" />
+      <path d="M15 4.5v3h3M9 11h6M9 14.5h6M9 18h3" />
     </>
   ),
   refresh: (

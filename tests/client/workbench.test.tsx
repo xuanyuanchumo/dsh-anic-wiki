@@ -101,7 +101,7 @@ describe("Workbench", () => {
       "在检索中筛选",
     ]);
     const tabLabels = screen.getAllByRole("tab").map((b) => b.textContent ?? "");
-    expect(tabLabels).toEqual(["状态", "健康", "知识库", "检索", "召回", "提案", "设置"]);
+    expect(tabLabels).toEqual(["状态", "健康", "知识库", "检索", "召回", "提案", "编译", "设置"]);
   });
 
   it("shows structured error code and fix on 503 without stack", async () => {

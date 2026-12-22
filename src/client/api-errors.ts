@@ -43,6 +43,12 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
         "宿主拒绝了该配置修改",
         "刷新设置并检查字段取值范围",
       );
+    if (detail === "invalid_proposal_id")
+      return new UiApiError("AW_BAD_REQUEST", "提案 ID 无效", "从提案列表重新选择条目");
+    if (detail === "pack_disabled")
+      return new UiApiError("AW_BAD_REQUEST", "知识包当前已停用", "先启用知识包再重新导入");
+    if (detail === "invalid_pack_action" || detail === "invalid_body")
+      return new UiApiError("AW_BAD_REQUEST", "请求参数未通过校验", "检查输入内容与字段长度后重试");
     if (detail === "model_unknown")
       return new UiApiError(
         "AW_MODEL_UNKNOWN",
@@ -77,6 +83,10 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
         "页面不存在或不属于当前知识库",
         "刷新页面清单后重新选择",
       );
+    if (detail === "proposal_not_found")
+      return new UiApiError("AW_NOT_FOUND", "提案不存在或已过期清理", "刷新提案列表后重试");
+    if (detail === "pack_not_found")
+      return new UiApiError("AW_NOT_FOUND", "知识包不存在或已从配置移除", "刷新知识包列表后重试");
     if (detail === "document_not_found")
       return new UiApiError(
         "AW_NOT_FOUND",
@@ -137,6 +147,18 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
         "AW_STORE_UNAVAILABLE",
         "宿主默认模型切换暂不可用",
         "确认 DSH 模型服务与配置编辑器已加载",
+      );
+    if (detail === "packs_unavailable")
+      return new UiApiError(
+        "AW_STORE_UNAVAILABLE",
+        "知识包管理服务暂不可用",
+        "确认 Host 已加载存储与知识包服务后重试",
+      );
+    if (detail === "compile_unavailable" || detail === "ops_unavailable")
+      return new UiApiError(
+        "AW_STORE_UNAVAILABLE",
+        "编译/运维服务暂不可用",
+        "确认 Host 已加载编译引擎与知识库服务后重试",
       );
     return new UiApiError(
       "AW_STORE_UNAVAILABLE",

@@ -6,9 +6,7 @@
  * 质量属性：FR-42..FR-46、REL-05、SEC-02、COMPAT-02、OBS-02。
  */
 import os from "node:os";
-import path from "node:path";
 import type { AnicWikiStorageConfig } from "../shared/storage-config";
-import { DEFAULT_STORAGE_CONFIG } from "../shared/storage-config";
 import type { ActivityEvent } from "../contracts/events";
 import type { ImportService } from "../engines/import-service";
 import type { LexicalIndex } from "../contracts/ports";
@@ -28,10 +26,10 @@ import {
   storageGuardRoots,
   validateStorageLayout,
 } from "./storage-paths";
-import { importKnowledgePacks, type PackImportSummary, type PackStatus } from "./pack-loader";
-import { createGitPackMaterializer } from "./pack-git";
 import { rebuildIndexFromSnapshots, type SnapshotRebuildStats } from "./snapshot-store";
 import { diffStorageRestartFields, resolveLiveStorage } from "./storage-live-config";
+import { defaultDshHome, fallbackLocal } from "./storage-runtime-support";
+import { createStoragePackManager } from "./storage-pack-manager";
 import type { StorageController } from "./storage-controller-types";
 
 export type { StorageController, StorageRuntimeStatus } from "./storage-controller-types";
@@ -50,26 +48,6 @@ export interface StorageRuntimeOptions {
   /** 实时读取最新存储配置（volatile 热更新）；缺省沿用启动配置。 */
   getLiveStorage?: () => AnicWikiStorageConfig;
   warn?: (message: string) => void;
-}
-
-function fallbackLocal(
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-  storage: AnicWikiStorageConfig,
-  keepDataRoot: boolean,
-): AnicWikiStorageConfig {
-  return {
-    ...DEFAULT_STORAGE_CONFIG,
-    ...(keepDataRoot && storage.dataRoot ? { dataRoot: storage.dataRoot } : {}),
-    snapshotPolicy: storage.snapshotPolicy,
-    packs: storage.packs,
-  };
-}
-
-function defaultDshHome(env: NodeJS.ProcessEnv): string {
-  return env.DSH_HOME && env.DSH_HOME.trim() !== ""
-    ? path.resolve(env.DSH_HOME)
-    : path.join(os.homedir(), ".dsh");
 }
 
 export async function createStorageRuntime(
@@ -153,7 +131,6 @@ export async function createStorageRuntime(
   const dynamic = new Set<string>();
   let importer: ImportService | undefined;
   let index: LexicalIndex | undefined;
-  let lastPacks: PackStatus[] = [];
   let disposed = false;
   let runningSync: Promise<GitSyncResult> | null = null;
   const snapshotPolicy = paths.snapshotPolicy;
@@ -163,6 +140,19 @@ export async function createStorageRuntime(
     if (on) dynamic.add(key);
     else dynamic.delete(key);
   };
+  const packManager = createStoragePackManager({
+    guard,
+    cwd,
+    packsLockFile: paths.packsLockFile,
+    cacheDir: paths.cacheDir,
+    getPacks: () => activeConfig.packs,
+    getImporter: () => importer,
+    getIndex: () => index,
+    now,
+    warn,
+    setDynamic,
+    getDynamic: () => Array.from(dynamic),
+  });
 
   let liveConfig = requestedStorage;
   const refreshLive = (): AnicWikiStorageConfig => {
@@ -217,27 +207,6 @@ export async function createStorageRuntime(
     }
   };
 
-  const importPacks = async (): Promise<PackImportSummary> => {
-    if (!importer) throw new DomainError("AW_DEGRADED", "导入服务尚未初始化", "稍后重试");
-    if (activeConfig.packs.length === 0) {
-      lastPacks = [];
-      setDynamic("knowledge_pack", false);
-      return { packs: [], imported: 0, replaced: 0, unchanged: 0, failed: 0 };
-    }
-    const summary = await importKnowledgePacks(activeConfig.packs, {
-      importer,
-      guard,
-      cwd,
-      packsLockFile: paths.packsLockFile,
-      now,
-      warn,
-      materializeGitPack: createGitPackMaterializer({ cacheDir: paths.cacheDir, guard, warn }),
-    });
-    lastPacks = summary.packs;
-    setDynamic("knowledge_pack", summary.failed > 0);
-    return summary;
-  };
-
   const rebuild = async (): Promise<SnapshotRebuildStats> => {
     if (!importer || !index) {
       throw new DomainError("AW_DEGRADED", "导入服务/索引尚未初始化", "稍后重试");
@@ -268,7 +237,7 @@ export async function createStorageRuntime(
         warn(`anic-wiki: 快照重建检查失败：${asDomainError(err).message}`);
       }
       try {
-        await importPacks();
+        await packManager.importPacks();
       } catch (err) {
         setDynamic("knowledge_pack", true);
         warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
@@ -278,7 +247,9 @@ export async function createStorageRuntime(
         void sync().catch(() => undefined);
       }
     },
-    importPacks,
+    importPacks: () => packManager.importPacks(),
+    packsSnapshot: () => packManager.snapshot(),
+    managePack: (action, packId) => packManager.manage(action, packId),
     rebuild,
     async commit(message?: string) {
       if (!git) {
@@ -343,7 +314,8 @@ export async function createStorageRuntime(
       return {
         mode: paths.mode === "git" && git ? "git" : "local",
         snapshotPolicy,
-        packs: lastPacks.map((pack) => ({ ...pack })),
+        packs: packManager.lastPacks().map((pack) => ({ ...pack })),
+        configuredPacks: live.packs.length,
         remote,
         ...(gitStatus
           ? {
@@ -381,7 +353,7 @@ export async function createStorageRuntime(
         guard,
         mode: paths.mode === "git" && git ? "git" : "local",
         snapshotPolicy,
-        packs: lastPacks,
+        packs: packManager.lastPacks(),
         ...(gitStatus ? { gitStatus } : {}),
       });
     },

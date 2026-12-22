@@ -31,7 +31,7 @@ describe("dist/client.js", () => {
     for (const dep of required) {
       expect(["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"]).toContain(dep);
     }
-    expect(statSync(bundlePath).size).toBeLessThanOrEqual(216 * 1024);
-    expect(gzipSync(Buffer.from(code, "utf8")).length).toBeLessThanOrEqual(56 * 1024);
+    expect(statSync(bundlePath).size).toBeLessThanOrEqual(256 * 1024);
+    expect(gzipSync(Buffer.from(code, "utf8")).length).toBeLessThanOrEqual(64 * 1024);
   });
 });

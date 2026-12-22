@@ -14,6 +14,7 @@ export type WorkbenchTabId =
   | "search"
   | "recall"
   | "proposals"
+  | "compile"
   | "settings";
 /** conversation：会话页签（预留 composer 空间）；main：左侧栏入口打开的全局面板；settings：宿主设置分区。 */
 export type WorkbenchSurface = "conversation" | "main" | "settings";
@@ -26,6 +27,7 @@ export const WORKBENCH_TABS: ReadonlyArray<{ id: WorkbenchTabId; label: string; 
     { id: "search", label: "检索", icon: "search" },
     { id: "recall", label: "召回", icon: "recall" },
     { id: "proposals", label: "提案", icon: "proposals" },
+    { id: "compile", label: "编译", icon: "compile" },
     { id: "settings", label: "设置", icon: "settings" },
   ];
 

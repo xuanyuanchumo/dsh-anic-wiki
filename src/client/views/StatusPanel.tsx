@@ -7,12 +7,14 @@ import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
 import kbStyles from "./status-panel.module.css";
 import type { StatusDto } from "../../shared/dto";
+import type { PacksDto } from "../../shared/ops-dto";
 import {
   KNOWLEDGE_BASE_KIND_LABELS,
   defaultKnowledgeBaseSummaries,
 } from "../../shared/knowledge-bases";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon, type IconName } from "./Icon";
+import { PackManager } from "./PackManager";
 import { restartRequiredText, SYNC_MODE_TEXT, SYNC_STATUS_TEXT } from "./settings-panel-shared";
 
 const KB_ICONS: Record<string, IconName> = {
@@ -33,6 +35,13 @@ export interface StatusPanelProps {
   onSearchKb?: (kbId: string) => void;
   /** 从知识库卡片打开独立知识库页。 */
   onOpenKb?: (kbId: string) => void;
+  /** 知识包管理（受控写 + 审计）状态与回调；旧 Host 缺接口时仅卡片内降级。 */
+  packs?: PacksDto | null;
+  packsErr?: ErrorInfo | null;
+  packsLoading?: boolean;
+  packBusy?: string | null;
+  onRetryPacks?: () => void;
+  onPackAction?: (action: "enable" | "disable" | "reimport", packId: string) => void;
 }
 
 function remoteSummary(storage: NonNullable<StatusDto["storage"]>): string {
@@ -92,6 +101,12 @@ export function StatusPanel(props: StatusPanelProps) {
     onRetry,
     onSearchKb,
     onOpenKb,
+    packs = null,
+    packsErr = null,
+    packsLoading = false,
+    packBusy = null,
+    onRetryPacks,
+    onPackAction,
   } = props;
   const warnings = status ? healthWarnings(status) : [];
   const knowledgeBases = status?.knowledgeBases ?? defaultKnowledgeBaseSummaries();
@@ -170,7 +185,11 @@ export function StatusPanel(props: StatusPanelProps) {
             </div>
           ) : null}
           {status.storage.packs.length === 0 ? (
-            <div className={styles.subtle}>未配置外部知识包。</div>
+            <div className={styles.subtle}>
+              {(status.storage.configuredPacks ?? 0) > 0
+                ? "已配置外部知识包，当前均停用或待导入（见下方知识包管理）。"
+                : "未配置外部知识包。"}
+            </div>
           ) : (
             <div className={kbStyles.kbFlags}>
               {status.storage.packs.map((pack) => (
@@ -188,6 +207,20 @@ export function StatusPanel(props: StatusPanelProps) {
             </div>
           )}
         </section>
+      ) : null}
+      {status?.storage &&
+      (status.storage.configuredPacks ?? status.storage.packs.length) > 0 &&
+      onRetryPacks &&
+      onPackAction ? (
+        <PackManager
+          idPrefix={idPrefix}
+          packs={packs}
+          err={packsErr}
+          loading={packsLoading}
+          busyKey={packBusy}
+          onRetry={onRetryPacks}
+          onAction={onPackAction}
+        />
       ) : null}
       <section className={kbStyles.kbSection} aria-label="知识库分型">
         <div className={kbStyles.sectionHead}>

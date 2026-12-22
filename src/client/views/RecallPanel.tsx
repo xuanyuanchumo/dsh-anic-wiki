@@ -1,7 +1,7 @@
 /**
- * 召回视图：最近 trace 列表、路由筛选、条数选择、token/延迟/丢弃面详情。
- * 边界：仅展示 RecallTraceDto（无正文、仅哈希与计数）；不发起请求。
- * 质量属性：FR-28、OBS-05、SEC-06。
+ * 召回视图：最近 trace 列表、路由/知识库筛选、条数选择、token/延迟/丢弃面与检索详情展开。
+ * 边界：仅展示 RecallTraceDto（无正文、仅哈希/页面 ID/计数）；不发起请求。
+ * 质量属性：FR-28、FR-58、OBS-05、SEC-06。
  */
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
@@ -149,12 +149,44 @@ export function RecallPanel(props: RecallPanelProps) {
                   {tr.droppedPlanes ? `（${tr.droppedPlanes}）` : ""}
                 </div>
                 <div className={styles.snippet}>原因：{tr.reason}</div>
-                {tr.droppedIds.length > 0 ? (
-                  <details className={styles.details}>
-                    <summary>查看丢弃 ID（{tr.droppedIds.length}）</summary>
-                    <div className={styles.mono}>{tr.droppedIds.join("、")}</div>
-                  </details>
-                ) : null}
+                <details className={styles.details}>
+                  <summary>查看检索详情（丢弃/适用性/上下文）</summary>
+                  <div className={styles.mono}>traceId：{tr.traceId}</div>
+                  <div className={styles.mono}>sessionHash：{tr.sessionHash}</div>
+                  <div className={styles.subtle}>
+                    token 证据 {tr.tokens.evidence} / Wiki {tr.tokens.wiki} / 合计 {tr.tokens.total}{" "}
+                    · {tr.latencyMs}ms
+                    {tr.droppedPlanes ? ` · 丢弃面 ${tr.droppedPlanes}` : ""}
+                  </div>
+                  {tr.queryContext ? (
+                    <div className={styles.subtle}>
+                      查询上下文：
+                      {[
+                        tr.queryContext.language ? `语言 ${tr.queryContext.language}` : "",
+                        tr.queryContext.version ? `版本 ${tr.queryContext.version}` : "",
+                        tr.queryContext.environment ? `环境 ${tr.queryContext.environment}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "（空）"}
+                    </div>
+                  ) : null}
+                  {tr.asOf ? <div className={styles.subtle}>as-of：{tr.asOf}</div> : null}
+                  {tr.droppedIds.length > 0 ? (
+                    <div className={styles.mono}>丢弃 ID：{tr.droppedIds.join("、")}</div>
+                  ) : null}
+                  {tr.ineligiblePageIds && tr.ineligiblePageIds.length > 0 ? (
+                    <div className={styles.mono}>硬过滤页面：{tr.ineligiblePageIds.join("、")}</div>
+                  ) : null}
+                  {tr.applicabilityNotes && tr.applicabilityNotes.length > 0 ? (
+                    <ul className={styles.list}>
+                      {tr.applicabilityNotes.map((note) => (
+                        <li key={note.pageId} className={styles.subtle}>
+                          软降权 {note.pageId}：{note.reasons.join("、") || "（无原因）"}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </details>
               </li>
             ))}
           </ul>

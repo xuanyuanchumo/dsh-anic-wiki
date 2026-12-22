@@ -15,6 +15,8 @@ import type {
 } from "../contracts/ports";
 import { DomainError } from "../contracts/errors";
 import { sha256Hex } from "../core/hash";
+import { cleanKnowledgeText } from "../core/knowledge-clean";
+import { redact } from "../core/redact";
 import { sanitizeInlineText, sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import {
   inferLegacyKnowledgeBaseId,
@@ -30,13 +32,13 @@ import {
   reviewCompiledDraft,
   slugTitle,
 } from "./compiler-llm";
+import { compileFromChunksWith } from "./compiler-from-chunks";
 import {
   deriveHeadingTitle,
   extractEvidenceFacts,
   formatCitationRef,
   formatEvidenceRef,
   MAX_SUMMARY_FACT_CHARS,
-  type CompileEvidence,
 } from "./compiler-facts";
 import { SELECT_PAGES_MAX, selectRelatedPages } from "./compiler-select";
 import {
@@ -96,7 +98,7 @@ export class CompilerEngine {
   async compile(input: CompileInput): Promise<CompileResult> {
     const now = this.deps.now();
     const pages = await this.deps.wiki.listPages();
-    const rawSummary = sanitizeUntrusted(input.summary ?? "").trim();
+    const rawSummary = cleanKnowledgeText(redact(sanitizeUntrusted(input.summary ?? ""))).text;
     const evidence = (input.evidence ?? []).slice(0, 12);
     const refs = evidence.map(formatEvidenceRef);
     const extracted = extractEvidenceFacts(evidence, rawSummary);
@@ -164,11 +166,11 @@ export class CompilerEngine {
       max: SELECT_PAGES_MAX,
     });
 
-    const llmRequestedAllowed = this.llmEnabled();
+    const llmRequestedAllowed = this.llmEnabled() && input.preview !== true;
     const enhanced = await applyLlmEnhancement({
       llm: this.deps.llm,
       llmEnabled: llmRequestedAllowed,
-      requested: input.useLlm === true,
+      requested: input.useLlm === true && input.preview !== true,
       title,
       summary,
       facts: factTexts,
@@ -179,7 +181,7 @@ export class CompilerEngine {
     factTexts = [...enhanced.facts];
     let degraded = enhanced.degraded;
     let llmReason = enhanced.reason;
-    const llmRequested = input.useLlm === true && llmRequestedAllowed;
+    const llmRequested = input.useLlm === true && llmRequestedAllowed && input.preview !== true;
     if (evidence.length === 0 && factTexts.length > 0 && summary) {
       factTexts[0] = truncateSafe(summary.replace(/\s+/g, " "), MAX_SUMMARY_FACT_CHARS, "…");
     }
@@ -250,7 +252,7 @@ export class CompilerEngine {
     // 受管 index.md 在原子提交时重建；编译阶段只保留内容/来源/链接类校验（索引一致性由 awiki_lint 复核）。
     const filtered = errors.filter((e) => e.errorType !== "index_inconsistent");
     if (filtered.length > 0) {
-      if (this.deps.errorBook) {
+      if (this.deps.errorBook && input.preview !== true) {
         for (const err of filtered) {
           this.deps.errorBook.add(err.errorType, err.pageId, err.detail, now.toISOString());
         }
@@ -323,7 +325,7 @@ export class CompilerEngine {
       createdAt: created,
       expiresAt: new Date(now.getTime() + 7 * 86_400_000).toISOString(),
     };
-    await this.deps.proposals.save(proposal);
+    if (input.preview !== true) await this.deps.proposals.save(proposal);
     return {
       ok: true,
       proposal,
@@ -335,56 +337,8 @@ export class CompilerEngine {
     };
   }
 
-  /** 读取索引中的证据片段并编译（供 awiki_compile 使用）。 */
+  /** 读取索引中的证据片段并编译（供 awiki_compile 使用；preview=true 时只读预览不落盘）。 */
   async compileFromChunks(input: CompileFromChunksInput): Promise<CompileResult> {
-    if (input.chunkIds.length > 12) {
-      throw new DomainError(
-        "AW_BAD_REQUEST",
-        "chunkIds 单次最多 12 个",
-        "减少证据片段或分多次编译",
-      );
-    }
-    const evidence: CompileEvidence[] = [];
-    const ids = Array.from(new Set(input.chunkIds));
-    const missing: number[] = [];
-    for (const chunkId of ids) {
-      const chunk = await input.wikiIndex.getChunk(input.docId, chunkId);
-      if (chunk) {
-        evidence.push({
-          docId: input.docId,
-          chunkId,
-          content: chunk.content,
-          headingPath: chunk.headingPath,
-          contentHash: chunk.contentHash,
-        });
-      } else {
-        missing.push(chunkId);
-      }
-    }
-    if (missing.length > 0) {
-      const preview = missing.slice(0, 5).join(", ");
-      throw new DomainError(
-        "AW_NOT_FOUND",
-        `未找到指定证据片段：${preview}${missing.length > 5 ? ` 等 ${missing.length} 个` : ""}`,
-        "先调用 awiki_search 确认 docId/chunkId 全部存在",
-      );
-    }
-    return this.compile({
-      ...(input.summary ? { summary: input.summary } : {}),
-      ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
-      ...(input.title ? { title: input.title } : {}),
-      ...(input.type ? { type: input.type } : {}),
-      ...(input.aliases ? { aliases: input.aliases } : {}),
-      ...(input.tags ? { tags: input.tags } : {}),
-      ...(input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}),
-      ...(input.useLlm ? { useLlm: true } : {}),
-      ...(input.kbId ? { kbId: input.kbId } : {}),
-      ...(input.appliesTo !== undefined ? { appliesTo: input.appliesTo } : {}),
-      ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
-      ...(input.validUntil !== undefined ? { validUntil: input.validUntil } : {}),
-      ...(input.supersededBy !== undefined ? { supersededBy: input.supersededBy } : {}),
-      ...(input.replaceDocumentSources ? { allowReplaceSourcesOfDocId: input.docId } : {}),
-      evidence,
-    });
+    return compileFromChunksWith(this, input);
   }
 }

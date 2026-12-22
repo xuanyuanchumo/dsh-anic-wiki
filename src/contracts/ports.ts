@@ -107,6 +107,8 @@ export interface LexicalIndex {
   open(): Promise<void>;
   close(): void;
   replaceDocument(doc: DocumentInput, importedAt: string): Promise<void>;
+  /** 可选：删除文档及其全部片段；返回是否删除了已有文档。缺省视为不支持（旧索引实现兼容）。 */
+  deleteDocument?(docId: string): Promise<boolean>;
   hasDocument(docId: string): Promise<boolean>;
   getDocument(docId: string): Promise<StoredDocument | undefined>;
   listDocuments(): Promise<StoredDocument[]>;

@@ -14,6 +14,8 @@ import type { MigratePreview, MigrateRequest, MigrateResult } from "./storage-mi
 import type { StorageHealthDto } from "../shared/storage-dto";
 import type { AnicWikiGitRemoteConfig } from "../shared/storage-config";
 import type { PackImportSummary, PackStatus } from "./pack-loader";
+import type { PackAction } from "./pack-admin";
+import type { PacksDto } from "../shared/ops-dto";
 import type { SnapshotRebuildStats } from "./snapshot-store";
 
 export interface StorageRuntimeStatus {
@@ -45,6 +47,10 @@ export interface StorageController {
   bind(io: { importer: ImportService; index: LexicalIndex }): void;
   runStartupKnowledgeTasks(): Promise<void>;
   importPacks(): Promise<PackImportSummary>;
+  /** 知识包管理只读快照：配置项 + 启用覆盖 + 最近导入状态 + 审计尾部。 */
+  packsSnapshot(): Promise<PacksDto>;
+  /** 知识包受控写：enable/disable/reimport，串行执行并写审计事件。 */
+  managePack(action: PackAction, packId: string): Promise<PacksDto>;
   rebuild(): Promise<SnapshotRebuildStats>;
   commit(message?: string): Promise<GitCommitResult>;
   sync(): Promise<GitSyncResult>;

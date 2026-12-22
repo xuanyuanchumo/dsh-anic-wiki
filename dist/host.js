@@ -50,7 +50,7 @@ const BUILTIN_KNOWLEDGE_BASES = Object.freeze([
 		captureMode: "proposal"
 	})
 ]);
-function isObj$7(v) {
+function isObj$8(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function sliceChars(text, max) {
@@ -64,7 +64,7 @@ function normalizeKnowledgeBaseId(value) {
 }
 /** 校验自定义知识库条目；失败返回 { ok:false, reason }，不抛异常。 */
 function normalizeCustomKnowledgeBase(raw) {
-	if (!isObj$7(raw)) return {
+	if (!isObj$8(raw)) return {
 		ok: false,
 		reason: "entry_not_object"
 	};
@@ -296,18 +296,18 @@ const DEFAULT_STORAGE_CONFIG = {
 	},
 	packs: []
 };
-const CONTROL_RE$4 = /[\u0000-\u001f\u007f]/;
-const PACK_ID_RE$1 = /^[a-z0-9][a-z0-9._-]{2,60}$/;
+const CONTROL_RE$5 = /[\u0000-\u001f\u007f]/;
+const PACK_ID_RE$2 = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,80}$/;
 const GITHUB_HTTPS_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
 const GITHUB_SSH_RE = /^git@github\.com:([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
-function isObj$6(v) {
+function isObj$7(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function cleanString$1(raw, maxLen) {
 	if (typeof raw !== "string") return void 0;
 	const trimmed = raw.trim();
-	if (!trimmed || trimmed.length > maxLen || CONTROL_RE$4.test(trimmed)) return void 0;
+	if (!trimmed || trimmed.length > maxLen || CONTROL_RE$5.test(trimmed)) return void 0;
 	return trimmed;
 }
 function hasUnsafeSegments(value) {
@@ -355,9 +355,9 @@ function isValidStorageRetryBackoffMs(value) {
 	return typeof value === "number" && Number.isFinite(value) && value >= 100 && value <= 6e4;
 }
 function normalizePackEntry(raw) {
-	if (!isObj$6(raw)) return void 0;
+	if (!isObj$7(raw)) return void 0;
 	const id = cleanString$1(raw.id, 61);
-	if (!id || !PACK_ID_RE$1.test(id)) return void 0;
+	if (!id || !PACK_ID_RE$2.test(id)) return void 0;
 	const source = raw.source === "local-dir" || raw.source === "git" || raw.source === "release-asset" ? raw.source : void 0;
 	if (!source) return void 0;
 	const rawRef = cleanString$1(raw.ref, 1024);
@@ -388,7 +388,7 @@ function normalizePackEntry(raw) {
 }
 /** 规范化存储配置；非法字段回默认并通过 degraded 输出具体键名。 */
 function normalizeStorageConfig(raw, degraded) {
-	const src = isObj$6(raw) ? raw : {};
+	const src = isObj$7(raw) ? raw : {};
 	const mode = src.mode === "local" || src.mode === "git" ? src.mode : "local";
 	if (src.mode !== void 0 && src.mode !== "local" && src.mode !== "git") degraded.push("config:storage.mode");
 	let dataRoot;
@@ -403,7 +403,7 @@ function normalizeStorageConfig(raw, degraded) {
 		derivedDir = cleanPath(src.derivedDir, 1024);
 		if (!derivedDir) degraded.push("config:storage.derivedDir");
 	}
-	const gitRaw = isObj$6(src.git) ? src.git : {};
+	const gitRaw = isObj$7(src.git) ? src.git : {};
 	let localDir;
 	if (gitRaw.localDir !== void 0 && gitRaw.localDir !== "") {
 		localDir = cleanPath(gitRaw.localDir, 1024);
@@ -415,7 +415,7 @@ function normalizeStorageConfig(raw, degraded) {
 	if (gitRaw.autoInit !== void 0 && typeof gitRaw.autoInit !== "boolean") degraded.push("config:storage.git.autoInit");
 	const commitStrategy = gitRaw.commitStrategy === "manual" || gitRaw.commitStrategy === "onApproval" ? gitRaw.commitStrategy : "onApproval";
 	if (gitRaw.commitStrategy !== void 0 && gitRaw.commitStrategy !== "manual" && gitRaw.commitStrategy !== "onApproval") degraded.push("config:storage.git.commitStrategy");
-	const remoteRaw = isObj$6(gitRaw.remote) ? gitRaw.remote : {};
+	const remoteRaw = isObj$7(gitRaw.remote) ? gitRaw.remote : {};
 	let remoteUrl = "";
 	if (remoteRaw.url !== void 0 && remoteRaw.url !== "") {
 		const rawUrl = cleanString$1(remoteRaw.url, 512);
@@ -431,7 +431,7 @@ function normalizeStorageConfig(raw, degraded) {
 	}
 	const syncMode = remoteRaw.syncMode === "manual" || remoteRaw.syncMode === "onStartup" || remoteRaw.syncMode === "afterCommit" ? remoteRaw.syncMode : "manual";
 	if (remoteRaw.syncMode !== void 0 && remoteRaw.syncMode !== "manual" && remoteRaw.syncMode !== "onStartup" && remoteRaw.syncMode !== "afterCommit") degraded.push("config:storage.git.remote.syncMode");
-	const retryRaw = isObj$6(remoteRaw.retry) ? remoteRaw.retry : {};
+	const retryRaw = isObj$7(remoteRaw.retry) ? remoteRaw.retry : {};
 	let retryMax = 3;
 	if (retryRaw.max !== void 0) {
 		if (!isValidStorageRetryMax(retryRaw.max)) degraded.push("config:storage.git.remote.retry.max");
@@ -550,11 +550,11 @@ const STRING_LIMITS = {
 	packVersion: 40,
 	packEntryHash: 64
 };
-const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
+const CONTROL_RE$4 = /[\u0000-\u001f\u007f]/;
 function cleanString(raw, maxLen) {
 	if (typeof raw !== "string") return void 0;
 	const trimmed = raw.trim();
-	if (!trimmed || trimmed.length > maxLen || CONTROL_RE$3.test(trimmed)) return void 0;
+	if (!trimmed || trimmed.length > maxLen || CONTROL_RE$4.test(trimmed)) return void 0;
 	return trimmed;
 }
 function sanitizeSourceMeta(raw) {
@@ -599,7 +599,7 @@ function describeDocumentSource(sourceType, meta) {
 * 边界：仅类型判断与只读集合；不抛异常、不做 IO。
 * 质量属性：SEC-06、MNT-01。
 */
-function isObj$5(v) {
+function isObj$6(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 // src/shared/kb-study.ts
@@ -610,12 +610,12 @@ const KB_STUDY_ACTIONS = [
 ];
 const MAX_STUDY_CONTENT_CHARS = 8e3;
 const KB_STUDY_NOTICE = "AI 生成内容，仅供学习参考；请结合原文核验。";
-const KB_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const DOC_ID_RE$2 = /^[a-f0-9]{16}$/;
-const CONTROL_RE$2 = /[\u0000-\u001f\u007f]/;
+const KB_ID_RE$1 = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const DOC_ID_RE$3 = /^[a-f0-9]{16}$/;
+const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
 const ANSWER_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-function isObj$4(v) {
+function isObj$5(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function ownKeysWithin$3(raw, allowed) {
@@ -637,7 +637,7 @@ function validateStudyHistory(raw) {
 	const turns = [];
 	let total = 0;
 	for (const item of raw) {
-		if (!isObj$4(item) || !ownKeysWithin$3(item, ["question", "answer"])) return {
+		if (!isObj$5(item) || !ownKeysWithin$3(item, ["question", "answer"])) return {
 			ok: false,
 			reason: "invalid_history"
 		};
@@ -647,7 +647,7 @@ function validateStudyHistory(raw) {
 		};
 		const question = item.question.trim();
 		const answer = item.answer.replace(/\r\n?/g, "\n").trim();
-		if (!question || CONTROL_RE$2.test(question) || codepointLength(question) > 500) return {
+		if (!question || CONTROL_RE$3.test(question) || codepointLength(question) > 500) return {
 			ok: false,
 			reason: "invalid_history"
 		};
@@ -672,7 +672,7 @@ function validateStudyHistory(raw) {
 }
 /** 校验并归一化学习辅助请求：按 targetType 只允许对应 ID 字段，阻止未知字段夹带。 */
 function validateKnowledgeBaseStudyRequest(raw) {
-	if (!isObj$4(raw)) return {
+	if (!isObj$5(raw)) return {
 		ok: false,
 		reason: "invalid_body"
 	};
@@ -700,7 +700,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 		reason: "unknown_field"
 	};
 	const kbId = typeof raw.kbId === "string" ? raw.kbId.trim().toLowerCase() : "";
-	if (!KB_ID_RE.test(kbId)) return {
+	if (!KB_ID_RE$1.test(kbId)) return {
 		ok: false,
 		reason: "invalid_kb_id"
 	};
@@ -712,13 +712,13 @@ function validateKnowledgeBaseStudyRequest(raw) {
 	let targetId;
 	if (targetType === "page") {
 		targetId = typeof raw.pageId === "string" ? raw.pageId.trim() : "";
-		if (!PAGE_ID_RE$5.test(targetId)) return {
+		if (!PAGE_ID_RE$6.test(targetId)) return {
 			ok: false,
 			reason: "invalid_page_id"
 		};
 	} else {
 		targetId = typeof raw.docId === "string" ? raw.docId.trim().toLowerCase() : "";
-		if (!DOC_ID_RE$2.test(targetId)) return {
+		if (!DOC_ID_RE$3.test(targetId)) return {
 			ok: false,
 			reason: "invalid_doc_id"
 		};
@@ -730,7 +730,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 			reason: "invalid_question"
 		};
 		const trimmed = raw.question.trim();
-		if (trimmed && (CONTROL_RE$2.test(trimmed) || Array.from(trimmed).length > 500)) return {
+		if (trimmed && (CONTROL_RE$3.test(trimmed) || Array.from(trimmed).length > 500)) return {
 			ok: false,
 			reason: "invalid_question"
 		};
@@ -808,7 +808,7 @@ function parseIntParam(raw, fallback, max) {
 	return Math.min(n, Math.max(1, Math.floor(max)));
 }
 // src/config-normalize.ts
-function isObj$3(v) {
+function isObj$4(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 /** 解包 DSH Schemastery volatile 引用（.get()）；普通值原样返回。 */
@@ -828,7 +828,7 @@ function unwrap(v) {
 }
 function obj(v) {
 	const u = unwrap(v);
-	return isObj$3(u) ? u : {};
+	return isObj$4(u) ? u : {};
 }
 function num$1(v, fallback, min, max, degraded, key) {
 	const value = unwrap(v);
@@ -2131,6 +2131,22 @@ var SqliteFts5Index = class {
 	async listDocuments() {
 		return this.requireDb().prepare("SELECT * FROM documents ORDER BY doc_id ASC").all().map((row) => this.mapDocument(row));
 	}
+	/** 删除文档与片段（知识包停用时撤销索引）；单事务保证一致。 */
+	async deleteDocument(docId) {
+		const db = this.requireDb();
+		db.exec("BEGIN IMMEDIATE;");
+		try {
+			db.prepare("DELETE FROM chunks WHERE doc_id = ?").run(docId);
+			const res = db.prepare("DELETE FROM documents WHERE doc_id = ?").run(docId);
+			db.exec("COMMIT;");
+			return Number(res.changes ?? 0) > 0;
+		} catch (err) {
+			try {
+				db.exec("ROLLBACK;");
+			} catch {}
+			throw err;
+		}
+	}
 	async getChunk(docId, chunkId) {
 		const row = this.requireDb().prepare("SELECT * FROM chunks WHERE doc_id = ? AND ordinal = ?").get(docId, chunkId);
 		return row ? this.toChunk(row) : void 0;
@@ -2355,7 +2371,11 @@ var MemoryLexicalIndex = class {
 	}
 	async deleteDocument(docId) {
 		const ids = this.docChunkIds.get(docId);
-		if (!ids) return;
+		const existed = ids !== void 0 || this.docs.has(docId);
+		if (!ids) {
+			this.docs.delete(docId);
+			return existed;
+		}
 		for (const rowId of ids) {
 			const ch = this.chunks.get(rowId);
 			if (ch) this.totalChunkLength -= ch.content.length + ch.headingPath.length;
@@ -2368,6 +2388,7 @@ var MemoryLexicalIndex = class {
 		}
 		this.docChunkIds.delete(docId);
 		this.docs.delete(docId);
+		return existed;
 	}
 	async hasDocument(docId) {
 		return this.docs.has(docId);
@@ -2946,7 +2967,7 @@ function versionMatchesRange(version, range) {
 * 边界：版本范围仅支持常见 SemVer 子集（见 applicability-range.ts）；不执行任意表达式；非法输入不猜测。
 */
 const VERSION_MISMATCH_PENALTY = .5;
-const CONTROL_RE$1 = /[\u0000-\u001f\u007f]/;
+const CONTROL_RE$2 = /[\u0000-\u001f\u007f]/;
 const LANGUAGE_ALIASES = {
 	jdk: "java",
 	nodejs: "node",
@@ -2994,7 +3015,7 @@ function validateAppliesTo(raw) {
 			errors.push(`appliesTo.${key} 超过 64 字符`);
 			continue;
 		}
-		if (CONTROL_RE$1.test(trimmed)) {
+		if (CONTROL_RE$2.test(trimmed)) {
 			errors.push(`appliesTo.${key} 含控制字符`);
 			continue;
 		}
@@ -3119,7 +3140,7 @@ function sanitizeQueryContext(raw) {
 		const v = raw[key];
 		if (typeof v !== "string") continue;
 		const trimmed = v.trim();
-		if (!trimmed || trimmed.length > 32 || CONTROL_RE$1.test(trimmed)) continue;
+		if (!trimmed || trimmed.length > 32 || CONTROL_RE$2.test(trimmed)) continue;
 		if (key === "version") {
 			if (parseVersion(trimmed)) out.version = trimmed.replace(/^v/i, "");
 		} else out[key] = normalizeApplicabilityToken(trimmed);
@@ -5185,6 +5206,217 @@ function splitDocument(source, options = {}) {
 		};
 	});
 }
+// src/core/redact.ts
+/**
+* 隐私脱敏（幂等映射 R(R(x))=R(x)）。
+* 职责：移除邮箱、手机号、密钥、用户目录路径；`redactSecrets` 仅处理凭据类密钥供普通文档导入使用；对象递归脱敏。
+* 边界：只做模式匹配，不调用网络/文件；不替代审批与权限控制。
+* 失败模式：非字符串按原样返回；循环对象由调用方避免。
+* 质量属性：SEC-03、OBS-03、OBS-05。
+*/
+const SECRET_RULES = [
+	[/\b(?:sk|pk|ghp|gho|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}\b/g, "[secret]"],
+	[/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[secret]"],
+	[/\bAKIA[0-9A-Z]{16}\b/g, "[secret]"],
+	[/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[token]"],
+	[/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[private-key]"],
+	[/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [secret]"],
+	[/((?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd)\s*[:=]\s*)(["']?)([^\s"'`,;]{6,})\2/gi, "$1$2[secret]$2"]
+];
+const RULES = [
+	[/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
+	[/(?:\+?86[-\s]?)?1[3-9]\d{9}\b/g, "[phone]"],
+	...SECRET_RULES,
+	[/[A-Za-z]:\\Users\\[^\\\s"'<>]+/g, "[path]"],
+	[/\/(?:home|Users)\/[^/\s"'<>]+/g, "[path]"]
+];
+function applyRules(text, rules) {
+	let out = text;
+	for (const [pattern, replacement] of rules) out = out.replace(pattern, replacement);
+	return out;
+}
+function redact(text) {
+	return applyRules(text, RULES);
+}
+/** 仅脱敏凭据类片段（密钥/令牌/私钥/凭据键值），保留技术文档中的邮箱、电话与路径示例。 */
+function redactSecrets(text) {
+	return applyRules(text, SECRET_RULES);
+}
+function redactObject(value) {
+	if (typeof value === "string") return redact(value);
+	if (Array.isArray(value)) return value.map((v) => redactObject(v));
+	if (value !== null && typeof value === "object") {
+		const out = {};
+		for (const [k, v] of Object.entries(value)) out[k] = redactObject(v);
+		return out;
+	}
+	return value;
+}
+/** 构造不含原文的反馈 note 哈希（sha256 前 16 位）。 */
+function noteHash(note) {
+	return sha256Hex(note).slice(0, 16);
+}
+// src/core/knowledge-clean.ts
+/**
+* 知识入库统一清洗管线（纯函数）：通用文档清洗与会话经验强清洗。
+* 职责：归一化换行/BOM/零宽字符/控制字符、压缩空行、去除相邻重复行；会话经验额外过滤寒暄/角色前缀、
+*       脱敏敏感信息、中立化 Markdown 标题与 wikilink，并以最小信息量质量门拒绝空泛经验。
+* 边界：不访问宿主/网络/文件；通用文档清洗不改写正文语义、链接与代码示例，不调用 LLM；
+*       隐私脱敏 `redact` 仅在会话经验与会话输入侧启用，避免误伤技术文档中的示例地址。
+* 失败模式：非字符串按空串处理；不抛异常。
+* 质量属性：FR-57、SEC-03、SEC-05、REL-04。
+*/
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+const ZERO_WIDTH_CHARS = /[\u200b-\u200d\u2060\ufeff\u180e]/g;
+const FILLER_LINE = /^(?:好的|好|嗯|嗯嗯|哦|谢谢|多谢|感谢|收到|明白了?|知道了|没问题|可以|行|ok|okay|sure|thanks|thank you|got it)[\s,，.。!！~～…]*$/i;
+const FILLER_PREFIX = /^(?:好的|嗯嗯?|哦|谢谢|多谢|感谢|收到|明白了?|没问题|当然|sure|okay|ok)[\s,，.。!！~～:：]+/i;
+const ROLE_PREFIX = /^(?:system|assistant|user|tool)\s*:/i;
+const HEADING_LINE = /^(\s*)(#{1,6})\s+/;
+const MIN_EXPERIENCE_CHARS = 8;
+const MIN_DEDUPE_LINE_CHARS = 8;
+function emptyStats(beforeChars = 0) {
+	return {
+		beforeChars,
+		afterChars: 0,
+		removedControlChars: 0,
+		collapsedBlankRuns: 0,
+		dedupedLines: 0,
+		redacted: false
+	};
+}
+function countMatches(text, pattern) {
+	const matches = text.match(pattern);
+	return matches ? matches.length : 0;
+}
+/** 行级归一：行尾空白去除、连续空行折叠为最多 1 个空行（\n{3,}→\n\n）、相邻重复长行去重（不动缩进内容）。 */
+function normalizeLines(text) {
+	const rawLines = text.split("\n");
+	const out = [];
+	let blankRun = 0;
+	let collapsedBlankRuns = 0;
+	let dedupedLines = 0;
+	for (const raw of rawLines) {
+		const line = raw.replace(/[ \t]+$/, "");
+		if (line.trim() === "") {
+			blankRun += 1;
+			if (blankRun <= 1) out.push("");
+			else collapsedBlankRuns += 1;
+			continue;
+		}
+		blankRun = 0;
+		if ((out.length > 0 ? out[out.length - 1] : void 0) === line && line.trim().length >= MIN_DEDUPE_LINE_CHARS) {
+			dedupedLines += 1;
+			continue;
+		}
+		out.push(line);
+	}
+	while (out.length > 0 && out[0] === "") out.shift();
+	while (out.length > 0 && out[out.length - 1] === "") out.pop();
+	return {
+		lines: out,
+		collapsedBlankRuns,
+		dedupedLines
+	};
+}
+/** 通用知识文档清洗（所有导入/编译输入的基线清洗，保持技术内容语义不变）。 */
+function cleanKnowledgeText(raw, options = {}) {
+	if (typeof raw !== "string") return {
+		text: "",
+		changed: false,
+		stats: emptyStats()
+	};
+	const beforeChars = raw.length;
+	let removedControlChars = 0;
+	let text = raw.replace(/\r\n?/g, "\n");
+	removedControlChars += countMatches(text, CONTROL_CHARS);
+	text = text.replace(CONTROL_CHARS, "").replace(ZERO_WIDTH_CHARS, "");
+	const { lines, collapsedBlankRuns, dedupedLines } = normalizeLines(text);
+	let cleaned = lines.join("\n");
+	if (options.maxChars && options.maxChars > 0) cleaned = truncateSafe(cleaned, options.maxChars, "…");
+	const stats = {
+		beforeChars,
+		afterChars: cleaned.length,
+		removedControlChars,
+		collapsedBlankRuns,
+		dedupedLines,
+		redacted: false
+	};
+	return {
+		text: cleaned,
+		changed: cleaned !== raw,
+		stats
+	};
+}
+/**
+* 会话经验强清洗：不可信边界净化 → 脱敏 → 过滤寒暄/角色前缀 → 中立化标题与 wikilink → 质量门。
+* 返回空串表示清洗后信息量不足，调用方应跳过该片段/候选，不得以原文兜底入库。
+*/
+function cleanSessionExperienceText(raw, options = {}) {
+	if (typeof raw !== "string" || raw.trim() === "") return {
+		text: "",
+		changed: typeof raw === "string" && raw !== "",
+		stats: emptyStats(typeof raw === "string" ? raw.length : 0),
+		filteredFiller: 0
+	};
+	const beforeChars = raw.length;
+	const sanitized = sanitizeUntrusted(raw);
+	const redactedText = redact(sanitized);
+	const redacted = redactedText !== sanitized;
+	let removedControlChars = 0;
+	removedControlChars += countMatches(redactedText, CONTROL_CHARS);
+	const base = redactedText.replace(CONTROL_CHARS, "").replace(ZERO_WIDTH_CHARS, "");
+	const filterFiller = options.keepFiller !== true;
+	let filteredFiller = 0;
+	const kept = [];
+	for (const rawLine of base.replace(/\r\n?/g, "\n").split("\n")) {
+		let line = rawLine.replace(/[ \t]+/g, " ").trim();
+		if (!line) {
+			kept.push("");
+			continue;
+		}
+		if (filterFiller && FILLER_LINE.test(line)) {
+			filteredFiller += 1;
+			continue;
+		}
+		const roleMatch = ROLE_PREFIX.exec(line);
+		if (roleMatch) {
+			filteredFiller += 1;
+			line = line.slice(roleMatch[0].length).trim();
+			if (!line || filterFiller && FILLER_LINE.test(line)) continue;
+		}
+		const withoutPrefix = filterFiller ? line.replace(FILLER_PREFIX, "") : line;
+		if (withoutPrefix !== line) {
+			filteredFiller += 1;
+			line = withoutPrefix.trim();
+			if (!line || FILLER_LINE.test(line)) continue;
+		}
+		line = line.replace(HEADING_LINE, (_m, space, hashes) => `${space}${hashes.replaceAll("#", "＃")} `).replace(/\[\[/g, "[ [").replace(/\]\]/g, "] ]");
+		kept.push(line);
+	}
+	const normalized = normalizeLines(kept.join("\n"));
+	let cleaned = normalized.lines.join("\n");
+	if (options.maxChars && options.maxChars > 0) cleaned = truncateSafe(cleaned, options.maxChars, "…");
+	const minMeaningful = options.minMeaningfulChars ?? MIN_EXPERIENCE_CHARS;
+	if (minMeaningful > 0 && meaningfulLength(cleaned) < minMeaningful) cleaned = "";
+	const stats = {
+		beforeChars,
+		afterChars: cleaned.length,
+		removedControlChars,
+		collapsedBlankRuns: normalized.collapsedBlankRuns,
+		dedupedLines: normalized.dedupedLines,
+		redacted
+	};
+	return {
+		text: cleaned,
+		changed: cleaned !== raw,
+		stats,
+		filteredFiller
+	};
+}
+/** 有效信息长度：剔除空白、标点与常见填充语气词后的字符数（CJK/字母/数字）。 */
+function meaningfulLength(text) {
+	return (text.match(/[\p{L}\p{N}]/gu) ?? []).length;
+}
 // src/engines/import-signal.ts
 /**
 * 导入协作取消辅助：把中止信号统一映射为可重试 AW_DEGRADED，并提供带信号的只读读取。
@@ -5931,8 +6163,10 @@ var ImportService = class {
 	/** 阶段二：抽取/分块/单事务写入索引/raw 指针/事件；可在后台任务中执行。 */
 	async executeImport(plan, options = {}) {
 		const signal = options.signal;
-		const text = plan.preprocessedText ?? await this.extractDocumentText(plan, signal);
+		const rawText = plan.preprocessedText ?? await this.extractDocumentText(plan, signal);
 		assertImportActive(signal, "导入");
+		const text = cleanKnowledgeText(redactSecrets(rawText)).text;
+		if (!text) throw new DomainError("AW_IMPORT_UNSUPPORTED", `${plan.sourceName} 清洗后内容为空`, "确认文档包含有效文本后重新导入");
 		const drafts = splitDocument(text, {
 			max: CHUNK_MAX_CHARS,
 			min: 400
@@ -6047,11 +6281,21 @@ function truncateBytesHeadTail(text, maxBytes) {
 	}
 	return `${head}…${tail}`;
 }
-/** 用户/助手文本截断：user≤800、assistant≤2400 码点，合计≤4096 UTF-8 字节。 */
+/** 用户/助手文本截断：user≤800、assistant≤2400 码点，合计≤4096 UTF-8 字节；入库前先做会话经验强清洗。 */
 function truncateCapture(user, assistant) {
-	const u1 = truncateHeadTail(trimByCodePoints(user.trim(), 801), 800);
-	const a1 = truncateHeadTail(trimByCodePoints(assistant.trim(), 2401), CAPTURE_ASSISTANT_MAX);
-	let truncated = Array.from(user.trim()).length > 800 || Array.from(assistant.trim()).length > 2400;
+	const cleanedUser = cleanSessionExperienceText(user, {
+		maxChars: 801,
+		minMeaningfulChars: 0,
+		keepFiller: true
+	}).text;
+	const cleanedAssistant = cleanSessionExperienceText(assistant, {
+		maxChars: 2401,
+		minMeaningfulChars: 0,
+		keepFiller: true
+	}).text;
+	const u1 = truncateHeadTail(trimByCodePoints(cleanedUser, 801), 800);
+	const a1 = truncateHeadTail(trimByCodePoints(cleanedAssistant, 2401), CAPTURE_ASSISTANT_MAX);
+	let truncated = Array.from(cleanedUser).length > 800 || Array.from(cleanedAssistant).length > 2400;
 	let u = u1;
 	let a = a1;
 	if (utf8ByteLength(u) + utf8ByteLength(a) > 4096) {
@@ -6090,8 +6334,14 @@ function originRefOf(sessionId, turn, seq) {
 }
 function buildDailyProposal(item, now, existingSha, targetPageId) {
 	const date = localDateKey(now);
-	const userLine = item.userText ?? "";
-	const assistantLine = item.assistantText ?? "";
+	const userLine = cleanSessionExperienceText(item.userText ?? "", {
+		maxChars: 800,
+		minMeaningfulChars: 0
+	}).text || "（空）";
+	const assistantLine = cleanSessionExperienceText(item.assistantText ?? "", {
+		maxChars: 2400,
+		minMeaningfulChars: 0
+	}).text || "（空）";
 	const body = [
 		`## Turn ${item.turn}`,
 		"",
@@ -6376,6 +6626,51 @@ async function reviewCompiledDraft(args) {
 		suggestions
 	};
 }
+// src/engines/compiler-from-chunks.ts
+/**
+* 从证据索引片段编译（纯编排 helper）：读取片段、缺失校验后委派 CompilerEngine.compile。
+* 职责：供 CompilerEngine.compileFromChunks 与工作台只读编译预览复用同一证据收集逻辑。
+* 边界：只读索引；不直接保存提案（是否落盘由 preview 标记决定）；不访问宿主/网络。
+* 失败模式：超过 12 片段/缺失片段抛 DomainError，不静默截断。
+* 质量属性：FR-13、FR-15、FR-58、REL-04。
+*/
+/** 收集去重片段证据并调用 compile；preview=true 时透传只读预览标记。 */
+async function compileFromChunksWith(host, input) {
+	if (input.chunkIds.length > 12) throw new DomainError("AW_BAD_REQUEST", "chunkIds 单次最多 12 个", "减少证据片段或分多次编译");
+	const evidence = [];
+	const ids = Array.from(new Set(input.chunkIds));
+	const missing = [];
+	for (const chunkId of ids) {
+		const chunk = await input.wikiIndex.getChunk(input.docId, chunkId);
+		if (chunk) evidence.push({
+			docId: input.docId,
+			chunkId,
+			content: chunk.content,
+			headingPath: chunk.headingPath,
+			contentHash: chunk.contentHash
+		});
+		else missing.push(chunkId);
+	}
+	if (missing.length > 0) throw new DomainError("AW_NOT_FOUND", `未找到指定证据片段：${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` 等 ${missing.length} 个` : ""}`, "先调用 awiki_search 确认 docId/chunkId 全部存在");
+	return host.compile({
+		...input.summary ? { summary: input.summary } : {},
+		...input.targetPageId ? { targetPageId: input.targetPageId } : {},
+		...input.title ? { title: input.title } : {},
+		...input.type ? { type: input.type } : {},
+		...input.aliases ? { aliases: input.aliases } : {},
+		...input.tags ? { tags: input.tags } : {},
+		...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {},
+		...input.useLlm ? { useLlm: true } : {},
+		...input.kbId ? { kbId: input.kbId } : {},
+		...input.appliesTo !== void 0 ? { appliesTo: input.appliesTo } : {},
+		...input.validFrom !== void 0 ? { validFrom: input.validFrom } : {},
+		...input.validUntil !== void 0 ? { validUntil: input.validUntil } : {},
+		...input.supersededBy !== void 0 ? { supersededBy: input.supersededBy } : {},
+		...input.replaceDocumentSources ? { allowReplaceSourcesOfDocId: input.docId } : {},
+		...input.preview ? { preview: true } : {},
+		evidence
+	});
+}
 /** 证据引用格式：docId#chunkId[@contentHash16]；非法/缺失哈希时省略 @ 后缀。 */
 function formatEvidenceRef(evidence) {
 	const base = `${evidence.docId}#${evidence.chunkId}`;
@@ -6525,7 +6820,7 @@ const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 /** 会话复盘来源引用：只含会话 ID 的 16 位哈希，不暴露原始会话 ID，也不依赖证据索引。 */
 const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
 const WIKILINK_REF_RE = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
-const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function issue(errorType, pageId, detail) {
 	return {
 		errorType,
@@ -6554,7 +6849,7 @@ function validateApplicabilityFields(fields, pageId, knownIds) {
 	}
 	if (fromMs !== void 0 && untilMs !== void 0 && fromMs >= untilMs) issues.push(issue("malformed_ref", pageId, "validFrom 必须早于 validUntil"));
 	if (fields.supersededBy !== void 0) {
-		if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE$4.test(fields.supersededBy)) issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
+		if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE$5.test(fields.supersededBy)) issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
 		else if (fields.supersededBy === pageId) issues.push(issue("malformed_ref", pageId, "supersededBy 不能指向自身"));
 		else if (knownIds && !knownIds.has(fields.supersededBy)) issues.push(issue("dangling_link", pageId, `supersededBy 目标不存在 ${fields.supersededBy}`));
 	}
@@ -6575,7 +6870,7 @@ function validatePageFrontmatter(input) {
 	const has = (key) => Object.prototype.hasOwnProperty.call(data, key);
 	const rawPageId = data.pageId;
 	if (typeof rawPageId !== "string" || rawPageId.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter 缺少或非法 pageId"));
-	else if (!PAGE_ID_RE$4.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
+	else if (!PAGE_ID_RE$5.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
 	else if (filePageId && rawPageId !== filePageId) issues.push(issue("malformed_ref", pageId, `frontmatter pageId 与文件名推导 ID 不一致（${rawPageId} != ${filePageId}）`));
 	if (has("kb") && normalizeKnowledgeBaseId(data.kb) === void 0) issues.push(issue("malformed_ref", pageId, "frontmatter kb 非法"));
 	if (typeof data.type !== "string" || !PAGE_TYPES$1.includes(data.type)) {
@@ -6611,7 +6906,7 @@ function toApplicabilityFields(src) {
 async function validatePageDraft(draft, options = {}) {
 	const issues = [];
 	const pageId = draft.pageId;
-	if (!PAGE_ID_RE$4.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
+	if (!PAGE_ID_RE$5.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
 	if (draft.kbId !== void 0 && !KB_ID_PATTERN.test(draft.kbId)) issues.push(issue("malformed_ref", pageId, "kbId 非法"));
 	const known = new Set(options.allPageIds ?? []);
 	known.add(pageId);
@@ -6685,7 +6980,7 @@ var CompilerEngine = class {
 	async compile(input) {
 		const now = this.deps.now();
 		const pages = await this.deps.wiki.listPages();
-		const rawSummary = sanitizeUntrusted(input.summary ?? "").trim();
+		const rawSummary = cleanKnowledgeText(redact(sanitizeUntrusted(input.summary ?? ""))).text;
 		const evidence = (input.evidence ?? []).slice(0, 12);
 		const refs = evidence.map(formatEvidenceRef);
 		const extracted = extractEvidenceFacts(evidence, rawSummary);
@@ -6724,11 +7019,11 @@ var CompilerEngine = class {
 			...explicitRelated.length > 0 ? { explicitPageIds: explicitRelated } : {},
 			max: 5
 		});
-		const llmRequestedAllowed = this.llmEnabled();
+		const llmRequestedAllowed = this.llmEnabled() && input.preview !== true;
 		const enhanced = await applyLlmEnhancement({
 			llm: this.deps.llm,
 			llmEnabled: llmRequestedAllowed,
-			requested: input.useLlm === true,
+			requested: input.useLlm === true && input.preview !== true,
 			title,
 			summary,
 			facts: factTexts,
@@ -6739,7 +7034,7 @@ var CompilerEngine = class {
 		factTexts = [...enhanced.facts];
 		let degraded = enhanced.degraded;
 		let llmReason = enhanced.reason;
-		const llmRequested = input.useLlm === true && llmRequestedAllowed;
+		const llmRequested = input.useLlm === true && llmRequestedAllowed && input.preview !== true;
 		if (evidence.length === 0 && factTexts.length > 0 && summary) factTexts[0] = truncateSafe(summary.replace(/\s+/g, " "), 240, "…");
 		const facts = factTexts.map((text, index) => {
 			const source = factSources[index];
@@ -6782,7 +7077,7 @@ var CompilerEngine = class {
 			...existing && existing.sources.length > 0 ? { existingSources: input.allowReplaceSourcesOfDocId ? existing.sources.filter((src) => !src.startsWith(`${input.allowReplaceSourcesOfDocId}#`)) : existing.sources } : {}
 		})).filter((e) => e.errorType !== "index_inconsistent");
 		if (filtered.length > 0) {
-			if (this.deps.errorBook) for (const err of filtered) this.deps.errorBook.add(err.errorType, err.pageId, err.detail, now.toISOString());
+			if (this.deps.errorBook && input.preview !== true) for (const err of filtered) this.deps.errorBook.add(err.errorType, err.pageId, err.detail, now.toISOString());
 			return {
 				ok: false,
 				validation: {
@@ -6848,7 +7143,7 @@ var CompilerEngine = class {
 			createdAt: created,
 			expiresAt: new Date(now.getTime() + 6048e5).toISOString()
 		};
-		await this.deps.proposals.save(proposal);
+		if (input.preview !== true) await this.deps.proposals.save(proposal);
 		return {
 			ok: true,
 			proposal,
@@ -6862,78 +7157,11 @@ var CompilerEngine = class {
 			...llmSuggestions.length > 0 ? { llmSuggestions } : {}
 		};
 	}
-	/** 读取索引中的证据片段并编译（供 awiki_compile 使用）。 */
+	/** 读取索引中的证据片段并编译（供 awiki_compile 使用；preview=true 时只读预览不落盘）。 */
 	async compileFromChunks(input) {
-		if (input.chunkIds.length > 12) throw new DomainError("AW_BAD_REQUEST", "chunkIds 单次最多 12 个", "减少证据片段或分多次编译");
-		const evidence = [];
-		const ids = Array.from(new Set(input.chunkIds));
-		const missing = [];
-		for (const chunkId of ids) {
-			const chunk = await input.wikiIndex.getChunk(input.docId, chunkId);
-			if (chunk) evidence.push({
-				docId: input.docId,
-				chunkId,
-				content: chunk.content,
-				headingPath: chunk.headingPath,
-				contentHash: chunk.contentHash
-			});
-			else missing.push(chunkId);
-		}
-		if (missing.length > 0) throw new DomainError("AW_NOT_FOUND", `未找到指定证据片段：${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` 等 ${missing.length} 个` : ""}`, "先调用 awiki_search 确认 docId/chunkId 全部存在");
-		return this.compile({
-			...input.summary ? { summary: input.summary } : {},
-			...input.targetPageId ? { targetPageId: input.targetPageId } : {},
-			...input.title ? { title: input.title } : {},
-			...input.type ? { type: input.type } : {},
-			...input.aliases ? { aliases: input.aliases } : {},
-			...input.tags ? { tags: input.tags } : {},
-			...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {},
-			...input.useLlm ? { useLlm: true } : {},
-			...input.kbId ? { kbId: input.kbId } : {},
-			...input.appliesTo !== void 0 ? { appliesTo: input.appliesTo } : {},
-			...input.validFrom !== void 0 ? { validFrom: input.validFrom } : {},
-			...input.validUntil !== void 0 ? { validUntil: input.validUntil } : {},
-			...input.supersededBy !== void 0 ? { supersededBy: input.supersededBy } : {},
-			...input.replaceDocumentSources ? { allowReplaceSourcesOfDocId: input.docId } : {},
-			evidence
-		});
+		return compileFromChunksWith(this, input);
 	}
 };
-// src/core/redact.ts
-/**
-* 隐私脱敏（幂等映射 R(R(x))=R(x)）。
-* 职责：移除邮箱、手机号、密钥、用户目录路径；对象递归脱敏。
-* 边界：只做模式匹配，不调用网络/文件；不替代审批与权限控制。
-* 失败模式：非字符串按原样返回；循环对象由调用方避免。
-* 质量属性：SEC-03、OBS-03、OBS-05。
-*/
-const RULES = [
-	[/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
-	[/(?:\+?86[-\s]?)?1[3-9]\d{9}\b/g, "[phone]"],
-	[/\b(?:sk|pk|ghp|gho|xoxb|xoxp)-[A-Za-z0-9_-]{8,}\b/g, "[secret]"],
-	[/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [secret]"],
-	[/[A-Za-z]:\\Users\\[^\\\s"'<>]+/g, "[path]"],
-	[/\/(?:home|Users)\/[^/\s"'<>]+/g, "[path]"]
-];
-function redact(text) {
-	let out = text;
-	for (const [pattern, replacement] of RULES) out = out.replace(pattern, replacement);
-	return out;
-}
-function redactObject(value) {
-	if (typeof value === "string") return redact(value);
-	if (Array.isArray(value)) return value.map((v) => redactObject(v));
-	if (value !== null && typeof value === "object") {
-		const out = {};
-		for (const [k, v] of Object.entries(value)) out[k] = redactObject(v);
-		return out;
-	}
-	return value;
-}
-/** 构造不含原文的反馈 note 哈希（sha256 前 16 位）。 */
-function noteHash(note) {
-	return sha256Hex(note).slice(0, 16);
-}
 // src/engines/governance.ts
 const FEEDBACK_KINDS = [
 	"wrong",
@@ -7584,7 +7812,7 @@ function buildSnapshotText(input) {
 const MESSAGE_SESSION_CAP = 512;
 const ACTIVE_SESSION_CAP = 64;
 const MEMORY_SAVE_TOOLS = /* @__PURE__ */ new Set(["awiki_memory_save", "wiki_save"]);
-function isRecord(value) {
+function isRecord$1(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function numVal(value) {
@@ -7604,16 +7832,16 @@ function sessionIdOf(session) {
 	} catch {}
 	try {
 		const header = obj.header;
-		if (isRecord(header) && typeof header.id === "string" && header.id.length > 0) return header.id;
+		if (isRecord$1(header) && typeof header.id === "string" && header.id.length > 0) return header.id;
 	} catch {}
 	return "";
 }
 function messageIdOf(message) {
-	return isRecord(message) && typeof message.id === "string" && message.id.length > 0 ? message.id : "";
+	return isRecord$1(message) && typeof message.id === "string" && message.id.length > 0 ? message.id : "";
 }
 function reasonKindOf(raw) {
 	if (typeof raw === "string") return raw;
-	if (isRecord(raw) && typeof raw.kind === "string") return raw.kind;
+	if (isRecord$1(raw) && typeof raw.kind === "string") return raw.kind;
 	return "";
 }
 var TurnCaptureTracker = class {
@@ -7651,7 +7879,7 @@ var TurnCaptureTracker = class {
 	observe(session, event) {
 		const type = strVal(event.type);
 		if (!type) return null;
-		const data = isRecord(event.data) ? event.data : {};
+		const data = isRecord$1(event.data) ? event.data : {};
 		const sid = sessionIdOf(session) || strVal(data.sessionId) || strVal(event.sessionId) || "unknown";
 		switch (type) {
 			case "turn/start": {
@@ -7675,7 +7903,7 @@ var TurnCaptureTracker = class {
 				return null;
 			}
 			case "user/message": {
-				const message = isRecord(data.message) && typeof data.message.role === "string" ? data.message : data;
+				const message = isRecord$1(data.message) && typeof data.message.role === "string" ? data.message : data;
 				const id = messageIdOf(message);
 				if (id) this.rememberMessage(id, session, sid);
 				const kind = sourceKindOf(message);
@@ -7686,7 +7914,7 @@ var TurnCaptureTracker = class {
 				return null;
 			}
 			case "assistant/message": {
-				const message = isRecord(data.message) ? data.message : isRecord(data) && data.role === "assistant" ? data : void 0;
+				const message = isRecord$1(data.message) ? data.message : isRecord$1(data) && data.role === "assistant" ? data : void 0;
 				if (!message) return null;
 				const text = extractText(message.content).trim();
 				if (!text) return null;
@@ -7937,8 +8165,8 @@ var SessionIntegration = class {
 	}
 	/** 归一化事件回调参数：真实宿主是 (session, event)，兼容旧合成载荷 (eventWithSession)。 */
 	extractEvent(payload, second) {
-		const first = isRecord(payload) ? payload : void 0;
-		const other = isRecord(second) ? second : void 0;
+		const first = isRecord$1(payload) ? payload : void 0;
+		const other = isRecord$1(second) ? second : void 0;
 		let event;
 		let session;
 		if (first && typeof first.type === "string") {
@@ -7947,10 +8175,10 @@ var SessionIntegration = class {
 		} else if (other && typeof other.type === "string") {
 			event = other;
 			session = first ?? other.session;
-		} else if (other && isRecord(other.event) && typeof other.event.type === "string") {
+		} else if (other && isRecord$1(other.event) && typeof other.event.type === "string") {
 			event = other.event;
 			session = first ?? other.session;
-		} else if (first && isRecord(first.event) && typeof first.event.type === "string") {
+		} else if (first && isRecord$1(first.event) && typeof first.event.type === "string") {
 			event = first.event;
 			session = other ?? first.session;
 		}
@@ -8011,7 +8239,7 @@ function hasControlChars$1(text) {
 }
 /** 严格校验单条自定义知识库写入：拒绝未知键、超长截断、控制字符与内置占用。 */
 function validateCustomKnowledgeBaseEntry(raw) {
-	if (!isObj$5(raw)) return {
+	if (!isObj$6(raw)) return {
 		ok: false,
 		reason: "not_object"
 	};
@@ -8110,7 +8338,7 @@ function ownKeysWithin$2(obj, allowed) {
 * 移除仍被引用且未同步改写的自定义库返回 kb_in_use。
 */
 function validateKnowledgeBasesPatch(raw, context) {
-	if (!isObj$5(raw) || !ownKeysWithin$2(raw, [
+	if (!isObj$6(raw) || !ownKeysWithin$2(raw, [
 		"defaultWrite",
 		"recallScope",
 		"custom"
@@ -8181,7 +8409,7 @@ function validateKnowledgeBasesPatch(raw, context) {
 	};
 }
 // src/shared/settings-storage-patch.ts
-function isObj$2(v) {
+function isObj$3(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function ownKeysWithin$1(obj, allowed) {
@@ -8211,7 +8439,7 @@ function projectStorageSettings(storage) {
 	};
 }
 function validateRemote(raw, outRemote) {
-	if (!isObj$2(raw) || !ownKeysWithin$1(raw, [
+	if (!isObj$3(raw) || !ownKeysWithin$1(raw, [
 		"enabled",
 		"url",
 		"syncMode",
@@ -8255,7 +8483,7 @@ function validateRemote(raw, outRemote) {
 		fields += 1;
 	}
 	if (raw.retry !== void 0) {
-		if (!isObj$2(raw.retry) || !ownKeysWithin$1(raw.retry, ["max", "backoffMs"])) return {
+		if (!isObj$3(raw.retry) || !ownKeysWithin$1(raw.retry, ["max", "backoffMs"])) return {
 			ok: false,
 			reason: "invalid_storage_retry"
 		};
@@ -8295,7 +8523,7 @@ function validateRemote(raw, outRemote) {
 * 结构性字段（路径、autoInit、packs）不在此 patch 范围，继续由配置文件/宿主系统设置维护。
 */
 function validateStorageSettingsPatch(raw, context = {}) {
-	if (!isObj$2(raw) || !ownKeysWithin$1(raw, [
+	if (!isObj$3(raw) || !ownKeysWithin$1(raw, [
 		"mode",
 		"snapshotPolicy",
 		"git"
@@ -8322,7 +8550,7 @@ function validateStorageSettingsPatch(raw, context = {}) {
 		fields += 1;
 	}
 	if (raw.git !== void 0) {
-		if (!isObj$2(raw.git) || !ownKeysWithin$1(raw.git, [
+		if (!isObj$3(raw.git) || !ownKeysWithin$1(raw.git, [
 			"branch",
 			"commitStrategy",
 			"remote"
@@ -8388,7 +8616,7 @@ const FEEDBACK_KIND_VALUES = [
 	"stale",
 	"misjudged"
 ];
-function isObj$1(v) {
+function isObj$2(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function ownKeysWithin(raw, allowed) {
@@ -8465,12 +8693,12 @@ function isIntInRange(value, min, max) {
 * 返回可直接交给宿主 settings.update 的嵌套对象（仅含已提供字段）。
 */
 function validateSettingsPatch(raw, context) {
-	if (!isObj$1(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) return {
+	if (!isObj$2(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) return {
 		ok: false,
 		reason: "invalid_body"
 	};
 	const patchRaw = raw.patch;
-	if (!isObj$1(patchRaw)) return {
+	if (!isObj$2(patchRaw)) return {
 		ok: false,
 		reason: "invalid_patch"
 	};
@@ -8497,13 +8725,13 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.compilation !== void 0) {
 		const comp = patchRaw.compilation;
-		if (!isObj$1(comp) || !ownKeysWithin(comp, ["autoCapture", "llm"])) return {
+		if (!isObj$2(comp) || !ownKeysWithin(comp, ["autoCapture", "llm"])) return {
 			ok: false,
 			reason: "invalid_compilation"
 		};
 		const out = {};
 		if (comp.autoCapture !== void 0) {
-			if (!isObj$1(comp.autoCapture) || !ownKeysWithin(comp.autoCapture, ["mode"])) return {
+			if (!isObj$2(comp.autoCapture) || !ownKeysWithin(comp.autoCapture, ["mode"])) return {
 				ok: false,
 				reason: "invalid_auto_capture"
 			};
@@ -8517,7 +8745,7 @@ function validateSettingsPatch(raw, context) {
 			};
 		}
 		if (comp.llm !== void 0) {
-			if (!isObj$1(comp.llm) || !ownKeysWithin(comp.llm, ["enabled"]) || typeof comp.llm.enabled !== "boolean") return {
+			if (!isObj$2(comp.llm) || !ownKeysWithin(comp.llm, ["enabled"]) || typeof comp.llm.enabled !== "boolean") return {
 				ok: false,
 				reason: "invalid_llm_enabled"
 			};
@@ -8528,7 +8756,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.recall !== void 0) {
 		const recall = patchRaw.recall;
-		if (!isObj$1(recall) || !ownKeysWithin(recall, [
+		if (!isObj$2(recall) || !ownKeysWithin(recall, [
 			"enabled",
 			"route",
 			"topK",
@@ -8575,7 +8803,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.governance !== void 0) {
 		const gov = patchRaw.governance;
-		if (!isObj$1(gov) || !ownKeysWithin(gov, ["proposalRetentionDays", "proposalMaxCount"])) return {
+		if (!isObj$2(gov) || !ownKeysWithin(gov, ["proposalRetentionDays", "proposalMaxCount"])) return {
 			ok: false,
 			reason: "invalid_governance"
 		};
@@ -8600,7 +8828,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.observability !== void 0) {
 		const obs = patchRaw.observability;
-		if (!isObj$1(obs) || !ownKeysWithin(obs, ["enabled", "retentionDays"])) return {
+		if (!isObj$2(obs) || !ownKeysWithin(obs, ["enabled", "retentionDays"])) return {
 			ok: false,
 			reason: "invalid_observability"
 		};
@@ -8625,7 +8853,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.audit !== void 0) {
 		const audit = patchRaw.audit;
-		if (!isObj$1(audit) || !ownKeysWithin(audit, ["sessionRecords"]) || typeof audit.sessionRecords !== "boolean") return {
+		if (!isObj$2(audit) || !ownKeysWithin(audit, ["sessionRecords"]) || typeof audit.sessionRecords !== "boolean") return {
 			ok: false,
 			reason: "invalid_audit"
 		};
@@ -8634,7 +8862,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.ui !== void 0) {
 		const ui = patchRaw.ui;
-		if (!isObj$1(ui) || !ownKeysWithin(ui, ["maxSearchResults", "refreshIntervalMs"])) return {
+		if (!isObj$2(ui) || !ownKeysWithin(ui, ["maxSearchResults", "refreshIntervalMs"])) return {
 			ok: false,
 			reason: "invalid_ui"
 		};
@@ -8682,7 +8910,7 @@ function hasControlChars(text) {
 }
 /** 校验反馈提交：kind 枚举、targetId 1–200 可见字符、note ≤500 可见字符。 */
 function validateFeedbackRequest(raw) {
-	if (!isObj$1(raw) || !ownKeysWithin(raw, [
+	if (!isObj$2(raw) || !ownKeysWithin(raw, [
 		"kind",
 		"targetId",
 		"note"
@@ -8729,7 +8957,7 @@ function validateFeedbackRequest(raw) {
 const MODEL_ID_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
 /** 校验模型切换入参：provider/model/reasoningEffort 仅接受安全标识字符。 */
 function validateModelSwitchRequest(raw) {
-	if (!isObj$1(raw) || !ownKeysWithin(raw, [
+	if (!isObj$2(raw) || !ownKeysWithin(raw, [
 		"provider",
 		"model",
 		"reasoningEffort"
@@ -8836,8 +9064,8 @@ async function readJsonBody(req, maxBytes) {
 	}
 }
 // src/host/web-routes-kb.ts
-const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const DOC_ID_RE$1 = /^[a-f0-9]{16}$/;
+const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const DOC_ID_RE$2 = /^[a-f0-9]{16}$/;
 function parseKbParam(raw, knownKbIds) {
 	const trimmed = raw.trim();
 	let known = BUILTIN_KNOWLEDGE_BASES.map((kb) => kb.id);
@@ -8869,7 +9097,7 @@ async function handleKbReadRoute(ctx) {
 			return;
 		}
 		const pageId = (url.searchParams.get("pageId") ?? "").trim();
-		if (!PAGE_ID_RE$3.test(pageId)) {
+		if (!PAGE_ID_RE$4.test(pageId)) {
 			sendJson(res, 400, { error: "invalid_page_id" }, headOnly);
 			return;
 		}
@@ -8886,7 +9114,7 @@ async function handleKbReadRoute(ctx) {
 			return;
 		}
 		const docId = (url.searchParams.get("docId") ?? "").trim().toLowerCase();
-		if (!DOC_ID_RE$1.test(docId)) {
+		if (!DOC_ID_RE$2.test(docId)) {
 			sendJson(res, 400, { error: "invalid_doc_id" }, headOnly);
 			return;
 		}
@@ -8932,6 +9160,190 @@ async function handleKbReadRoute(ctx) {
 		sendJson(res, 200, await services.kb(parsedKb.kb, limit, page, docPage), headOnly);
 	}
 }
+// src/shared/ops-dto.ts
+/**
+* 运维页面共享 DTO、类型守卫与请求校验（L0 纯函数）：提案详情、知识包管理、LLM Wiki 编译预览。
+* 职责：Host 投影与 Client 渲染共用白名单结构；校验 POST 请求体（未知键/类型/长度/条数/字符集）。
+* 边界：零 Node/DOM/engines 依赖；不访问文件/网络；不抛异常。
+* 失败模式：非法输入返回 null/失败结果；守卫拒绝不符合合约的响应对象。
+* 质量属性：FR-58、FR-59、SEC-06、COMPAT-02、MNT-01。
+*/
+const PACK_ID_RE$1 = /^[a-z0-9][a-z0-9._-]{2,60}$/;
+const PROPOSAL_ID_RE = /^p-[A-Za-z0-9_-]{4,64}$/;
+const KB_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+const DOC_ID_RE$1 = /^[a-z0-9][a-z0-9_-]{2,127}$/;
+const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const CONTROL_RE$1 = /[\u0000-\u001f\u007f]/;
+const PACK_ACTIONS = /* @__PURE__ */ new Set([
+	"enable",
+	"disable",
+	"reimport"
+]);
+function isObj$1(v) {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function isStr(v) {
+	return typeof v === "string";
+}
+function isNum(v) {
+	return typeof v === "number" && Number.isFinite(v);
+}
+function onlyKeys(obj, allowed) {
+	return Object.keys(obj).every((k) => allowed.includes(k));
+}
+function isValidText(v, min, max) {
+	if (!isStr(v) || CONTROL_RE$1.test(v)) return false;
+	const len = Array.from(v.trim()).length;
+	return len >= min && len <= max;
+}
+function isOptionalStringList(v, maxItems, maxLen) {
+	if (v === void 0) return true;
+	if (!Array.isArray(v) || v.length > maxItems) return false;
+	return v.every((item) => isStr(item) && Array.from(item.trim()).length <= maxLen && !CONTROL_RE$1.test(item));
+}
+function isValidProposalIdParam(raw) {
+	return PROPOSAL_ID_RE.test(raw.trim());
+}
+function validatePackActionRequest(raw) {
+	if (!isObj$1(raw) || !onlyKeys(raw, ["action", "packId"])) return { ok: false };
+	if (!isStr(raw.action) || !PACK_ACTIONS.has(raw.action)) return { ok: false };
+	if (!isStr(raw.packId) || !PACK_ID_RE$1.test(raw.packId)) return { ok: false };
+	return {
+		ok: true,
+		value: {
+			action: raw.action,
+			packId: raw.packId
+		}
+	};
+}
+/** 校验编译预览请求：docId/summary 至少一项；chunkIds 仅与 docId 同用；未知键一律拒绝。 */
+function validateCompilePreviewRequest(raw) {
+	if (!isObj$1(raw)) return { ok: false };
+	if (!onlyKeys(raw, [
+		"kb",
+		"docId",
+		"chunkIds",
+		"summary",
+		"title",
+		"type",
+		"tags",
+		"aliases",
+		"relatedPageIds"
+	])) return { ok: false };
+	const value = {};
+	if (raw.kb !== void 0) {
+		if (!isStr(raw.kb) || !KB_ID_RE.test(raw.kb.trim())) return { ok: false };
+		value.kb = raw.kb.trim();
+	}
+	if (raw.docId !== void 0) {
+		if (!isStr(raw.docId) || !DOC_ID_RE$1.test(raw.docId.trim())) return { ok: false };
+		value.docId = raw.docId.trim();
+	}
+	if (raw.chunkIds !== void 0) {
+		if (!Array.isArray(raw.chunkIds) || raw.chunkIds.length < 1 || raw.chunkIds.length > 12) return { ok: false };
+		const ids = [];
+		for (const id of raw.chunkIds) {
+			if (!isNum(id) || !Number.isInteger(id) || id < 0 || id > 999999999) return { ok: false };
+			if (!ids.includes(id)) ids.push(id);
+		}
+		value.chunkIds = ids;
+	}
+	if (value.chunkIds && !value.docId) return { ok: false };
+	if (raw.summary !== void 0) {
+		if (!isValidText(raw.summary, 1, 4e3)) return { ok: false };
+		value.summary = raw.summary.trim();
+	}
+	if (!value.docId && !value.summary) return { ok: false };
+	if (raw.title !== void 0) {
+		if (!isValidText(raw.title, 1, 80)) return { ok: false };
+		value.title = raw.title.trim();
+	}
+	if (raw.type !== void 0) {
+		if (!isStr(raw.type) || !/^[a-z][a-z0-9_-]{0,31}$/.test(raw.type)) return { ok: false };
+		value.type = raw.type;
+	}
+	if (!isOptionalStringList(raw.tags, 20, 80)) return { ok: false };
+	if (raw.tags !== void 0) value.tags = raw.tags.map((s) => s.trim()).filter(Boolean);
+	if (!isOptionalStringList(raw.aliases, 20, 80)) return { ok: false };
+	if (raw.aliases !== void 0) value.aliases = raw.aliases.map((s) => s.trim()).filter(Boolean);
+	if (!isOptionalStringList(raw.relatedPageIds, 5, 64)) return { ok: false };
+	if (raw.relatedPageIds !== void 0) {
+		const ids = raw.relatedPageIds.map((s) => s.trim());
+		if (ids.some((id) => id !== "" && !PAGE_ID_RE$3.test(id))) return { ok: false };
+		value.relatedPageIds = ids.filter(Boolean);
+	}
+	return {
+		ok: true,
+		value
+	};
+}
+// src/host/ops-errors.ts
+/**
+* 运维 Web 操作错误：携带稳定 error code 与 HTTP 状态，供 Web 路由统一映射（不暴露堆栈/路径）。
+* 边界：仅用于 web-routes-ops / storage-runtime 的知识包与编译预览操作。
+*/
+var UiOpError = class extends Error {
+	code;
+	fix;
+	status;
+	constructor(code, message, fix, status) {
+		super(message);
+		this.code = code;
+		this.fix = fix;
+		this.status = status;
+		this.name = "UiOpError";
+	}
+};
+// src/host/web-routes-ops.ts
+async function handleOpsGetRoute(args) {
+	const { sub, url, headOnly, res, services, sendJson } = args;
+	if (sub !== "/proposal" && sub !== "/packs" && sub !== "/compile") return false;
+	if (sub === "/proposal") {
+		if (!services.proposalDetail) {
+			sendJson(res, 503, { error: "ops_unavailable" }, headOnly);
+			return true;
+		}
+		const raw = (url.searchParams.get("proposalId") ?? "").trim();
+		if (!raw || !isValidProposalIdParam(raw)) throw new UiOpError("invalid_proposal_id", "提案 ID 非法", "从提案列表选择条目后重试", 400);
+		sendJson(res, 200, await services.proposalDetail(raw), headOnly);
+		return true;
+	}
+	if (sub === "/packs") {
+		if (!services.packs) {
+			sendJson(res, 503, { error: "packs_unavailable" }, headOnly);
+			return true;
+		}
+		sendJson(res, 200, await services.packs(), headOnly);
+		return true;
+	}
+	if (!services.compileOverview) {
+		sendJson(res, 503, { error: "compile_unavailable" }, headOnly);
+		return true;
+	}
+	const kbRaw = (url.searchParams.get("kb") ?? "").trim();
+	sendJson(res, 200, await services.compileOverview(kbRaw || void 0), headOnly);
+	return true;
+}
+async function handleOpsPostRoute(args) {
+	const { sub, body, res, services, sendJson } = args;
+	if (sub === "/packs") {
+		if (!services.managePack) {
+			sendJson(res, 503, { error: "packs_unavailable" });
+			return true;
+		}
+		sendJson(res, 200, await services.managePack(body));
+		return true;
+	}
+	if (sub === "/compile/preview") {
+		if (!services.compilePreview) {
+			sendJson(res, 503, { error: "compile_unavailable" });
+			return true;
+		}
+		sendJson(res, 200, await services.compilePreview(body));
+		return true;
+	}
+	return false;
+}
 // src/host/web-errors.ts
 /**
 * Web 路由错误码映射：ConsoleError / DomainError 到 HTTP 状态与稳定 error code。
@@ -8967,7 +9379,15 @@ const KNOWN_ERROR_STATUS = {
 	health_unavailable: 503,
 	llm_unavailable: 503,
 	llm_timeout: 504,
-	llm_failed: 502
+	llm_failed: 502,
+	invalid_proposal_id: 400,
+	proposal_not_found: 404,
+	invalid_pack_action: 400,
+	pack_not_found: 404,
+	pack_disabled: 400,
+	ops_unavailable: 503,
+	packs_unavailable: 503,
+	compile_unavailable: 503
 };
 function mapErrorStatus(err) {
 	const code = errorCode(err);
@@ -8990,7 +9410,9 @@ const POST_ROUTES = /* @__PURE__ */ new Set([
 	"/config",
 	"/model",
 	"/feedback",
-	"/kb/study"
+	"/kb/study",
+	"/packs",
+	"/compile/preview"
 ]);
 function createRequestAbort(res) {
 	if (typeof res.on !== "function") return { cleanup: () => void 0 };
@@ -9090,9 +9512,9 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 			}
 			return;
 		}
-		if (POST_ROUTES.has(sub)) {
+		if (POST_ROUTES.has(sub) && !(sub === "/packs" && (method === "GET" || headOnly))) {
 			if (method !== "POST") {
-				sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: sub === "/feedback" ? "GET, HEAD, POST" : "POST" });
+				sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: sub === "/feedback" || sub === "/packs" ? "GET, HEAD, POST" : "POST" });
 				return;
 			}
 			if (header(req, "x-anic-wiki-request").trim() !== "1") {
@@ -9105,6 +9527,13 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 				return;
 			}
 			try {
+				if (await handleOpsPostRoute({
+					sub,
+					body: body.value,
+					res,
+					services,
+					sendJson
+				})) return;
 				if (sub === "/config") {
 					if (!services.updateConfig) {
 						sendJson(res, 503, { error: "settings_unavailable" });
@@ -9150,6 +9579,14 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 			return;
 		}
 		try {
+			if (await handleOpsGetRoute({
+				sub,
+				url,
+				headOnly,
+				res,
+				services,
+				sendJson
+			})) return;
 			if (sub === "/status") {
 				sendJson(res, 200, await services.status(), headOnly);
 				return;
@@ -9304,6 +9741,37 @@ function mountRuntimeUiRoutes(deps) {
 		return;
 	}
 	if (!webServer) return void 0;
+	const services = {
+		status: () => deps.status(),
+		search: async (query, limit, kb, sourceType) => {
+			return (await deps.recall.searchEvidence(query, {
+				topK: Math.min(limit, deps.maxSearchResults()),
+				mode: "auto",
+				...kb ? { kbIds: [kb] } : {},
+				...sourceType ? { sourceTypes: [sourceType] } : {}
+			})).dto;
+		},
+		recall: async (limit) => ({ items: deps.recall.listTraces(Math.max(1, Math.min(limit, 10))) }),
+		proposals: async (limit) => {
+			const all = await deps.proposals.listAll();
+			return {
+				items: await deps.proposals.metadataForUi(limit, all),
+				truncated: all.length > limit,
+				degraded: []
+			};
+		},
+		kb: (kbId, limit, page, docPage) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit, page, docPage),
+		kbPage: (kbId, pageId) => deps.consoleService.getKnowledgeBasePageDetail(kbId, pageId),
+		kbDocument: (kbId, docId, page, limit, chunkId) => deps.consoleService.getKnowledgeBaseDocumentDetail(kbId, docId, page, limit, chunkId),
+		kbStudy: (body, signal) => deps.consoleService.studyKnowledgeBasePage(body, signal),
+		health: (kbId) => deps.consoleService.getHealthOverview(kbId),
+		settings: () => deps.consoleService.readSettingsSnapshot(),
+		updateConfig: (body) => deps.consoleService.updateConfig(body),
+		switchModel: (body) => deps.consoleService.switchModel(body),
+		feedback: (body) => Promise.resolve(deps.consoleService.submitFeedback(body)),
+		listFeedback: (limit) => Promise.resolve(deps.consoleService.listFeedback(limit)),
+		...deps.ops
+	};
 	return mountReadonlyUiRoutes({
 		ctx: deps.ctx,
 		webServer,
@@ -9311,36 +9779,7 @@ function mountRuntimeUiRoutes(deps) {
 		prefix: deps.routePrefix,
 		enabled: deps.enabled,
 		knownKbIds: deps.knownKbIds,
-		services: {
-			status: () => deps.status(),
-			search: async (query, limit, kb, sourceType) => {
-				return (await deps.recall.searchEvidence(query, {
-					topK: Math.min(limit, deps.maxSearchResults()),
-					mode: "auto",
-					...kb ? { kbIds: [kb] } : {},
-					...sourceType ? { sourceTypes: [sourceType] } : {}
-				})).dto;
-			},
-			recall: async (limit) => ({ items: deps.recall.listTraces(Math.max(1, Math.min(limit, 10))) }),
-			proposals: async (limit) => {
-				const all = await deps.proposals.listAll();
-				return {
-					items: await deps.proposals.metadataForUi(limit, all),
-					truncated: all.length > limit,
-					degraded: []
-				};
-			},
-			kb: (kbId, limit, page, docPage) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit, page, docPage),
-			kbPage: (kbId, pageId) => deps.consoleService.getKnowledgeBasePageDetail(kbId, pageId),
-			kbDocument: (kbId, docId, page, limit, chunkId) => deps.consoleService.getKnowledgeBaseDocumentDetail(kbId, docId, page, limit, chunkId),
-			kbStudy: (body, signal) => deps.consoleService.studyKnowledgeBasePage(body, signal),
-			health: (kbId) => deps.consoleService.getHealthOverview(kbId),
-			settings: () => deps.consoleService.readSettingsSnapshot(),
-			updateConfig: (body) => deps.consoleService.updateConfig(body),
-			switchModel: (body) => deps.consoleService.switchModel(body),
-			feedback: (body) => Promise.resolve(deps.consoleService.submitFeedback(body)),
-			listFeedback: (limit) => Promise.resolve(deps.consoleService.listFeedback(limit))
-		}
+		services
 	});
 }
 // src/host/prompt-context.ts
@@ -10383,7 +10822,7 @@ const SESSION_HASH_RE = /^[a-f0-9]{16}$/;
 const STOP_TERMS = new Set("the and for with this that from have how what why can you are was not but use using please help error 如何 怎么 什么 可以 这个 那个 问题 使用 进行 需要 没有 我们 你们 他们 时候 出现 已经 因为 所以 但是 如果 然后 这样 以及 一个 一下 这里 那里 现在 还是 就是 不是 请问".split(" "));
 function cleanText(raw, maxChars) {
 	if (typeof raw !== "string") return "";
-	return truncateSafe(redact(sanitizeUntrusted(raw)).replace(/\s+/g, " ").trim(), maxChars, "…");
+	return truncateSafe(cleanSessionExperienceText(raw, { maxChars }).text.replace(/\s+/g, " ").trim(), maxChars, "…");
 }
 /** 生成匹配词项：ASCII 词（≥3 字符）+ CJK 二元组，过滤常见停用词，限制数量。 */
 function reviewTerms(text) {
@@ -10615,7 +11054,7 @@ function buildReviewCandidates(sessions, options = {}) {
 // src/engines/session-review-proposal.ts
 const MAX_RELATED_PAGES = 3;
 function safeInline(raw, maxChars) {
-	return sanitizeInlineText(raw, maxChars).replace(/^(#{1,6})\s*/, (m) => m.replaceAll("#", "＃")).replace(/\[\[/g, "[ [").replace(/\]\]/g, "] ]");
+	return sanitizeInlineText(cleanSessionExperienceText(raw, { maxChars: maxChars + 16 }).text, maxChars).replace(/^(#{1,6})\s*/, (m) => m.replaceAll("#", "＃")).replace(/\[\[/g, "[ [").replace(/\]\]/g, "] ]");
 }
 function sameApplies(a, b) {
 	return (a?.language ?? "") === (b?.language ?? "") && (a?.versionRange ?? "") === (b?.versionRange ?? "") && (a?.environment ?? "") === (b?.environment ?? "");
@@ -10718,6 +11157,7 @@ function buildSessionReviewProposals(input) {
 		const sources = candidate.evidenceSessionIds.map((id) => `session:${id}`);
 		const problem = safeInline(candidate.problem, 260);
 		const solution = safeInline(candidate.solution, 520);
+		if (!problem || !solution) continue;
 		const title = safeInline(`会话复盘：${problem}`, 72);
 		const body = buildBody({
 			...candidate,
@@ -10941,7 +11381,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.8.0";
+const PLUGIN_VERSION = "0.9.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -11895,6 +12335,208 @@ var ConsoleService = class {
 };
 function createConsoleService(deps) {
 	return new ConsoleService(deps);
+}
+// src/host/ops-service.ts
+const BODY_PREVIEW_CHARS = 12e3;
+const COMPILE_OVERVIEW_DOCS_MAX = 60;
+const COMPILE_RECENT_MAX = 5;
+function clipChars(text, max) {
+	const chars = Array.from(text);
+	if (chars.length <= max) return {
+		text,
+		truncated: false
+	};
+	return {
+		text: `${chars.slice(0, max).join("")}\n…`,
+		truncated: true
+	};
+}
+function safeLabel(raw, max = 120) {
+	return sanitizeInlineText(typeof raw === "string" ? raw : "", max);
+}
+function createOpsServices(deps) {
+	const knownKb = () => {
+		try {
+			const ids = deps.knownKbIds();
+			if (ids.length > 0) return ids;
+		} catch {}
+		return [
+			"general",
+			"project",
+			"experience"
+		];
+	};
+	const resolveKb = (raw) => {
+		if (raw === void 0 || raw.trim() === "") return normalizeKnowledgeBaseId(deps.defaultKbId()) ?? "general";
+		const normalized = normalizeKnowledgeBaseId(raw);
+		if (!normalized || !knownKb().includes(normalized)) throw new UiOpError("unknown_kb", "知识库不存在", "从知识库列表选择有效知识库", 400);
+		return normalized;
+	};
+	const projectProposal = async (rec) => {
+		const nowMs = deps.now().getTime();
+		const expiresMs = Date.parse(rec.expiresAt);
+		const pending = rec.status === "pending";
+		const expired = rec.status === "expired" || pending && Number.isFinite(expiresMs) && expiresMs <= nowMs;
+		const daysRemaining = pending && Number.isFinite(expiresMs) ? Math.max(0, Math.ceil((expiresMs - nowMs) / 864e5)) : 0;
+		const body = clipChars(cleanKnowledgeText(rec.patch.body).text, BODY_PREVIEW_CHARS);
+		let targetPageExists = false;
+		try {
+			targetPageExists = deps.pageExists ? await deps.pageExists(rec.targetPageId) : Boolean(await deps.wiki.getPage(rec.targetPageId));
+		} catch {
+			targetPageExists = false;
+		}
+		const patch = rec.patch;
+		const kbId = rec.kbId ?? patch.kbId;
+		return {
+			proposalId: rec.proposalId,
+			kind: rec.kind,
+			status: rec.status,
+			origin: rec.origin,
+			targetPageId: rec.targetPageId,
+			...kbId ? { kbId } : {},
+			summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(rec.summary).text).replace(/\s+/g, " "), 300, "…"),
+			createdAt: rec.createdAt,
+			expiresAt: rec.expiresAt,
+			expired,
+			daysRemaining,
+			baseSha256: rec.baseSha256,
+			sources: rec.sources.slice(0, 20).map((s) => s.slice(0, 160)),
+			targetPageExists,
+			patch: {
+				operation: patch.operation,
+				title: truncateSafe(sanitizeUntrusted(patch.title), 160, "…"),
+				type: patch.type,
+				summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(patch.summary).text), 300, "…"),
+				bodyPreview: body.text,
+				bodyTruncated: body.truncated,
+				tags: patch.tags.slice(0, 20).map((t) => t.slice(0, 80)),
+				aliases: patch.aliases.slice(0, 20).map((a) => a.slice(0, 80)),
+				sources: patch.sources.slice(0, 20).map((s) => s.slice(0, 160)),
+				...kbId ? { kbId } : {},
+				...patch.validFrom ? { validFrom: patch.validFrom.slice(0, 64) } : {},
+				...patch.validUntil ? { validUntil: patch.validUntil.slice(0, 64) } : {},
+				...patch.supersededBy ? { supersededBy: patch.supersededBy.slice(0, 64) } : {}
+			},
+			degraded: deps.degraded()
+		};
+	};
+	const compilePreview = async (input) => {
+		const kbId = resolveKb(input.kb);
+		let result;
+		if (input.docId) {
+			const doc = await deps.index.getDocument(input.docId);
+			if (!doc || (doc.kbId ?? "general") !== kbId) throw new UiOpError("document_not_found", "证据文档不存在或不属于目标知识库", "刷新文档列表后重试", 404);
+			let chunkIds = input.chunkIds;
+			if (!chunkIds || chunkIds.length === 0) {
+				chunkIds = (await deps.index.listChunks(input.docId)).slice(0, 12).map((chunk) => chunk.chunkId);
+				if (chunkIds.length === 0) throw new UiOpError("chunk_not_found", "证据文档没有可用片段", "重新导入文档后再试", 404);
+			}
+			result = await deps.compiler.compileFromChunks({
+				docId: input.docId,
+				chunkIds,
+				wikiIndex: deps.index,
+				kbId,
+				preview: true,
+				...input.summary ? { summary: input.summary } : {},
+				...input.title ? { title: input.title } : {},
+				...input.type ? { type: input.type } : {},
+				...input.tags ? { tags: input.tags } : {},
+				...input.aliases ? { aliases: input.aliases } : {},
+				...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}
+			});
+		} else result = await deps.compiler.compile({
+			...input.summary ? { summary: input.summary } : {},
+			kbId,
+			preview: true,
+			...input.title ? { title: input.title } : {},
+			...input.type ? { type: input.type } : {},
+			...input.tags ? { tags: input.tags } : {},
+			...input.aliases ? { aliases: input.aliases } : {},
+			...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}
+		});
+		const rec = result.proposal;
+		let draft = null;
+		if (rec) {
+			const body = clipChars(cleanKnowledgeText(rec.patch.body).text, BODY_PREVIEW_CHARS);
+			draft = {
+				pageId: rec.targetPageId,
+				title: safeLabel(rec.patch.title, 120),
+				type: rec.patch.type,
+				summary: truncateSafe(sanitizeUntrusted(rec.patch.summary), 300, "…"),
+				bodyPreview: body.text,
+				bodyTruncated: body.truncated,
+				tags: rec.patch.tags.slice(0, 20),
+				aliases: rec.patch.aliases.slice(0, 20),
+				relatedPageIds: (result.relatedPageIds ?? []).slice(0, 10),
+				sources: rec.patch.sources.slice(0, 20)
+			};
+		}
+		return {
+			ok: result.ok,
+			draft,
+			errors: result.validation.errors.map((e) => ({
+				errorType: e.errorType,
+				pageId: e.pageId,
+				detail: truncateSafe(sanitizeUntrusted(String(e.detail ?? "")), 240, "…")
+			})),
+			degraded: [...result.degraded ? ["preview_degraded"] : [], ...deps.degraded()]
+		};
+	};
+	return {
+		async proposalDetail(proposalId) {
+			const id = proposalId.trim();
+			if (!PROPOSAL_ID_RE.test(id)) throw new UiOpError("invalid_proposal_id", "提案 ID 非法", "从提案列表选择条目后重试", 400);
+			const rec = await deps.proposals.get(id);
+			if (!rec) throw new UiOpError("proposal_not_found", "提案不存在或已过期清理", "刷新提案列表", 404);
+			return projectProposal(rec);
+		},
+		packs: () => deps.storage.packsSnapshot(),
+		async managePack(body) {
+			const parsed = validatePackActionRequest(body);
+			if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_pack_action", "知识包操作参数无效", "传入 action(enable/disable/reimport) 与合法 packId", 400);
+			return deps.storage.managePack(parsed.value.action, parsed.value.packId);
+		},
+		async compileOverview(kbRaw) {
+			const kbId = resolveKb(kbRaw);
+			const docs = (await deps.index.listDocuments()).filter((doc) => (doc.kbId ?? "general") === kbId).map((doc) => ({
+				docId: doc.docId,
+				title: safeLabel(doc.sourceMeta?.pageTitle, 120) || safeLabel(doc.sourceName, 120) || doc.docId,
+				kbId,
+				sourceType: doc.sourceType ?? "file",
+				chunkCount: doc.chunkCount
+			})).sort((a, b) => a.title < b.title ? -1 : a.title > b.title ? 1 : a.docId < b.docId ? -1 : 1);
+			const recentProposals = (await deps.proposals.listAll()).filter((p) => p.origin === "compile" && (p.kbId ?? p.patch.kbId ?? "general") === kbId).sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0).slice(0, COMPILE_RECENT_MAX).map((p) => ({
+				proposalId: p.proposalId,
+				targetPageId: p.targetPageId,
+				status: p.status,
+				summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(p.summary).text), 160, "…"),
+				createdAt: p.createdAt
+			}));
+			return {
+				kbId,
+				llmEnabled: Boolean(deps.llmEnabled()),
+				documents: docs.slice(0, COMPILE_OVERVIEW_DOCS_MAX),
+				truncated: docs.length > COMPILE_OVERVIEW_DOCS_MAX,
+				recentProposals,
+				errorBookOpen: deps.errorBook.openCount(),
+				degraded: deps.degraded()
+			};
+		},
+		async compilePreview(body) {
+			const parsed = validateCompilePreviewRequest(body);
+			if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_body", "编译预览请求无效", "提供 docId/summary 至少一项并检查字段长度与类型", 400);
+			return compilePreview(parsed.value);
+		}
+	};
+}
+function createRuntimeOps(input) {
+	const { kbDescriptors, cfg, ...rest } = input;
+	return createOpsServices({
+		...rest,
+		knownKbIds: () => kbDescriptors().map((kb) => kb.id),
+		defaultKbId: () => cfg.knowledgeBases.defaultWrite,
+		llmEnabled: () => cfg.compilation.llm.enabled
+	});
 }
 // src/engines/health.ts
 const MAX_CONFLICT_PAIRS = 10;
@@ -13973,6 +14615,123 @@ async function buildStorageHealth(input) {
 		...repo ? { repo } : {}
 	});
 }
+// src/host/storage-live-config.ts
+/** 规范化实时存储配置；getter 缺失或抛错时沿用 fallback。 */
+function resolveLiveStorage(getLive, fallback) {
+	if (!getLive) return fallback;
+	try {
+		return normalizeStorageConfig(getLive(), []);
+	} catch {
+		return fallback;
+	}
+}
+/**
+* 对比启动时请求的配置与当前期望配置，返回需重载后生效的结构性字段路径。
+* 仅返回影响布局/初始化/知识包导入的字段；远端 URL/同步时机/重试/提交策略可热生效，不在此列。
+*/
+function diffStorageRestartFields(bootRequested, live) {
+	const fields = [];
+	if (bootRequested.mode !== live.mode) fields.push("storage.mode");
+	if (bootRequested.snapshotPolicy !== live.snapshotPolicy) fields.push("storage.snapshotPolicy");
+	if ((bootRequested.dataRoot ?? "") !== (live.dataRoot ?? "")) fields.push("storage.dataRoot");
+	if ((bootRequested.derivedDir ?? "") !== (live.derivedDir ?? "")) fields.push("storage.derivedDir");
+	if (bootRequested.mode === "git" || live.mode === "git") {
+		if ((bootRequested.git.localDir ?? "") !== (live.git.localDir ?? "")) fields.push("storage.git.localDir");
+		if (bootRequested.git.branch !== live.git.branch) fields.push("storage.git.branch");
+		if (bootRequested.git.autoInit !== live.git.autoInit) fields.push("storage.git.autoInit");
+	}
+	if (canonicalJson(bootRequested.packs) !== canonicalJson(live.packs)) fields.push("storage.packs");
+	return fields;
+}
+// src/host/storage-runtime-support.ts
+/**
+* 存储运行期纯辅助：非法布局 fallback 配置与默认 DSH 主目录解析。
+* 边界：无副作用；不访问文件系统；供 storage-runtime 与测试复用。
+*/
+function fallbackLocal(env, cwd, storage, keepDataRoot) {
+	return {
+		...DEFAULT_STORAGE_CONFIG,
+		...keepDataRoot && storage.dataRoot ? { dataRoot: storage.dataRoot } : {},
+		snapshotPolicy: storage.snapshotPolicy,
+		packs: storage.packs
+	};
+}
+function defaultDshHome(env) {
+	return env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
+}
+// src/host/pack-git.ts
+/**
+* git 知识包来源物化：把配置的公开 GitHub 仓库克隆到 derived/cache/packs/<id> 并复用本地缓存。
+* 职责：URL/版本校验、原子换入、离线复用上次缓存的包目录。
+* 边界：仅允许公开 GitHub https 仓库；不存凭据；不执行 hooks；不删除用户本地目录（仅缓存目录内替换）。
+* 失败模式：URL 非法抛 AW_PACK_SOURCE_DENIED；克隆失败抛 AW_DEGRADED，保留旧缓存。
+* 质量属性：FR-42、SEC-02、REL-05。
+*/
+function safeVersion(version) {
+	if (!version) return void 0;
+	if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(version)) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 版本/tag 非法", "使用字母数字、点、下划线和斜杠，且不以连字符开头");
+	if (version.includes("..") || version.startsWith("-") || version.endsWith("/")) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 版本/tag 非法", "检查 storage.packs[].version");
+	return version;
+}
+function createGitPackMaterializer(options) {
+	const packsCache = path.join(options.cacheDir, "packs");
+	return async (pack) => {
+		if (pack.source !== "git") throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包来源不是 git", "检查 storage.packs[].source");
+		const repo = normalizeGitHubRepoUrl(pack.ref, false);
+		if (!repo) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 仓库只允许 https://github.com/<owner>/<repo>.git", "改用公开 GitHub 仓库地址，或使用 local-dir / release-asset 来源");
+		const version = safeVersion(pack.version);
+		await options.guard.ensureDir(packsCache);
+		const dest = path.join(packsCache, pack.id);
+		const markerPath = `${dest}.source.json`;
+		const desired = canonicalJson({
+			repo,
+			version: version ?? ""
+		});
+		try {
+			const existingMarker = await options.guard.readTextIfExists(markerPath, { maxBytes: 4096 });
+			if (existingMarker !== void 0 && existingMarker.trim() === desired) {
+				if (await promises.lstat(path.join(dest, "pack.json")).then((st) => st.isFile()).catch(() => false)) return dest;
+			}
+		} catch {}
+		const tmp = path.join(packsCache, `.tmp-${pack.id}-${process.pid}-${Date.now().toString(36)}`);
+		const args = [
+			"clone",
+			"--depth",
+			"1"
+		];
+		if (version) args.push("--branch", version, "--single-branch");
+		args.push("--", repo, tmp);
+		const res = await runGit(args, {
+			cwd: packsCache,
+			timeoutMs: 6e4
+		});
+		if (!res.ok) {
+			await promises.rm(tmp, {
+				recursive: true,
+				force: true
+			}).catch(() => void 0);
+			throw new DomainError("AW_DEGRADED", `知识包 git 克隆失败：${res.unavailable ? "git 不可用" : redactGitError(res.stderr || res.stdout)}`, "检查网络、公开仓库地址与版本；已有缓存包会继续使用");
+		}
+		try {
+			await promises.lstat(path.join(tmp, "pack.json"));
+			await assertNoSymlinkAncestors(dest);
+			await promises.rm(dest, {
+				recursive: true,
+				force: true
+			}).catch(() => void 0);
+			await promises.rename(tmp, dest);
+			await options.guard.atomicWrite(markerPath, `${desired}\n`, { maxBytes: 4096 });
+			return dest;
+		} catch (err) {
+			await promises.rm(tmp, {
+				recursive: true,
+				force: true
+			}).catch(() => void 0);
+			options.warn?.(`anic-wiki: 知识包 git 缓存写入失败：${err instanceof Error ? err.message : String(err)}`);
+			throw new DomainError("AW_DEGRADED", "知识包 git 缓存更新失败", "检查 derived/cache 权限后重试，或稍后使用已有缓存");
+		}
+	};
+}
 // src/knowledge/pack-manifest.ts
 const PACK_ID_RE = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
@@ -14455,106 +15214,336 @@ async function importKnowledgePacks(packs, deps) {
 		failed
 	};
 }
-// src/host/pack-git.ts
+// src/host/pack-admin.ts
 /**
-* git 知识包来源物化：把配置的公开 GitHub 仓库克隆到 derived/cache/packs/<id> 并复用本地缓存。
-* 职责：URL/版本校验、原子换入、离线复用上次缓存的包目录。
-* 边界：仅允许公开 GitHub https 仓库；不存凭据；不执行 hooks；不删除用户本地目录（仅缓存目录内替换）。
-* 失败模式：URL 非法抛 AW_PACK_SOURCE_DENIED；克隆失败抛 AW_DEGRADED，保留旧缓存。
-* 质量属性：FR-42、SEC-02、REL-05。
+* 知识包管理持久化（受控写）：运行期启用/停用覆盖状态与审计事件（JSON 原子写，大小与条数上限）。
+* 职责：读写 packs.state.json / packs.audit.json；与 host 配置 storage.packs 基线对齐（配置变更优先）。
+* 边界：只读写数据根下的两个状态文件；不修改宿主配置文件、不删除知识包源、不写 Vault。
+* 失败模式：状态/审计文件损坏或超限时按空状态降级，不抛异常；写入走 FileGuard 原子写。
+* 质量属性：FR-59、SEC-02、SEC-03、REL-05、OBS-02。
 */
-function safeVersion(version) {
-	if (!version) return void 0;
-	if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(version)) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 版本/tag 非法", "使用字母数字、点、下划线和斜杠，且不以连字符开头");
-	if (version.includes("..") || version.startsWith("-") || version.endsWith("/")) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 版本/tag 非法", "检查 storage.packs[].version");
-	return version;
-}
-function createGitPackMaterializer(options) {
-	const packsCache = path.join(options.cacheDir, "packs");
-	return async (pack) => {
-		if (pack.source !== "git") throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包来源不是 git", "检查 storage.packs[].source");
-		const repo = normalizeGitHubRepoUrl(pack.ref, false);
-		if (!repo) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包 git 仓库只允许 https://github.com/<owner>/<repo>.git", "改用公开 GitHub 仓库地址，或使用 local-dir / release-asset 来源");
-		const version = safeVersion(pack.version);
-		await options.guard.ensureDir(packsCache);
-		const dest = path.join(packsCache, pack.id);
-		const markerPath = `${dest}.source.json`;
-		const desired = canonicalJson({
-			repo,
-			version: version ?? ""
-		});
-		try {
-			const existingMarker = await options.guard.readTextIfExists(markerPath, { maxBytes: 4096 });
-			if (existingMarker !== void 0 && existingMarker.trim() === desired) {
-				if (await promises.lstat(path.join(dest, "pack.json")).then((st) => st.isFile()).catch(() => false)) return dest;
-			}
-		} catch {}
-		const tmp = path.join(packsCache, `.tmp-${pack.id}-${process.pid}-${Date.now().toString(36)}`);
-		const args = [
-			"clone",
-			"--depth",
-			"1"
-		];
-		if (version) args.push("--branch", version, "--single-branch");
-		args.push("--", repo, tmp);
-		const res = await runGit(args, {
-			cwd: packsCache,
-			timeoutMs: 6e4
-		});
-		if (!res.ok) {
-			await promises.rm(tmp, {
-				recursive: true,
-				force: true
-			}).catch(() => void 0);
-			throw new DomainError("AW_DEGRADED", `知识包 git 克隆失败：${res.unavailable ? "git 不可用" : redactGitError(res.stderr || res.stdout)}`, "检查网络、公开仓库地址与版本；已有缓存包会继续使用");
-		}
-		try {
-			await promises.lstat(path.join(tmp, "pack.json"));
-			await assertNoSymlinkAncestors(dest);
-			await promises.rm(dest, {
-				recursive: true,
-				force: true
-			}).catch(() => void 0);
-			await promises.rename(tmp, dest);
-			await options.guard.atomicWrite(markerPath, `${desired}\n`, { maxBytes: 4096 });
-			return dest;
-		} catch (err) {
-			await promises.rm(tmp, {
-				recursive: true,
-				force: true
-			}).catch(() => void 0);
-			options.warn?.(`anic-wiki: 知识包 git 缓存写入失败：${err instanceof Error ? err.message : String(err)}`);
-			throw new DomainError("AW_DEGRADED", "知识包 git 缓存更新失败", "检查 derived/cache 权限后重试，或稍后使用已有缓存");
-		}
+const STATE_MAX_BYTES = 32768;
+const AUDIT_MAX_BYTES = 65536;
+function packAdminFiles(packsLockFile) {
+	const dir = path.dirname(packsLockFile);
+	return {
+		stateFile: path.join(dir, "packs.state.json"),
+		auditFile: path.join(dir, "packs.audit.json")
 	};
 }
-// src/host/storage-live-config.ts
-/** 规范化实时存储配置；getter 缺失或抛错时沿用 fallback。 */
-function resolveLiveStorage(getLive, fallback) {
-	if (!getLive) return fallback;
+function isRecord(v) {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function parseState(text) {
+	if (!text) return {};
 	try {
-		return normalizeStorageConfig(getLive(), []);
+		const raw = JSON.parse(text);
+		if (!isRecord(raw) || raw.schemaVersion !== 1 || !isRecord(raw.overrides)) return {};
+		const out = {};
+		for (const [id, value] of Object.entries(raw.overrides)) {
+			if (!PACK_ID_RE$1.test(id) || !isRecord(value)) continue;
+			if (typeof value.enabled !== "boolean" || typeof value.baseEnabled !== "boolean") continue;
+			const updatedAt = typeof value.updatedAt === "string" ? value.updatedAt : "";
+			if (!updatedAt) continue;
+			out[id] = {
+				enabled: value.enabled,
+				baseEnabled: value.baseEnabled,
+				updatedAt
+			};
+		}
+		return out;
 	} catch {
-		return fallback;
+		return {};
 	}
 }
-/**
-* 对比启动时请求的配置与当前期望配置，返回需重载后生效的结构性字段路径。
-* 仅返回影响布局/初始化/知识包导入的字段；远端 URL/同步时机/重试/提交策略可热生效，不在此列。
-*/
-function diffStorageRestartFields(bootRequested, live) {
-	const fields = [];
-	if (bootRequested.mode !== live.mode) fields.push("storage.mode");
-	if (bootRequested.snapshotPolicy !== live.snapshotPolicy) fields.push("storage.snapshotPolicy");
-	if ((bootRequested.dataRoot ?? "") !== (live.dataRoot ?? "")) fields.push("storage.dataRoot");
-	if ((bootRequested.derivedDir ?? "") !== (live.derivedDir ?? "")) fields.push("storage.derivedDir");
-	if (bootRequested.mode === "git" || live.mode === "git") {
-		if ((bootRequested.git.localDir ?? "") !== (live.git.localDir ?? "")) fields.push("storage.git.localDir");
-		if (bootRequested.git.branch !== live.git.branch) fields.push("storage.git.branch");
-		if (bootRequested.git.autoInit !== live.git.autoInit) fields.push("storage.git.autoInit");
+async function readState(guard, lockFile) {
+	const { stateFile } = packAdminFiles(lockFile);
+	try {
+		return parseState(await guard.readTextIfExists(stateFile, { maxBytes: STATE_MAX_BYTES }));
+	} catch {
+		return {};
 	}
-	if (canonicalJson(bootRequested.packs) !== canonicalJson(live.packs)) fields.push("storage.packs");
-	return fields;
+}
+async function writeState(guard, lockFile, overrides) {
+	const { stateFile } = packAdminFiles(lockFile);
+	const sorted = {};
+	for (const key of Object.keys(overrides).sort()) {
+		const value = overrides[key];
+		if (value) sorted[key] = value;
+	}
+	const payload = {
+		schemaVersion: 1,
+		overrides: sorted
+	};
+	await guard.atomicWrite(stateFile, `${JSON.stringify(payload, null, 2)}\n`, { maxBytes: STATE_MAX_BYTES });
+}
+/**
+* 读取生效覆盖：仅保留仍存在于配置、且记录的 baseEnabled 与当前配置一致的条目
+* （宿主配置被用户修改后以配置为准，自动忽略陈旧覆盖）。
+*/
+async function loadPackOverrides(guard, lockFile, configPacks) {
+	const stored = await readState(guard, lockFile);
+	const configById = new Map(configPacks.map((p) => [p.id, p]));
+	const out = /* @__PURE__ */ new Map();
+	for (const [id, rec] of Object.entries(stored)) {
+		const cfg = configById.get(id);
+		if (!cfg || cfg.enabled !== rec.baseEnabled) continue;
+		out.set(id, rec.enabled);
+	}
+	return out;
+}
+/** 写入单个知识包的启用覆盖；与配置基线一致时删除覆盖（回到配置默认），返回最新生效覆盖表。 */
+async function savePackOverride(guard, lockFile, configPacks, packId, enabled, nowIso) {
+	const cfg = configPacks.find((p) => p.id === packId);
+	if (!cfg) throw new Error("pack_not_found");
+	const stored = await readState(guard, lockFile);
+	const configIds = new Set(configPacks.map((p) => p.id));
+	for (const id of Object.keys(stored)) if (!configIds.has(id)) delete stored[id];
+	if (enabled === cfg.enabled) delete stored[packId];
+	else stored[packId] = {
+		enabled,
+		baseEnabled: cfg.enabled,
+		updatedAt: nowIso
+	};
+	await writeState(guard, lockFile, stored);
+	return loadPackOverrides(guard, lockFile, configPacks);
+}
+function parseAudit(text) {
+	if (!text) return [];
+	try {
+		const raw = JSON.parse(text);
+		if (!Array.isArray(raw)) return [];
+		const out = [];
+		for (const item of raw.slice(-100)) {
+			if (!isRecord(item)) continue;
+			const { ts, action, packId, ok, detail } = item;
+			if (typeof ts !== "string" || typeof packId !== "string" || typeof ok !== "boolean") continue;
+			if (action !== "enable" && action !== "disable" && action !== "reimport") continue;
+			if (detail !== void 0 && typeof detail !== "string") continue;
+			out.push({
+				ts,
+				action,
+				packId,
+				ok,
+				...detail ? { detail: detail.slice(0, 160) } : {}
+			});
+		}
+		return out;
+	} catch {
+		return [];
+	}
+}
+async function readPackAudit(guard, lockFile) {
+	const { auditFile } = packAdminFiles(lockFile);
+	try {
+		return parseAudit(await guard.readTextIfExists(auditFile, { maxBytes: AUDIT_MAX_BYTES })).slice(-20).reverse();
+	} catch {
+		return [];
+	}
+}
+async function appendPackAudit(guard, lockFile, entry) {
+	const { auditFile } = packAdminFiles(lockFile);
+	let existing = [];
+	try {
+		existing = parseAudit(await guard.readTextIfExists(auditFile, { maxBytes: AUDIT_MAX_BYTES }));
+	} catch {
+		existing = [];
+	}
+	const next = [...existing, entry].slice(-100);
+	try {
+		await guard.atomicWrite(auditFile, `${JSON.stringify(next, null, 2)}\n`, { maxBytes: AUDIT_MAX_BYTES });
+	} catch {}
+	return next.slice(-20).reverse();
+}
+/** 从 packs.lock.json 读取已导入包版本（停用包仍可展示最近导入版本）。 */
+async function readPackLockVersions(guard, lockFile) {
+	const out = /* @__PURE__ */ new Map();
+	try {
+		const text = await guard.readTextIfExists(lockFile, { maxBytes: 65536 });
+		if (!text) return out;
+		const raw = JSON.parse(text);
+		const packs = isRecord(raw) && Array.isArray(raw.packs) ? raw.packs : [];
+		for (const item of packs) {
+			if (!isRecord(item)) continue;
+			if (typeof item.id === "string" && typeof item.version === "string") out.set(item.id, item.version);
+		}
+	} catch {}
+	return out;
+}
+/** 构造知识包列表项：禁用优先标 disabled；启用但尚无导入状态标 pending。 */
+function buildPackInfo(cfg, status, effectiveEnabled, lockVersion) {
+	const enabled = effectiveEnabled;
+	const overridden = enabled !== cfg.enabled;
+	const version = status?.version ?? lockVersion;
+	if (!enabled) return {
+		id: cfg.id,
+		...version ? { version } : {},
+		source: cfg.source,
+		configuredEnabled: cfg.enabled,
+		enabled: false,
+		overridden,
+		status: "disabled",
+		entries: 0,
+		imported: 0,
+		replaced: 0,
+		unchanged: 0,
+		failed: 0,
+		reason: "disabled"
+	};
+	if (!status) return {
+		id: cfg.id,
+		...version ? { version } : {},
+		source: cfg.source,
+		configuredEnabled: cfg.enabled,
+		enabled: true,
+		overridden,
+		status: "pending",
+		entries: 0,
+		imported: 0,
+		replaced: 0,
+		unchanged: 0,
+		failed: 0
+	};
+	return {
+		id: cfg.id,
+		...version ? { version } : {},
+		source: cfg.source,
+		configuredEnabled: cfg.enabled,
+		enabled: true,
+		overridden,
+		status: status.ok ? "ok" : "failed",
+		entries: status.entries,
+		imported: status.imported,
+		replaced: status.replaced,
+		unchanged: status.unchanged,
+		failed: status.failed,
+		...status.reason ? { reason: status.reason } : {}
+	};
+}
+// src/host/storage-pack-manager.ts
+function createStoragePackManager(deps) {
+	const { guard, cwd, packsLockFile, cacheDir, now, warn, setDynamic, getDynamic } = deps;
+	let lastPacks = [];
+	let packOverrides = /* @__PURE__ */ new Map();
+	let overridesLoaded = false;
+	let chain = Promise.resolve();
+	const ensureOverrides = async () => {
+		if (overridesLoaded) return;
+		try {
+			packOverrides = await loadPackOverrides(guard, packsLockFile, deps.getPacks());
+		} catch {
+			packOverrides = /* @__PURE__ */ new Map();
+		}
+		overridesLoaded = true;
+	};
+	const isEnabled = (pack) => packOverrides.get(pack.id) ?? pack.enabled;
+	const importPacks = async () => {
+		const importer = deps.getImporter();
+		if (!importer) throw new DomainError("AW_DEGRADED", "导入服务尚未初始化", "稍后重试");
+		await ensureOverrides();
+		const enabled = deps.getPacks().filter((pack) => isEnabled(pack));
+		if (enabled.length === 0) {
+			lastPacks = [];
+			setDynamic("knowledge_pack", false);
+			return {
+				packs: [],
+				imported: 0,
+				replaced: 0,
+				unchanged: 0,
+				failed: 0
+			};
+		}
+		const summary = await importKnowledgePacks(enabled, {
+			importer,
+			guard,
+			cwd,
+			packsLockFile,
+			now,
+			warn,
+			materializeGitPack: createGitPackMaterializer({
+				cacheDir,
+				guard,
+				warn
+			})
+		});
+		lastPacks = summary.packs;
+		setDynamic("knowledge_pack", summary.failed > 0);
+		return summary;
+	};
+	const snapshot = async () => {
+		await ensureOverrides();
+		const lockVersions = await readPackLockVersions(guard, packsLockFile);
+		const statusById = new Map(lastPacks.map((pack) => [pack.id, pack]));
+		return {
+			packs: deps.getPacks().map((cfg) => buildPackInfo(cfg, statusById.get(cfg.id), isEnabled(cfg), lockVersions.get(cfg.id))),
+			audit: await readPackAudit(guard, packsLockFile),
+			degraded: getDynamic()
+		};
+	};
+	const removePackDocuments = async (packId) => {
+		const index = deps.getIndex();
+		if (!index?.deleteDocument) return 0;
+		let removed = 0;
+		for (const doc of await index.listDocuments()) {
+			if (doc.sourceType !== "pack") continue;
+			const meta = doc.sourceMeta;
+			if (!meta || meta.packId !== packId) continue;
+			if (await index.deleteDocument(doc.docId)) removed += 1;
+		}
+		return removed;
+	};
+	const manageNow = async (action, packId) => {
+		await ensureOverrides();
+		const ts = now().toISOString();
+		try {
+			const cfg = deps.getPacks().find((pack) => pack.id === packId);
+			if (!cfg) throw new UiOpError("pack_not_found", "知识包未在 storage.packs 中配置", "刷新列表或检查宿主配置", 404);
+			let detail;
+			if (action === "disable") {
+				packOverrides = await savePackOverride(guard, packsLockFile, deps.getPacks(), packId, false, ts);
+				const removed = await removePackDocuments(packId);
+				lastPacks = lastPacks.filter((pack) => pack.id !== packId);
+				setDynamic("knowledge_pack", lastPacks.some((pack) => !pack.ok));
+				detail = `已停用并从索引移除 ${removed} 篇文档`;
+			} else {
+				if (action === "reimport" && !isEnabled(cfg)) throw new UiOpError("pack_disabled", "知识包已停用，无法重新导入", "先启用该知识包", 400);
+				if (action === "enable") packOverrides = await savePackOverride(guard, packsLockFile, deps.getPacks(), packId, true, ts);
+				await importPacks();
+				const st = lastPacks.find((pack) => pack.id === packId);
+				detail = `导入 ${st?.imported ?? 0}，替换 ${st?.replaced ?? 0}，未变 ${st?.unchanged ?? 0}，失败 ${st?.failed ?? 0}`;
+			}
+			await appendPackAudit(guard, packsLockFile, {
+				ts,
+				action,
+				packId,
+				ok: true,
+				detail
+			});
+		} catch (err) {
+			const detail = err instanceof UiOpError ? err.code : asDomainError(err).code;
+			await appendPackAudit(guard, packsLockFile, {
+				ts,
+				action,
+				packId,
+				ok: false,
+				detail
+			});
+			throw err;
+		}
+		return snapshot();
+	};
+	const manage = (action, packId) => {
+		const run = () => manageNow(action, packId);
+		const next = chain.then(run, run);
+		chain = next.catch(() => void 0);
+		return next;
+	};
+	return {
+		importPacks,
+		snapshot,
+		manage,
+		lastPacks: () => lastPacks
+	};
 }
 // src/host/storage-runtime.ts
 /**
@@ -14564,17 +15553,6 @@ function diffStorageRestartFields(bootRequested, live) {
 * 失败模式：布局非法回退本地；git 不可用/版本过新回退本地并标 degraded；单包/同步失败仅记录状态。
 * 质量属性：FR-42..FR-46、REL-05、SEC-02、COMPAT-02、OBS-02。
 */
-function fallbackLocal(env, cwd, storage, keepDataRoot) {
-	return {
-		...DEFAULT_STORAGE_CONFIG,
-		...keepDataRoot && storage.dataRoot ? { dataRoot: storage.dataRoot } : {},
-		snapshotPolicy: storage.snapshotPolicy,
-		packs: storage.packs
-	};
-}
-function defaultDshHome(env) {
-	return env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
-}
 async function createStorageRuntime(options) {
 	const { env, cwd, degraded, now, emit } = options;
 	const requestedStorage = options.storage;
@@ -14652,7 +15630,6 @@ async function createStorageRuntime(options) {
 	const dynamic = /* @__PURE__ */ new Set();
 	let importer;
 	let index;
-	let lastPacks = [];
 	let disposed = false;
 	let runningSync = null;
 	const snapshotPolicy = paths.snapshotPolicy;
@@ -14661,6 +15638,19 @@ async function createStorageRuntime(options) {
 		if (on) dynamic.add(key);
 		else dynamic.delete(key);
 	};
+	const packManager = createStoragePackManager({
+		guard,
+		cwd,
+		packsLockFile: paths.packsLockFile,
+		cacheDir: paths.cacheDir,
+		getPacks: () => activeConfig.packs,
+		getImporter: () => importer,
+		getIndex: () => index,
+		now,
+		warn,
+		setDynamic,
+		getDynamic: () => Array.from(dynamic)
+	});
 	let liveConfig = requestedStorage;
 	const refreshLive = () => {
 		liveConfig = resolveLiveStorage(options.getLiveStorage, liveConfig);
@@ -14707,36 +15697,6 @@ async function createStorageRuntime(options) {
 			runningSync = null;
 		}
 	};
-	const importPacks = async () => {
-		if (!importer) throw new DomainError("AW_DEGRADED", "导入服务尚未初始化", "稍后重试");
-		if (activeConfig.packs.length === 0) {
-			lastPacks = [];
-			setDynamic("knowledge_pack", false);
-			return {
-				packs: [],
-				imported: 0,
-				replaced: 0,
-				unchanged: 0,
-				failed: 0
-			};
-		}
-		const summary = await importKnowledgePacks(activeConfig.packs, {
-			importer,
-			guard,
-			cwd,
-			packsLockFile: paths.packsLockFile,
-			now,
-			warn,
-			materializeGitPack: createGitPackMaterializer({
-				cacheDir: paths.cacheDir,
-				guard,
-				warn
-			})
-		});
-		lastPacks = summary.packs;
-		setDynamic("knowledge_pack", summary.failed > 0);
-		return summary;
-	};
 	const rebuild = async () => {
 		if (!importer || !index) throw new DomainError("AW_DEGRADED", "导入服务/索引尚未初始化", "稍后重试");
 		const stats = await rebuildIndexFromSnapshots({
@@ -14766,7 +15726,7 @@ async function createStorageRuntime(options) {
 				warn(`anic-wiki: 快照重建检查失败：${asDomainError(err).message}`);
 			}
 			try {
-				await importPacks();
+				await packManager.importPacks();
 			} catch (err) {
 				setDynamic("knowledge_pack", true);
 				warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
@@ -14774,7 +15734,9 @@ async function createStorageRuntime(options) {
 			const live = refreshLive();
 			if (git && live.git.remote.enabled && live.git.remote.syncMode === "onStartup") sync().catch(() => void 0);
 		},
-		importPacks,
+		importPacks: () => packManager.importPacks(),
+		packsSnapshot: () => packManager.snapshot(),
+		managePack: (action, packId) => packManager.manage(action, packId),
 		rebuild,
 		async commit(message) {
 			if (!git) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "当前不是 git 存储模式", "启用 storage.mode=git 并重载插件后再提交");
@@ -14812,7 +15774,8 @@ async function createStorageRuntime(options) {
 			return {
 				mode: paths.mode === "git" && git ? "git" : "local",
 				snapshotPolicy,
-				packs: lastPacks.map((pack) => ({ ...pack })),
+				packs: packManager.lastPacks().map((pack) => ({ ...pack })),
+				configuredPacks: live.packs.length,
 				remote,
 				...gitStatus ? { git: {
 					initialized: gitStatus.initialized,
@@ -14851,7 +15814,7 @@ async function createStorageRuntime(options) {
 				guard,
 				mode: paths.mode === "git" && git ? "git" : "local",
 				snapshotPolicy,
-				packs: lastPacks,
+				packs: packManager.lastPacks(),
 				...gitStatus ? { gitStatus } : {}
 			});
 		},
@@ -15828,7 +16791,8 @@ const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function createMemorySaveTool(rt) {
 	return makeTool("awiki_memory_save", "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（按知识库隔离，general 保持 daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。", MEMORY_SAVE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = asObject(raw);
-		const content = sanitizeUntrusted(reqStr(args, "content", 1, 4e3)).trim();
+		const content = cleanKnowledgeText(redact(sanitizeUntrusted(reqStr(args, "content", 1, 4e3)))).text;
+		if (!content) throw new DomainError("AW_BAD_REQUEST", "content 清洗后为空", "填写包含有效事实或决策的内容后重试");
 		const targetRaw = optStr(args, "target", 16) ?? "chronicle";
 		if (targetRaw !== "chronicle" && targetRaw !== "page") throw new DomainError("AW_BAD_REQUEST", "target 只能为 chronicle 或 page", "改用默认 chronicle 或指定 page");
 		const target = targetRaw;
@@ -16854,11 +17818,8 @@ function registerCommands(ctx, rt, logger) {
 }
 // src/host/runtime.ts
 /**
-* 运行期装配：把配置/存储/引擎/工具/命令/宿主钩子组装为可释放的 RuntimeHandle。
-* 职责：fail-soft 打开 SQLite（失败回退内存并标 degraded）、初始化各服务、注册宿主扩展、提供状态查询。
-* 边界：不定义宿主事件处理细节（在 session-integration）；审批编排在 publisher；状态装配在 status。
-* 失败模式：可选宿主服务缺失只记录降级；核心目录不可写时抛出由 index.ts 记录。
-* 质量属性：COMPAT-02、REL-05、OBS-06、SEC-02/04、MNT-02。
+* 运行期装配：配置/存储/引擎/工具/命令/宿主钩子 → 可释放 RuntimeHandle；SQLite 失败回退内存并标 degraded。
+* 边界：宿主事件细节在 session-integration；审批编排在 publisher；状态装配在 status；不在此处直写 Vault。
 */
 async function createRuntime(ctx, rawConfig, options = {}) {
 	const now = options.now ?? (() => /* @__PURE__ */ new Date());
@@ -17148,7 +18109,19 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			maxSearchResults: () => cfg.ui.maxSearchResults,
 			recall,
 			proposals,
-			consoleService
+			consoleService,
+			ops: createRuntimeOps({
+				index,
+				wiki,
+				proposals,
+				compiler,
+				errorBook,
+				storage,
+				kbDescriptors,
+				cfg,
+				now,
+				degraded: degradedNow
+			})
 		});
 		if (uiDisposer) disposers.push(uiDisposer);
 		const dispose = createRuntimeCleanup(cleanupParts);

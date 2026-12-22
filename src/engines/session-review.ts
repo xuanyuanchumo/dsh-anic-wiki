@@ -10,8 +10,8 @@
 import type { AppliesTo } from "../shared/applicability";
 import { inferQueryContext, validateAppliesTo } from "../shared/applicability";
 import { sha256Hex } from "../core/hash";
-import { redact } from "../core/redact";
-import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
+import { cleanSessionExperienceText } from "../core/knowledge-clean";
+import { truncateSafe } from "../core/sanitize";
 
 export const REVIEW_SESSION_WINDOW_DEFAULT = 3;
 export const REVIEW_SESSION_WINDOW_MIN = 2;
@@ -91,8 +91,9 @@ interface ReviewCluster {
 
 function cleanText(raw: unknown, maxChars: number): string {
   if (typeof raw !== "string") return "";
-  const cleaned = redact(sanitizeUntrusted(raw)).replace(/\s+/g, " ").trim();
-  return truncateSafe(cleaned, maxChars, "…");
+  // 会话经验强清洗：脱敏 + 不可信边界净化 + 寒暄/角色前缀过滤 + 中立化 + 最小信息量质量门。
+  const cleaned = cleanSessionExperienceText(raw, { maxChars }).text;
+  return truncateSafe(cleaned.replace(/\s+/g, " ").trim(), maxChars, "…");
 }
 
 /** 生成匹配词项：ASCII 词（≥3 字符）+ CJK 二元组，过滤常见停用词，限制数量。 */
