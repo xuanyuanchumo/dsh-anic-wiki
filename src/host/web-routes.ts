@@ -83,6 +83,7 @@ const POST_ROUTES = new Set([
   "/kb/study",
   "/packs",
   "/compile/preview",
+  "/maintenance",
 ]);
 
 function createRequestAbort(res: ServerResponse): {
@@ -199,9 +200,15 @@ export function createUiHandler(
       return;
     }
 
-    if (POST_ROUTES.has(sub) && !(sub === "/packs" && (method === "GET" || headOnly))) {
+    if (
+      POST_ROUTES.has(sub) &&
+      !((sub === "/packs" || sub === "/maintenance") && (method === "GET" || headOnly))
+    ) {
       if (method !== "POST") {
-        const allow = sub === "/feedback" || sub === "/packs" ? "GET, HEAD, POST" : "POST";
+        const allow =
+          sub === "/feedback" || sub === "/packs" || sub === "/maintenance"
+            ? "GET, HEAD, POST"
+            : "POST";
         sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: allow });
         return;
       }

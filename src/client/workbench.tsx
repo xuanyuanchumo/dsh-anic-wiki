@@ -93,6 +93,13 @@ export function Workbench(props: WorkbenchProps = {}) {
             packBusy={wb.packBusy}
             onRetryPacks={() => void wb.loadPacks()}
             onPackAction={(action, packId) => void wb.managePack({ action, packId })}
+            maintenance={wb.maintenance}
+            maintenanceErr={wb.maintenanceErr}
+            maintenanceLoading={wb.maintenanceLoading}
+            maintenanceBusy={wb.maintenanceBusy}
+            maintenanceResult={wb.maintenanceResult}
+            onRetryMaintenance={() => void wb.loadMaintenance()}
+            onMaintenanceAction={(action) => void wb.runMaintenance(action)}
           />
         ) : null}
         {wb.tab === "health" ? (
@@ -255,7 +262,7 @@ export function Workbench(props: WorkbenchProps = {}) {
         ) : null}
 
         <footer className={styles.subtle}>
-          知识库读写分离：页面/文档/提案/召回与编译预览仅查看；知识包启停与重新导入为受控写并记录审计；正式写入与审批仍经工具和宿主审批通道。
+          知识库读写分离：页面/文档/提案/召回与编译预览仅查看；知识包启停与重新导入、存储重建/提交/同步/备份为受控写并记录审计；正式写入与审批仍经工具和宿主审批通道。
         </footer>
       </section>
     </div>

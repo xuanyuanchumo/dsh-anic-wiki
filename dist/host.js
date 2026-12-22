@@ -50,7 +50,7 @@ const BUILTIN_KNOWLEDGE_BASES = Object.freeze([
 		captureMode: "proposal"
 	})
 ]);
-function isObj$8(v) {
+function isObj$9(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function sliceChars(text, max) {
@@ -64,7 +64,7 @@ function normalizeKnowledgeBaseId(value) {
 }
 /** 校验自定义知识库条目；失败返回 { ok:false, reason }，不抛异常。 */
 function normalizeCustomKnowledgeBase(raw) {
-	if (!isObj$8(raw)) return {
+	if (!isObj$9(raw)) return {
 		ok: false,
 		reason: "entry_not_object"
 	};
@@ -301,7 +301,7 @@ const PACK_ID_RE$2 = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,80}$/;
 const GITHUB_HTTPS_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
 const GITHUB_SSH_RE = /^git@github\.com:([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
-function isObj$7(v) {
+function isObj$8(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function cleanString$1(raw, maxLen) {
@@ -355,7 +355,7 @@ function isValidStorageRetryBackoffMs(value) {
 	return typeof value === "number" && Number.isFinite(value) && value >= 100 && value <= 6e4;
 }
 function normalizePackEntry(raw) {
-	if (!isObj$7(raw)) return void 0;
+	if (!isObj$8(raw)) return void 0;
 	const id = cleanString$1(raw.id, 61);
 	if (!id || !PACK_ID_RE$2.test(id)) return void 0;
 	const source = raw.source === "local-dir" || raw.source === "git" || raw.source === "release-asset" ? raw.source : void 0;
@@ -388,7 +388,7 @@ function normalizePackEntry(raw) {
 }
 /** 规范化存储配置；非法字段回默认并通过 degraded 输出具体键名。 */
 function normalizeStorageConfig(raw, degraded) {
-	const src = isObj$7(raw) ? raw : {};
+	const src = isObj$8(raw) ? raw : {};
 	const mode = src.mode === "local" || src.mode === "git" ? src.mode : "local";
 	if (src.mode !== void 0 && src.mode !== "local" && src.mode !== "git") degraded.push("config:storage.mode");
 	let dataRoot;
@@ -403,7 +403,7 @@ function normalizeStorageConfig(raw, degraded) {
 		derivedDir = cleanPath(src.derivedDir, 1024);
 		if (!derivedDir) degraded.push("config:storage.derivedDir");
 	}
-	const gitRaw = isObj$7(src.git) ? src.git : {};
+	const gitRaw = isObj$8(src.git) ? src.git : {};
 	let localDir;
 	if (gitRaw.localDir !== void 0 && gitRaw.localDir !== "") {
 		localDir = cleanPath(gitRaw.localDir, 1024);
@@ -415,7 +415,7 @@ function normalizeStorageConfig(raw, degraded) {
 	if (gitRaw.autoInit !== void 0 && typeof gitRaw.autoInit !== "boolean") degraded.push("config:storage.git.autoInit");
 	const commitStrategy = gitRaw.commitStrategy === "manual" || gitRaw.commitStrategy === "onApproval" ? gitRaw.commitStrategy : "onApproval";
 	if (gitRaw.commitStrategy !== void 0 && gitRaw.commitStrategy !== "manual" && gitRaw.commitStrategy !== "onApproval") degraded.push("config:storage.git.commitStrategy");
-	const remoteRaw = isObj$7(gitRaw.remote) ? gitRaw.remote : {};
+	const remoteRaw = isObj$8(gitRaw.remote) ? gitRaw.remote : {};
 	let remoteUrl = "";
 	if (remoteRaw.url !== void 0 && remoteRaw.url !== "") {
 		const rawUrl = cleanString$1(remoteRaw.url, 512);
@@ -431,7 +431,7 @@ function normalizeStorageConfig(raw, degraded) {
 	}
 	const syncMode = remoteRaw.syncMode === "manual" || remoteRaw.syncMode === "onStartup" || remoteRaw.syncMode === "afterCommit" ? remoteRaw.syncMode : "manual";
 	if (remoteRaw.syncMode !== void 0 && remoteRaw.syncMode !== "manual" && remoteRaw.syncMode !== "onStartup" && remoteRaw.syncMode !== "afterCommit") degraded.push("config:storage.git.remote.syncMode");
-	const retryRaw = isObj$7(remoteRaw.retry) ? remoteRaw.retry : {};
+	const retryRaw = isObj$8(remoteRaw.retry) ? remoteRaw.retry : {};
 	let retryMax = 3;
 	if (retryRaw.max !== void 0) {
 		if (!isValidStorageRetryMax(retryRaw.max)) degraded.push("config:storage.git.remote.retry.max");
@@ -598,7 +598,7 @@ function describeDocumentSource(sourceType, meta) {
 * 边界：仅类型判断与只读集合；不抛异常、不做 IO。
 * 质量属性：SEC-06、MNT-01。
 */
-function isObj$6(v) {
+function isObj$7(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 // src/shared/kb-study.ts
@@ -614,7 +614,7 @@ const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$3 = /^[a-f0-9]{16}$/;
 const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
 const ANSWER_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-function isObj$5(v) {
+function isObj$6(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function ownKeysWithin$3(raw, allowed) {
@@ -636,7 +636,7 @@ function validateStudyHistory(raw) {
 	const turns = [];
 	let total = 0;
 	for (const item of raw) {
-		if (!isObj$5(item) || !ownKeysWithin$3(item, ["question", "answer"])) return {
+		if (!isObj$6(item) || !ownKeysWithin$3(item, ["question", "answer"])) return {
 			ok: false,
 			reason: "invalid_history"
 		};
@@ -671,7 +671,7 @@ function validateStudyHistory(raw) {
 }
 /** 校验并归一化学习辅助请求：按 targetType 只允许对应 ID 字段，阻止未知字段夹带。 */
 function validateKnowledgeBaseStudyRequest(raw) {
-	if (!isObj$5(raw)) return {
+	if (!isObj$6(raw)) return {
 		ok: false,
 		reason: "invalid_body"
 	};
@@ -807,7 +807,7 @@ function parseIntParam(raw, fallback, max) {
 	return Math.min(n, Math.max(1, Math.floor(max)));
 }
 // src/config-normalize.ts
-function isObj$4(v) {
+function isObj$5(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 /** 解包 DSH Schemastery volatile 引用（.get()）；普通值原样返回。 */
@@ -827,7 +827,7 @@ function unwrap(v) {
 }
 function obj(v) {
 	const u = unwrap(v);
-	return isObj$4(u) ? u : {};
+	return isObj$5(u) ? u : {};
 }
 function num$1(v, fallback, min, max, degraded, key) {
 	const value = unwrap(v);
@@ -7811,7 +7811,7 @@ function buildSnapshotText(input) {
 const MESSAGE_SESSION_CAP = 512;
 const ACTIVE_SESSION_CAP = 64;
 const MEMORY_SAVE_TOOLS = /* @__PURE__ */ new Set(["awiki_memory_save", "wiki_save"]);
-function isRecord$1(value) {
+function isRecord$2(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function numVal(value) {
@@ -7831,16 +7831,16 @@ function sessionIdOf(session) {
 	} catch {}
 	try {
 		const header = obj.header;
-		if (isRecord$1(header) && typeof header.id === "string" && header.id.length > 0) return header.id;
+		if (isRecord$2(header) && typeof header.id === "string" && header.id.length > 0) return header.id;
 	} catch {}
 	return "";
 }
 function messageIdOf(message) {
-	return isRecord$1(message) && typeof message.id === "string" && message.id.length > 0 ? message.id : "";
+	return isRecord$2(message) && typeof message.id === "string" && message.id.length > 0 ? message.id : "";
 }
 function reasonKindOf(raw) {
 	if (typeof raw === "string") return raw;
-	if (isRecord$1(raw) && typeof raw.kind === "string") return raw.kind;
+	if (isRecord$2(raw) && typeof raw.kind === "string") return raw.kind;
 	return "";
 }
 var TurnCaptureTracker = class {
@@ -7878,7 +7878,7 @@ var TurnCaptureTracker = class {
 	observe(session, event) {
 		const type = strVal(event.type);
 		if (!type) return null;
-		const data = isRecord$1(event.data) ? event.data : {};
+		const data = isRecord$2(event.data) ? event.data : {};
 		const sid = sessionIdOf(session) || strVal(data.sessionId) || strVal(event.sessionId) || "unknown";
 		switch (type) {
 			case "turn/start": {
@@ -7902,7 +7902,7 @@ var TurnCaptureTracker = class {
 				return null;
 			}
 			case "user/message": {
-				const message = isRecord$1(data.message) && typeof data.message.role === "string" ? data.message : data;
+				const message = isRecord$2(data.message) && typeof data.message.role === "string" ? data.message : data;
 				const id = messageIdOf(message);
 				if (id) this.rememberMessage(id, session, sid);
 				const kind = sourceKindOf(message);
@@ -7913,7 +7913,7 @@ var TurnCaptureTracker = class {
 				return null;
 			}
 			case "assistant/message": {
-				const message = isRecord$1(data.message) ? data.message : isRecord$1(data) && data.role === "assistant" ? data : void 0;
+				const message = isRecord$2(data.message) ? data.message : isRecord$2(data) && data.role === "assistant" ? data : void 0;
 				if (!message) return null;
 				const text = extractText(message.content).trim();
 				if (!text) return null;
@@ -8164,8 +8164,8 @@ var SessionIntegration = class {
 	}
 	/** 归一化事件回调参数：真实宿主是 (session, event)，兼容旧合成载荷 (eventWithSession)。 */
 	extractEvent(payload, second) {
-		const first = isRecord$1(payload) ? payload : void 0;
-		const other = isRecord$1(second) ? second : void 0;
+		const first = isRecord$2(payload) ? payload : void 0;
+		const other = isRecord$2(second) ? second : void 0;
 		let event;
 		let session;
 		if (first && typeof first.type === "string") {
@@ -8174,10 +8174,10 @@ var SessionIntegration = class {
 		} else if (other && typeof other.type === "string") {
 			event = other;
 			session = first ?? other.session;
-		} else if (other && isRecord$1(other.event) && typeof other.event.type === "string") {
+		} else if (other && isRecord$2(other.event) && typeof other.event.type === "string") {
 			event = other.event;
 			session = first ?? other.session;
-		} else if (first && isRecord$1(first.event) && typeof first.event.type === "string") {
+		} else if (first && isRecord$2(first.event) && typeof first.event.type === "string") {
 			event = first.event;
 			session = other ?? first.session;
 		}
@@ -8238,7 +8238,7 @@ function hasControlChars$1(text) {
 }
 /** 严格校验单条自定义知识库写入：拒绝未知键、超长截断、控制字符与内置占用。 */
 function validateCustomKnowledgeBaseEntry(raw) {
-	if (!isObj$6(raw)) return {
+	if (!isObj$7(raw)) return {
 		ok: false,
 		reason: "not_object"
 	};
@@ -8337,7 +8337,7 @@ function ownKeysWithin$2(obj, allowed) {
 * 移除仍被引用且未同步改写的自定义库返回 kb_in_use。
 */
 function validateKnowledgeBasesPatch(raw, context) {
-	if (!isObj$6(raw) || !ownKeysWithin$2(raw, [
+	if (!isObj$7(raw) || !ownKeysWithin$2(raw, [
 		"defaultWrite",
 		"recallScope",
 		"custom"
@@ -8408,7 +8408,7 @@ function validateKnowledgeBasesPatch(raw, context) {
 	};
 }
 // src/shared/settings-storage-patch.ts
-function isObj$3(v) {
+function isObj$4(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function ownKeysWithin$1(obj, allowed) {
@@ -8438,7 +8438,7 @@ function projectStorageSettings(storage) {
 	};
 }
 function validateRemote(raw, outRemote) {
-	if (!isObj$3(raw) || !ownKeysWithin$1(raw, [
+	if (!isObj$4(raw) || !ownKeysWithin$1(raw, [
 		"enabled",
 		"url",
 		"syncMode",
@@ -8482,7 +8482,7 @@ function validateRemote(raw, outRemote) {
 		fields += 1;
 	}
 	if (raw.retry !== void 0) {
-		if (!isObj$3(raw.retry) || !ownKeysWithin$1(raw.retry, ["max", "backoffMs"])) return {
+		if (!isObj$4(raw.retry) || !ownKeysWithin$1(raw.retry, ["max", "backoffMs"])) return {
 			ok: false,
 			reason: "invalid_storage_retry"
 		};
@@ -8522,7 +8522,7 @@ function validateRemote(raw, outRemote) {
 * 结构性字段（路径、autoInit、packs）不在此 patch 范围，继续由配置文件/宿主系统设置维护。
 */
 function validateStorageSettingsPatch(raw, context = {}) {
-	if (!isObj$3(raw) || !ownKeysWithin$1(raw, [
+	if (!isObj$4(raw) || !ownKeysWithin$1(raw, [
 		"mode",
 		"snapshotPolicy",
 		"git"
@@ -8549,7 +8549,7 @@ function validateStorageSettingsPatch(raw, context = {}) {
 		fields += 1;
 	}
 	if (raw.git !== void 0) {
-		if (!isObj$3(raw.git) || !ownKeysWithin$1(raw.git, [
+		if (!isObj$4(raw.git) || !ownKeysWithin$1(raw.git, [
 			"branch",
 			"commitStrategy",
 			"remote"
@@ -8615,7 +8615,7 @@ const FEEDBACK_KIND_VALUES = [
 	"stale",
 	"misjudged"
 ];
-function isObj$2(v) {
+function isObj$3(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function ownKeysWithin(raw, allowed) {
@@ -8692,12 +8692,12 @@ function isIntInRange(value, min, max) {
 * 返回可直接交给宿主 settings.update 的嵌套对象（仅含已提供字段）。
 */
 function validateSettingsPatch(raw, context) {
-	if (!isObj$2(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) return {
+	if (!isObj$3(raw) || !ownKeysWithin(raw, ["patch", "expectedRevision"])) return {
 		ok: false,
 		reason: "invalid_body"
 	};
 	const patchRaw = raw.patch;
-	if (!isObj$2(patchRaw)) return {
+	if (!isObj$3(patchRaw)) return {
 		ok: false,
 		reason: "invalid_patch"
 	};
@@ -8724,13 +8724,13 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.compilation !== void 0) {
 		const comp = patchRaw.compilation;
-		if (!isObj$2(comp) || !ownKeysWithin(comp, ["autoCapture", "llm"])) return {
+		if (!isObj$3(comp) || !ownKeysWithin(comp, ["autoCapture", "llm"])) return {
 			ok: false,
 			reason: "invalid_compilation"
 		};
 		const out = {};
 		if (comp.autoCapture !== void 0) {
-			if (!isObj$2(comp.autoCapture) || !ownKeysWithin(comp.autoCapture, ["mode"])) return {
+			if (!isObj$3(comp.autoCapture) || !ownKeysWithin(comp.autoCapture, ["mode"])) return {
 				ok: false,
 				reason: "invalid_auto_capture"
 			};
@@ -8744,7 +8744,7 @@ function validateSettingsPatch(raw, context) {
 			};
 		}
 		if (comp.llm !== void 0) {
-			if (!isObj$2(comp.llm) || !ownKeysWithin(comp.llm, ["enabled"]) || typeof comp.llm.enabled !== "boolean") return {
+			if (!isObj$3(comp.llm) || !ownKeysWithin(comp.llm, ["enabled"]) || typeof comp.llm.enabled !== "boolean") return {
 				ok: false,
 				reason: "invalid_llm_enabled"
 			};
@@ -8755,7 +8755,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.recall !== void 0) {
 		const recall = patchRaw.recall;
-		if (!isObj$2(recall) || !ownKeysWithin(recall, [
+		if (!isObj$3(recall) || !ownKeysWithin(recall, [
 			"enabled",
 			"route",
 			"topK",
@@ -8802,7 +8802,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.governance !== void 0) {
 		const gov = patchRaw.governance;
-		if (!isObj$2(gov) || !ownKeysWithin(gov, ["proposalRetentionDays", "proposalMaxCount"])) return {
+		if (!isObj$3(gov) || !ownKeysWithin(gov, ["proposalRetentionDays", "proposalMaxCount"])) return {
 			ok: false,
 			reason: "invalid_governance"
 		};
@@ -8827,7 +8827,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.observability !== void 0) {
 		const obs = patchRaw.observability;
-		if (!isObj$2(obs) || !ownKeysWithin(obs, ["enabled", "retentionDays"])) return {
+		if (!isObj$3(obs) || !ownKeysWithin(obs, ["enabled", "retentionDays"])) return {
 			ok: false,
 			reason: "invalid_observability"
 		};
@@ -8852,7 +8852,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.audit !== void 0) {
 		const audit = patchRaw.audit;
-		if (!isObj$2(audit) || !ownKeysWithin(audit, ["sessionRecords"]) || typeof audit.sessionRecords !== "boolean") return {
+		if (!isObj$3(audit) || !ownKeysWithin(audit, ["sessionRecords"]) || typeof audit.sessionRecords !== "boolean") return {
 			ok: false,
 			reason: "invalid_audit"
 		};
@@ -8861,7 +8861,7 @@ function validateSettingsPatch(raw, context) {
 	}
 	if (patchRaw.ui !== void 0) {
 		const ui = patchRaw.ui;
-		if (!isObj$2(ui) || !ownKeysWithin(ui, ["maxSearchResults", "refreshIntervalMs"])) return {
+		if (!isObj$3(ui) || !ownKeysWithin(ui, ["maxSearchResults", "refreshIntervalMs"])) return {
 			ok: false,
 			reason: "invalid_ui"
 		};
@@ -8909,7 +8909,7 @@ function hasControlChars(text) {
 }
 /** 校验反馈提交：kind 枚举、targetId 1–200 可见字符、note ≤500 可见字符。 */
 function validateFeedbackRequest(raw) {
-	if (!isObj$2(raw) || !ownKeysWithin(raw, [
+	if (!isObj$3(raw) || !ownKeysWithin(raw, [
 		"kind",
 		"targetId",
 		"note"
@@ -8956,7 +8956,7 @@ function validateFeedbackRequest(raw) {
 const MODEL_ID_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
 /** 校验模型切换入参：provider/model/reasoningEffort 仅接受安全标识字符。 */
 function validateModelSwitchRequest(raw) {
-	if (!isObj$2(raw) || !ownKeysWithin(raw, [
+	if (!isObj$3(raw) || !ownKeysWithin(raw, [
 		"provider",
 		"model",
 		"reasoningEffort"
@@ -9178,10 +9178,10 @@ const PACK_ACTIONS = /* @__PURE__ */ new Set([
 	"disable",
 	"reimport"
 ]);
-function isObj$1(v) {
+function isObj$2(v) {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
-function isStr(v) {
+function isStr$1(v) {
 	return typeof v === "string";
 }
 function isNum(v) {
@@ -9191,22 +9191,22 @@ function onlyKeys(obj, allowed) {
 	return Object.keys(obj).every((k) => allowed.includes(k));
 }
 function isValidText(v, min, max) {
-	if (!isStr(v) || CONTROL_RE$1.test(v)) return false;
+	if (!isStr$1(v) || CONTROL_RE$1.test(v)) return false;
 	const len = Array.from(v.trim()).length;
 	return len >= min && len <= max;
 }
 function isOptionalStringList(v, maxItems, maxLen) {
 	if (v === void 0) return true;
 	if (!Array.isArray(v) || v.length > maxItems) return false;
-	return v.every((item) => isStr(item) && Array.from(item.trim()).length <= maxLen && !CONTROL_RE$1.test(item));
+	return v.every((item) => isStr$1(item) && Array.from(item.trim()).length <= maxLen && !CONTROL_RE$1.test(item));
 }
 function isValidProposalIdParam(raw) {
 	return PROPOSAL_ID_RE.test(raw.trim());
 }
 function validatePackActionRequest(raw) {
-	if (!isObj$1(raw) || !onlyKeys(raw, ["action", "packId"])) return { ok: false };
-	if (!isStr(raw.action) || !PACK_ACTIONS.has(raw.action)) return { ok: false };
-	if (!isStr(raw.packId) || !PACK_ID_RE$1.test(raw.packId)) return { ok: false };
+	if (!isObj$2(raw) || !onlyKeys(raw, ["action", "packId"])) return { ok: false };
+	if (!isStr$1(raw.action) || !PACK_ACTIONS.has(raw.action)) return { ok: false };
+	if (!isStr$1(raw.packId) || !PACK_ID_RE$1.test(raw.packId)) return { ok: false };
 	return {
 		ok: true,
 		value: {
@@ -9217,7 +9217,7 @@ function validatePackActionRequest(raw) {
 }
 /** 校验编译预览请求：docId/summary 至少一项；chunkIds 仅与 docId 同用；未知键一律拒绝。 */
 function validateCompilePreviewRequest(raw) {
-	if (!isObj$1(raw)) return { ok: false };
+	if (!isObj$2(raw)) return { ok: false };
 	if (!onlyKeys(raw, [
 		"kb",
 		"docId",
@@ -9231,11 +9231,11 @@ function validateCompilePreviewRequest(raw) {
 	])) return { ok: false };
 	const value = {};
 	if (raw.kb !== void 0) {
-		if (!isStr(raw.kb) || !KB_ID_RE.test(raw.kb.trim())) return { ok: false };
+		if (!isStr$1(raw.kb) || !KB_ID_RE.test(raw.kb.trim())) return { ok: false };
 		value.kb = raw.kb.trim();
 	}
 	if (raw.docId !== void 0) {
-		if (!isStr(raw.docId) || !DOC_ID_RE$1.test(raw.docId.trim())) return { ok: false };
+		if (!isStr$1(raw.docId) || !DOC_ID_RE$1.test(raw.docId.trim())) return { ok: false };
 		value.docId = raw.docId.trim();
 	}
 	if (raw.chunkIds !== void 0) {
@@ -9258,7 +9258,7 @@ function validateCompilePreviewRequest(raw) {
 		value.title = raw.title.trim();
 	}
 	if (raw.type !== void 0) {
-		if (!isStr(raw.type) || !/^[a-z][a-z0-9_-]{0,31}$/.test(raw.type)) return { ok: false };
+		if (!isStr$1(raw.type) || !/^[a-z][a-z0-9_-]{0,31}$/.test(raw.type)) return { ok: false };
 		value.type = raw.type;
 	}
 	if (!isOptionalStringList(raw.tags, 20, 80)) return { ok: false };
@@ -9296,7 +9296,7 @@ var UiOpError = class extends Error {
 // src/host/web-routes-ops.ts
 async function handleOpsGetRoute(args) {
 	const { sub, url, headOnly, res, services, sendJson } = args;
-	if (sub !== "/proposal" && sub !== "/packs" && sub !== "/compile") return false;
+	if (sub !== "/proposal" && sub !== "/packs" && sub !== "/compile" && sub !== "/maintenance") return false;
 	if (sub === "/proposal") {
 		if (!services.proposalDetail) {
 			sendJson(res, 503, { error: "ops_unavailable" }, headOnly);
@@ -9313,6 +9313,14 @@ async function handleOpsGetRoute(args) {
 			return true;
 		}
 		sendJson(res, 200, await services.packs(), headOnly);
+		return true;
+	}
+	if (sub === "/maintenance") {
+		if (!services.maintenance) {
+			sendJson(res, 503, { error: "maintenance_unavailable" }, headOnly);
+			return true;
+		}
+		sendJson(res, 200, await services.maintenance(), headOnly);
 		return true;
 	}
 	if (!services.compileOverview) {
@@ -9339,6 +9347,14 @@ async function handleOpsPostRoute(args) {
 			return true;
 		}
 		sendJson(res, 200, await services.compilePreview(body));
+		return true;
+	}
+	if (sub === "/maintenance") {
+		if (!services.runMaintenance) {
+			sendJson(res, 503, { error: "maintenance_unavailable" });
+			return true;
+		}
+		sendJson(res, 200, await services.runMaintenance(body));
 		return true;
 	}
 	return false;
@@ -9382,8 +9398,10 @@ const KNOWN_ERROR_STATUS = {
 	invalid_proposal_id: 400,
 	proposal_not_found: 404,
 	invalid_pack_action: 400,
+	invalid_maintenance_action: 400,
 	pack_not_found: 404,
 	pack_disabled: 400,
+	maintenance_unavailable: 503,
 	ops_unavailable: 503,
 	packs_unavailable: 503,
 	compile_unavailable: 503
@@ -9411,7 +9429,8 @@ const POST_ROUTES = /* @__PURE__ */ new Set([
 	"/feedback",
 	"/kb/study",
 	"/packs",
-	"/compile/preview"
+	"/compile/preview",
+	"/maintenance"
 ]);
 function createRequestAbort(res) {
 	if (typeof res.on !== "function") return { cleanup: () => void 0 };
@@ -9511,9 +9530,9 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 			}
 			return;
 		}
-		if (POST_ROUTES.has(sub) && !(sub === "/packs" && (method === "GET" || headOnly))) {
+		if (POST_ROUTES.has(sub) && !((sub === "/packs" || sub === "/maintenance") && (method === "GET" || headOnly))) {
 			if (method !== "POST") {
-				sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: sub === "/feedback" || sub === "/packs" ? "GET, HEAD, POST" : "POST" });
+				sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: sub === "/feedback" || sub === "/packs" || sub === "/maintenance" ? "GET, HEAD, POST" : "POST" });
 				return;
 			}
 			if (header(req, "x-anic-wiki-request").trim() !== "1") {
@@ -11380,7 +11399,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.10.0";
+const PLUGIN_VERSION = "0.11.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -12335,6 +12354,33 @@ var ConsoleService = class {
 function createConsoleService(deps) {
 	return new ConsoleService(deps);
 }
+const MAINTENANCE_ACTION_SET = /* @__PURE__ */ new Set([
+	"rebuild",
+	"commit",
+	"sync",
+	"backup"
+]);
+function isObj$1(v) {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function isStr(v) {
+	return typeof v === "string";
+}
+function isAction(v) {
+	return isStr(v) && MAINTENANCE_ACTION_SET.has(v);
+}
+function isMaintenanceAction(v) {
+	return isAction(v);
+}
+/** 校验维护请求：仅允许 { action }，拒绝未知键、未知动作与多余字段。 */
+function validateMaintenanceRequest(raw) {
+	if (!isObj$1(raw) || Object.keys(raw).some((k) => k !== "action")) return { ok: false };
+	if (!isAction(raw.action)) return { ok: false };
+	return {
+		ok: true,
+		value: { action: raw.action }
+	};
+}
 // src/host/ops-service.ts
 const BODY_PREVIEW_CHARS = 12e3;
 const COMPILE_OVERVIEW_DOCS_MAX = 60;
@@ -12525,7 +12571,15 @@ function createOpsServices(deps) {
 			const parsed = validateCompilePreviewRequest(body);
 			if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_body", "编译预览请求无效", "提供 docId/summary 至少一项并检查字段长度与类型", 400);
 			return compilePreview(parsed.value);
-		}
+		},
+		...deps.maintenance ? {
+			maintenance: () => deps.maintenance.snapshot(),
+			async runMaintenance(body) {
+				const parsed = validateMaintenanceRequest(body);
+				if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_maintenance_action", "维护操作参数无效", "传入 action(rebuild/commit/sync/backup) 之一", 400);
+				return deps.maintenance.run(parsed.value.action);
+			}
+		} : {}
 	};
 }
 function createRuntimeOps(input) {
@@ -12536,6 +12590,247 @@ function createRuntimeOps(input) {
 		defaultKbId: () => cfg.knowledgeBases.defaultWrite,
 		llmEnabled: () => cfg.compilation.llm.enabled
 	});
+}
+// src/host/maintenance-service.ts
+/**
+* 存储维护服务（FR-61）：重建索引、提交 git、同步远端、导出备份的受控运维操作与持久化审计。
+* 职责：按存储能力校验动作、串行执行、生成受限摘要、将最近 100 条审计写入数据根 maintenance.audit.json。
+* 边界：不接受任意路径/命令/提交信息；不修改宿主配置；不泄露绝对路径、远端 URL 或原始错误文本。
+* 失败模式：能力不足/操作失败返回 ok=false 并记录失败审计；审计文件损坏或写入失败时降级为空/内存快照。
+* 质量属性：FR-61、SEC-03、SEC-06、REL-05、OBS-02、MNT-01。
+*/
+const AUDIT_FILE = "maintenance.audit.json";
+const AUDIT_MAX_BYTES$1 = 65536;
+const AUDIT_RETURN_MAX = 20;
+const DETAIL_MAX_CHARS = 240;
+const FAILURE_DETAILS = {
+	AW_STORAGE_REPO_CONFLICT: "当前不是 git 存储模式或仓库状态冲突",
+	AW_STORAGE_GIT_UNAVAILABLE: "git 不可用或版本不受支持",
+	AW_STORAGE_SYNC_CONFLICT: "远端同步冲突，需人工处理",
+	AW_STORAGE_SYNC_NETWORK: "远端网络不可达",
+	AW_STORAGE_SYNC_AUTH: "远端认证失败",
+	AW_PATH_DENIED: "存储路径校验未通过",
+	AW_DEGRADED: "存储维护操作降级失败"
+};
+const SYNC_STATUS_DETAILS = {
+	disabled: "同步未启用（远端未就绪）",
+	idle: "已是最新，无远端变更",
+	pushed: "已推送本地提交到远端",
+	pulled: "已拉取远端更新并对账索引",
+	conflict: "远端存在冲突，需人工处理",
+	degraded: "同步降级失败",
+	blocked: "仓库只读或分叉已阻止同步"
+};
+const SYNC_REASON_LABELS = {
+	auth: "认证失败",
+	network: "网络不可达",
+	read_only: "仓库只读",
+	dirty: "工作区存在未提交变更",
+	diverged: "本地与远端分叉",
+	remote_disabled: "远端未启用"
+};
+function maintenanceAuditFile(dataRoot) {
+	return path.join(dataRoot, AUDIT_FILE);
+}
+function isRecord$1(v) {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function parseAudit$1(text) {
+	if (!text) return [];
+	try {
+		const raw = JSON.parse(text);
+		if (!Array.isArray(raw)) return [];
+		const out = [];
+		for (const item of raw.slice(-100)) {
+			if (!isRecord$1(item)) continue;
+			const { ts, action, ok, detail, durationMs, code } = item;
+			if (typeof ts !== "string" || typeof ok !== "boolean" || typeof detail !== "string") continue;
+			if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) continue;
+			if (!isMaintenanceAction(action)) continue;
+			if (detail.length > DETAIL_MAX_CHARS) continue;
+			if (code !== void 0 && (typeof code !== "string" || !/^[A-Za-z][A-Za-z0-9_.-]{1,63}$/.test(code))) continue;
+			out.push({
+				ts,
+				action,
+				ok,
+				detail,
+				durationMs: Math.round(durationMs),
+				...code !== void 0 ? { code } : {}
+			});
+		}
+		return out;
+	} catch {
+		return [];
+	}
+}
+async function readAuditRaw(deps) {
+	try {
+		const file = maintenanceAuditFile(deps.storage.paths.dataRoot);
+		return parseAudit$1(await deps.storage.guard.readTextIfExists(file, { maxBytes: AUDIT_MAX_BYTES$1 }));
+	} catch {
+		return [];
+	}
+}
+async function appendAudit(deps, entry) {
+	const next = [...await readAuditRaw(deps), entry].slice(-100);
+	try {
+		const file = maintenanceAuditFile(deps.storage.paths.dataRoot);
+		await deps.storage.guard.atomicWrite(file, `${JSON.stringify(next, null, 2)}\n`, { maxBytes: AUDIT_MAX_BYTES$1 });
+	} catch {
+		deps.warn?.("anic-wiki: 存储维护审计写入失败，保留内存快照");
+	}
+	return [...next].reverse().slice(0, AUDIT_RETURN_MAX);
+}
+function safeCode(err) {
+	const raw = err?.code;
+	return typeof raw === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(raw) ? raw : "AW_DEGRADED";
+}
+function failureDetail(code) {
+	return FAILURE_DETAILS[code] ?? "存储维护操作失败，请查看状态与宿主日志";
+}
+function unsupportedDetail(action) {
+	if (action === "commit") return "当前未启用 git 存储或仓库只读，无法提交";
+	if (action === "sync") return "远端同步未启用或仓库未就绪，无法同步";
+	return "当前存储不支持该维护操作";
+}
+function syncOutcome(result) {
+	const ok = result.status === "idle" || result.status === "pushed" || result.status === "pulled";
+	let detail = SYNC_STATUS_DETAILS[result.status] ?? `同步状态 ${result.status}`;
+	if (result.reason) {
+		const label = SYNC_REASON_LABELS[result.reason] ?? (/^[a-z][a-z0-9_]{0,31}$/.test(result.reason) ? result.reason : "");
+		if (label && !detail.includes(label)) detail += `（${label}）`;
+	}
+	if (result.ahead || result.behind) detail += ` · 领先 ${result.ahead ?? 0}/落后 ${result.behind ?? 0}`;
+	if (result.attempts && result.attempts > 1) detail += ` · 尝试 ${result.attempts} 次`;
+	if (ok) return {
+		ok: true,
+		detail
+	};
+	const code = result.code ?? (result.status === "conflict" ? "AW_STORAGE_SYNC_CONFLICT" : "AW_DEGRADED");
+	return {
+		ok: false,
+		detail,
+		code
+	};
+}
+function createMaintenanceService(deps) {
+	const probe = async () => {
+		const fallbackMode = deps.storage.paths.mode === "git" ? "git" : "local";
+		try {
+			const st = await deps.storage.status();
+			const mode = st.mode === "git" ? "git" : "local";
+			const git = st.git;
+			return {
+				mode,
+				capabilities: {
+					rebuild: true,
+					commit: mode === "git" && Boolean(git?.initialized) && !git?.readOnly,
+					sync: Boolean(st.remote?.active),
+					backup: true
+				}
+			};
+		} catch {
+			return {
+				mode: fallbackMode,
+				capabilities: {
+					rebuild: true,
+					commit: false,
+					sync: false,
+					backup: true
+				}
+			};
+		}
+	};
+	const degradedList = () => {
+		try {
+			return deps.storage.degraded().slice(0, 20);
+		} catch {
+			return [];
+		}
+	};
+	const snapshotWith = async (audit) => {
+		const probed = await probe();
+		return {
+			mode: probed.mode,
+			capabilities: probed.capabilities,
+			audit: audit ?? (await readAuditRaw(deps)).reverse().slice(0, AUDIT_RETURN_MAX),
+			degraded: degradedList()
+		};
+	};
+	const perform = async (action) => {
+		try {
+			switch (action) {
+				case "rebuild": {
+					const s = await deps.storage.rebuild();
+					return {
+						ok: true,
+						detail: `快照重建完成：恢复 ${s.restored}，移除 ${s.removed}，未变 ${s.unchanged}，失效 ${s.stale}，失败 ${s.failed}`
+					};
+				}
+				case "commit": {
+					const r = await deps.storage.commit("anic-wiki: manual maintenance");
+					return {
+						ok: true,
+						detail: r.committed ? `已提交 ${r.hash ? r.hash.slice(0, 12) : "受管变更"}` : "没有待提交的受管变更"
+					};
+				}
+				case "sync": return syncOutcome(await deps.storage.sync());
+				case "backup": {
+					const r = await deps.storage.backup();
+					return {
+						ok: true,
+						detail: `已生成备份 ${r.file}（${r.fileCount} 个文件，${r.bytes} 字节，SHA-256 ${r.sha256.slice(0, 12)}…）`
+					};
+				}
+			}
+		} catch (err) {
+			const code = safeCode(err);
+			return {
+				ok: false,
+				detail: failureDetail(code),
+				code
+			};
+		}
+	};
+	const execute = async (action) => {
+		const startedMs = deps.now().getTime();
+		const outcome = (await probe()).capabilities[action] ? await perform(action) : {
+			ok: false,
+			detail: unsupportedDetail(action),
+			code: "maintenance_unsupported"
+		};
+		const endedMs = Math.max(startedMs, deps.now().getTime());
+		const durationMs = Math.max(0, endedMs - startedMs);
+		const detail = truncateSafe(sanitizeInlineText(outcome.detail, DETAIL_MAX_CHARS), DETAIL_MAX_CHARS, "…");
+		const entry = {
+			ts: new Date(endedMs).toISOString(),
+			action,
+			ok: outcome.ok,
+			detail,
+			durationMs,
+			...outcome.code ? { code: outcome.code } : {}
+		};
+		const audit = await appendAudit(deps, entry);
+		const maintenance = await snapshotWith(audit);
+		return {
+			ok: outcome.ok,
+			action,
+			ts: entry.ts,
+			durationMs,
+			detail,
+			...outcome.code ? { code: outcome.code } : {},
+			maintenance
+		};
+	};
+	let chain = Promise.resolve();
+	return {
+		snapshot: () => snapshotWith(),
+		run(action) {
+			const task = chain.then(() => execute(action));
+			chain = task.then(() => void 0, () => void 0);
+			return task;
+		}
+	};
 }
 // src/engines/health.ts
 const MAX_CONFLICT_PAIRS = 10;
@@ -18150,6 +18445,11 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 				compiler,
 				errorBook,
 				storage,
+				maintenance: createMaintenanceService({
+					storage,
+					now,
+					warn: (m) => logger.warn?.(m)
+				}),
 				kbDescriptors,
 				cfg,
 				now,

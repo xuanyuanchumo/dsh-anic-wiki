@@ -8,21 +8,16 @@ import panel from "./console-panel.module.css";
 import kbStyles from "./status-panel.module.css";
 import type { StatusDto } from "../../shared/dto";
 import type { PacksDto } from "../../shared/ops-dto";
-import {
-  KNOWLEDGE_BASE_KIND_LABELS,
-  defaultKnowledgeBaseSummaries,
-} from "../../shared/knowledge-bases";
+import type {
+  MaintenanceAction,
+  MaintenanceDto,
+  MaintenanceRunDto,
+} from "../../shared/maintenance-dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
-import { Icon, type IconName } from "./Icon";
 import { PackManager } from "./PackManager";
+import { KnowledgeBasesSection } from "./KnowledgeBasesSection";
+import { MaintenancePanel } from "./MaintenancePanel";
 import { restartRequiredText, SYNC_MODE_TEXT, SYNC_STATUS_TEXT } from "./settings-panel-shared";
-
-const KB_ICONS: Record<string, IconName> = {
-  general: "general",
-  experience: "experience",
-  project: "project",
-  custom: "custom",
-};
 
 export interface StatusPanelProps {
   idPrefix?: string;
@@ -42,6 +37,14 @@ export interface StatusPanelProps {
   packBusy?: string | null;
   onRetryPacks?: () => void;
   onPackAction?: (action: "enable" | "disable" | "reimport", packId: string) => void;
+  /** 存储维护操作台（FR-61）：受控执行重建/提交/同步/备份并展示维护审计。 */
+  maintenance?: MaintenanceDto | null;
+  maintenanceErr?: ErrorInfo | null;
+  maintenanceLoading?: boolean;
+  maintenanceBusy?: MaintenanceAction | null;
+  maintenanceResult?: MaintenanceRunDto | null;
+  onRetryMaintenance?: () => void;
+  onMaintenanceAction?: (action: MaintenanceAction) => void;
 }
 
 function remoteSummary(storage: NonNullable<StatusDto["storage"]>): string {
@@ -107,20 +110,15 @@ export function StatusPanel(props: StatusPanelProps) {
     packBusy = null,
     onRetryPacks,
     onPackAction,
+    maintenance = null,
+    maintenanceErr = null,
+    maintenanceLoading = false,
+    maintenanceBusy = null,
+    maintenanceResult = null,
+    onRetryMaintenance,
+    onMaintenanceAction,
   } = props;
   const warnings = status ? healthWarnings(status) : [];
-  const knowledgeBases = status?.knowledgeBases ?? defaultKnowledgeBaseSummaries();
-  const kbConfig = status?.knowledgeBaseConfig;
-  const kbLabelOf = (id: string): string => knowledgeBases.find((kb) => kb.id === id)?.label ?? id;
-  const recallScope = kbConfig?.recallScope;
-  const recallScopeText =
-    recallScope === undefined
-      ? ""
-      : recallScope.length === 0
-        ? "全部知识库"
-        : recallScope.map(kbLabelOf).join("、");
-  const inRecallScope = (id: string): boolean =>
-    recallScope !== undefined && (recallScope.length === 0 || recallScope.includes(id));
   return (
     <div
       className={styles.panel}
@@ -208,6 +206,23 @@ export function StatusPanel(props: StatusPanelProps) {
           )}
         </section>
       ) : null}
+      {onRetryMaintenance &&
+      onMaintenanceAction &&
+      (status?.storage !== undefined ||
+        maintenance !== null ||
+        maintenanceErr !== null ||
+        maintenanceLoading) ? (
+        <MaintenancePanel
+          idPrefix={idPrefix}
+          maintenance={maintenance}
+          err={maintenanceErr}
+          loading={maintenanceLoading}
+          busy={maintenanceBusy}
+          result={maintenanceResult}
+          onRetry={onRetryMaintenance}
+          onAction={onMaintenanceAction}
+        />
+      ) : null}
       {status?.storage &&
       (status.storage.configuredPacks ?? status.storage.packs.length) > 0 &&
       onRetryPacks &&
@@ -222,93 +237,7 @@ export function StatusPanel(props: StatusPanelProps) {
           onAction={onPackAction}
         />
       ) : null}
-      <section className={kbStyles.kbSection} aria-label="知识库分型">
-        <div className={kbStyles.sectionHead}>
-          <h3 className={kbStyles.sectionTitle}>知识库分型</h3>
-          <span className={styles.subtle}>共 {knowledgeBases.length} 个知识库 · 支持配置扩展</span>
-        </div>
-        {kbConfig ? (
-          <div
-            className={kbStyles.kbConfigBar}
-            data-default-write={kbConfig.defaultWrite}
-            data-recall-scope={recallScope?.join(",") ?? ""}
-          >
-            <span>
-              默认写入：<strong>{kbLabelOf(kbConfig.defaultWrite)}</strong>
-            </span>
-            <span className={kbStyles.kbConfigDivider} aria-hidden="true">
-              /
-            </span>
-            <span>
-              逐轮召回：<strong>{recallScopeText}</strong>
-            </span>
-          </div>
-        ) : null}
-        <div className={kbStyles.kbGrid}>
-          {knowledgeBases.map((kb) => (
-            <article key={kb.id} className={kbStyles.kbCard} data-kb-id={kb.id}>
-              <div className={kbStyles.kbCardHead}>
-                <span className={kbStyles.kbIcon} aria-hidden="true">
-                  <Icon name={KB_ICONS[kb.kind] ?? "kb"} size={16} />
-                </span>
-                <div className={kbStyles.kbTitleBlock}>
-                  <div className={kbStyles.kbTitle}>{kb.label}</div>
-                  <div className={kbStyles.kbMeta}>
-                    {KNOWLEDGE_BASE_KIND_LABELS[kb.kind]} · {kb.id}
-                    {kb.builtin ? "" : " · 扩展"}
-                  </div>
-                  {kbConfig ? (
-                    <div className={kbStyles.kbFlags}>
-                      {kb.id === kbConfig.defaultWrite ? (
-                        <span className={kbStyles.kbFlagPrimary}>默认写入</span>
-                      ) : null}
-                      {inRecallScope(kb.id) ? (
-                        <span className={kbStyles.kbFlag}>召回范围</span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-              <p className={kbStyles.kbDesc}>{kb.description}</p>
-              <div className={kbStyles.kbCounts}>
-                <span>
-                  <strong>{kb.documents}</strong> 文档
-                </span>
-                <span>
-                  <strong>{kb.pages}</strong> 页面
-                </span>
-                <span>{kb.captureMode === "proposal" ? "提案式捕获" : "仅手动"}</span>
-              </div>
-              {onOpenKb || onSearchKb ? (
-                <div className={kbStyles.kbActionRow}>
-                  {onOpenKb ? (
-                    <button
-                      type="button"
-                      className={kbStyles.kbAction}
-                      onClick={() => onOpenKb(kb.id)}
-                      aria-label={`查看${kb.label}知识库详情`}
-                    >
-                      <Icon name="kb" size={12} />
-                      <span>查看知识库</span>
-                    </button>
-                  ) : null}
-                  {onSearchKb ? (
-                    <button
-                      type="button"
-                      className={kbStyles.kbAction}
-                      onClick={() => onSearchKb(kb.id)}
-                      aria-label={`在${kb.label}中检索`}
-                    >
-                      <Icon name="search" size={12} />
-                      <span>在检索中筛选</span>
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-            </article>
-          ))}
-        </div>
-      </section>
+      <KnowledgeBasesSection status={status} onSearchKb={onSearchKb} onOpenKb={onOpenKb} />
       {status ? (
         <>
           {warnings.map((w) => (

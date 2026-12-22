@@ -49,6 +49,28 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.resultOk,
+.resultFail {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.resultOk {
+  background: color-mix(
+    in srgb,
+    var(--dsw-alias-state-business-tertiary, #e4edfd) 55%,
+    transparent
+  );
+}
+.resultFail {
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, #f6f8fa) 82%, #cf222e 10%);
+}
 .note {
   padding: 8px 10px;
   border-radius: 8px;

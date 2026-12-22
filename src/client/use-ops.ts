@@ -17,6 +17,11 @@ import type {
 } from "../shared/ops-dto";
 import type { ErrorInfo } from "./views/ErrorBox";
 import type { WorkbenchTabId } from "./views/WorkbenchChrome";
+import type {
+  MaintenanceAction,
+  MaintenanceDto,
+  MaintenanceRunDto,
+} from "../shared/maintenance-dto";
 import { cancelController, isAbort, toErrorInfo } from "./workbench-utils";
 
 export interface UseOpsOptions {
@@ -25,10 +30,14 @@ export interface UseOpsOptions {
   tab: WorkbenchTabId;
   /** 仅当宿主状态已报告配置了知识包时懒加载管理卡片，避免旧 Host 或缺存储摘要时多余请求。 */
   storageReady: boolean;
+  /** 宿主状态已带 storage 摘要时懒加载存储维护操作台（不依赖是否配置知识包）。 */
+  maintenanceReady?: boolean;
+  /** 维护操作完成后通知工作台静默刷新状态（最近同步/降级/待重载）。 */
+  onStorageChanged?: () => void;
 }
 
 export function useOps(opts: UseOpsOptions) {
-  const { api, aliveRef, tab, storageReady } = opts;
+  const { api, aliveRef, tab, storageReady, maintenanceReady = false, onStorageChanged } = opts;
   const [packs, setPacks] = useState<PacksDto | null>(null);
   const [packsErr, setPacksErr] = useState<ErrorInfo | null>(null);
   const [packsLoading, setPacksLoading] = useState(false);
@@ -74,6 +83,68 @@ export function useOps(opts: UseOpsOptions) {
     },
     [api, aliveRef],
   );
+
+  const [maintenance, setMaintenance] = useState<MaintenanceDto | null>(null);
+  const [maintenanceErr, setMaintenanceErr] = useState<ErrorInfo | null>(null);
+  const [maintenanceLoading, setMaintenanceLoading] = useState(false);
+  const [maintenanceBusy, setMaintenanceBusy] = useState<MaintenanceAction | null>(null);
+  const [maintenanceResult, setMaintenanceResult] = useState<MaintenanceRunDto | null>(null);
+  const maintenanceAbort = useRef<AbortController | null>(null);
+
+  const loadMaintenance = useCallback(async () => {
+    cancelController(maintenanceAbort);
+    const ac = new AbortController();
+    maintenanceAbort.current = ac;
+    setMaintenanceLoading(true);
+    try {
+      const dto = await api.maintenance(ac.signal);
+      if (ac.signal.aborted || !aliveRef.current) return;
+      setMaintenance(dto);
+      setMaintenanceErr(null);
+    } catch (err) {
+      if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
+      setMaintenanceErr(toErrorInfo(err));
+    } finally {
+      if (maintenanceAbort.current === ac) {
+        maintenanceAbort.current = null;
+        if (aliveRef.current) setMaintenanceLoading(false);
+      }
+    }
+  }, [api, aliveRef]);
+
+  const runMaintenance = useCallback(
+    async (action: MaintenanceAction) => {
+      if (maintenanceBusy !== null) return;
+      setMaintenanceBusy(action);
+      setMaintenanceErr(null);
+      setMaintenanceResult(null);
+      try {
+        const dto = await api.runMaintenance(action);
+        if (!aliveRef.current) return;
+        setMaintenanceResult(dto);
+        setMaintenance(dto.maintenance);
+        onStorageChanged?.();
+      } catch (err) {
+        if (!aliveRef.current) return;
+        setMaintenanceErr(toErrorInfo(err));
+      } finally {
+        if (aliveRef.current) setMaintenanceBusy(null);
+      }
+    },
+    [api, aliveRef, maintenanceBusy, loadMaintenance, onStorageChanged],
+  );
+
+  useEffect(() => {
+    if (
+      maintenanceReady &&
+      tab === "status" &&
+      maintenance === null &&
+      !maintenanceLoading &&
+      !maintenanceErr
+    ) {
+      void loadMaintenance();
+    }
+  }, [maintenanceReady, tab, maintenance, maintenanceLoading, maintenanceErr, loadMaintenance]);
 
   useEffect(() => {
     if (
@@ -221,11 +292,19 @@ export function useOps(opts: UseOpsOptions) {
       cancelController(detailAbort);
       cancelController(compileAbort);
       cancelController(previewAbort);
+      cancelController(maintenanceAbort);
     },
     [],
   );
 
   return {
+    maintenance,
+    maintenanceErr,
+    maintenanceLoading,
+    maintenanceBusy,
+    maintenanceResult,
+    loadMaintenance,
+    runMaintenance,
     packs,
     packsErr,
     packsLoading,

@@ -43,6 +43,20 @@ const DETAIL = {
   },
 };
 const PACKS = { packs: [], audit: [], degraded: [] };
+const MAINTENANCE = {
+  mode: "git",
+  capabilities: { rebuild: true, commit: true, sync: true, backup: true },
+  audit: [],
+  degraded: [],
+};
+const MAINTENANCE_RUN = {
+  ok: true,
+  action: "rebuild",
+  ts: "2026-12-22T08:00:00.000Z",
+  durationMs: 3,
+  detail: "快照重建完成",
+  maintenance: MAINTENANCE,
+};
 
 function baseServices(overrides: Record<string, unknown> = {}) {
   return {
@@ -62,6 +76,8 @@ function baseServices(overrides: Record<string, unknown> = {}) {
     managePack: vi.fn(async () => PACKS),
     compileOverview: vi.fn(async (kb?: string) => ({ kbId: kb ?? "general" })),
     compilePreview: vi.fn(async () => ({ ok: true, draft: null, errors: [], degraded: [] })),
+    maintenance: vi.fn(async () => MAINTENANCE),
+    runMaintenance: vi.fn(async () => MAINTENANCE_RUN),
     ...overrides,
   };
 }
@@ -161,6 +177,61 @@ describe("web console ops routes", () => {
       packId: "anic-wiki.starter",
     });
     expect(await ok.json()).toEqual(PACKS);
+  });
+
+  it("serves maintenance snapshot via GET and runs whitelisted actions via POST", async () => {
+    const services = baseServices();
+    const base = await start(services);
+    const snap = await fetch(`${base}/api/anic-wiki/maintenance`);
+    expect(snap.status).toBe(200);
+    expect(await snap.json()).toEqual(MAINTENANCE);
+    expect(services.maintenance).toHaveBeenCalledTimes(1);
+
+    const noHeader = await fetch(`${base}/api/anic-wiki/maintenance`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "rebuild" }),
+    });
+    expect(noHeader.status).toBe(403);
+    expect(await noHeader.json()).toEqual({ error: "forbidden_write" });
+
+    const ok = await fetch(`${base}/api/anic-wiki/maintenance`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify({ action: "rebuild" }),
+    });
+    expect(ok.status).toBe(200);
+    expect(services.runMaintenance).toHaveBeenCalledWith({ action: "rebuild" });
+    expect(await ok.json()).toEqual(MAINTENANCE_RUN);
+
+    const rejecting = await start(
+      baseServices({
+        runMaintenance: vi.fn(async () => {
+          throw new UiOpError("invalid_maintenance_action", "bad", "fix", 400);
+        }),
+      }),
+    );
+    const invalid = await fetch(`${rejecting}/api/anic-wiki/maintenance`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify({ action: "migrate" }),
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ error: "invalid_maintenance_action" });
+  });
+
+  it("returns 503 when maintenance service is missing on old hosts", async () => {
+    const base = await start(baseServices({ maintenance: undefined, runMaintenance: undefined }));
+    const get = await fetch(`${base}/api/anic-wiki/maintenance`);
+    expect(get.status).toBe(503);
+    expect(await get.json()).toEqual({ error: "maintenance_unavailable" });
+    const post = await fetch(`${base}/api/anic-wiki/maintenance`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify({ action: "backup" }),
+    });
+    expect(post.status).toBe(503);
+    expect(await post.json()).toEqual({ error: "maintenance_unavailable" });
   });
 
   it("forwards POST /compile/preview and rejects invalid JSON body", async () => {

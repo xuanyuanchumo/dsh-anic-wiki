@@ -323,3 +323,48 @@ describe("ops service: compilePreview", () => {
     );
   });
 });
+
+describe("ops service: maintenance delegation", () => {
+  const snapshot = {
+    mode: "git" as const,
+    capabilities: { rebuild: true, commit: true, sync: true, backup: true },
+    audit: [],
+    degraded: [],
+  };
+  const runResult = {
+    ok: true,
+    action: "backup" as const,
+    ts: NOW.toISOString(),
+    durationMs: 5,
+    detail: "已生成备份",
+    maintenance: snapshot,
+  };
+
+  it("forwards validated maintenance actions and rejects invalid bodies", async () => {
+    const maintenance = {
+      snapshot: vi.fn(async () => snapshot),
+      run: vi.fn(async () => runResult),
+    };
+    const svc = createOpsServices(makeDeps({ maintenance }) as never);
+    expect(await svc.maintenance?.()).toEqual(snapshot);
+    expect(await svc.runMaintenance?.({ action: "backup" })).toEqual(runResult);
+    expect(maintenance.run).toHaveBeenCalledWith("backup");
+    await expectOpError(
+      () => svc.runMaintenance!({ action: "restore" }),
+      "invalid_maintenance_action",
+      400,
+    );
+    await expectOpError(
+      () => svc.runMaintenance!({ action: "backup", extra: true }),
+      "invalid_maintenance_action",
+      400,
+    );
+    expect(maintenance.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits maintenance methods when service is not wired (old host compatibility)", () => {
+    const svc = createOpsServices(makeDeps() as never);
+    expect("maintenance" in svc).toBe(false);
+    expect("runMaintenance" in svc).toBe(false);
+  });
+});

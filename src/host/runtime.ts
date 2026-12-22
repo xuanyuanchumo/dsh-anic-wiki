@@ -39,6 +39,7 @@ import { createSessionReviewService } from "./session-review-service";
 import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
 import { createRuntimeOps } from "./ops-service";
+import { createMaintenanceService } from "./maintenance-service";
 import { createHealthLoader } from "./console-health";
 import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
 import { createStorageRuntime } from "./storage-runtime";
@@ -351,6 +352,11 @@ export async function createRuntime(
       compiler,
       errorBook,
       storage,
+      maintenance: createMaintenanceService({
+        storage,
+        now,
+        warn: (m) => logger.warn?.(m),
+      }),
       kbDescriptors,
       cfg,
       now,

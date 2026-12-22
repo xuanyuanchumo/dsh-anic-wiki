@@ -15,6 +15,7 @@ import type {
   CompileResult,
 } from "../engines/compiler-types";
 import type { StorageController } from "./storage-controller-types";
+import type { MaintenanceService } from "./maintenance-service";
 import { UiOpError } from "./ops-errors";
 import { cleanKnowledgeText } from "../core/knowledge-clean";
 import { sanitizeInlineText, sanitizeUntrusted, truncateSafe } from "../core/sanitize";
@@ -29,6 +30,11 @@ import {
   type PacksDto,
   type ProposalDetailDto,
 } from "../shared/ops-dto";
+import {
+  validateMaintenanceRequest,
+  type MaintenanceDto,
+  type MaintenanceRunDto,
+} from "../shared/maintenance-dto";
 
 export interface OpsServiceDeps {
   index: LexicalIndex;
@@ -40,6 +46,7 @@ export interface OpsServiceDeps {
   };
   errorBook: Pick<ErrorBookStore, "openCount">;
   storage: Pick<StorageController, "packsSnapshot" | "managePack">;
+  maintenance?: Pick<MaintenanceService, "snapshot" | "run">;
   knownKbIds: () => string[];
   defaultKbId: () => string;
   llmEnabled: () => boolean;
@@ -54,6 +61,8 @@ export interface OpsUiServices {
   managePack(body: unknown): Promise<PacksDto>;
   compileOverview(kbRaw?: string): Promise<CompileOverviewDto>;
   compilePreview(body: unknown): Promise<CompilePreviewDto>;
+  maintenance?(): Promise<MaintenanceDto>;
+  runMaintenance?(body: unknown): Promise<MaintenanceRunDto>;
 }
 
 const BODY_PREVIEW_CHARS = 12_000;
@@ -301,6 +310,23 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
       }
       return compilePreview(parsed.value);
     },
+    ...(deps.maintenance
+      ? {
+          maintenance: () => deps.maintenance!.snapshot(),
+          async runMaintenance(body: unknown): Promise<MaintenanceRunDto> {
+            const parsed = validateMaintenanceRequest(body);
+            if (!parsed.ok || !parsed.value) {
+              throw new UiOpError(
+                "invalid_maintenance_action",
+                "维护操作参数无效",
+                "传入 action(rebuild/commit/sync/backup) 之一",
+                400,
+              );
+            }
+            return deps.maintenance!.run(parsed.value.action);
+          },
+        }
+      : {}),
   };
 }
 

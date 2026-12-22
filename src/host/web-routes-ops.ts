@@ -1,9 +1,10 @@
 /**
- * 运维类 Web 路由处理（FR-58/FR-59）：GET /proposal、GET /packs、GET /compile、POST /packs、POST /compile/preview。
+ * 运维类 Web 路由处理（FR-58/FR-59/FR-61）：GET /proposal、/packs、/compile、/maintenance；
+ * POST /packs、/compile/preview、/maintenance。
  * 职责：校验查询参数/委派 services；服务缺失返回 503；成功以统一 sendJson 输出。
  * 边界：不直接读写文件/存储；审批/内容写入仍不暴露；错误经 UiOpError/DomainError 交给外层统一映射。
- * 失败模式：非法 proposalId 400 invalid_proposal_id；服务缺失 503；未知子路径返回 false 由主路由 404。
- * 质量属性：FR-58、FR-59、SEC-06、COMPAT-02。
+ * 失败模式：非法 proposalId/动作 400；服务缺失 503；未知子路径返回 false 由主路由 404。
+ * 质量属性：FR-58、FR-59、FR-61、SEC-06、COMPAT-02。
  */
 import type { ServerResponse } from "node:http";
 import type {
@@ -12,6 +13,7 @@ import type {
   PacksDto,
   ProposalDetailDto,
 } from "../shared/ops-dto";
+import type { MaintenanceDto, MaintenanceRunDto } from "../shared/maintenance-dto";
 import { isValidProposalIdParam } from "../shared/ops-dto";
 import { UiOpError } from "./ops-errors";
 
@@ -21,6 +23,8 @@ export interface OpsRouteServices {
   managePack?(body: unknown): Promise<PacksDto>;
   compileOverview?(kb?: string): Promise<CompileOverviewDto>;
   compilePreview?(body: unknown): Promise<CompilePreviewDto>;
+  maintenance?(): Promise<MaintenanceDto>;
+  runMaintenance?(body: unknown): Promise<MaintenanceRunDto>;
 }
 
 type SendJson = (
@@ -40,7 +44,9 @@ export async function handleOpsGetRoute(args: {
   sendJson: SendJson;
 }): Promise<boolean> {
   const { sub, url, headOnly, res, services, sendJson } = args;
-  if (sub !== "/proposal" && sub !== "/packs" && sub !== "/compile") return false;
+  if (sub !== "/proposal" && sub !== "/packs" && sub !== "/compile" && sub !== "/maintenance") {
+    return false;
+  }
   if (sub === "/proposal") {
     if (!services.proposalDetail) {
       sendJson(res, 503, { error: "ops_unavailable" }, headOnly);
@@ -59,6 +65,14 @@ export async function handleOpsGetRoute(args: {
       return true;
     }
     sendJson(res, 200, await services.packs(), headOnly);
+    return true;
+  }
+  if (sub === "/maintenance") {
+    if (!services.maintenance) {
+      sendJson(res, 503, { error: "maintenance_unavailable" }, headOnly);
+      return true;
+    }
+    sendJson(res, 200, await services.maintenance(), headOnly);
     return true;
   }
   if (!services.compileOverview) {
@@ -92,6 +106,14 @@ export async function handleOpsPostRoute(args: {
       return true;
     }
     sendJson(res, 200, await services.compilePreview(body));
+    return true;
+  }
+  if (sub === "/maintenance") {
+    if (!services.runMaintenance) {
+      sendJson(res, 503, { error: "maintenance_unavailable" });
+      return true;
+    }
+    sendJson(res, 200, await services.runMaintenance(body));
     return true;
   }
   return false;
