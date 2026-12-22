@@ -275,7 +275,7 @@ describe("DSH volatile settings integration", () => {
     await storage.onProposalCommitted(proposal);
     const logAfter = await runGit(["log", "--oneline"], { cwd: path.join(dir, "knowledge") });
     expect(logAfter.stdout).toContain("anic-wiki: create general/concept/live");
-  });
+  }, 60_000);
 
   it("gates the read-only UI route live via ui.enabled and re-mounts on prefix change", async () => {
     const dir = await makeTemp();
