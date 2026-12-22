@@ -51,7 +51,7 @@ describe("Workbench accessibility and input boundaries", () => {
     const tabIds: string[] = [];
     for (const scope of scopes) {
       const tabs = Array.from(scope.querySelectorAll('[role="tab"]'));
-      expect(tabs).toHaveLength(7);
+      expect(tabs).toHaveLength(8);
       for (const tab of tabs) tabIds.push(tab.id);
       const active = scope.querySelector('[role="tab"][aria-selected="true"]')!;
       const panel = scope.querySelector('[role="tabpanel"]')!;

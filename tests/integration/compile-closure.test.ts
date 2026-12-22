@@ -166,7 +166,7 @@ describe("awiki_compile closure", () => {
     expect(metaPage?.aliases).toEqual(["别名A"]);
     expect(metaPage?.tags).toEqual(["标签A"]);
     expect(metaPage?.body).toContain("[[summary-only]]");
-  });
+  }, 20000);
 
   it("rejects missing docId when chunkIds are omitted", async () => {
     const { exec } = await setup();

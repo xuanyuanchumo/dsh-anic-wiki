@@ -16,6 +16,7 @@ import {
 } from "../contracts/constants";
 import { sha256Hex, utf8ByteLength } from "../core/hash";
 import { truncateHeadTail } from "../core/sanitize";
+import { cleanSessionExperienceText } from "../core/knowledge-clean";
 import { localDateKey } from "../core/temporal";
 import {
   DEFAULT_KB_ID,
@@ -53,22 +54,32 @@ function truncateBytesHeadTail(text: string, maxBytes: number): string {
   return `${head}…${tail}`;
 }
 
-/** 用户/助手文本截断：user≤800、assistant≤2400 码点，合计≤4096 UTF-8 字节。 */
+/** 用户/助手文本截断：user≤800、assistant≤2400 码点，合计≤4096 UTF-8 字节；入库前先做会话经验强清洗。 */
 export function truncateCapture(
   user: string,
   assistant: string,
 ): { userText: string; assistantText: string; truncated: boolean } {
+  const cleanedUser = cleanSessionExperienceText(user, {
+    maxChars: CAPTURE_USER_MAX + 1,
+    minMeaningfulChars: 0,
+    keepFiller: true,
+  }).text;
+  const cleanedAssistant = cleanSessionExperienceText(assistant, {
+    maxChars: CAPTURE_ASSISTANT_MAX + 1,
+    minMeaningfulChars: 0,
+    keepFiller: true,
+  }).text;
   const u1 = truncateHeadTail(
-    trimByCodePoints(user.trim(), CAPTURE_USER_MAX + 1),
+    trimByCodePoints(cleanedUser, CAPTURE_USER_MAX + 1),
     CAPTURE_USER_MAX,
   );
   const a1 = truncateHeadTail(
-    trimByCodePoints(assistant.trim(), CAPTURE_ASSISTANT_MAX + 1),
+    trimByCodePoints(cleanedAssistant, CAPTURE_ASSISTANT_MAX + 1),
     CAPTURE_ASSISTANT_MAX,
   );
   let truncated =
-    Array.from(user.trim()).length > CAPTURE_USER_MAX ||
-    Array.from(assistant.trim()).length > CAPTURE_ASSISTANT_MAX;
+    Array.from(cleanedUser).length > CAPTURE_USER_MAX ||
+    Array.from(cleanedAssistant).length > CAPTURE_ASSISTANT_MAX;
   let u = u1;
   let a = a1;
   if (utf8ByteLength(u) + utf8ByteLength(a) > CAPTURE_TOTAL_BYTES) {
@@ -121,8 +132,16 @@ export function buildDailyProposal(
   targetPageId?: string,
 ): ProposalRecord {
   const date = localDateKey(now);
-  const userLine = item.userText ?? "";
-  const assistantLine = item.assistantText ?? "";
+  const userLine =
+    cleanSessionExperienceText(item.userText ?? "", {
+      maxChars: CAPTURE_USER_MAX,
+      minMeaningfulChars: 0,
+    }).text || "（空）";
+  const assistantLine =
+    cleanSessionExperienceText(item.assistantText ?? "", {
+      maxChars: CAPTURE_ASSISTANT_MAX,
+      minMeaningfulChars: 0,
+    }).text || "（空）";
   const body = [`## Turn ${item.turn}`, "", `- 用户：${userLine}`, `- 助手：${assistantLine}`].join(
     "\n",
   );

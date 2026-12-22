@@ -1,6 +1,7 @@
 /** fixture Vault 结构校验：frontmatter、三节、sources、wikilink、expectedSha256 合法性。 */
 import crypto from "node:crypto";
 import { exists, fail, finish, frontmatter, ok, read, rel, walk } from "./lib.mjs";
+import { checkStarterDrift } from "./check-starter-drift.mjs";
 
 const pages = walk("fixtures/vault/pages", (f) => f.endsWith(".md"));
 if (pages.length < 2) fail("fixture vault needs at least 2 pages");
@@ -44,6 +45,16 @@ for (const { name, body, fm } of docs) {
     }
   }
   if ("sources" in fm && fm.sources.length === 0) fail(`${name}: sources empty`);
+}
+const driftNow = process.env.AWIKI_STARTER_NOW || new Date();
+const drift = checkStarterDrift({ now: driftNow });
+for (const warn of drift.warnings) console.warn(`WARN starter-drift: ${warn}`);
+for (const err of drift.errors) fail(`starter-drift: ${err}`);
+if (drift.ok && drift.summary) {
+  const s = drift.summary;
+  ok(
+    `starter-drift ${s.packId}@${s.version} (${s.entries} entries, ${s.sources} sources, reviewed ≤${s.maxAgeDays}d)`,
+  );
 }
 ok(`lint-kb validated ${docs.length} fixture pages, wikilinks and sources`);
 finish("lint-kb");

@@ -90,9 +90,13 @@ export class MemoryLexicalIndex implements LexicalIndex {
     return sourceTypes.includes(type);
   }
 
-  private async deleteDocument(docId: string): Promise<void> {
+  async deleteDocument(docId: string): Promise<boolean> {
     const ids = this.docChunkIds.get(docId);
-    if (!ids) return;
+    const existed = ids !== undefined || this.docs.has(docId);
+    if (!ids) {
+      this.docs.delete(docId);
+      return existed;
+    }
     for (const rowId of ids) {
       const ch = this.chunks.get(rowId);
       if (ch) this.totalChunkLength -= ch.content.length + ch.headingPath.length;
@@ -105,6 +109,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
     }
     this.docChunkIds.delete(docId);
     this.docs.delete(docId);
+    return existed;
   }
 
   async hasDocument(docId: string): Promise<boolean> {

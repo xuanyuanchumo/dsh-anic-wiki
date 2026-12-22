@@ -215,6 +215,24 @@ export function buildUiUrl(
   return `${base}${UI_ROUTES[route]}${qs ? `?${qs}` : ""}`;
 }
 
+/** 构造同源 URL（运维扩展子路径，如 /proposal、/packs、/compile/preview）；仅接受安全相对路径。 */
+export function buildSubUiUrl(
+  prefix: string,
+  subPath: string,
+  params: Record<string, string | number | undefined> = {},
+): string {
+  const base = normalizeRoutePrefix(prefix) ?? ROUTE_PREFIX;
+  if (!/^\/[a-z0-9][a-z0-9/_-]*$/i.test(subPath) || subPath.includes("//")) {
+    throw new Error("invalid sub path");
+  }
+  const search = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== "") search.set(k, String(v));
+  }
+  const qs = search.toString();
+  return `${base}${subPath}${qs ? `?${qs}` : ""}`;
+}
+
 export function clampSearchLimit(limit: number, max = UI_MAX_SEARCH_RESULTS): number {
   const ceiling = isValidMaxSearchResults(max) ? max : UI_MAX_SEARCH_RESULTS;
   if (!Number.isInteger(limit)) return Math.min(5, ceiling);

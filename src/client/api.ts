@@ -7,12 +7,22 @@
  */
 import { ROUTE_PREFIX } from "../contracts/constants";
 import {
+  isCompileOverviewDto,
+  isCompilePreviewDto,
+  isPacksDto,
+  isProposalDetailDto,
+  isValidProposalIdParam,
+  validateCompilePreviewRequest,
+  validatePackActionRequest,
+} from "../shared/ops-dto";
+import {
   WRITE_REQUEST_HEADER,
   WRITE_REQUEST_HEADER_VALUE,
   validateFeedbackRequest,
   validateModelSwitchRequest,
 } from "../shared/settings";
 import {
+  buildSubUiUrl,
   buildUiUrl,
   isFeedbackListDto,
   isFeedbackResultDto,
@@ -50,6 +60,14 @@ import type {
   StatusDto,
 } from "../shared/dto";
 import type { DocumentSourceType } from "../shared/document-source";
+import type {
+  CompileOverviewDto,
+  CompilePreviewDto,
+  CompilePreviewRequestDto,
+  PackActionRequestDto,
+  PacksDto,
+  ProposalDetailDto,
+} from "../shared/ops-dto";
 
 import { mapHttpError, UiApiError } from "./api-errors";
 
@@ -98,6 +116,11 @@ export interface UiApi {
   switchModel(input: ModelSwitchRequestDto, signal?: AbortSignal): Promise<ModelSwitchResultDto>;
   feedback(input: FeedbackRequestDto, signal?: AbortSignal): Promise<FeedbackResultDto>;
   feedbackHistory(limit: number, signal?: AbortSignal): Promise<FeedbackListDto>;
+  proposalDetail(proposalId: string, signal?: AbortSignal): Promise<ProposalDetailDto>;
+  packs(signal?: AbortSignal): Promise<PacksDto>;
+  managePack(input: PackActionRequestDto, signal?: AbortSignal): Promise<PacksDto>;
+  compileOverview(kbId?: string, signal?: AbortSignal): Promise<CompileOverviewDto>;
+  compilePreview(input: CompilePreviewRequestDto, signal?: AbortSignal): Promise<CompilePreviewDto>;
   prefix: string;
 }
 
@@ -201,6 +224,39 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
       doFetch,
       signal,
     );
+  const getSub = <T>(
+    subPath: string,
+    params: Record<string, string | number | undefined>,
+    guard: (v: unknown) => v is T,
+    signal?: AbortSignal,
+  ): Promise<T> =>
+    requestJson(
+      buildSubUiUrl(safePrefix, subPath, params),
+      { method: "GET" },
+      guard,
+      doFetch,
+      signal,
+    );
+  const postSub = <T>(
+    subPath: string,
+    body: unknown,
+    guard: (v: unknown) => v is T,
+    signal?: AbortSignal,
+  ): Promise<T> =>
+    requestJson(
+      buildSubUiUrl(safePrefix, subPath),
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [WRITE_REQUEST_HEADER]: WRITE_REQUEST_HEADER_VALUE,
+        },
+        body: JSON.stringify(body),
+      },
+      guard,
+      doFetch,
+      signal,
+    );
   return {
     prefix: safePrefix,
     status: (signal) => get("status", {}, isStatusDto, signal),
@@ -280,5 +336,35 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
       return post("feedback", parsed.value, isFeedbackResultDto, signal);
     },
     feedbackHistory: (limit, signal) => get("feedback", { limit }, isFeedbackListDto, signal),
+    proposalDetail: (proposalId, signal) => {
+      const trimmed = proposalId.trim();
+      if (!isValidProposalIdParam(trimmed)) {
+        return Promise.reject(
+          new UiApiError("AW_BAD_REQUEST", "提案 ID 非法", "从提案列表选择条目后重试"),
+        );
+      }
+      return getSub("/proposal", { proposalId: trimmed }, isProposalDetailDto, signal);
+    },
+    packs: (signal) => getSub("/packs", {}, isPacksDto, signal),
+    managePack: (input, signal) => {
+      const parsed = validatePackActionRequest(input);
+      if (!parsed.ok || !parsed.value) {
+        return Promise.reject(
+          new UiApiError("AW_BAD_REQUEST", "知识包操作参数无效", "刷新知识包列表后重试"),
+        );
+      }
+      return postSub("/packs", parsed.value, isPacksDto, signal);
+    },
+    compileOverview: (kbId, signal) =>
+      getSub("/compile", kbId ? { kb: kbId } : {}, isCompileOverviewDto, signal),
+    compilePreview: (input, signal) => {
+      const parsed = validateCompilePreviewRequest(input);
+      if (!parsed.ok || !parsed.value) {
+        return Promise.reject(
+          new UiApiError("AW_BAD_REQUEST", "编译预览请求无效", "检查来源、摘要与字段长度"),
+        );
+      }
+      return postSub("/compile/preview", parsed.value, isCompilePreviewDto, signal);
+    },
   };
 }

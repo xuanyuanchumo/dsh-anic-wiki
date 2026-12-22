@@ -12,6 +12,7 @@ import { getService, type HostLogger } from "./ctx-get";
 import type { ConsoleService } from "./console-service";
 import { mountReadonlyUiRoutes } from "./ui-routes-mount";
 import type { UiDataServices } from "./web-routes";
+import type { OpsRouteServices } from "./web-routes-ops";
 
 export interface RuntimeUiDeps {
   ctx: unknown;
@@ -38,6 +39,7 @@ export interface RuntimeUiDeps {
     metadataForUi(limit: number, all: ProposalRecord[]): Promise<ProposalDto["items"]>;
   };
   consoleService: ConsoleService;
+  ops?: OpsRouteServices;
 }
 
 /** 挂载只读 + 受控写 UI 路由；返回 disposer 或 undefined（无 webServer/未挂载）。 */
@@ -80,6 +82,7 @@ export function mountRuntimeUiRoutes(deps: RuntimeUiDeps): (() => void) | undefi
     switchModel: (body) => deps.consoleService.switchModel(body),
     feedback: (body) => Promise.resolve(deps.consoleService.submitFeedback(body)),
     listFeedback: (limit) => Promise.resolve(deps.consoleService.listFeedback(limit)),
+    ...deps.ops,
   };
   return mountReadonlyUiRoutes({
     ctx: deps.ctx,

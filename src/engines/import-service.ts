@@ -19,6 +19,8 @@ import { DomainError } from "../contracts/errors";
 import { CHUNK_MAX_CHARS, CHUNK_MIN_CHARS } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
 import { splitDocument } from "../core/chunk";
+import { cleanKnowledgeText } from "../core/knowledge-clean";
+import { redactSecrets } from "../core/redact";
 import { assertImportActive, readImportFile } from "./import-signal";
 import { applyDocxParagraphAnchors, applyPdfPageAnchors } from "../core/document-anchors";
 import { DEFAULT_KB_ID } from "../shared/knowledge-bases";
@@ -45,7 +47,6 @@ export type {
   PreparedImport,
   WebFetcher,
 } from "./import-types";
-
 import { detectFormat, extractText, looksBinary } from "./import-text";
 
 export { extractText } from "./import-text";
@@ -248,8 +249,16 @@ export class ImportService {
     options: { signal?: AbortSignal } = {},
   ): Promise<ImportResult> {
     const signal = options.signal;
-    const text = plan.preprocessedText ?? (await this.extractDocumentText(plan, signal));
+    const rawText = plan.preprocessedText ?? (await this.extractDocumentText(plan, signal));
     assertImportActive(signal, "导入");
+    const text = cleanKnowledgeText(redactSecrets(rawText)).text;
+    if (!text) {
+      throw new DomainError(
+        "AW_IMPORT_UNSUPPORTED",
+        `${plan.sourceName} 清洗后内容为空`,
+        "确认文档包含有效文本后重新导入",
+      );
+    }
     const drafts = splitDocument(text, { max: CHUNK_MAX_CHARS, min: CHUNK_MIN_CHARS });
     const doc: DocumentInput = {
       docId: plan.docId,

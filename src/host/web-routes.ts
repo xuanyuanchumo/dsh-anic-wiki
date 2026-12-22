@@ -36,9 +36,10 @@ import { isDocumentSourceType } from "../shared/document-source";
 import type { DocumentSourceType } from "../contracts/ports";
 import { header, readJsonBody } from "./web-body";
 import { handleKbReadRoute, type KbReadServices } from "./web-routes-kb";
+import { handleOpsGetRoute, handleOpsPostRoute, type OpsRouteServices } from "./web-routes-ops";
 import { KNOWN_ERROR_STATUS, errorCode, mapErrorStatus } from "./web-errors";
 
-export interface UiDataServices extends KbReadServices {
+export interface UiDataServices extends KbReadServices, OpsRouteServices {
   status(): Promise<StatusDto>;
   search(
     query: string,
@@ -75,7 +76,14 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "no-referrer",
   "Content-Type": "application/json; charset=utf-8",
 };
-const POST_ROUTES = new Set(["/config", "/model", "/feedback", "/kb/study"]);
+const POST_ROUTES = new Set([
+  "/config",
+  "/model",
+  "/feedback",
+  "/kb/study",
+  "/packs",
+  "/compile/preview",
+]);
 
 function createRequestAbort(res: ServerResponse): {
   signal?: AbortSignal;
@@ -191,9 +199,9 @@ export function createUiHandler(
       return;
     }
 
-    if (POST_ROUTES.has(sub)) {
+    if (POST_ROUTES.has(sub) && !(sub === "/packs" && (method === "GET" || headOnly))) {
       if (method !== "POST") {
-        const allow = sub === "/feedback" ? "GET, HEAD, POST" : "POST";
+        const allow = sub === "/feedback" || sub === "/packs" ? "GET, HEAD, POST" : "POST";
         sendJson(res, 405, { error: "method_not_allowed" }, headOnly, { Allow: allow });
         return;
       }
@@ -207,6 +215,7 @@ export function createUiHandler(
         return;
       }
       try {
+        if (await handleOpsPostRoute({ sub, body: body.value, res, services, sendJson })) return;
         if (sub === "/config") {
           if (!services.updateConfig) {
             sendJson(res, 503, { error: "settings_unavailable" });
@@ -252,6 +261,7 @@ export function createUiHandler(
       return;
     }
     try {
+      if (await handleOpsGetRoute({ sub, url, headOnly, res, services, sendJson })) return;
       if (sub === "/status") {
         sendJson(res, 200, await services.status(), headOnly);
         return;

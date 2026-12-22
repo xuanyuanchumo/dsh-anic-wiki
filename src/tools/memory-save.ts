@@ -9,6 +9,8 @@ import { objectSchema } from "../contracts/tools";
 import { DomainError, failEnvelope, okEnvelope } from "../contracts/errors";
 import { PROPOSAL_TTL_DAYS } from "../contracts/constants";
 import { sha256Hex } from "../core/hash";
+import { cleanKnowledgeText } from "../core/knowledge-clean";
+import { redact } from "../core/redact";
 import { localDateKey } from "../core/temporal";
 import { sanitizeInlineText, sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import type { PagePatch, ProposalRecord } from "../contracts/ports";
@@ -53,7 +55,17 @@ export function createMemorySaveTool(rt: ToolRuntime) {
     (raw, exec) =>
       guarded(async () => {
         const args = asObject(raw);
-        const content = sanitizeUntrusted(reqStr(args, "content", 1, 4000)).trim();
+        // 入库前统一清洗：脱敏 → 不可信边界净化 → 归一化/去控制字符/去重复行。
+        const content = cleanKnowledgeText(
+          redact(sanitizeUntrusted(reqStr(args, "content", 1, 4000))),
+        ).text;
+        if (!content) {
+          throw new DomainError(
+            "AW_BAD_REQUEST",
+            "content 清洗后为空",
+            "填写包含有效事实或决策的内容后重试",
+          );
+        }
         const targetRaw = optStr(args, "target", 16) ?? "chronicle";
         if (targetRaw !== "chronicle" && targetRaw !== "page") {
           throw new DomainError(

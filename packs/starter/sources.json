@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "packId": "anic-wiki.starter",
+  "reviewedPackVersion": "1.0.0",
+  "reviewedAt": "2026-12-22",
+  "maxAgeDays": 180,
+  "sources": [
+    {
+      "path": "docs/java-platform.md",
+      "title": "Java 平台与运行机制",
+      "category": "java",
+      "sourceUrl": "https://docs.oracle.com/en/java/javase/21/",
+      "publisher": "Oracle",
+      "officialVersion": "Java SE 21 LTS",
+      "checkedAt": "2026-12-22",
+      "note": "离线摘要按 Java SE 21 官方文档人工核对；官方发布新 LTS 时更新 officialVersion 与摘要并刷新 checkedAt。"
+    },
+    {
+      "path": "docs/java-oop.md",
+      "title": "Java 面向对象与语言基础",
+      "category": "java",
+      "sourceUrl": "https://dev.java/learn/oop/",
+      "publisher": "Oracle Dev.java",
+      "officialVersion": "dev.java 教程（Java 21 基线）",
+      "checkedAt": "2026-12-22",
+      "note": "面向对象与语言基础摘要以 dev.java 官方教程为准；官方教程改版或语言特性变化时重新核对。"
+    },
+    {
+      "path": "docs/java-collections.md",
+      "title": "Java 集合框架与 Stream 基础",
+      "category": "java",
+      "sourceUrl": "https://dev.java/learn/api/collections-framework/",
+      "publisher": "Oracle Dev.java",
+      "officialVersion": "dev.java 集合框架教程（Java 21 基线）",
+      "checkedAt": "2026-12-22",
+      "note": "集合与 Stream 摘要以 dev.java 官方教程为准；API 新增或弃用变化时重新核对。"
+    },
+    {
+      "path": "docs/java-concurrency.md",
+      "title": "Java 并发与虚拟线程",
+      "category": "java",
+      "sourceUrl": "https://dev.java/learn/new-features/virtual-threads/",
+      "publisher": "Oracle Dev.java",
+      "officialVersion": "dev.java 虚拟线程教程（Java 21 基线）",
+      "checkedAt": "2026-12-22",
+      "note": "并发与虚拟线程摘要以 dev.java 官方教程为准；Java 版本演进涉及并发 API 时重新核对。"
+    },
+    {
+      "path": "docs/dsh-plugin-lifecycle.md",
+      "title": "DSH 插件结构与生命周期",
+      "category": "dsh",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/02-lifecycle-and-effects.zh.md",
+      "publisher": "DeepSeek Harness 官方仓库",
+      "officialVersion": "DSH 官方文档 cordis-tutorial 02（master 基线）",
+      "checkedAt": "2026-12-22",
+      "note": "离线摘要按 DSH 官方教程整理；官方文档生命周期/effect 契约变更时重新核对。"
+    },
+    {
+      "path": "docs/dsh-config-hot-reload.md",
+      "title": "DSH 插件配置与热重载",
+      "category": "dsh",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/05-config.zh.md",
+      "publisher": "DeepSeek Harness 官方仓库",
+      "officialVersion": "DSH 官方文档 cordis-tutorial 05（master 基线）",
+      "checkedAt": "2026-12-22",
+      "note": "离线摘要按 DSH 官方教程整理；官方热更新/配置 schema 规范变更时重新核对。"
+    },
+    {
+      "path": "docs/dsh-tools-contract.md",
+      "title": "DSH 工具注册与执行契约",
+      "category": "dsh",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/tools.zh.md",
+      "publisher": "DeepSeek Harness 官方仓库",
+      "officialVersion": "DSH 官方文档 subsystems/tools（master 基线）",
+      "checkedAt": "2026-12-22",
+      "note": "离线摘要按 DSH 官方工具子系统文档整理；工具注册/执行契约变更时重新核对。"
+    },
+    {
+      "path": "docs/dsh-llm-streaming.md",
+      "title": "DSH LLM 流式调用约定",
+      "category": "dsh",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/llm-streaming.zh.md",
+      "publisher": "DeepSeek Harness 官方仓库",
+      "officialVersion": "DSH 官方文档 subsystems/llm-streaming（master 基线）",
+      "checkedAt": "2026-12-22",
+      "note": "离线摘要按 DSH 官方 LLM 流式文档整理；流式事件与错误契约变更时重新核对。"
+    }
+  ]
+}

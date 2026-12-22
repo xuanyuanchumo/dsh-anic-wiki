@@ -398,4 +398,70 @@ describe("error book reconciliation", () => {
     expect((verified.data as { ok: boolean }).ok).toBe(true);
     expect(errorBook.openCount()).toBe(0);
   });
+
+  it("preview=true skips proposal save, LLM calls and Error Book writes while still building draft", async () => {
+    const { store, saved } = makeProposals();
+    const errorBook = new ErrorBookStore();
+    let enhanced = 0;
+    let validated = 0;
+    const llm: LlmEnhancer = {
+      available: true,
+      enhanceCompile: async () => {
+        enhanced += 1;
+        return { ok: true, value: { summary: "LLM 摘要" }, provider: "p", model: "m" };
+      },
+      validateDraft: async () => {
+        validated += 1;
+        return { ok: true, suggestions: [], provider: "p", model: "m" };
+      },
+    };
+    const compiler = new CompilerEngine({
+      wiki: new MemoryWikiStore([]),
+      proposals: store,
+      errorBook,
+      now: () => NOW,
+      idFactory: (p) => `${p}-1`,
+      llm,
+      llmEnabled: true,
+      index: {
+        getChunk: async () => ({
+          docId: DOC_C,
+          chunkId: 0,
+          ordinal: 0,
+          headingPath: "H2 变更",
+          content: "已变更内容",
+          contentHash: "2".repeat(24),
+          start: 0,
+          end: 4,
+        }),
+      },
+    });
+    const preview = await compiler.compile({
+      summary: "只读预览主题",
+      preview: true,
+      useLlm: true,
+    });
+    expect(preview.ok).toBe(true);
+    expect(preview.proposal?.patch.title).toBe("只读预览主题");
+    expect(saved).toHaveLength(0);
+    expect(enhanced).toBe(0);
+    expect(validated).toBe(0);
+    expect(errorBook.openCount()).toBe(0);
+
+    const stale = await compiler.compile({
+      preview: true,
+      evidence: [
+        {
+          docId: DOC_C,
+          chunkId: 0,
+          content: "旧证据内容",
+          contentHash: "1".repeat(24),
+        },
+      ],
+    });
+    expect(stale.ok).toBe(false);
+    expect(stale.validation.errors.length).toBeGreaterThan(0);
+    expect(saved).toHaveLength(0);
+    expect(errorBook.openCount()).toBe(0);
+  });
 });

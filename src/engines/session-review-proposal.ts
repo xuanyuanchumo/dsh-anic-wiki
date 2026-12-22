@@ -8,6 +8,7 @@
  */
 import type { PageRecord, ProposalRecord } from "../contracts/ports";
 import { sha256Hex } from "../core/hash";
+import { cleanSessionExperienceText } from "../core/knowledge-clean";
 import { sanitizeInlineText } from "../core/sanitize";
 import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
 import { reviewTerms, validateReviewCandidate, type ReviewCandidate } from "./session-review";
@@ -27,7 +28,9 @@ export interface ReviewProposalDraft {
 const MAX_RELATED_PAGES = 3;
 
 function safeInline(raw: string, maxChars: number): string {
-  return sanitizeInlineText(raw, maxChars)
+  // 再次强清洗（脱敏/寒暄过滤/标题与 wikilink 中立化），确保候选字段直传时也不会注入 Markdown 结构。
+  const cleaned = cleanSessionExperienceText(raw, { maxChars: maxChars + 16 }).text;
+  return sanitizeInlineText(cleaned, maxChars)
     .replace(/^(#{1,6})\s*/, (m) => m.replaceAll("#", "＃"))
     .replace(/\[\[/g, "[ [")
     .replace(/\]\]/g, "] ]");
@@ -183,6 +186,8 @@ export function buildSessionReviewProposals(input: {
     const sources = candidate.evidenceSessionIds.map((id) => `session:${id}`);
     const problem = safeInline(candidate.problem, 260);
     const solution = safeInline(candidate.solution, 520);
+    // 清洗后信息量不足（纯寒暄/占位/空内容）的候选不得入库，直接跳过。
+    if (!problem || !solution) continue;
     const title = safeInline(`会话复盘：${problem}`, 72);
     const body = buildBody(
       { ...candidate, problem, solution },

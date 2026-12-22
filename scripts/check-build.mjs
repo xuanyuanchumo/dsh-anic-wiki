@@ -5,8 +5,9 @@ import { abs, exists, fail, finish, ok, read } from "./lib.mjs";
 
 // v0.3.0 7 页签+阅读器 raw 176→200 KiB；v0.7.0 远端/最近同步可观测 UI gzip 50→52 KiB；
 // v0.8.0 引用锚点/片段定位/多轮追问线程 raw 200→216 KiB、gzip 52→56 KiB（PERF-05）。
-const MAX_CLIENT = 216 * 1024;
-const MAX_CLIENT_GZIP = 56 * 1024;
+// v0.9.0 提案/召回详情+编译预览+知识包管理 UI raw 216→256 KiB、gzip 56→64 KiB（PERF-05）。
+const MAX_CLIENT = 256 * 1024;
+const MAX_CLIENT_GZIP = 64 * 1024;
 const required = ["dist/host.js", "dist/host.d.ts", "dist/client.js"];
 for (const file of required) {
   if (!exists(file)) fail(`missing ${file}`);

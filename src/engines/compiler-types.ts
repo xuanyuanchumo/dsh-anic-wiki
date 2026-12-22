@@ -41,6 +41,8 @@ export interface CompileInput {
   supersededBy?: string;
   /** 仅当调用方确认整份证据文档已替换时设置：豁免该文档旧来源引用的 unseen_overwrite 覆盖检查。 */
   allowReplaceSourcesOfDocId?: string;
+  /** 只读编译预览：不调用 LLM、不写 ErrorBook、不保存提案（工作台编译页使用）。 */
+  preview?: boolean;
 }
 
 export interface CompileResult {

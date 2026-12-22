@@ -57,6 +57,8 @@ export interface StorageStatusDto {
     failed: number;
     reason?: string;
   }>;
+  /** 已配置知识包数量（含被覆盖停用/待导入包）；供旧 Host 兼容回退展示知识包管理卡片，旧 Host 可缺省。 */
+  configuredPacks?: number;
   git?: {
     initialized: boolean;
     readOnly: boolean;

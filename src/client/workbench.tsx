@@ -1,8 +1,7 @@
 /**
- * Anic Wiki 工作台：状态 / 健康 / 知识库 / 检索 / 召回 / 提案 / 设置 七个页签。
+ * Anic Wiki 工作台：状态 / 健康 / 知识库 / 检索 / 召回 / 提案 / 编译 / 设置 八个页签。
  * 职责：渲染加载态、空态、错误态（code+fix）、降级态；键盘可切换页签；数据与生命周期由 useWorkbench 管理。
- * 边界：内容视图读取同源 GET；设置仅经受控写路由修改白名单配置/默认模型/知识反馈；仍无内容写入、审批或删除按钮。
- * 质量属性：FR-28、FR-29、FR-31、SEC-06、REL-05、MNT-01、RD-04。
+ * 边界：内容视图读取同源 GET；设置经受控写路由修改白名单配置/默认模型/反馈；知识包启停/重导入走 POST /packs 并审计；编译仅只读预览；仍无审批或删除按钮。
  */
 import { useId } from "react";
 import styles from "./workbench.module.css";
@@ -16,6 +15,7 @@ import {
 } from "./views/panels";
 import { KnowledgeBasePanel } from "./views/KnowledgeBasePanel";
 import { HealthPanel } from "./views/HealthPanel";
+import { CompilePanel } from "./views/CompilePanel";
 import { SettingsPanel } from "./views/SettingsPanel";
 import { WorkbenchHeader, WorkbenchTabs } from "./views/WorkbenchChrome";
 import { defaultKnowledgeBaseSummaries } from "../shared/knowledge-bases";
@@ -87,6 +87,12 @@ export function Workbench(props: WorkbenchProps = {}) {
             onRetry={wb.retryStatus}
             onSearchKb={wb.searchInKb}
             onOpenKb={wb.openKbPage}
+            packs={wb.packs}
+            packsErr={wb.packsErr}
+            packsLoading={wb.packsLoading}
+            packBusy={wb.packBusy}
+            onRetryPacks={() => void wb.loadPacks()}
+            onPackAction={(action, packId) => void wb.managePack({ action, packId })}
           />
         ) : null}
         {wb.tab === "health" ? (
@@ -201,6 +207,34 @@ export function Workbench(props: WorkbenchProps = {}) {
             kbOptions={kbOptions}
             onKbFilterChange={wb.setProposalKbFilter}
             onRetry={wb.retryProposals}
+            selectedId={wb.proposalDetailId}
+            detail={wb.proposalDetail}
+            detailErr={wb.proposalDetailErr}
+            detailLoading={wb.proposalDetailLoading}
+            onOpenDetail={(id) => void wb.openProposalDetail(id)}
+            onCloseDetail={wb.closeProposalDetail}
+            onRetryDetail={wb.retryProposalDetail}
+          />
+        ) : null}
+        {wb.tab === "compile" ? (
+          <CompilePanel
+            idPrefix={idPrefix}
+            overview={wb.compileOverview}
+            err={wb.compileErr}
+            loading={wb.compileLoading}
+            kb={wb.compileKb}
+            kbOptions={kbOptions}
+            onKbChange={wb.changeCompileKb}
+            onRetry={() => void wb.loadCompileOverview(wb.compileKb || undefined)}
+            preview={wb.compilePreview}
+            previewErr={wb.compilePreviewErr}
+            previewLoading={wb.compilePreviewLoading}
+            onPreview={(input) => void wb.runCompilePreview(input)}
+            onClearPreview={wb.clearCompilePreview}
+            onOpenProposal={(id) => {
+              wb.setTab("proposals");
+              void wb.openProposalDetail(id);
+            }}
           />
         ) : null}
         {wb.tab === "settings" ? (
@@ -221,7 +255,7 @@ export function Workbench(props: WorkbenchProps = {}) {
         ) : null}
 
         <footer className={styles.subtle}>
-          知识库读写分离：页面/文档/提案内容仅查看，写入与审批仍经工具和宿主审批通道；设置仅通过宿主配置、默认模型与知识治理反馈服务受控修改。
+          知识库读写分离：页面/文档/提案/召回与编译预览仅查看；知识包启停与重新导入为受控写并记录审计；正式写入与审批仍经工具和宿主审批通道。
         </footer>
       </section>
     </div>

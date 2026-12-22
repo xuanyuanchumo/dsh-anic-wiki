@@ -1,12 +1,14 @@
 /**
- * 提案视图：只读提案元数据列表、状态/类型筛选、来源与降级提示。
- * 边界：只读元数据，不读取/展示 patch 正文，不提供审批/拒绝/删除按钮。
- * 质量属性：FR-28、SEC-06、RD-04。
+ * 提案视图：只读提案元数据列表、待审快捷筛选、列表项详情展开（/proposal）与降级提示。
+ * 边界：详情正文为 Host 截断投影；不提供审批/拒绝/删除按钮。
+ * 质量属性：FR-28、FR-58、SEC-06、RD-04。
  */
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import type { ProposalDto } from "../../shared/dto";
+import type { ProposalDetailDto } from "../../shared/ops-dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { ProposalDetail } from "./ProposalDetail";
 import { PROPOSAL_KIND_LABELS, PROPOSAL_STATUS_LABELS, labelOf } from "./format";
 
 export interface ProposalsPanelProps {
@@ -25,6 +27,13 @@ export interface ProposalsPanelProps {
   kbOptions?: ReadonlyArray<{ id: string; label: string }>;
   onKbFilterChange?: (kb: string) => void;
   onRetry: () => void;
+  selectedId?: string | null;
+  detail?: ProposalDetailDto | null;
+  detailErr?: ErrorInfo | null;
+  detailLoading?: boolean;
+  onOpenDetail?: (proposalId: string) => void;
+  onCloseDetail?: () => void;
+  onRetryDetail?: () => void;
 }
 
 export function ProposalsPanel(props: ProposalsPanelProps) {
@@ -44,8 +53,16 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
     kbOptions = [],
     onKbFilterChange,
     onRetry,
+    selectedId = null,
+    detail = null,
+    detailErr = null,
+    detailLoading = false,
+    onOpenDetail,
+    onCloseDetail,
+    onRetryDetail,
   } = props;
   const all = proposals?.items ?? [];
+  const pendingCount = all.filter((p) => p.status === "pending").length;
   const items = all.filter(
     (p) =>
       (statusFilter === "all" || p.status === statusFilter) &&
@@ -123,10 +140,26 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
             </select>
           </label>
         ) : null}
+        <button
+          type="button"
+          className={chrome.button}
+          aria-pressed={statusFilter === "pending"}
+          onClick={() => onStatusFilterChange(statusFilter === "pending" ? "all" : "pending")}
+        >
+          仅看待审（{pendingCount}）
+        </button>
         <button type="button" className={chrome.button} onClick={onRetry} disabled={loading}>
           {loading ? "加载中…" : "刷新提案"}
         </button>
       </div>
+      <ProposalDetail
+        proposalId={selectedId}
+        detail={detail}
+        err={detailErr}
+        loading={detailLoading}
+        onRetry={onRetryDetail ?? onRetry}
+        onClose={onCloseDetail ?? (() => undefined)}
+      />
       {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}
       {proposals && proposals.degraded.length > 0 ? (
         <div className={styles.banner}>提案降级：{proposals.degraded.join("、")}</div>
@@ -153,6 +186,18 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
                     <span className={`${styles.badge} ${styles[`status_${p.status}`] ?? ""}`}>
                       {labelOf(PROPOSAL_STATUS_LABELS, p.status)}
                     </span>
+                    {onOpenDetail ? (
+                      <button
+                        type="button"
+                        className={chrome.button}
+                        aria-pressed={selectedId === p.proposalId}
+                        disabled={detailLoading && selectedId === p.proposalId}
+                        onClick={() => onOpenDetail(p.proposalId)}
+                        aria-label={`查看提案 ${p.proposalId} 详情`}
+                      >
+                        详情
+                      </button>
+                    ) : null}
                   </span>
                 </div>
                 <div className={styles.subtle}>

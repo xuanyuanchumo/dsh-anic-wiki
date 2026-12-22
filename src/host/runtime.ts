@@ -1,12 +1,9 @@
 /**
- * 运行期装配：把配置/存储/引擎/工具/命令/宿主钩子组装为可释放的 RuntimeHandle。
- * 职责：fail-soft 打开 SQLite（失败回退内存并标 degraded）、初始化各服务、注册宿主扩展、提供状态查询。
- * 边界：不定义宿主事件处理细节（在 session-integration）；审批编排在 publisher；状态装配在 status。
- * 失败模式：可选宿主服务缺失只记录降级；核心目录不可写时抛出由 index.ts 记录。
- * 质量属性：COMPAT-02、REL-05、OBS-06、SEC-02/04、MNT-02。
+ * 运行期装配：配置/存储/引擎/工具/命令/宿主钩子 → 可释放 RuntimeHandle；SQLite 失败回退内存并标 degraded。
+ * 边界：宿主事件细节在 session-integration；审批编排在 publisher；状态装配在 status；不在此处直写 Vault。
  */
 import path from "node:path";
-import { createLiveConfig, schemaState, type AnicWikiConfig } from "../config";
+import { createLiveConfig, schemaState } from "../config";
 import { ERRORBOOK_DIR } from "../contracts/constants";
 import type { ActivityEvent } from "../contracts/events";
 import type { VectorLane } from "../contracts/ports";
@@ -26,7 +23,7 @@ import { CompilerEngine } from "../engines/compiler";
 import { GovernanceEngine } from "../engines/governance";
 import { resolveLogger, safeOn, type HostLogger } from "./ctx-get";
 import { probeHost } from "./host-probe";
-import { deterministicIdFactory, makeIdFactory, type RuntimePaths } from "./host-adapter";
+import { deterministicIdFactory, makeIdFactory } from "./host-adapter";
 import { ApprovalAdapter } from "./approval-adapter";
 import { SessionIntegration } from "./session-integration";
 import { mountRuntimeUiRoutes } from "./runtime-ui";
@@ -41,6 +38,7 @@ import { createProposalPublisher } from "./publisher";
 import { createSessionReviewService } from "./session-review-service";
 import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
+import { createRuntimeOps } from "./ops-service";
 import { createHealthLoader } from "./console-health";
 import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
 import { createStorageRuntime } from "./storage-runtime";
@@ -56,32 +54,9 @@ import { buildTools, registerTools } from "../tools";
 import { PLUGIN_VERSION } from "../version";
 import type { ToolRuntime } from "../tools/types";
 import { registerCommands } from "../commands";
+import type { RuntimeHandle, RuntimeOptions } from "./runtime-types";
 
-export interface RuntimeOptions {
-  now?: () => Date;
-  env?: NodeJS.ProcessEnv;
-  cwd?: string;
-  idSeed?: string;
-  /** 可选向量 lane 注入（测试或未来宿主 embedding 端口）；默认 NoneVectorLane。 */
-  vectorLane?: VectorLane;
-  /** 测试可注入远端 URL 策略（例如本地 bare repo）；生产缺省仅允许 GitHub。 */
-  remoteUrlValidator?: (url: string) => boolean;
-  saveSessionRecord?: (
-    session: unknown,
-    type: string,
-    data: Record<string, unknown>,
-  ) => Promise<boolean>;
-}
-
-export interface RuntimeHandle {
-  version: string;
-  config: AnicWikiConfig;
-  paths: RuntimePaths;
-  runtime: ToolRuntime;
-  session: SessionIntegration;
-  disposers: Array<() => void>;
-  dispose: () => Promise<void>;
-}
+export type { RuntimeHandle, RuntimeOptions } from "./runtime-types";
 
 export async function createRuntime(
   ctx: unknown,
@@ -369,6 +344,18 @@ export async function createRuntime(
     if (sessionEventDispose) disposers.push(sessionEventDispose);
     const promptDispose = mountSystemPromptContext(ctx, () => session.snapshotText(), logger);
     if (promptDispose) disposers.push(promptDispose);
+    const ops = createRuntimeOps({
+      index,
+      wiki,
+      proposals,
+      compiler,
+      errorBook,
+      storage,
+      kbDescriptors,
+      cfg,
+      now,
+      degraded: degradedNow,
+    });
     const uiDisposer = mountRuntimeUiRoutes({
       ctx,
       logger,
@@ -380,6 +367,7 @@ export async function createRuntime(
       recall,
       proposals,
       consoleService,
+      ops,
     });
     if (uiDisposer) disposers.push(uiDisposer);
     // 宿主卸载释放由 index.apply 返回的清理函数（Cordis effect）负责；直接调用 createRuntime 的调用方使用 handle.dispose。

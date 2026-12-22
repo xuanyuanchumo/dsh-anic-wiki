@@ -1,6 +1,6 @@
 {
   "name": "dsh-anic-wiki",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "DSH 插件：能引用原文的证据检索 + 会积累的编译 Wiki（本地、零运行时依赖、可降级、只读 React 工作台）",
   "keywords": [
     "deepseek-harness",
@@ -68,6 +68,7 @@
     "smoke:git-install": "node scripts/smoke-git-install.mjs",
     "rebuild-index": "node scripts/rebuild-index.mjs",
     "lint-kb": "node scripts/lint-kb.mjs",
+    "check:starter": "node scripts/check-starter-drift.mjs",
     "measure:schemas": "node scripts/measure-schemas.mjs",
     "pack:starter": "node scripts/pack-starter.mjs",
     "prepack": "node scripts/prepack.mjs"

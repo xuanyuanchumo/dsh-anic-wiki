@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 （暂无变更）
 
+## [0.9.0] - 2026-12-22
+
+### Added
+
+- 2026-12-22 入库统一清洗、只读运维页面、知识包受控管理与 starter 来源漂移检查（分支 `feat/knowledge-cleaning-ops-pages`，FR-57..FR-59，ADR-011）：
+  - 入库统一清洗（FR-57）：新增 `src/core/knowledge-clean.ts`：`cleanKnowledgeText`（CRLF→LF、去控制/零宽/BOM、行尾空白、连续空行折叠为最多 1 个空行、相邻重复长行去重、可选安全截断，返回 `stats`）；`cleanSessionExperienceText`（`sanitizeUntrusted`→`redact`→剥角色前缀/过滤寒暄与寒暄前缀/标题 `#` 中立化为 `＃`、`[[`/`]]` 拆开→质量门默认 8 个有效字母数字字符，`minMeaningfulChars:0` 与 `keepFiller:true` 可放宽，返回 `filteredFiller`）。`redact.ts` 扩展 `ghp_`/`github_pat_`/`AKIA`/JWT/PEM 私钥/`Bearer`/键值凭据脱敏，并新增仅凭据类 `redactSecrets` 供文档导入使用（保留路径/联系方式示例）。文件/网页导入（`cleanKnowledgeText(redactSecrets(raw))`）、会话复盘与复盘提案、捕获队列（截断前清洗，入库提案阶段仍过滤寒暄）、`awiki_memory_save` 与编译摘要全部接入；空清洗结果拒绝入库，来源指纹保持原文 sha256。
+  - 运维 API 与清退（FR-58/FR-59）：新增 `src/shared/ops-dto.ts`、`src/host/ops-errors.ts`、`src/host/ops-service.ts`、`src/host/web-routes-ops.ts`；新增 `GET /proposal`（只读详情、正文预览 ≤12,000 字符、过期与目标页存在性）、`GET /packs`、`GET /compile`（文档 ≤60、最近编译提案 5、Error Book 开放数、LLM 开关）、`POST /packs` 与 `POST /compile/preview`（`preview:true` 干跑：不调 LLM、不写错题本、不保存提案）；错误码扩展 `invalid_proposal_id/proposal_not_found/invalid_pack_action/pack_not_found/pack_disabled/ops_unavailable/packs_unavailable/compile_unavailable`；旧 Host 缺服务 503。`LexicalIndex` 新增可选 `deleteDocument(docId)`（内存与 SQLite FTS5 事务删除 chunks+documents）。
+  - 知识包受控写与审计（FR-59）：新增 `src/host/pack-admin.ts`、`src/host/storage-pack-manager.ts`、`src/host/storage-runtime-support.ts`；在数据根（`packs.lock.json` 同目录）持久化 `packs.state.json` 与 `packs.audit.json`（最多 100 条、接口返回最近 20 条倒序），不改宿主配置；支持 `enable/disable/reimport`，停用即移除该包文档，停用包拒绝 `reimport`（400 `pack_disabled`），操作串行且成功/失败均审计；陈旧配置基线覆盖自动失效。
+  - 离线 starter 来源清单与漂移检查（FR-59）：新增 `packs/starter/sources.json`（8 篇来源、`reviewedPackVersion`、`officialVersion`、`checkedAt`、`maxAgeDays:180`）与 `scripts/check-starter-drift.mjs`（纯离线校验清单/版本/文件 sha256/字节数/字段一致/来源覆盖/HTTPS 公网 URL/日期合法性与时效、临期 30 天告警；`pnpm run check:starter`），接入 `lint-kb`（`AWIKI_STARTER_NOW` 可覆盖当前时间做时效演练）。
+  - 客户端页面（FR-58/FR-59）：`api.ts`/`api-errors.ts` 新增 5 个运维方法与 `buildSubUiUrl` 安全子路径；`use-ops.ts` 管理知识包/详情/编译预览状态与取消；提案页新增「仅看待审（N）」筛选与只读详情 `ProposalDetail`；召回页每条可展开完整检索详情；状态页在已配置知识包时展示 `PackManager`（启停/重导/审计尾）；新增 `CompilePanel` 与「编译」页签（概览、来源文档选择、只读预览、最近编译提案跳转）；`StatusPanel` 与工作台接线，仍零 `innerHTML`、无表情图标、知识内容无审批/写入按钮（仅知识包受控动作与设置/模型/反馈既有受控写）。
+  - 预算与拆分：`dist/client.js` raw 245,002 B / gzip 61,687 B，`scripts/check-build.mjs` 与 `tests/unit/client-bundle.test.ts` 预算调整至 raw 256 KiB（262,144 B）/ gzip 64 KiB（65,536 B）；`runtime-types.ts`/`compiler-from-chunks.ts` 等拆分保持 `src/**` ≤400 行、`tests/**` ≤600 行。
+  - 测试与修复：新增 `tests/unit/knowledge-clean.test.ts`、`ops-service.test.ts`、`pack-admin.test.ts`、`web-console-ops.test.ts`、`starter-drift.test.ts`，`tests/client/ops-panels.test.tsx`、`ops-api.test.ts`，扩展 `compiler-closure.test.ts` preview 干跑断言；构建产物沙箱与真机探针发现并修复：① 停用全部知识包后 `StatusDto.storage.packs` 为空导致状态页隐藏「知识包管理」卡片、无法重新启用——新增可选 `storage.configuredPacks`（来自 live 配置计数，旧 Host 回退 `packs.length`），全部停用/待导入时仍渲染卡片并提示「当前均停用或待导入」；② 未知知识包失败此前发生在审计 `try` 之外未留痕——移入 `try` 使 `pack_not_found` 也记失败审计；③ 文档导入新增仅凭据类 `redactSecrets`，阻断令牌进入索引且不误伤路径/邮箱示例；`compile-closure` 重负载用例显式 20s 超时消除覆盖率并行偶发 5s 超时。
+  - 验证：`pnpm exec vp check` 351 文件格式化通过、0 lint/type 告警；`node scripts/verify.mjs` 17 道门禁全绿；测试 95 文件通过 + 1 skipped（96 文件），477 项通过 + 1 skipped（478）；覆盖率 All files Stmts 93.11% / Branch 82.48% / Funcs 96.89% / Lines 95.91%；`dist/host.js` 669,256 B、`dist/host.d.ts` 848 B、`dist/client.js` 245,002 B / gzip 61,687 B（预算 262,144 / 65,536）；starter 7,531 B / sha256 `53b0b1121ab66bf1d354386aba61050d4dbbcbedc81f0462dc929510a9da3d57`；`check-size` 358 文件、`check-docs` 33 manifest / 32 md、最大工具 schema 827 tokens（预算 1600，11 工具）、system prompt 99/400；构建产物沙箱探针 32/32 通过；隔离真实 DSH `0.3.0-rc.4` + 无头 Chrome 真机探针 27/27 通过（8 页签、知识包停用/启用/审计、只读编译预览、待审筛选、`ERRORS=[]`、过滤 crashpad 后 stderr 空），详见宿主冒烟记录 §2.31。
+
+### Docs
+
+- 2026-12-22 文档套件同步至 0.9.0（33 份文档）：SRS 新增 FR-57..FR-59、§9 变更影响摘要（v0.9.0）与变更日志；验收新增 UC-27..UC-29；追溯矩阵新增 §7（FR-57..FR-59/ADR-011）；研究卷 07/08 更新 P1 落地状态；新增 ADR-011；更新架构、数据与存储 §18、宿主契约 §19、核心算法 §10.12、数学模型 §12.13、开发指南 §15、测试计划 §18、宿主冒烟记录 §2.31、发布清单 §14、README 与文档中心。
+
 ## [0.8.0] - 2026-12-22
 
 ### Added
