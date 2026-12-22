@@ -16,6 +16,14 @@ import {
   validatePackActionRequest,
 } from "../shared/ops-dto";
 import {
+  isMaintenanceDto,
+  isMaintenanceRunDto,
+  validateMaintenanceRequest,
+  type MaintenanceAction,
+  type MaintenanceDto,
+  type MaintenanceRunDto,
+} from "../shared/maintenance-dto";
+import {
   WRITE_REQUEST_HEADER,
   WRITE_REQUEST_HEADER_VALUE,
   validateFeedbackRequest,
@@ -121,6 +129,8 @@ export interface UiApi {
   managePack(input: PackActionRequestDto, signal?: AbortSignal): Promise<PacksDto>;
   compileOverview(kbId?: string, signal?: AbortSignal): Promise<CompileOverviewDto>;
   compilePreview(input: CompilePreviewRequestDto, signal?: AbortSignal): Promise<CompilePreviewDto>;
+  maintenance(signal?: AbortSignal): Promise<MaintenanceDto>;
+  runMaintenance(action: MaintenanceAction, signal?: AbortSignal): Promise<MaintenanceRunDto>;
   prefix: string;
 }
 
@@ -365,6 +375,20 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
         );
       }
       return postSub("/compile/preview", parsed.value, isCompilePreviewDto, signal);
+    },
+    maintenance: (signal) => getSub("/maintenance", {}, isMaintenanceDto, signal),
+    runMaintenance: (action, signal) => {
+      const parsed = validateMaintenanceRequest({ action });
+      if (!parsed.ok || !parsed.value) {
+        return Promise.reject(
+          new UiApiError(
+            "AW_BAD_REQUEST",
+            "维护操作参数无效",
+            "仅支持重建索引、提交、同步或导出备份",
+          ),
+        );
+      }
+      return postSub("/maintenance", parsed.value, isMaintenanceRunDto, signal);
     },
   };
 }

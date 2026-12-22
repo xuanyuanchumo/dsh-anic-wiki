@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 （暂无变更）
 
+## [0.11.0] - 2026-12-22
+
+### Added
+
+- 2026-12-22 工作台存储维护操作台与持久化维护审计（分支 `feat/storage-maintenance-lifecycle`，FR-61，ADR-013）：
+  - 共享合约：新增 `src/shared/maintenance-dto.ts`（`MAINTENANCE_ACTIONS` 白名单、`MaintenanceDto`/`MaintenanceRunDto`/`MaintenanceAuditDto` 守卫与 `validateMaintenanceRequest` 未知键拒绝）。
+  - 宿主维护服务：新增 `src/host/maintenance-service.ts`，按 `storage.status()` 推导 `rebuild/commit/sync/backup` 能力；Promise 链串行执行；能力不足返回 `maintenance_unsupported` 且不调用底层操作；失败映射稳定错误码与中文摘要（不泄露绝对路径/远端 URL/原始异常）；`maintenance.audit.json` 写入数据根（最多 100 条、64 KiB、接口返回最近 20 条倒序，写入失败仅告警保留内存快照）。
+  - 运维 API：新增 `GET/POST /api/anic-wiki/maintenance`；GET 返回维护快照，POST 复用同源 + 写头 + JSON + 16 KiB 守卫，非法动作 400 `invalid_maintenance_action`、服务缺失 503 `maintenance_unavailable`；操作级失败以 `ok:false` + 失败审计返回。`runtime.ts` 自动装配维护服务，`ops-service.ts` 在缺维护服务时省略方法保持旧 Host 兼容。
+  - 客户端：抽出 `KnowledgeBasesSection.tsx` 控制 `StatusPanel.tsx` 行数；新增 `MaintenancePanel.tsx` 展示模式、能力驱动按钮（本地仅重建/备份，Git 模式提交/同步不可用时禁用并提示）、操作中禁用/忙碌文案、成功/失败结果、降级横幅与最近维护记录；`useOps` 懒加载与 `runMaintenance` 接线，完成后静默刷新状态；旧 Host 404 显示降级说明改用工具。
+  - 测试：新增 `tests/unit/maintenance-service.test.ts`（快照能力/回退/损坏审计、四类动作、失败脱敏、审计写失败、串行队列、最近 20 条）、`tests/unit/maintenance-dto.test.ts`、`tests/client/maintenance-panel.test.tsx`，扩展 `ops-service.test.ts`、`web-console-ops.test.ts`、`ops-api.test.ts`、`runtime.test.ts`。
+  - 兼容与边界：`engines.dsh` 保持仅下界 `>=0.3.0-rc.3` 无上界；不新增工具（仍 11 个）、权限、依赖或客户端预算；不暴露审批/知识写入/任意路径与命令。
+
+### Docs
+
+- 2026-12-22 文档套件同步至 0.11.0（35 份 manifest / 34 篇 docs）：新增 ADR-013、SRS FR-61 与 §9 变更影响摘要（v0.11.0）、验收 UC-31、研究卷 08 §16、数据与存储设计 §19、宿主契约 §20、核心算法 §10.13、数学模型 §12.14、追溯矩阵 §9、测试计划 §20、开发指南 §17、发布清单 §16 与文档中心导航。
+
 ## [0.10.0] - 2026-12-22
 
 ### Added

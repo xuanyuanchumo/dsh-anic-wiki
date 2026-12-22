@@ -49,6 +49,12 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
       return new UiApiError("AW_BAD_REQUEST", "知识包当前已停用", "先启用知识包再重新导入");
     if (detail === "invalid_pack_action" || detail === "invalid_body")
       return new UiApiError("AW_BAD_REQUEST", "请求参数未通过校验", "检查输入内容与字段长度后重试");
+    if (detail === "invalid_maintenance_action")
+      return new UiApiError(
+        "AW_BAD_REQUEST",
+        "维护操作参数无效",
+        "从存储维护操作台选择重建、提交、同步或备份",
+      );
     if (detail === "model_unknown")
       return new UiApiError(
         "AW_MODEL_UNKNOWN",
@@ -153,6 +159,12 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
         "AW_STORE_UNAVAILABLE",
         "知识包管理服务暂不可用",
         "确认 Host 已加载存储与知识包服务后重试",
+      );
+    if (detail === "maintenance_unavailable")
+      return new UiApiError(
+        "AW_STORE_UNAVAILABLE",
+        "存储维护服务暂不可用",
+        "确认 Host 已加载存储运行期服务后重试",
       );
     if (detail === "compile_unavailable" || detail === "ops_unavailable")
       return new UiApiError(

@@ -95,6 +95,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     storageReady:
       status?.storage !== undefined &&
       (status.storage.configuredPacks ?? status.storage.packs.length) > 0,
+    maintenanceReady: status?.storage !== undefined,
+    onStorageChanged: refreshStatusSilently,
   });
 
   const loadRecall = useCallback(
@@ -304,6 +306,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
       if (kbState.selectedDocId) tasks.push(kbState.reloadDocument());
     }
     if (tab === "status" && opsState.packs !== null) tasks.push(opsState.loadPacks());
+    if (tab === "status" && opsState.maintenance !== null) tasks.push(opsState.loadMaintenance());
     if (tab === "compile" && opsState.compileOverview !== null) {
       tasks.push(opsState.loadCompileOverview(opsState.compileKb || undefined));
     }

@@ -149,4 +149,63 @@ describe("createUiApi ops methods", () => {
       code: "AW_STORE_UNAVAILABLE",
     });
   });
+
+  it("fetches maintenance snapshot and posts whitelisted actions with guards", async () => {
+    const maintenance = {
+      mode: "git",
+      capabilities: { rebuild: true, commit: true, sync: true, backup: true },
+      audit: [],
+      degraded: [],
+    };
+    const run = {
+      ok: true,
+      action: "backup",
+      ts: "2026-12-22T08:00:00.000Z",
+      durationMs: 8,
+      detail: "已生成备份 backups/a.tar.gz",
+      maintenance,
+    };
+    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return json(run);
+      return json(maintenance);
+    });
+    const api = createUiApi("/api/anic-wiki", fetcher);
+    expect((await api.maintenance()).mode).toBe("git");
+    expect(fetcher).toHaveBeenLastCalledWith(
+      "/api/anic-wiki/maintenance",
+      expect.objectContaining({ method: "GET", credentials: "same-origin" }),
+    );
+    const res = await api.runMaintenance("backup");
+    expect(res.ok).toBe(true);
+    const call = fetcher.mock.calls[1]!;
+    expect(call[0]).toBe("/api/anic-wiki/maintenance");
+    expect((call[1] as RequestInit).method).toBe("POST");
+    expect((call[1] as RequestInit).headers).toMatchObject({
+      [WRITE_REQUEST_HEADER]: WRITE_REQUEST_HEADER_VALUE,
+      "Content-Type": "application/json",
+    });
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({ action: "backup" });
+
+    await expect(api.runMaintenance("restore" as never)).rejects.toMatchObject({
+      code: "AW_BAD_REQUEST",
+    });
+    const mismatch = createUiApi("/api/anic-wiki", () => json({ not: "maintenance" }));
+    await expect(mismatch.maintenance()).rejects.toMatchObject({ code: "AW_INTERNAL" });
+  });
+
+  it("maps maintenance unavailable and invalid action server errors", async () => {
+    const unavailable = createUiApi("/api/anic-wiki", () =>
+      json({ error: "maintenance_unavailable" }, 503),
+    );
+    await expect(unavailable.maintenance()).rejects.toMatchObject({
+      code: "AW_STORE_UNAVAILABLE",
+      fix: expect.stringContaining("存储运行期服务"),
+    });
+    const invalid = createUiApi("/api/anic-wiki", () =>
+      json({ error: "invalid_maintenance_action" }, 400),
+    );
+    await expect(invalid.runMaintenance("backup")).rejects.toMatchObject({
+      code: "AW_BAD_REQUEST",
+    });
+  });
 });
