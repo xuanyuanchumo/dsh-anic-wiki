@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 客户端：抽出 `KnowledgeBasesSection.tsx` 控制 `StatusPanel.tsx` 行数；新增 `MaintenancePanel.tsx` 展示模式、能力驱动按钮（本地仅重建/备份，Git 模式提交/同步不可用时禁用并提示）、操作中禁用/忙碌文案、成功/失败结果、降级横幅与最近维护记录；`useOps` 懒加载与 `runMaintenance` 接线，完成后静默刷新状态；旧 Host 404 显示降级说明改用工具。
   - 测试：新增 `tests/unit/maintenance-service.test.ts`（快照能力/回退/损坏审计、四类动作、失败脱敏、审计写失败、串行队列、最近 20 条）、`tests/unit/maintenance-dto.test.ts`、`tests/client/maintenance-panel.test.tsx`，扩展 `ops-service.test.ts`、`web-console-ops.test.ts`、`ops-api.test.ts`、`runtime.test.ts`。
   - 兼容与边界：`engines.dsh` 保持仅下界 `>=0.3.0-rc.3` 无上界；不新增工具（仍 11 个）、权限、依赖或客户端预算；不暴露审批/知识写入/任意路径与命令。
+  - 测试健壮性与发布闭环：PR #63 将 Windows 下 `git-repo.test.ts`/`live-settings.test.ts` 的 git 子进程测试超时冗余提高至 90s/60s（不改产品逻辑），修复全量并行负载下偶发超时；PR [#62](https://github.com/xuanyuanchumo/dsh-anic-wiki/pull/62) 与 PR [#63](https://github.com/xuanyuanchumo/dsh-anic-wiki/pull/63) CI `verify`/`release-check` 均 pass 并合入 main `6babca8ba167131405bad4dd3b7c9b27bc3b0ab8`（main CI run `51092569229` success，本地 main `verify` 17/17）；annotated tag `v0.11.0`（对象 `297b638f2ff58a4bd7afcc47869a2ce1376b99c5`）与 [GitHub Release v0.11.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.11.0) 已发布：`dsh-anic-wiki-0.11.0.tgz` 357,162 B / SHA-256 `edaa424abac78ff3a12d46bd16aaf98c9eb587b86eb596659dc17d5a99361553`、starter 7,531 B / SHA-256 `53b0b1121ab66bf1d354386aba61050d4dbbcbedc81f0462dc929510a9da3d57`、`SHA256SUMS` 192 B；隔离 `sb-verify` 直装 `github:xuanyuanchumo/dsh-anic-wiki#v0.11.0` 通过；构建产物沙箱探针 27/27、真机探针 36/36 通过。
 
 ### Docs
 
