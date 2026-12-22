@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Docs
 
 - 2026-12-22 文档套件同步至 0.9.0（33 份文档）：SRS 新增 FR-57..FR-59、§9 变更影响摘要（v0.9.0）与变更日志；验收新增 UC-27..UC-29；追溯矩阵新增 §7（FR-57..FR-59/ADR-011）；研究卷 07/08 更新 P1 落地状态；新增 ADR-011；更新架构、数据与存储 §18、宿主契约 §19、核心算法 §10.12、数学模型 §12.13、开发指南 §15、测试计划 §18、宿主冒烟记录 §2.31、发布清单 §14、README 与文档中心。
+- 2026-12-22 发布闭环：PR [#58](https://github.com/xuanyuanchumo/dsh-anic-wiki/pull/58) CI pass 并以 rebase 合入 main `6f5d0d990468c893a0b4b20ce5375012740a32f3`（main CI run 51004915320 success，本地 main 17/17 门禁通过）；annotated tag `v0.9.0`（tag 对象 `709222283014556a72e7b32e8bc95e92e5ce373d`）；[GitHub Release v0.9.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.9.0) 资产：`dsh-anic-wiki-0.9.0.tgz` 348,756 B / SHA-256 `bb5d9077d17dd3243e2af6e68c8bbfe298e4fe713a035644540e190c2699f14f`、`dsh-anic-wiki.starter-1.0.0.tar.gz` 7,531 B / SHA-256 `53b0b1121ab66bf1d354386aba61050d4dbbcbedc81f0462dc929510a9da3d57`、`SHA256SUMS` 191 B；全新隔离 `sb-verify` profile 执行 `dsh plugin --profile sb-verify add github:xuanyuanchumo/dsh-anic-wiki#v0.9.0` 直装复验通过（版本 0.9.0、三件套 SHA-256 一致、安装包不含 `packs/`、`--dump-config` 含 3 处 `dsh-anic-wiki`）。
 
 ## [0.8.0] - 2026-12-22
 
