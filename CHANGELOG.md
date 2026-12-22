@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 私有测试知识仓库：新建私有 GitHub 仓库 `xuanyuanchumo/anic-wiki`，内容含协议清单 `anic-wiki-repo.json`（`schemaVersion:1`、`repoKind=anic-wiki-knowledge`、`snapshotPolicy=portable`、`packsLock=packs.lock.json`、`createdBy=dsh-anic-wiki@0.10.0`）、`.gitignore`/`.gitattributes`、`vault/concepts/` 5 篇页面、`raw/` + `sources/` 6 篇由插件真实导入生成的可移植快照、空 `packs.lock.json`、`samples/` 原始语料与 README；离线条目沉淀为 `fixtures/anic-wiki-repo/`。
   - 测试：新增 `tests/unit/sync-reconcile.test.ts`（2 项：仅 pulled 触发/异常上抛）、`tests/unit/snapshot-reconcile.test.ts`（3 项：无删除能力告警跳过/删除异常计 failed/仅 true 计 removed）、`tests/integration/anic-wiki-repo.test.ts`（2 项：git 模式启动重建 6 篇/5 页 + 检索命中 + 删除后 rebuild 移除 1 篇；fixture 无 `.git`/`evidence`/`cache` 且 `createdBy` 与包版本一致）；版本断言同步 0.10.0。
   - 兼容与边界：`engines.dsh` 保持仅下界 `>=0.3.0-rc.3` 无上界；不新增工具（仍 11 个）、权限、运行时依赖或客户端预算；sources 中无 raw 的孤立快照文件不做物理清理，用户页面不被触碰。
+  - 发布闭环：PR #60 rebase 合入 main `ecdc9ea`（main CI `51051313508` success），增补 tag `v0.10.0`（对象 `139128c5`）与 [GitHub Release v0.10.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.10.0)；`dsh-anic-wiki-0.10.0.tgz` 350,523 B / SHA-256 `d78490e0f7c9f58e9f71a94e1d72f13de046596f8176b72d78392735ad175673`；隔离 `sb-verify` 直装 `github:xuanyuanchumo/dsh-anic-wiki#v0.10.0` 通过；沙箱 14/14、真机 23/23。
 
 ### Docs
 
