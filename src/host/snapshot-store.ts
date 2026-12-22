@@ -101,6 +101,8 @@ export interface SnapshotRebuildStats {
   unchanged: number;
   failed: number;
   stale: number;
+  /** 仓库中已无 raw 指针、已从索引移除的孤儿文档数（FR-60）。 */
+  removed: number;
 }
 
 interface RawRecord {
@@ -125,10 +127,10 @@ export function parseSnapshot(raw: unknown, docId: string): SnapshotMeta | undef
   return { path: obj.path, sha256: obj.sha256, bytes: obj.bytes };
 }
 
-/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建缺失/变化的证据索引。 */
+/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建/更新索引，同时移除 no-longer-present 的孤儿文档（FR-60）。 */
 export async function rebuildIndexFromSnapshots(deps: {
   importer: Pick<ImportService, "planSyntheticImport" | "executeImport">;
-  index: Pick<LexicalIndex, "listDocuments">;
+  index: Pick<LexicalIndex, "listDocuments"> & Pick<Partial<LexicalIndex>, "deleteDocument">;
   guard: FileGuard;
   paths: RuntimePaths;
   warn?: (message: string) => void;
@@ -140,6 +142,7 @@ export async function rebuildIndexFromSnapshots(deps: {
     unchanged: 0,
     failed: 0,
     stale: 0,
+    removed: 0,
   };
   let entries: string[];
   try {
@@ -230,6 +233,29 @@ export async function rebuildIndexFromSnapshots(deps: {
       stats.failed += 1;
       warn?.(
         `anic-wiki: 快照重建失败 ${docId}：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  // 第二轮：识别索引中存在、但 raw/ 已无对应 .json 的孤儿文档（仓库删除/同步移除）。
+  const presentDocIds = new Set<string>();
+  for (const file of entries) {
+    if (!file.endsWith(".json")) continue;
+    const docId = file.slice(0, -5);
+    if (/^[a-f0-9]{16}$/.test(docId)) presentDocIds.add(docId);
+  }
+  const orphans = [...existing.keys()].filter((docId) => !presentDocIds.has(docId));
+  for (const docId of orphans.sort()) {
+    if (typeof index.deleteDocument !== "function") {
+      warn?.(`anic-wiki: 当前索引不支持删除文档，跳过孤儿对账 ${docId}`);
+      continue;
+    }
+    try {
+      const deleted = await index.deleteDocument(docId);
+      if (deleted) stats.removed += 1;
+    } catch (err) {
+      stats.failed += 1;
+      warn?.(
+        `anic-wiki: 移除孤儿文档失败 ${docId}：${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

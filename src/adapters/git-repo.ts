@@ -10,10 +10,10 @@ import path from "node:path";
 import { DomainError } from "../contracts/errors";
 import {
   AW_REPO_SCHEMA_VERSION,
-  PLUGIN_VERSION,
   STORAGE_REPO_KIND,
   PACK_SCHEMA_VERSION,
 } from "../contracts/constants";
+import { PLUGIN_VERSION } from "../version";
 import type { AnicWikiGitRemoteConfig, SnapshotPolicy } from "../shared/storage-config";
 import { canonicalJson, sha256Hex } from "../core/hash";
 import type { FileGuard } from "../stores/file-guard";

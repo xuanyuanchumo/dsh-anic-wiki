@@ -1,0 +1,9 @@
+# anic-wiki managed ignore: derived/state files must never enter version control
+derived/
+cache/
+queue/
+observability/
+**/.proposals/
+**/.errorbook/
+vault/index.md
+*.tmp-*

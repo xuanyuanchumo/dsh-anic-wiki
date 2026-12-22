@@ -27,6 +27,7 @@ import {
   validateStorageLayout,
 } from "./storage-paths";
 import { rebuildIndexFromSnapshots, type SnapshotRebuildStats } from "./snapshot-store";
+import { reconcileAfterSync } from "./sync-reconcile";
 import { diffStorageRestartFields, resolveLiveStorage } from "./storage-live-config";
 import { defaultDshHome, fallbackLocal } from "./storage-runtime-support";
 import { createStoragePackManager } from "./storage-pack-manager";
@@ -197,11 +198,20 @@ export async function createStorageRuntime(
     if (disposed) return { status: "degraded", reason: "disposed", code: "AW_DEGRADED" };
     refreshLive();
     if (runningSync) return runningSync;
-    runningSync = git.sync();
-    try {
-      const result = await runningSync;
+    runningSync = (async (): Promise<GitSyncResult> => {
+      const result = await git.sync();
       applySyncResult(result);
+      // 远端拉取可能新增、更新或删除 raw/sources，必须对账刷新证据索引（FR-60）。
+      try {
+        await reconcileAfterSync(result, rebuild);
+      } catch (err) {
+        setDynamic("snapshot_rebuild", true);
+        warn(`anic-wiki: 同步后索引对账失败：${asDomainError(err).message}`);
+      }
       return result;
+    })();
+    try {
+      return await runningSync;
     } finally {
       runningSync = null;
     }
