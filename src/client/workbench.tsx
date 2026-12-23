@@ -3,7 +3,7 @@
  * 职责：渲染加载态、空态、错误态（code+fix）、降级态；键盘可切换页签；数据与生命周期由 useWorkbench 管理。
  * 边界：内容视图读取同源 GET；设置经受控写路由修改白名单配置/默认模型/反馈；知识包启停/重导入走 POST /packs 并审计；编译仅只读预览；仍无审批或删除按钮。
  */
-import { useId } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import styles from "./workbench.module.css";
 import type { WorkbenchSurface } from "./views/WorkbenchChrome";
 import {
@@ -17,9 +17,10 @@ import { KnowledgeBasePanel } from "./views/KnowledgeBasePanel";
 import { HealthPanel } from "./views/HealthPanel";
 import { CompilePanel } from "./views/CompilePanel";
 import { SettingsPanel } from "./views/SettingsPanel";
-import { WorkbenchHeader, WorkbenchTabs } from "./views/WorkbenchChrome";
+import { WORKBENCH_TABS, WorkbenchHeader, WorkbenchTabs } from "./views/WorkbenchChrome";
 import { defaultKnowledgeBaseSummaries } from "../shared/knowledge-bases";
 import { useWorkbench, type WorkbenchDataProps } from "./use-workbench";
+import { resetScrollTop, shouldMoveFocusToPanel, type TabFocusMode } from "./workbench-utils";
 
 export type { WorkbenchSurface };
 export type { ErrorInfo };
@@ -45,6 +46,35 @@ export function Workbench(props: WorkbenchProps = {}) {
     label: kb.label,
   }));
 
+  // 滚动容器：`.root` 自带 overflow-y:auto，长页签（知识库/编译/设置）切换后
+  // 若不复位会把用户留在上一个页签的滚动位置，看起来像“新页签是空的”。
+  const scrollRef = useRef<HTMLElement | null>(null);
+  const pendingFocusRef = useRef(false);
+  const initialTabRef = useRef(wb.tab);
+  const [announcement, setAnnouncement] = useState("");
+  const onTabChange = useCallback(
+    (next: Parameters<typeof wb.setTab>[0], mode: TabFocusMode = "click") => {
+      pendingFocusRef.current = shouldMoveFocusToPanel(mode);
+      wb.setTab(next);
+    },
+    [wb.setTab],
+  );
+
+  useEffect(() => {
+    // 首次挂载不播报（用户打开面板即看到页签选中态，无需重复提示）。
+    if (wb.tab !== initialTabRef.current) {
+      setAnnouncement(
+        `已切换到「${WORKBENCH_TABS.find((t) => t.id === wb.tab)?.label ?? wb.tab}」视图`,
+      );
+    }
+    resetScrollTop(scrollRef.current);
+    if (!pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    // 焦点移入当前页签面板（tabIndex=-1），键盘/读屏用户不会被留在页签条上。
+    const panel = scrollRef.current?.querySelector<HTMLElement>('[role="tabpanel"]');
+    panel?.focus?.();
+  }, [wb.tab]);
+
   return (
     <div
       data-anic-wiki="1"
@@ -52,6 +82,7 @@ export function Workbench(props: WorkbenchProps = {}) {
       data-conversation-composer-overlay={surface === "conversation" ? "" : undefined}
     >
       <section
+        ref={scrollRef}
         className={
           surface === "main" || surface === "settings"
             ? `${styles.root} ${styles.rootMain}`
@@ -75,7 +106,14 @@ export function Workbench(props: WorkbenchProps = {}) {
           </div>
         ) : null}
 
-        <WorkbenchTabs tab={wb.tab} onTabChange={wb.setTab} idPrefix={idPrefix} />
+        <WorkbenchTabs tab={wb.tab} onTabChange={onTabChange} idPrefix={idPrefix} />
+        {/*
+          程序化切页签（状态页跳检索、编译页跳提案等）不会移动焦点到页签条，
+          读屏用户缺少“已切换视图”的提示；这里补一条礼貌播报。
+        */}
+        <div className={styles.srOnly} aria-live="polite" aria-atomic="true" data-tab-announcer="1">
+          {announcement}
+        </div>
 
         {wb.tab === "status" ? (
           <StatusPanel
@@ -130,7 +168,7 @@ export function Workbench(props: WorkbenchProps = {}) {
             onLimitChange={wb.changeKbLimit}
             onRetry={wb.retryKb}
             onSearchKb={wb.searchInKb}
-            onOpenSettings={() => wb.setTab("settings")}
+            onOpenSettings={() => onTabChange("settings", "programmatic")}
             selectedPageId={wb.selectedPageId}
             pageDetail={wb.pageDetail}
             pageLoading={wb.pageLoading}
@@ -239,7 +277,7 @@ export function Workbench(props: WorkbenchProps = {}) {
             onPreview={(input) => void wb.runCompilePreview(input)}
             onClearPreview={wb.clearCompilePreview}
             onOpenProposal={(id) => {
-              wb.setTab("proposals");
+              onTabChange("proposals", "programmatic");
               void wb.openProposalDetail(id);
             }}
           />

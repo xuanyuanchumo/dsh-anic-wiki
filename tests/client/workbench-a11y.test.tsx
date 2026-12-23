@@ -65,6 +65,67 @@ describe("Workbench accessibility and input boundaries", () => {
     expect(panelIds.every((id) => !id.startsWith("awiki-panel-"))).toBe(true);
   });
 
+  it("moves focus into the panel on click/programmatic switch but keeps it on the tab strip for keyboard", async () => {
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return json(statusDto);
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    const { container } = render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findAllByText("sqlite-fts5 · 1 文档 / 2 片段");
+    const scope = container.querySelector("[data-anic-wiki-surface]")!;
+
+    // 鼠标点击：焦点移入新面板，键盘/读屏用户不会停留在已切换走的页签上。
+    const healthTab = scope.querySelector<HTMLElement>('[role="tab"][id$="-tab-health"]')!;
+    await act(async () => {
+      fireEvent.click(healthTab);
+    });
+    await waitFor(() => {
+      const panel = scope.querySelector<HTMLElement>('[role="tabpanel"]')!;
+      expect(panel.id).toContain("-panel-health");
+      expect(document.activeElement).toBe(panel);
+    });
+    // 每个 tabpanel 都必须可聚焦（tabIndex=-1），否则 focus() 不生效。
+    expect(scope.querySelector('[role="tabpanel"]')!.getAttribute("tabindex")).toBe("-1");
+
+    // 程序化/点击切换同时应经礼貌实时区播报当前视图，且不与其它 role=status 冲突。
+    const announcer = scope.querySelector<HTMLElement>("[data-tab-announcer]")!;
+    expect(announcer.getAttribute("aria-live")).toBe("polite");
+    await waitFor(() => expect(announcer.textContent).toContain("健康"));
+
+    // 键盘方向键：焦点留在页签条内部（APG 可选模式）。
+    const activeTab = scope.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
+    activeTab.focus();
+    await act(async () => {
+      fireEvent.keyDown(activeTab, { key: "ArrowRight" });
+    });
+    await waitFor(() => {
+      const next = scope.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
+      expect(next.id).toContain("-tab-kb");
+      expect(document.activeElement).toBe(next);
+    });
+  });
+
+  it("resets the scroll container when switching tabs so new panels start at the top", async () => {
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return json(statusDto);
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    const { container } = render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findAllByText("sqlite-fts5 · 1 文档 / 2 片段");
+    const scope = container.querySelector<HTMLElement>("section[aria-label='Anic Wiki 工作台']")!;
+
+    // 模拟用户滚到页面中部后切页签。
+    scope.scrollTop = 480;
+    const searchTab = scope.querySelector<HTMLElement>('[role="tab"][id$="-tab-search"]')!;
+    await act(async () => {
+      fireEvent.click(searchTab);
+    });
+    await waitFor(() => {
+      expect(scope.querySelector('[role="tabpanel"]')!.id).toContain("-panel-search");
+      expect(scope.scrollTop).toBe(0);
+    });
+  });
+
   it("counts Unicode code points without native maxLength truncation and flags over-limit input", async () => {
     const searchUrls: string[] = [];
     const fetcher = vi.fn((url: string) => {

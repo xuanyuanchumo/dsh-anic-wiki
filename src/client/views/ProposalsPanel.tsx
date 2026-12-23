@@ -74,6 +74,7 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
       className={styles.panel}
       id={`${idPrefix}-panel-proposals`}
       role="tabpanel"
+      tabIndex={-1}
       aria-labelledby={`${idPrefix}-tab-proposals`}
       aria-busy={loading}
     >
