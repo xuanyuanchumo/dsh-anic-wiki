@@ -54,8 +54,13 @@ export function isBlockedResolvedAddress(address: string): boolean {
 /**
  * 解析并校验主机：受限即抛 AW_PATH_DENIED。
  * 解析失败（ENOTFOUND/EAI_AGAIN 等）按"无法证明安全"处理 → 拒绝（fail-closed）。
+ *
+ * @param explicit 显式 resolver（优先于模块级注入点与系统 DNS）。测试应传此项而非依赖全局单例。
  */
-export async function assertHostResolvesPublic(hostname: string): Promise<void> {
+export async function assertHostResolvesPublic(
+  hostname: string,
+  explicit?: HostResolver,
+): Promise<void> {
   const host = hostname
     .trim()
     .toLowerCase()
@@ -76,7 +81,7 @@ export async function assertHostResolvesPublic(hostname: string): Promise<void> 
   }
   let addresses: string[];
   try {
-    addresses = await (resolver ?? defaultResolve)(host);
+    addresses = await (explicit ?? resolver ?? defaultResolve)(host);
   } catch {
     throw new DomainError(
       "AW_PATH_DENIED",
@@ -228,12 +233,22 @@ function toDomainError(err: unknown): DomainError {
 export async function prepareWebDocument(
   fetcher: WebFetcher,
   rawUrl: string,
-  options: { maxSourceBytes: number; nowIso: string; signal?: AbortSignal },
+  options: {
+    maxSourceBytes: number;
+    nowIso: string;
+    signal?: AbortSignal;
+    /**
+     * 可选显式 resolver（优先于模块级注入点）。
+     * 生产不传即用系统 DNS；测试传显式函数，避免依赖 `setWebHostResolver` 的全局单例，
+     * 从而消除并发/跨用例互相覆盖导致的随机失败。
+     */
+    resolveHost?: HostResolver;
+  },
 ): Promise<PreparedWebDocument> {
   const { requestedUrl, url: parsedRequest } = validateWebUrl(rawUrl);
   // 字面量校验之外还要校验 DNS 解析结果：localtest.me / *.nip.io 这类域名可解析到 127.0.0.1，
   // 仅做字面量校验等于没有防护（SSRF-1，ANIC-69）。
-  await assertHostResolvesPublic(parsedRequest.hostname);
+  await assertHostResolvesPublic(parsedRequest.hostname, options.resolveHost);
   assertImportActive(options.signal, "网页抓取");
   let outcome;
   try {
@@ -264,7 +279,7 @@ export async function prepareWebDocument(
   try {
     finalUrl = validateWebUrl(outcome.url || parsedRequest.href).url;
     // 重定向后的主机也必须过 DNS 解析校验，否则"公网 302 → 内网域名"可绕过首跳校验。
-    await assertHostResolvesPublic(finalUrl.hostname);
+    await assertHostResolvesPublic(finalUrl.hostname, options.resolveHost);
   } catch (err) {
     if (err instanceof DomainError) {
       throw new DomainError(

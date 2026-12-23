@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import zlib, { inflateRawSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 // src/shared/knowledge-bases.ts
 /**
 * 多知识库分型领域模型（L0 纯函数）：内置通用/经验/项目知识库 + 配置化自定义扩展。
@@ -5670,6 +5670,7 @@ async function defaultResolve(hostname) {
 		verbatim: true
 	})).map((entry) => entry.address);
 }
+let resolver;
 /** 判定单个已解析 IP 是否受限（复用字面量判定，IPv4/IPv6 均覆盖）。 */
 function isBlockedResolvedAddress(address) {
 	return isBlockedWebHost(address);
@@ -5677,8 +5678,10 @@ function isBlockedResolvedAddress(address) {
 /**
 * 解析并校验主机：受限即抛 AW_PATH_DENIED。
 * 解析失败（ENOTFOUND/EAI_AGAIN 等）按"无法证明安全"处理 → 拒绝（fail-closed）。
+*
+* @param explicit 显式 resolver（优先于模块级注入点与系统 DNS）。测试应传此项而非依赖全局单例。
 */
-async function assertHostResolvesPublic(hostname) {
+async function assertHostResolvesPublic(hostname, explicit) {
 	const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
 	if (!host) throw new DomainError("AW_PATH_DENIED", "url 主机为空", "改用公网可访问的网页地址");
 	if (parseIPv4(host) !== void 0 || host.includes(":")) {
@@ -5687,7 +5690,7 @@ async function assertHostResolvesPublic(hostname) {
 	}
 	let addresses;
 	try {
-		addresses = await defaultResolve(host);
+		addresses = await (explicit ?? resolver ?? defaultResolve)(host);
 	} catch {
 		throw new DomainError("AW_PATH_DENIED", "域名解析失败，无法确认目标为公网地址，已拒绝抓取", "确认域名可解析后重试，或转存为 md/txt 后导入");
 	}
@@ -5755,7 +5758,7 @@ function toDomainError(err) {
 /** 抓取并预处理网页为可导入文档；失败一律映射为明确 DomainError，不污染索引。 */
 async function prepareWebDocument(fetcher, rawUrl, options) {
 	const { requestedUrl, url: parsedRequest } = validateWebUrl(rawUrl);
-	await assertHostResolvesPublic(parsedRequest.hostname);
+	await assertHostResolvesPublic(parsedRequest.hostname, options.resolveHost);
 	assertImportActive(options.signal, "网页抓取");
 	let outcome;
 	try {
@@ -5769,7 +5772,7 @@ async function prepareWebDocument(fetcher, rawUrl, options) {
 	let finalUrl;
 	try {
 		finalUrl = validateWebUrl(outcome.url || parsedRequest.href).url;
-		await assertHostResolvesPublic(finalUrl.hostname);
+		await assertHostResolvesPublic(finalUrl.hostname, options.resolveHost);
 	} catch (err) {
 		if (err instanceof DomainError) throw new DomainError("AW_PATH_DENIED", `重定向后的地址被拒绝：${err.message}`, "改用可直接访问的公网网页地址");
 		throw toDomainError(err);
@@ -13403,6 +13406,51 @@ var EmbeddingVectorLane = class {
 		return hits.slice(0, limit);
 	}
 };
+// src/adapters/kill-tree.ts
+/**
+* 终止进程树：POSIX 先试进程组、退回单 PID；Windows 走 taskkill /T 再退回单 PID。
+* 全部失败视为 already-gone（进程可能已自然退出），不抛异常——清理失败不应掩盖原始超时错误。
+*/
+async function killProcessTree(options) {
+	const { pid } = options;
+	if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return "already-gone";
+	if ((options.platform ?? process.platform) === "win32") {
+		const taskkill = options.taskkillTree ?? (async (target) => {
+			const { execFile } = await import("node:child_process");
+			return await new Promise((resolve) => {
+				execFile("taskkill", [
+					"/T",
+					"/F",
+					"/PID",
+					String(target)
+				], {
+					windowsHide: true,
+					timeout: 5e3
+				}, (err) => resolve(err ? 1 : 0));
+			});
+		});
+		try {
+			if (await taskkill(pid) === 0) return "tree-killed";
+		} catch {}
+	} else {
+		const killGroup = options.killGroup ?? ((target, signal) => {
+			process.kill(-target, signal);
+		});
+		try {
+			killGroup(pid, "SIGKILL");
+			return "tree-killed";
+		} catch {}
+	}
+	const killPid = options.killPid ?? ((target, signal) => {
+		process.kill(target, signal);
+	});
+	try {
+		killPid(pid, "SIGKILL");
+		return "pid-killed";
+	} catch (err) {
+		return err.code === "ESRCH" ? "already-gone" : "failed";
+	}
+}
 // src/adapters/git-cli.ts
 /**
 * 系统 git CLI 安全执行适配器：固定参数数组、不经 shell、禁交互、禁 hooks、超时与输出脱敏。
@@ -13412,6 +13460,79 @@ var EmbeddingVectorLane = class {
 * 质量属性：FR-44、FR-45、SEC-02、SEC-03、REL-05。
 */
 const MAX_OUTPUT_CHARS = 500;
+/**
+* 允许透传给 git 子进程的环境变量白名单（PROC-1，ANIC-69）。
+*
+* 为什么必须白名单而不是"追加几个键"：git 会读取大量环境变量来定位配置与外部程序，
+* 其中 `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` 可在**任意** git 调用前
+* 注入配置，例如 `core.fsmonitor=<任意可执行>`——它是 fsmonitor 而非 hook，
+* `-c core.hooksPath=` 完全拦不住，等于本插件每次 runGit 都会执行被注入的命令。
+* 同理 `GIT_SSH_COMMAND`/`SSH_ASKPASS` 可在 fetch/push 时执行任意命令。
+*
+* 因此只保留进程运行与本地化真正需要的键；代理变量单独处理以便用户仍能走公司网络。
+*/
+const ENV_ALLOW_EXACT = /* @__PURE__ */ new Set([
+	"PATH",
+	"Path",
+	"PATHEXT",
+	"SystemRoot",
+	"SystemDrive",
+	"windir",
+	"ComSpec",
+	"TEMP",
+	"TMP",
+	"HOME",
+	"USERPROFILE",
+	"HOMEDRIVE",
+	"HOMEPATH",
+	"APPDATA",
+	"LOCALAPPDATA",
+	"USERNAME",
+	"USER",
+	"LANG",
+	"LC_ALL",
+	"TZ",
+	"NODE_ENV"
+]);
+/** 允许的代理/证书变量前缀（大小写不敏感比较）。 */
+const ENV_ALLOW_PREFIX = [
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"ALL_PROXY"
+];
+/** Windows 上区分大小写敏感度不同，统一大写比较。 */
+function envKeyAllowed(key) {
+	const upper = key.toUpperCase();
+	if (ENV_ALLOW_EXACT.has(key) || ENV_ALLOW_EXACT.has(upper)) return true;
+	return ENV_ALLOW_PREFIX.includes(upper);
+}
+/**
+* 构造 git 子进程环境：只透传白名单键 + 强制禁交互/禁外挂程序。
+* 显式固定 SSRF/注入相关键为空，即使上游环境里存在也被覆盖。
+*/
+function buildGitEnv(source = process.env) {
+	const env = {};
+	for (const [key, value] of Object.entries(source)) {
+		if (value === void 0) continue;
+		if (!envKeyAllowed(key)) continue;
+		env[key] = value;
+	}
+	return {
+		...env,
+		GIT_TERMINAL_PROMPT: "0",
+		GCM_INTERACTIVE: "never",
+		GIT_ASKPASS: "",
+		SSH_ASKPASS: "",
+		GIT_SSH_COMMAND: "",
+		LC_ALL: "C",
+		LANG: "C",
+		GIT_PAGER: "cat",
+		PAGER: "cat",
+		GIT_EXTERNAL_DIFF: "",
+		GIT_DIFF_OPTS: ""
+	};
+}
 function cleanOutput(raw) {
 	if (typeof raw !== "string") return "";
 	return raw.replace(/https?:\/\/[^/\s:@]+(?::[^/\s@]*)?@/gi, "https://***@").replace(/\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]+/g, "***").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").trim().slice(0, MAX_OUTPUT_CHARS);
@@ -13419,22 +13540,75 @@ function cleanOutput(raw) {
 function redactGitError(raw) {
 	return cleanOutput(raw);
 }
-/** 执行 git 子命令；固定注入空 core.hooksPath 与禁交互环境变量，不经过 shell。 */
+/**
+* 固定注入的 git 配置：禁 hooks、禁 fsmonitor、禁外部协议处理器、禁分页、禁凭据 helper。
+* 这些是 git "隐式执行外部程序"的主要入口，必须在每次调用前钉死。
+*
+* 注意 `protocol.file.allow` 保持默认（允许）：本地 git 模式下远端可能就是本机路径/bare 仓库，
+* 而 `file://` 传输不会执行外部程序，不构成注入面。真正危险的是 `ext::`（可执行任意命令），
+* 已由 `protocol.ext.allow=never` 阻断。
+*/
+const FIXED_CONFIG = [
+	"-c",
+	"core.hooksPath=",
+	"-c",
+	"core.fsmonitor=false",
+	"-c",
+	"protocol.ext.allow=never",
+	"-c",
+	"core.pager=cat",
+	"-c",
+	"credential.helper="
+];
+/**
+* 执行 git 子命令；固定注入安全配置与受控环境，不经过 shell。
+*
+* 超时清理策略（PROC-2）：使用 `spawn` 而非 `execFile`，以便：
+* 1. POSIX 下设 `detached: true`，让 git 成为进程组组长，超时可 `kill(-pid)` 清理整棵树；
+* 2. Windows 下用 `taskkill /T /F` 递归终止孙进程（`execFile.timeout` 只杀直接子进程）；
+* 3. 自行累计 stdout/stderr 字节数并执行 maxBuffer 限制，超限同样清理进程树，
+*    避免残留子进程继续向已结算的 Promise 写入。
+*/
 function runGit(args, options) {
-	const fixed = [
-		"-c",
-		"core.hooksPath=",
-		...args
-	];
+	const fixed = [...FIXED_CONFIG, ...args];
 	const timeout = options.timeoutMs ?? 3e4;
 	const maxBuffer = options.maxBuffer ?? 1048576;
 	return new Promise((resolve) => {
 		let settled = false;
-		const finish = (result) => {
+		let timer;
+		let child;
+		let out = "";
+		let err = "";
+		let outBytes = 0;
+		let errBytes = 0;
+		const meta = options.signal ? { signal: options.signal } : {};
+		function abortTree() {
+			const pid = child?.pid;
+			if (pid === void 0) return;
+			killProcessTree({ pid }).catch(() => void 0);
+		}
+		function onAbort() {
+			abortTree();
+			finish({
+				ok: false,
+				code: null,
+				stdout: "",
+				stderr: "aborted",
+				unavailable: false,
+				timedOut: false,
+				...meta
+			});
+		}
+		function finish(result) {
 			if (settled) return;
 			settled = true;
+			if (timer) {
+				clearTimeout(timer);
+				timer = void 0;
+			}
+			options.signal?.removeEventListener("abort", onAbort);
 			resolve(result);
-		};
+		}
 		if (options.signal?.aborted) {
 			finish({
 				ok: false,
@@ -13443,61 +13617,118 @@ function runGit(args, options) {
 				stderr: "aborted",
 				unavailable: false,
 				timedOut: false,
-				signal: options.signal
+				...meta
 			});
 			return;
 		}
 		try {
-			execFile("git", fixed, {
+			child = spawn("git", fixed, {
 				cwd: options.cwd,
-				timeout,
-				maxBuffer,
 				windowsHide: true,
-				env: {
-					...process.env,
-					GIT_TERMINAL_PROMPT: "0",
-					GCM_INTERACTIVE: "never",
-					GIT_ASKPASS: "",
-					LC_ALL: "C"
-				},
-				...options.signal ? { signal: options.signal } : {}
-			}, (err, stdout, stderr) => {
-				const errObj = err;
-				if (!errObj) {
-					finish({
-						ok: true,
-						code: 0,
-						stdout: cleanOutput(stdout),
-						stderr: cleanOutput(stderr),
-						unavailable: false,
-						timedOut: false
-					});
-					return;
-				}
-				const errnoCode = typeof errObj.code === "string" ? errObj.code : void 0;
-				const numericCode = typeof errObj.code === "number" ? errObj.code : null;
-				const unavailable = errnoCode === "ENOENT";
-				const timedOut = errObj.killed === true || errObj.signal === "SIGTERM";
-				finish({
-					ok: false,
-					code: numericCode,
-					stdout: cleanOutput(stdout),
-					stderr: cleanOutput(stderr || errObj.message),
-					unavailable,
-					timedOut,
-					...options.signal ? { signal: options.signal } : {}
-				});
+				detached: process.platform !== "win32",
+				env: buildGitEnv(),
+				stdio: [
+					"ignore",
+					"pipe",
+					"pipe"
+				]
 			});
-		} catch (err) {
+		} catch (spawnErr) {
 			finish({
 				ok: false,
 				code: null,
 				stdout: "",
-				stderr: cleanOutput(err instanceof Error ? err.message : String(err)),
-				unavailable: err?.code === "ENOENT",
-				timedOut: false
+				stderr: cleanOutput(spawnErr instanceof Error ? spawnErr.message : String(spawnErr)),
+				unavailable: spawnErr?.code === "ENOENT",
+				timedOut: false,
+				...meta
 			});
+			return;
 		}
+		child.stdout?.setEncoding("utf8");
+		child.stderr?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk) => {
+			outBytes += Buffer.byteLength(chunk, "utf8");
+			if (outBytes > maxBuffer) {
+				abortTree();
+				finish({
+					ok: false,
+					code: null,
+					stdout: cleanOutput(out),
+					stderr: `stdout exceeded maxBuffer (${maxBuffer} bytes)`,
+					unavailable: false,
+					timedOut: false,
+					...meta
+				});
+				return;
+			}
+			out += chunk;
+		});
+		child.stderr?.on("data", (chunk) => {
+			errBytes += Buffer.byteLength(chunk, "utf8");
+			if (errBytes > maxBuffer) {
+				abortTree();
+				finish({
+					ok: false,
+					code: null,
+					stdout: cleanOutput(out),
+					stderr: `stderr exceeded maxBuffer (${maxBuffer} bytes)`,
+					unavailable: false,
+					timedOut: false,
+					...meta
+				});
+				return;
+			}
+			err += chunk;
+		});
+		child.on("error", (spawnErr) => {
+			finish({
+				ok: false,
+				code: null,
+				stdout: cleanOutput(out),
+				stderr: cleanOutput(err || spawnErr.message),
+				unavailable: spawnErr.code === "ENOENT",
+				timedOut: false,
+				...meta
+			});
+		});
+		child.on("close", (code) => {
+			if (code === 0) {
+				finish({
+					ok: true,
+					code: 0,
+					stdout: cleanOutput(out),
+					stderr: cleanOutput(err),
+					unavailable: false,
+					timedOut: false,
+					...meta
+				});
+				return;
+			}
+			finish({
+				ok: false,
+				code: typeof code === "number" ? code : null,
+				stdout: cleanOutput(out),
+				stderr: cleanOutput(err || `git exited with code ${String(code)}`),
+				unavailable: false,
+				timedOut: false,
+				...meta
+			});
+		});
+		timer = setTimeout(() => {
+			abortTree();
+			finish({
+				ok: false,
+				code: null,
+				stdout: "",
+				stderr: `timeout after ${timeout}ms`,
+				unavailable: false,
+				timedOut: true,
+				...meta
+			});
+		}, timeout);
+		timer.unref?.();
+		options.signal?.addEventListener("abort", onAbort, { once: true });
 	});
 }
 /** 探测系统 git 是否可用。 */
@@ -14243,24 +14474,43 @@ function safeTarPath(raw) {
 	if (parts.length === 0 || parts.some((seg) => seg === "." || seg === "..")) throw new DomainError("AW_PATH_DENIED", "归档条目路径包含穿越片段", "检查归档条目路径");
 	return parts.join("/");
 }
+/**
+* 写入定长 tar 字段。
+*
+* 关键：USTAR 的 name(100)/prefix(155) 长度上限都是**字节**（`buf.write` 的 len 参数即字节数），
+* 而 JS 的 `string.length` 是 UTF-16 码元数。中文页面名（3 字节/字）会在"码元没超"的情况下
+* 被字节截断——实测 90 个「知」只写入 99 字节、解出 33 字符，且**不抛错**，
+* 导致归档条目名与 manifest 记录不一致、按清单恢复时找不到文件（TAR-1）。
+*
+* 因此这里一律按 UTF-8 字节判断：超限直接抛错（宁可失败也不产出损坏归档）。
+*/
 function writeText(buf, offset, len, text) {
-	buf.write(text.slice(0, len), offset, len, "utf8");
+	const bytes = Buffer.from(text, "utf8");
+	if (bytes.byteLength > len) throw new DomainError("AW_PATH_DENIED", "归档条目路径超出 tar 字段字节上限", "缩短目录或文件名（中文按 UTF-8 3 字节/字计算）");
+	bytes.copy(buf, offset);
 }
 function writeOctal(buf, offset, len, value) {
 	const octal = Math.max(0, Math.floor(value)).toString(8);
 	if (octal.length > len - 1) throw new DomainError("AW_STORAGE_QUOTA", "归档条目大小超出 tar 字段上限", "拆分备份内容");
 	writeText(buf, offset, len, `${octal.padStart(len - 1, "0")}\0`);
 }
+/** USTAR 字段字节上限。 */
+const NAME_MAX_BYTES = 100;
+const PREFIX_MAX_BYTES = 155;
+/**
+* 按 USTAR 规则拆分路径：整体能放进 name 就不拆；否则在最后一个 `/` 处拆成 prefix + name。
+* 判限一律用字节，且拆分点按**字面索引**切（`/` 是 ASCII，不会落在多字节字符中间）。
+*/
 function splitName(rel) {
-	if (rel.length <= 100) return {
+	if (Buffer.byteLength(rel, "utf8") <= NAME_MAX_BYTES) return {
 		name: rel,
 		prefix: ""
 	};
-	const cut = rel.lastIndexOf("/", rel.length - 1);
+	const cut = rel.lastIndexOf("/");
 	if (cut <= 0) throw new DomainError("AW_PATH_DENIED", "归档条目路径过长", "缩短目录或文件名");
 	const prefix = rel.slice(0, cut);
 	const name = rel.slice(cut + 1);
-	if (prefix.length > 155 || name.length > 100) throw new DomainError("AW_PATH_DENIED", "归档条目路径过长", "缩短目录或文件名");
+	if (Buffer.byteLength(prefix, "utf8") > PREFIX_MAX_BYTES || Buffer.byteLength(name, "utf8") > NAME_MAX_BYTES) throw new DomainError("AW_PATH_DENIED", "归档条目路径过长", "缩短目录或文件名（中文按 UTF-8 3 字节/字计算）");
 	return {
 		name,
 		prefix
@@ -14435,13 +14685,42 @@ async function collectManagedAssets(deps) {
 function stampFor(date) {
 	return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
-async function pickBackupName(guard, backupsDir, base) {
+/**
+* 把归档写入 backups/ 并返回最终文件名（BAK-1，ANIC-69）。
+*
+* 为什么不能"先 lstat 探名、再 atomicWrite"：`atomicWrite` 末尾是 `rename`，会**替换**
+* 已存在的目标。同秒内两次备份（UI 连点、定时任务与手工并发）会拿到同一候选名，
+* 第二次静默覆盖第一次——`BackupResult.sha256` 与磁盘内容不再对应，用户以为留了两份
+* 实际只有一份。备份是最后一道数据防线，这种静默丢份代价最高。
+*
+* 改为**独占创建占位**：用 `fs.open(candidate, "wx")` 先原子抢名（O_EXCL 保证并发下
+* 只有一个赢家），抢到后写入内容；冲突则换下一个候选名。占位成功后即使后续写入失败，
+* 也只会留下一个本次的残文件，绝不会覆盖他人归档。
+*/
+async function writeUniqueBackup(backupsDir, base, archive) {
+	if (archive.byteLength > 0x8100000) throw new DomainError("AW_WRITE_TOO_LARGE", "备份归档超过写入上限", "清理体积后重试");
 	for (let i = 0; i < 20; i += 1) {
 		const name = i === 0 ? `${base}.tar.gz` : `${base}-${i + 1}.tar.gz`;
+		const target = path.join(backupsDir, name);
+		let handle;
 		try {
-			await promises.lstat(path.join(backupsDir, name));
-		} catch {
+			handle = await promises.open(target, "wx", 384);
+		} catch (err) {
+			if (err.code === "EEXIST") continue;
+			if (err instanceof DomainError) throw err;
+			throw new DomainError("AW_DEGRADED", "备份归档写入失败", "检查数据根 backups 目录权限与磁盘空间后重试");
+		}
+		try {
+			await handle.writeFile(archive);
+			await handle.sync();
+			await handle.close();
+			handle = void 0;
 			return name;
+		} catch (err) {
+			if (handle) await handle.close().catch(() => void 0);
+			await promises.rm(target, { force: true }).catch(() => void 0);
+			if (err instanceof DomainError) throw err;
+			throw new DomainError("AW_DEGRADED", "备份归档写入失败", "检查数据根 backups 目录权限与磁盘空间后重试");
 		}
 	}
 	throw new DomainError("AW_STORAGE_QUOTA", "同时间戳备份数量过多", "稍后重试或清理旧备份");
@@ -14493,10 +14772,8 @@ async function createStorageBackup(input) {
 	const backupsDir = path.join(paths.dataRoot, "backups");
 	try {
 		await guard.ensureDir(backupsDir);
-		const name = await pickBackupName(guard, backupsDir, `anic-wiki-backup-${stampFor(createdAtDate)}`);
-		await guard.atomicWrite(path.join(backupsDir, name), archive, { maxBytes: 0x8100000 });
 		return {
-			file: `backups/${name}`,
+			file: `backups/${await writeUniqueBackup(backupsDir, `anic-wiki-backup-${stampFor(createdAtDate)}`, archive)}`,
 			createdAt,
 			bytes: archive.byteLength,
 			sha256: sha256Hex(archive),

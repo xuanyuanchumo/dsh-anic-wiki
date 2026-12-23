@@ -20,7 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 新增 `src/engines/net-guard.ts`（IP 段判定的纯函数模块）与 `tests/unit/web-import.test.ts` 的 6 项 SSRF 用例（解析到内网/部分结果受限/解析失败/跨主机跳转/跨协议降级/同主机正常）。
   - 真机探针 `tests/unit/ssrf-live.test.ts` 为 **opt-in**（`ANIC_WIKI_SSRF_LIVE=1` 启用，常规门禁整组 `skip`）：它依赖公网 DNS，进常规门禁会因离线 CI / DNS 波动造成偶发失败。实测证据（`localtest.me` / `127.0.0.1.nip.io` 均 block、`example.com` allow）记入宿主冒烟记录 §2.34。
 
+- 2026-12-23 git 子进程环境与进程树加固（PROC-1/PROC-2，ANIC-69 审计 A 组遗留项）：
+  - **`GIT_CONFIG_*` 可注入任意命令（P1）**：`runGit` 原用 `{ ...process.env, ...四个键 }`，未清理 `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`。设 `core.fsmonitor=<可执行>` 即可让**每次** git 调用执行注入命令——fsmonitor 不是 hook，`-c core.hooksPath=` 拦不住；`GIT_SSH_COMMAND`/`SSH_ASKPASS` 同理。现改为**白名单构造环境**（只透传 PATH/HOME/SystemRoot/TEMP/APPDATA/LANG 与代理变量），并显式置空 `GIT_SSH_COMMAND`/`SSH_ASKPASS`/`GIT_EXTERNAL_DIFF`；固定配置追加 `core.fsmonitor=false`、`protocol.ext.allow=never`、`core.pager=cat`、`credential.helper=`。`protocol.file.allow` 保持默认（本地 git 模式的远端可能就是本机路径，且 `file://` 不执行外部程序）。
+  - **超时只杀直接子进程（P1）**：`execFile` 的 `timeout` 在 Windows 上不回收孙进程，`git fetch/push` 派生的 `git-remote-*` 会残留持有连接/句柄，配合同步重试（最多 10 次）可累积成泄漏。新增 `src/adapters/kill-tree.ts`：POSIX 走 `process.kill(-pid)`（`detached` 成组），Windows 走 `taskkill /T /F /PID`，失败退回单 PID，进程已退出视为 `already-gone` 而非报错。`runGit` 改为自管计时器统一走该清理。
+
 ### Fixed
+
+- 2026-12-23 备份归档两处数据正确性缺陷（TAR-1/BAK-1，ANIC-69 审计 A 组遗留项）：
+  - **中文长路径被静默截断（TAR-1）**：USTAR 的 `name`(100)/`prefix`(155) 上限是**字节**，而 `splitName` 按 UTF-16 码元判断，`writeText` 又按字节截断。实测 90 个「知」（90 码元 ≤100、但 270 字节）→ 只写入 99 字节、解出 33 字符，**且不抛错**：归档条目名与 `manifest.json` 记录的路径不一致，按清单恢复时找不到文件。现判限与拆分统一按 `Buffer.byteLength`，超限**抛错而非截断**（宁可失败也不产出损坏归档）；新增 CJK round-trip 用例覆盖三种形态（≤100 字节、码元≤100 但字节>100、需拆 prefix+name）。
+  - **同秒并发备份静默覆盖（BAK-1）**：原实现"先 `lstat` 探名、再 `atomicWrite`"，而 `atomicWrite` 末尾是 `rename`（会替换目标）。同一秒内两次备份拿到同一候选名时，第二次静默覆盖第一次——`BackupResult.sha256` 与磁盘内容不再对应，用户以为留了两份实际只有一份。现改为 `fs.open(candidate, "wx")` 独占抢名（O_EXCL），冲突换下一个候选名；写入失败只清理自己刚抢占的残文件。**真机验证**：连续三次备份（含同秒两次）在磁盘产出 `...150639Z.tar.gz` 与 `...150639Z-2.tar.gz` 两个不同文件。
+  - 两处均做了**变异测试**确认用例有效：把 `"wx"` 改回 `"w"` 后，新增用例立即失败（3 次备份只剩 1 个文件，且第二份覆盖第一份）。
 
 - 2026-12-23 契约单一真相源与门禁漂移修正（分支 `feature/ANIC-69-contract-single-source`）：
   - **工具 schema 枚举漂移（正确性）**：`awiki_search` 的 `sourceType` 枚举缺 `offline`（内置离线知识种子的真实类型），错误文案又缺 `offline` 与 `pack` —— 模型可见契约与真实能力不一致，直接影响工具调用正确率。现 `SEARCH_SCHEMA` 的枚举与描述均从 `DOCUMENT_SOURCE_TYPES`/`DOCUMENT_SOURCE_LABELS` 派生，错误文案同源。
