@@ -55,3 +55,31 @@ export function formatLocalTime(iso: string): string {
     return iso.slice(0, 32);
   }
 }
+
+/**
+ * 页签切换后的滚动复位：把可滚动祖先的 `scrollTop` 归零。
+ * DSH 宿主与浏览器对焦点元素会调用 `scrollIntoView(block:"nearest")`，
+ * 若不先复位会把刚聚焦的面板顶部推出视口，用户仍需手动上滚。
+ * 边界：只接受具备 `scrollTop` 的可写对象；找不到可滚动祖先时静默返回。
+ */
+export function resetScrollTop(node: { scrollTop: number } | null | undefined): void {
+  if (!node) return;
+  try {
+    node.scrollTop = 0;
+  } catch {
+    /* 只读或已卸载节点：不影响页签切换 */
+  }
+}
+
+/**
+ * 页签面板焦点策略：
+ * - `keyboard`（方向键/Home/End）：焦点停在页签条上，符合 WAI-ARIA APG 的可选模式。
+ * - `click`：把焦点移入新面板，避免键盘/读屏用户被留在已切换走的页签上。
+ * - `programmatic`（按钮跳转、知识库卡片直达等）：同样移入面板。
+ */
+export type TabFocusMode = "keyboard" | "click" | "programmatic";
+
+/** 点击/程序化切换才移动焦点；键盘导航保持页签条内部焦点。 */
+export function shouldMoveFocusToPanel(mode: TabFocusMode): boolean {
+  return mode !== "keyboard";
+}

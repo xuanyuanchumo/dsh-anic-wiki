@@ -7,6 +7,7 @@ import { useRef, type KeyboardEvent } from "react";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import { Icon, type IconName } from "./Icon";
+import type { TabFocusMode } from "../workbench-utils";
 export type WorkbenchTabId =
   | "status"
   | "health"
@@ -85,7 +86,8 @@ export function WorkbenchHeader(props: {
 
 export function WorkbenchTabs(props: {
   tab: WorkbenchTabId;
-  onTabChange: (tab: WorkbenchTabId) => void;
+  /** mode 供上层区分键盘导航与点击/程序化切换（决定焦点是否移入面板）。 */
+  onTabChange: (tab: WorkbenchTabId, mode?: TabFocusMode) => void;
   idPrefix?: string;
 }) {
   const { tab, onTabChange, idPrefix = "awiki" } = props;
@@ -102,7 +104,8 @@ export function WorkbenchTabs(props: {
     else return;
     e.preventDefault();
     const next = WORKBENCH_TABS[nextIdx]!.id;
-    onTabChange(next);
+    // 键盘导航：焦点留在页签条内部（APG 可选模式），不使用户在页签间“跳出去”。
+    onTabChange(next, "keyboard");
     refs.current[next]?.focus();
   };
 
@@ -121,7 +124,7 @@ export function WorkbenchTabs(props: {
           aria-controls={`${idPrefix}-panel-${t.id}`}
           tabIndex={tab === t.id ? 0 : -1}
           className={tab === t.id ? `${chrome.tab} ${chrome.tabActive}` : chrome.tab}
-          onClick={() => onTabChange(t.id)}
+          onClick={() => onTabChange(t.id, "click")}
         >
           <Icon name={t.icon} size={14} className={chrome.tabIcon} />
           <span>{t.label}</span>

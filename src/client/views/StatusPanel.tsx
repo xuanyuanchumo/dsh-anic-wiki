@@ -124,6 +124,7 @@ export function StatusPanel(props: StatusPanelProps) {
       className={styles.panel}
       id={`${idPrefix}-panel-status`}
       role="tabpanel"
+      tabIndex={-1}
       aria-labelledby={`${idPrefix}-tab-status`}
       aria-busy={loading}
     >

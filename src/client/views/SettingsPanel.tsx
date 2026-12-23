@@ -60,6 +60,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         className={styles.panel}
         id={`${idPrefix}-panel-settings`}
         role="tabpanel"
+        tabIndex={-1}
         aria-labelledby={`${idPrefix}-tab-settings`}
         aria-busy={loading}
       >

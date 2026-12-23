@@ -122,6 +122,7 @@ export function CompilePanel(props: CompilePanelProps) {
       className={styles.panel}
       id={`${idPrefix}-panel-compile`}
       role="tabpanel"
+      tabIndex={-1}
       aria-labelledby={`${idPrefix}-tab-compile`}
       aria-busy={loading || previewLoading}
     >

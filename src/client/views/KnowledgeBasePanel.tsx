@@ -6,7 +6,6 @@
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
 import chrome from "./chrome.module.css";
-import kbPanel from "./kb-panel.module.css";
 import type {
   KnowledgeBaseDetailDto,
   KnowledgeBaseDocumentDetailDto,
@@ -20,13 +19,13 @@ import {
   KNOWLEDGE_BASE_KIND_LABELS,
   defaultKnowledgeBaseSummaries,
 } from "../../shared/knowledge-bases";
-import { PROJECT_LINKS, PROJECT_REPO_SLUG } from "../../shared/project-info";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon } from "./Icon";
 import { KnowledgeBaseLists } from "./KnowledgeBaseLists";
 import { KnowledgeBaseDocumentViewer } from "./KnowledgeBaseDocumentViewer";
 import { KnowledgeBasePageViewer } from "./KnowledgeBasePageViewer";
 import { KB_ICONS } from "./kb-view-meta";
+import { KnowledgeBaseHero } from "./KnowledgeBaseHero";
 
 export interface KnowledgeBasePanelProps {
   idPrefix?: string;
@@ -148,74 +147,19 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
       className={styles.panel}
       id={`${idPrefix}-panel-kb`}
       role="tabpanel"
+      tabIndex={-1}
       aria-labelledby={`${idPrefix}-tab-kb`}
       aria-busy={loading}
     >
-      <section className={kbPanel.hero} aria-label="知识库顶部卡片">
-        <div className={kbPanel.heroMain}>
-          <span className={kbPanel.heroEyebrow}>ANIC WIKI · 知识库工作台</span>
-          <h3 className={panel.sectionTitle}>知识库</h3>
-          <p className={panel.sectionHint}>
-            按类型隔离沉淀：通用、经验、项目三类内置知识库与配置化扩展；选择知识库分页查看页面与文档，进入学习/审阅阅读器并可按需调用
-            DSH 宿主模型辅助理解。内置 Java 与 DSH 官方资料离线摘要会自动导入通用知识库。
-          </p>
-          <div className={kbPanel.heroActions}>
-            <a
-              className={kbPanel.heroLink}
-              href={PROJECT_LINKS.repository}
-              target="_blank"
-              rel="noreferrer noopener"
-              title={`打开 ${PROJECT_REPO_SLUG} 仓库`}
-            >
-              <Icon name="github" size={14} />
-              <span>GitHub 仓库</span>
-              <Icon name="external" size={12} />
-            </a>
-            <a
-              className={kbPanel.heroLink}
-              href={PROJECT_LINKS.issues}
-              target="_blank"
-              rel="noreferrer noopener"
-              title="在 GitHub 提交问题或建议"
-            >
-              <Icon name="feedback" size={14} />
-              <span>问题反馈</span>
-              <Icon name="external" size={12} />
-            </a>
-            <span className={panel.codeChip}>版本 {status?.version ?? "—"}</span>
-          </div>
-        </div>
-        <div className={kbPanel.heroAside}>
-          <div className={kbPanel.heroMetrics}>
-            <span className={kbPanel.heroMetric}>
-              <strong>{kbs.length}</strong>
-              <span>知识库</span>
-            </span>
-            <span className={kbPanel.heroMetric}>
-              <strong>{totalDocuments}</strong>
-              <span>文档</span>
-            </span>
-            <span className={kbPanel.heroMetric}>
-              <strong>{totalPages}</strong>
-              <span>页面</span>
-            </span>
-          </div>
-          <label className={panel.inlineField}>
-            <span>每类显示条数</span>
-            <select
-              className={panel.select}
-              value={limit}
-              onChange={(e) => onLimitChange(Number(e.target.value))}
-            >
-              {limitOptions.map((n) => (
-                <option key={n} value={n}>
-                  {n} 条
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </section>
+      <KnowledgeBaseHero
+        version={status?.version}
+        kbCount={kbs.length}
+        totalDocuments={totalDocuments}
+        totalPages={totalPages}
+        limit={limit}
+        limitOptions={limitOptions}
+        onLimitChange={onLimitChange}
+      />
 
       <div className={panel.kbSelector} role="group" aria-label="知识库列表">
         {kbs.map((kb) => {

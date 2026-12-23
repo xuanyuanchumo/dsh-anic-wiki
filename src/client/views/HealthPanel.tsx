@@ -281,6 +281,7 @@ export function HealthPanel(props: HealthPanelProps) {
       className={styles.panel}
       id={`${idPrefix}-panel-health`}
       role="tabpanel"
+      tabIndex={-1}
       aria-labelledby={`${idPrefix}-tab-health`}
       aria-busy={loading}
     >

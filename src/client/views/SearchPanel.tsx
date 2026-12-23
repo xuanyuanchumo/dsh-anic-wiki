@@ -107,6 +107,7 @@ export function SearchPanel(props: SearchPanelProps) {
       className={styles.panel}
       id={panelId}
       role="tabpanel"
+      tabIndex={-1}
       aria-labelledby={`${idPrefix}-tab-search`}
       aria-busy={loading}
     >

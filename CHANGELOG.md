@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 2026-12-23 工作台用户体验（UX）闭环：页签切换的焦点与滚动策略（`docs/ANIC-68-ux-tab-focus-scroll`）：
+  - 焦点管理：点击页签与程序化跳转（状态页「在检索中筛选」、编译页跳提案、知识库页「调整知识库配置」）会把焦点移入对应 `role="tabpanel"`（全部 8 个面板补 `tabIndex={-1}`），避免键盘/读屏用户被留在已切换走的页签上；方向键/Home/End 导航按 WAI-ARIA APG 可选模式保持焦点在页签条内部。
+  - 视图播报：新增隐藏的 `aria-live="polite"` 区域播报「已切换到「X」视图」，首次挂载不播报；**不使用 `role="status"`**，避免与页面既有状态区产生重复 status 角色（回归测试暴露该冲突后改为纯 `aria-live`）。
+  - 滚动复位：`.root` 自带 `overflow-y:auto`，切换页签时把 `scrollTop` 归零，避免长页签（知识库/编译/设置）新视图落在上一页签的滚动位置、看起来像空白页。
+  - 新增纯函数 `src/client/workbench-utils.ts` 的 `resetScrollTop`/`shouldMoveFocusToPanel`/`TabFocusMode`，便于单测与复用；新增 `tests/unit/workbench-utils.test.ts`（4 项）并扩展 `tests/client/workbench-a11y.test.tsx`（+2 项：焦点策略、滚动复位与播报断言）。
+
 - 2026-12-23 凭据泄露门禁与外部知识仓库离线体检（分支 `docs/ANIC-66-audit-truth-and-guards`）：
   - `scripts/check-secrets.mjs`：扫描被 git 跟踪的文本配置，11 条规则覆盖 npm registry token、GitHub PAT、AWS Access Key、Google API Key、Slack token、PEM 私钥、Bearer 与 OpenAI 风格密钥；`tests/` 与本脚本自身豁免（脱敏测试需合成假凭据），占位符（`<TOKEN>`/`$ENV`/`***`）放行，无法判定时 fail-closed；只报告文件与规则名，绝不回显明文。
   - 接入 `pnpm run verify` 使门禁由 17 道增至 **18 道**；新增 `tests/unit/check-secrets.test.ts`（6 项）与 `tests/scripts.d.ts` 类型声明。

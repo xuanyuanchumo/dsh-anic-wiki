@@ -55,6 +55,7 @@ export function RecallPanel(props: RecallPanelProps) {
       className={styles.panel}
       id={`${idPrefix}-panel-recall`}
       role="tabpanel"
+      tabIndex={-1}
       aria-labelledby={`${idPrefix}-tab-recall`}
       aria-busy={loading}
     >
