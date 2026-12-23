@@ -7,7 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
-（暂无变更）
+### Added
+
+- 2026-12-23 凭据泄露门禁与外部知识仓库离线体检（分支 `docs/ANIC-66-audit-truth-and-guards`）：
+  - `scripts/check-secrets.mjs`：扫描被 git 跟踪的文本配置，11 条规则覆盖 npm registry token、GitHub PAT、AWS Access Key、Google API Key、Slack token、PEM 私钥、Bearer 与 OpenAI 风格密钥；`tests/` 与本脚本自身豁免（脱敏测试需合成假凭据），占位符（`<TOKEN>`/`$ENV`/`***`）放行，无法判定时 fail-closed；只报告文件与规则名，绝不回显明文。
+  - 接入 `pnpm run verify` 使门禁由 17 道增至 **18 道**；新增 `tests/unit/check-secrets.test.ts`（6 项）与 `tests/scripts.d.ts` 类型声明。
+  - `scripts/check-kb-repo.mjs`：外部知识仓库离线体检，校验协议清单（`repoKind/schemaVersion/snapshotPolicy`）、`raw/` 指针与 `sources/` 快照的 `sha256`/`bytes` 逐一相等、孤儿快照告警、页面 frontmatter 必填与 `pageId`/文件名一致且不重复、非 `daily/query` 页三节必需章节、全部 `[[wikilink]]` 可达、派生层（`derived/evidence/observability/queue`）不得入库。
+  - `lint-kb` 追加 `fixtures/anic-wiki-repo` 体检（`AWIKI_KB_REPO` 可重定向），新增 `pnpm run check:kb-repo`（`--dir`/`--json`）；新增 `tests/unit/check-kb-repo.test.ts`（7 项）覆盖哈希篡改、悬空 wikilink、`pageId` 漂移、缺章节、派生层误入库与目录不存在。
+  - 知识填充：私有知识仓库 `xuanyuanchumo/anic-wiki` 新增 7 篇技术栈规范页（Java 平台、Spring Boot、MyBatis-Plus、TypeScript 严格模式、Vue 3 Composition API、Vite 构建、软件工程原则）+ 1 篇索引导航页，配套 7 组可移植快照；内容依据宿主可获取的官方文档整理。
+  - 闭环验证：全新 clone 体检 13 页 / 13 raw / 13 snapshots / 49 wikilinks 通过；隔离 DSH profile 以 `storage.mode=git` 指向该 clone 启动后自动由 `raw/`+`sources/` 重建索引，产出 13 条 `ingest`（76 片段）且无错误事件。
+
+### Fixed
+
+- 文档真相漂移：文档中心版本表由 `0.10.0` 修正为 `0.11.0`；「v0.4 架构方向（尚未实现）」更正为「已落地 v0.4.0–v0.5.0」；v0.8.0 发布清单的「后续缺口」标注为 v0.9.0 已关闭，避免被继续当作未完成项引用。
+- 预算口径统一：PERF-05、SRS 非功能预算、数据与存储设计 §17、验收 UC-26 的 client 预算由过期的 216 KiB/56 KiB 更正为现行 256 KiB（262,144 B）/ 64 KiB（65,536 B），并补全 176→200→216→256 KiB 的演进说明。
+- 规范章节页签数量由 7 更正为 8（开发指南、测试计划、发布清单、开发与发布工作流规范），与工作台实际「状态/健康/知识库/检索/召回/提案/编译/设置」一致。
+- `src/tools/index.ts` 文件头注释的工具数由 10 更正为 11。
+- 安全：移除工作区 `.npmrc` 中被写入的 npm registry auth token（该文件已被 git 跟踪），改由新增的 `check-secrets` 门禁长期守护。
+
+### Docs
+
+- 研究卷 08 新增 §17 记录外部知识仓库体检器与规范知识填充的口径、接入方式、闭环验证与未改变项；文档中心治理规则同步 18 道门禁与 `check-secrets`/`checkKnowledgeRepo` 说明。
 
 ## [0.11.0] - 2026-12-22
 
