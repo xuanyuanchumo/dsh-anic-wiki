@@ -107,7 +107,7 @@ derived_from: []
 2. **SSOT 优先**：设计文档的 `source_of_truth` 指向代码、清单或配置文件（配置真相源 `src/contracts/config.ts`（类型）+ `src/config.ts`（Schema/默认值）+ `src/config-normalize.ts`（规范化/实时读取），共享 DTO `src/shared/ui-api.ts`，数学公式见数学模型文档）。文档与代码冲突时以代码为准，并回写文档。
 3. **默认不新建文档**：优先扩展现有文档。确需新建时，先在 `doc-manifest.json` 登记，再更新本页导航表。
 4. **历史靠 Git**：不建归档目录。废弃文档标 `status: legacy` 并写 `superseded_by`，不删除。
-5. **确定性检查**：脚手架建立后，`scripts/check-docs.mjs` 校验 frontmatter、版本一致、文档链、相对链接与 `source_of_truth` 可达；`check-trace` 从 SRS 动态发现 `FR-\d{2}` 并校验追溯矩阵落点（当前 FR-01..FR-61）；`sync-version` 校验包轨/文档轨；代码检查统一 `vp check`（类型/Oxlint/Oxfmt）与 `vp test`（Vitest）；以上全部并入 `pnpm run verify`（17 道）。
+5. **确定性检查**：脚手架建立后，`scripts/check-docs.mjs` 校验 frontmatter、版本一致、文档链、相对链接与 `source_of_truth` 可达；`check-trace` 从 SRS 动态发现 `FR-\d{2}` 并校验追溯矩阵落点（当前 FR-01..FR-61）；`sync-version` 校验包轨/文档轨；代码检查统一 `vp check`（类型/Oxlint/Oxfmt）与 `vp test`（Vitest）；`check-secrets` 扫描被跟踪的文本配置以阻断凭据入库；`lint-kb` 内置 `checkKnowledgeRepo` 对外部知识仓库做协议/快照哈希/页面章节/wikilink/派生层体检；以上全部并入 `pnpm run verify`（18 道）。
 6. **中文优先**：正文用中文；术语首次出现给英文；代码、命令、API 名保持原文；公式用标准 LaTeX（行内 `\( ... \)`，独立 `\[ ... \]`），表格内竖线写 `\lvert...\rvert` 或转义 `\|`。
 7. **证据分级**：文中引用宿主行为时标证据等级——`A` 官方文档镜像、`B` 参考仓库代码或测试、`C` 本机探针、`D` 设计推断。
 

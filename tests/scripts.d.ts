@@ -29,3 +29,25 @@ declare module "*/check-secrets.mjs" {
   export function scanRepo(baseDir?: string): ScanRepoResult;
   export function runSecretCli(): boolean;
 }
+
+declare module "*/check-kb-repo.mjs" {
+  export interface ParsedFrontmatter {
+    data: Record<string, string | string[]>;
+    body: string;
+  }
+  export interface KnowledgeRepoStats {
+    pages: number;
+    snapshots: number;
+    rawPointers: number;
+    wikilinks: number;
+  }
+  export interface KnowledgeRepoResult {
+    ok: boolean;
+    errors: string[];
+    warnings: string[];
+    stats: KnowledgeRepoStats;
+  }
+  export function parseFrontmatter(text: string): ParsedFrontmatter | null;
+  export function checkKnowledgeRepo(repoDir: string): KnowledgeRepoResult;
+  export function runKnowledgeRepoCli(argv?: string[]): boolean;
+}

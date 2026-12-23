@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import { exists, fail, finish, frontmatter, ok, read, rel, walk } from "./lib.mjs";
 import { checkStarterDrift } from "./check-starter-drift.mjs";
+import { checkKnowledgeRepo } from "./check-kb-repo.mjs";
 
 const pages = walk("fixtures/vault/pages", (f) => f.endsWith(".md"));
 if (pages.length < 2) fail("fixture vault needs at least 2 pages");
@@ -54,6 +55,17 @@ if (drift.ok && drift.summary) {
   const s = drift.summary;
   ok(
     `starter-drift ${s.packId}@${s.version} (${s.entries} entries, ${s.sources} sources, reviewed ≤${s.maxAgeDays}d)`,
+  );
+}
+// 外部知识仓库（fixtures/anic-wiki-repo 及 --kb-repo 指定目录）协议/快照/页面闭环体检
+const kbRepoDir = process.env.AWIKI_KB_REPO || "fixtures/anic-wiki-repo";
+const kbRepo = checkKnowledgeRepo(kbRepoDir);
+for (const warn of kbRepo.warnings) console.warn(`WARN kb-repo: ${warn}`);
+for (const err of kbRepo.errors) fail(`kb-repo: ${err}`);
+if (kbRepo.ok) {
+  ok(
+    `kb-repo ${kbRepo.stats.pages} pages / ${kbRepo.stats.rawPointers} raw / ` +
+      `${kbRepo.stats.snapshots} snapshots / ${kbRepo.stats.wikilinks} wikilinks (${kbRepoDir})`,
   );
 }
 ok(`lint-kb validated ${docs.length} fixture pages, wikilinks and sources`);

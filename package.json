@@ -69,6 +69,7 @@
     "rebuild-index": "node scripts/rebuild-index.mjs",
     "lint-kb": "node scripts/lint-kb.mjs",
     "check:starter": "node scripts/check-starter-drift.mjs",
+    "check:kb-repo": "node scripts/check-kb-repo.mjs",
     "measure:schemas": "node scripts/measure-schemas.mjs",
     "pack:starter": "node scripts/pack-starter.mjs",
     "prepack": "node scripts/prepack.mjs"
