@@ -1,4 +1,4 @@
-/** 17 道门禁编排：node scripts/verify.mjs [--fast]；--fast 跳过 coverage 与较慢测试。 */
+/** 18 道门禁编排：node scripts/verify.mjs [--fast]；--fast 跳过 coverage 与较慢测试。 */
 import { run } from "./lib.mjs";
 
 const fast = process.argv.includes("--fast");
@@ -20,6 +20,7 @@ const gates = [
   { id: "check-boundaries", cmd: ["scripts/check-boundaries.mjs"] },
   { id: "check-size", cmd: ["scripts/check-size.mjs"] },
   { id: "check-install", cmd: ["scripts/check-install.mjs"] },
+  { id: "check-secrets", cmd: ["scripts/check-secrets.mjs"] },
   { id: "verify-eol", cmd: ["scripts/verify-eol.mjs"] },
   { id: "test", cmd: ["scripts/run-tests.mjs"], skipFast: false },
   { id: "smoke", cmd: ["scripts/smoke.mjs"] },
