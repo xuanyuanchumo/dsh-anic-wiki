@@ -207,9 +207,16 @@ async function loadConfiguredPack(
     return loadPackFromTarGz(pack.ref, deps, pack.id);
   }
   if (!deps.materializeGitPack) throw packError("unsupported_source", "git 知识包来源当前不可用");
-  const dir = await deps.materializeGitPack(pack);
+  const dir = path.resolve(await deps.materializeGitPack(pack));
   await assertNoSymlinkAncestors(dir);
-  if (!deps.guard.roots.some((root) => deps.guard.isInside(dir, root))) deps.guard.addRoot(dir);
+  // 物化目录也必须落在既有授权根内（PATH-1 同类约束）：不允许物化路径反向扩大可读根。
+  if (!deps.guard.roots.some((root) => deps.guard.isInside(dir, root))) {
+    throw new DomainError(
+      "AW_PACK_SOURCE_DENIED",
+      "git 知识包物化目录不在授权根内，已拒绝读取",
+      "将知识包物化在数据根或缓存目录内后重试",
+    );
+  }
   await verifyManifestId(dir, deps.guard, pack.id);
   return loadPackFromDir(dir, deps.guard, pack.id);
 }

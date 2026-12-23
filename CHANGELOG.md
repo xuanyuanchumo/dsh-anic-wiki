@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- 2026-12-24 第三轮全方面审计修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **会话只读根跨会话累积（PATH-4）**：`FileGuard.addRoot` 原为单调追加，长生命周期宿主进程里每个会话工作区都会永久获得读权限，多会话运行后读权限集合只增不减。现区分静态根（永久保留）与动态根（默认最近使用窗口 `SESSION_ROOT_MAX = 8`，超出淘汰最久未用项；静态根可转正动态根），`session-workspace` 以 `{ dynamicLimit: SESSION_ROOT_MAX }` 授予动态根；启动配置根与知识库/包根等静态根不受窗口影响。
+  - **读路径 NTFS 备用数据流绕过（PATH-5）**：写路径已拒绝 `file.md:hidden`，但 `resolveReadable`（`awiki_read`、`awiki_import` 等读路径）未检查，Windows 上可读取 `readdir` 不可见的 ADS 内容绕过备份与 lint。现新增 `hasNtfsStreamName` 并在 `resolveReadable` 中按平台拒绝。
+  - **git 物化目录越界扩权**：`pack-loader` 加载 git 物化知识包时原隐式 `deps.guard.addRoot(物化目录)`，等于第三方包可把任意目录变成全局可读根。现要求物化目录必须已位于既有授权根内，否则抛 `AW_PACK_SOURCE_DENIED`；同步改用 `path.resolve` 归一化候选根。
+  - **SSRF 网段表化与 IPv6 补全**：`net-guard` 的 IPv4 特殊段改为 18 段区间表 `SPECIAL_IPV4_RANGES`，补全 AS112（192.31.196.0/24、192.52.193.0/24、192.175.48.0/24）与 `240.0.0.0/4` 保留广播；IPv6 修复 IPv4-translated（`::ffff:0:0:0/96`）遗漏、NAT64 `64:ff9b:1::/48` 仅覆盖 `/64` 的实现错误、`0000::/8` 其余保留段未拒绝，并补 `5f00::/16`（SRv6）、`2001:4:112::/48`、`2620:4f:8000::/48`。
+  - **重定向同源判定含端口**：`import-web` 重定向边界由比较 `hostname + protocol` 改为比较 `URL.origin`，补齐跨端口跳转拒绝（此前 `https://a.example:8443` → `https://a.example:9443` 会被放行）。
+  - **旧运行时超时信号丢失**：`web-adapter` 在缺少 `AbortSignal.any` 的旧 Node 运行时回退分支原会丢弃超时信号；现手工桥接 caller abort + 超时，并在 `finally` 清理 timer 与 listener，避免资源泄漏。
+
 - 2026-12-23 SSRF 纵深防御闭环（分支 `feature/ANIC-69-contract-single-source`）：
   - **DNS 解析结果校验（P0）**：此前 `isBlockedWebHost` 对非 IP 字面量直接放行，`localtest.me`、`127.0.0.1.nip.io` 等公网可解析到回环的域名可直达宿主本地管理端口。新增 `assertHostResolvesPublic`，抓取前对所有 A/AAAA 结果套用与字面量相同的受限判定，任一结果受限即整体拒绝；解析失败按 fail-closed 拒绝（"无法证明安全"不等于"安全"）。
   - **重定向逐跳语义（P0）**：此前只在抓取完成后校验最终 URL，`302 → 169.254.169.254` 这类跳转的请求**已经发出**，事后拒绝只是掩盖既成事实。现改为：最终地址重新做 URL + DNS 双重校验，且**跨主机/跨协议降级的跳转一律拒绝**（宿主一次性跟随的 provider 无法逐跳校验，故对跳转本身 fail-closed）。
@@ -25,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **超时只杀直接子进程（P1）**：`execFile` 的 `timeout` 在 Windows 上不回收孙进程，`git fetch/push` 派生的 `git-remote-*` 会残留持有连接/句柄，配合同步重试（最多 10 次）可累积成泄漏。新增 `src/adapters/kill-tree.ts`：POSIX 走 `process.kill(-pid)`（`detached` 成组），Windows 走 `taskkill /T /F /PID`，失败退回单 PID，进程已退出视为 `already-gone` 而非报错。`runGit` 改为自管计时器统一走该清理。
 
 ### Fixed
+
+- 2026-12-24 接线可观测性 UI 闭环与 git 子进程结算守卫（分支 `feature/ANIC-69-contract-single-source`）：
+  - **接线状态只存在于 DTO，模型与用户均不可见（FR-65）**：`StatusDto.wiring` 与 `host.assumed` 此前只有数据没有展示，召回/捕获静默失效时用户与模型都看不到。`awiki_status` 文本新增「含声明性假设 …」「事件接线 召回已接线(N次)/待验证、捕获已接线/待验证」；`StatusPanel` 新增「事件接线」卡片（`data-wiring-status="pending|wired"`）与声明性假设提示；旧 Host 缺 `wiring`/`assumed` 字段时静默省略，保持向后兼容。
+  - **git 子进程迟到输出**：`runGit` 改为 `spawn` 后新增 `settled` 守卫，进程结算后的迟到 stdout/stderr 不再参与缓冲与错误拼接，避免取消/超时后竞态污染结果。
+  - 新增/扩展测试：`tests/unit/pack-loader.test.ts`（2 项）、`tests/unit/git-cli-run.test.ts`（3 项）、`tests/unit/status-wiring.test.ts`（2 项）、`tests/client/status-wiring.test.tsx`（2 项）、`tests/unit/session-workspace.test.ts`（扩至 7 项）、`tests/unit/web-import.test.ts`（扩至 16 项）。全量测试 **111 文件 557 项通过 + 2 跳过**，`verify` 18/18；真实 DSH **0.3.0-rc.5** 隔离探针 **24/24**，证据见宿主冒烟记录 §2.36。
 
 - 2026-12-23 备份归档两处数据正确性缺陷（TAR-1/BAK-1，ANIC-69 审计 A 组遗留项）：
   - **中文长路径被静默截断（TAR-1）**：USTAR 的 `name`(100)/`prefix`(155) 上限是**字节**，而 `splitName` 按 UTF-16 码元判断，`writeText` 又按字节截断。实测 90 个「知」（90 码元 ≤100、但 270 字节）→ 只写入 99 字节、解出 33 字符，**且不抛错**：归档条目名与 `manifest.json` 记录的路径不一致，按清单恢复时找不到文件。现判限与拆分统一按 `Buffer.byteLength`，超限**抛错而非截断**（宁可失败也不产出损坏归档）；新增 CJK round-trip 用例覆盖三种形态（≤100 字节、码元≤100 但字节>100、需拆 prefix+name）。

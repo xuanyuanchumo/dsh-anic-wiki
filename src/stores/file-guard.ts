@@ -12,6 +12,9 @@ import { MAX_PAGE_BYTES } from "../contracts/constants";
 
 const DEFAULT_READ_MAX_BYTES = 16 * 1024 * 1024;
 
+/** 会话动态只读根窗口上限（PATH-4）：超过后按最久未用淘汰，防止长生命周期累积跨会话读取权限。 */
+export const SESSION_ROOT_MAX = 8;
+
 /**
  * Windows 保留设备名（大小写无关，含带扩展名形式）。
  * 实测：写 `vault/con.md` 会"成功"但随后无法删除，导致备份/清理链路被永久阻塞，
@@ -25,6 +28,12 @@ export function isWindowsReservedName(name: string): boolean {
   return WINDOWS_RESERVED.test(name.trim());
 }
 
+/** NTFS 备用数据流（`file.txt:hidden`）在路径末段含冒号；盘符本身的 `X:` 不计入。 */
+function hasNtfsStreamName(absPath: string): boolean {
+  if (process.platform !== "win32") return false;
+  return absPath.slice(path.parse(absPath).root.length).includes(":");
+}
+
 export interface ReadableInfo {
   realPath: string;
   size: number;
@@ -36,16 +45,45 @@ function denied(message: string): DomainError {
 
 export class FileGuard {
   private tmpCounter = 0;
+  private readonly staticRoots: Set<string>;
+  private dynamicRoots: string[] = [];
 
   constructor(readonly roots: string[]) {
     this.roots = roots.map((r) => path.resolve(r));
+    this.staticRoots = new Set(this.roots);
   }
 
-  /** 追加只读允许根（仅由宿主会话 cwd 的真实目录经 resolver 调用；单调扩展、去重）。 */
-  addRoot(root: string): void {
+  /**
+   * 追加只读允许根（去重）。
+   * 默认永久授权（数据根迁移、知识包根等宿主显式配置）；会话工作区传 `dynamicLimit`：
+   * 维护最近使用窗口，超过上限时淘汰最久未用的动态根（PATH-4），避免长生命周期进程
+   * 随会话切换不断累积读取权限；回到旧会话时 resolver 会重新授予该根。
+   */
+  addRoot(root: string, options: { dynamicLimit?: number } = {}): void {
     if (!path.isAbsolute(root)) return;
     const abs = path.resolve(root);
+    if (this.staticRoots.has(abs)) return;
+    const limit = options.dynamicLimit;
+    if (limit === undefined) {
+      const dynamicIdx = this.dynamicRoots.indexOf(abs);
+      if (dynamicIdx >= 0) this.dynamicRoots.splice(dynamicIdx, 1);
+      if (!this.roots.includes(abs)) this.roots.push(abs);
+      // 转正为永久根：后续会话窗口淘汰与再次动态授予都不会移除它。
+      this.staticRoots.add(abs);
+      return;
+    }
     if (!this.roots.includes(abs)) this.roots.push(abs);
+    const idx = this.dynamicRoots.indexOf(abs);
+    if (idx >= 0) this.dynamicRoots.splice(idx, 1);
+    this.dynamicRoots.push(abs);
+    const cap = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1;
+    while (this.dynamicRoots.length > cap) {
+      const oldest = this.dynamicRoots.shift();
+      if (oldest === undefined) break;
+      if (this.staticRoots.has(oldest)) continue;
+      const i = this.roots.indexOf(oldest);
+      if (i >= 0) this.roots.splice(i, 1);
+    }
   }
 
   isInside(target: string, base: string): boolean {
@@ -59,6 +97,9 @@ export class FileGuard {
     options: { maxBytes: number; base?: string },
   ): Promise<ReadableInfo> {
     const candidate = path.resolve(options.base ?? process.cwd(), input);
+    // 读取路径同样拒绝 NTFS 备用数据流（PATH-5）：否则 `file.md:secret` 可读取
+    // readdir 不可见的隐藏流并绕过备份/lint 一致性检查。
+    if (hasNtfsStreamName(candidate)) throw denied("路径包含 NTFS 数据流名");
     let lst: Awaited<ReturnType<typeof fs.lstat>>;
     try {
       lst = await fs.lstat(candidate);
@@ -246,7 +287,7 @@ export class FileGuard {
       await handle.close();
       handle = undefined;
       // TOCTOU 收窄（PATH-2）：Windows 上 O_NOFOLLOW 恒为 undefined，且 rename 前
-      // 目录可能已被替换为 junction。raname 前对目标目录与目标文件各复检一次，
+      // 目录可能已被替换为 junction。rename 前对目标目录与目标文件各复检一次，
       // 把"校验→使用"窗口从三次异步 IO 缩到一次 rename。
       // 残余风险：单次 rename 仍非原子校验，已在 SEC 文档标注。
       await this.assertSafePath(dir, "dir", false);

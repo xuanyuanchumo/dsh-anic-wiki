@@ -5550,28 +5550,42 @@ function parseIPv4(host) {
 	const [a, b, c, d] = nums;
 	return (a << 24 | b << 16 | c << 8 | d) >>> 0;
 }
+/** 点分 IPv4 四段转 32 位无符号整数（仅用于静态表构造）。 */
+function v4(a, b, c, d) {
+	return (a << 24 | b << 16 | c << 8 | d) >>> 0 >>> 0;
+}
 /**
-* 非公网 IPv4 判定（IANA 特殊用途地址段 + 保留/组播/广播）。
-* 含 CGNAT 100.64/10、链路本地 169.254/16、私网 10/8·172.16/12·192.168/16、
-* 文档段 192.0.2/24·198.51.100/24·203.0.113/24、基准段 198.18/15、6to4 中继 192.88.99/24、
-* 保留 192.0.0/24、组播 224/4 及以上、未指定 0/8、回环 127/8。
+* IANA IPv4 Special-Purpose Address Registry 中不应作为公网抓取目标的网段：
+* 未指定 0/8、私网 10/8·172.16/12·192.168/16、CGNAT 100.64/10、回环 127/8、
+* 链路本地 169.254/16、协议分配 192.0.0/24、文档段 192.0.2/24·198.51.100/24·203.0.113/24、
+* 基准段 198.18/15、6to4 中继 192.88.99/24，以及 AS112（192.31.196/24、192.175.48/24）
+* 与 AMT（192.52.193/24）专用基础设施段；组播 224/4 及以上、保留/广播 240/4。
+* 数据表形式便于审计与新增网段，避免散落的条件判断。
 */
+const SPECIAL_IPV4_RANGES = [
+	[v4(0, 0, 0, 0), v4(0, 255, 255, 255)],
+	[v4(10, 0, 0, 0), v4(10, 255, 255, 255)],
+	[v4(100, 64, 0, 0), v4(100, 127, 255, 255)],
+	[v4(127, 0, 0, 0), v4(127, 255, 255, 255)],
+	[v4(169, 254, 0, 0), v4(169, 254, 255, 255)],
+	[v4(172, 16, 0, 0), v4(172, 31, 255, 255)],
+	[v4(192, 0, 0, 0), v4(192, 0, 0, 255)],
+	[v4(192, 0, 2, 0), v4(192, 0, 2, 255)],
+	[v4(192, 31, 196, 0), v4(192, 31, 196, 255)],
+	[v4(192, 52, 193, 0), v4(192, 52, 193, 255)],
+	[v4(192, 88, 99, 0), v4(192, 88, 99, 255)],
+	[v4(192, 168, 0, 0), v4(192, 168, 255, 255)],
+	[v4(192, 175, 48, 0), v4(192, 175, 48, 255)],
+	[v4(198, 18, 0, 0), v4(198, 19, 255, 255)],
+	[v4(198, 51, 100, 0), v4(198, 51, 100, 255)],
+	[v4(203, 0, 113, 0), v4(203, 0, 113, 255)],
+	[v4(224, 0, 0, 0), v4(239, 255, 255, 255)],
+	[v4(240, 0, 0, 0), v4(255, 255, 255, 255)]
+];
+/** 非公网 IPv4 判定（32 位无符号整数输入）；精确匹配上表任一网段即受限。 */
 function isNonPublicIPv4(n) {
-	const a = n >>> 24;
-	const b = n >>> 16 & 255;
-	const c = n >>> 8 & 255;
-	if (a === 0 || a === 10 || a === 127) return true;
-	if (a === 100 && b >= 64 && b <= 127) return true;
-	if (a === 169 && b === 254) return true;
-	if (a === 172 && b >= 16 && b <= 31) return true;
-	if (a === 192 && b === 168) return true;
-	if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
-	if (a === 192 && b === 88 && c === 99) return true;
-	if (a === 198 && (b === 18 || b === 19)) return true;
-	if (a === 198 && b === 51 && c === 100) return true;
-	if (a === 203 && b === 0 && c === 113) return true;
-	if (a >= 224) return true;
-	return false;
+	const value = n >>> 0;
+	return SPECIAL_IPV4_RANGES.some(([start, end]) => value >= start && value <= end);
 }
 /** 解析 IPv6 字面量为 8 个 16 位分组（支持 :: 压缩与末尾内嵌 IPv4）；非法返回 undefined。 */
 function parseIPv6Groups(raw) {
@@ -5613,26 +5627,36 @@ function parseIPv6Groups(raw) {
 function ipv4FromGroups(hi, lo) {
 	return ((hi & 65535) << 16 | lo & 65535) >>> 0;
 }
-/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/特殊用途/本地/组播。 */
+/**
+* IPv6 受限地址判定：未指定/回环/内嵌 IPv4 的兼容·映射·转换形态/NAT64/6to4/Teredo/
+* 特殊用途/本地/组播/SRv6 SID 与 AS112 专用前缀。
+*/
 function isBlockedIPv6(groups) {
 	const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
 	if (groups.every((g) => g === 0)) return true;
 	const embedded = ipv4FromGroups(g6, g7);
 	if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isNonPublicIPv4(embedded);
 	if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 65535) return isNonPublicIPv4(embedded);
-	if (g0 === 100 && g1 === 65435 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isNonPublicIPv4(embedded);
-	if (g0 === 100 && g1 === 65435 && g2 === 1 && g3 === 0) return true;
+	if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 65535 && g5 === 0) return isNonPublicIPv4(embedded);
+	if (g0 === 100 && g1 === 65435) {
+		if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isNonPublicIPv4(embedded);
+		if (g2 === 1) return true;
+	}
 	if (g0 === 8194) return isNonPublicIPv4(ipv4FromGroups(g1, g2));
 	if (g0 === 8193) {
 		if (g1 === 0 || g1 === 3512) return true;
+		if (g1 === 4 && g2 === 274) return true;
 		if (g1 === 2 && g2 === 0) return true;
 		if ((g1 & 65520) === 16 || (g1 & 65520) === 32) return true;
 	}
+	if (g0 === 9760 && g1 === 79 && g2 === 32768) return true;
+	if (g0 === 24320) return true;
 	if (g0 === 256 && g1 === 0 && g2 === 0 && g3 === 0) return true;
 	if (g0 === 16383 && (g1 & 61440) === 0) return true;
 	if ((g0 & 65472) === 65152 || (g0 & 65472) === 65216) return true;
 	if ((g0 & 65024) === 64512) return true;
 	if ((g0 & 65280) === 65280) return true;
+	if (g0 === 0) return true;
 	return false;
 }
 /**
@@ -5777,7 +5801,7 @@ async function prepareWebDocument(fetcher, rawUrl, options) {
 		if (err instanceof DomainError) throw new DomainError("AW_PATH_DENIED", `重定向后的地址被拒绝：${err.message}`, "改用可直接访问的公网网页地址");
 		throw toDomainError(err);
 	}
-	if (finalUrl.hostname !== parsedRequest.hostname || finalUrl.protocol !== parsedRequest.protocol) throw new DomainError("AW_PATH_DENIED", "网页发生了跨主机或跨协议跳转，无法逐跳校验目标地址，已拒绝导入", "把跳转后的最终地址直接作为 url 重试");
+	if (finalUrl.origin !== parsedRequest.origin) throw new DomainError("AW_PATH_DENIED", "网页发生了跨主机、跨端口或跨协议跳转，无法逐跳校验目标地址，已拒绝导入", "把跳转后的最终地址直接作为 url 重试");
 	if (new TextEncoder().encode(outcome.content).byteLength > options.maxSourceBytes) throw new DomainError("AW_IMPORT_TOO_LARGE", `网页原始正文超过 maxSourceBytes=${options.maxSourceBytes}`, "改用更短的页面，或调整 evidence.maxSourceBytes");
 	const converted = outcome.kind === "html" ? htmlToText(outcome.content) : { text: outcome.content.replace(/\r\n/g, "\n").trim() };
 	const text = converted.text.trim();
@@ -7404,21 +7428,54 @@ function isWindowsReservedName(name) {
 	if (process.platform !== "win32") return false;
 	return WINDOWS_RESERVED.test(name.trim());
 }
+/** NTFS 备用数据流（`file.txt:hidden`）在路径末段含冒号；盘符本身的 `X:` 不计入。 */
+function hasNtfsStreamName(absPath) {
+	if (process.platform !== "win32") return false;
+	return absPath.slice(path.parse(absPath).root.length).includes(":");
+}
 function denied$1(message) {
 	return new DomainError("AW_PATH_DENIED", message, "改用允许目录内的普通文件");
 }
 var FileGuard = class {
 	roots;
 	tmpCounter = 0;
+	staticRoots;
+	dynamicRoots = [];
 	constructor(roots) {
 		this.roots = roots;
 		this.roots = roots.map((r) => path.resolve(r));
+		this.staticRoots = new Set(this.roots);
 	}
-	/** 追加只读允许根（仅由宿主会话 cwd 的真实目录经 resolver 调用；单调扩展、去重）。 */
-	addRoot(root) {
+	/**
+	* 追加只读允许根（去重）。
+	* 默认永久授权（数据根迁移、知识包根等宿主显式配置）；会话工作区传 `dynamicLimit`：
+	* 维护最近使用窗口，超过上限时淘汰最久未用的动态根（PATH-4），避免长生命周期进程
+	* 随会话切换不断累积读取权限；回到旧会话时 resolver 会重新授予该根。
+	*/
+	addRoot(root, options = {}) {
 		if (!path.isAbsolute(root)) return;
 		const abs = path.resolve(root);
+		if (this.staticRoots.has(abs)) return;
+		const limit = options.dynamicLimit;
+		if (limit === void 0) {
+			const dynamicIdx = this.dynamicRoots.indexOf(abs);
+			if (dynamicIdx >= 0) this.dynamicRoots.splice(dynamicIdx, 1);
+			if (!this.roots.includes(abs)) this.roots.push(abs);
+			this.staticRoots.add(abs);
+			return;
+		}
 		if (!this.roots.includes(abs)) this.roots.push(abs);
+		const idx = this.dynamicRoots.indexOf(abs);
+		if (idx >= 0) this.dynamicRoots.splice(idx, 1);
+		this.dynamicRoots.push(abs);
+		const cap = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1;
+		while (this.dynamicRoots.length > cap) {
+			const oldest = this.dynamicRoots.shift();
+			if (oldest === void 0) break;
+			if (this.staticRoots.has(oldest)) continue;
+			const i = this.roots.indexOf(oldest);
+			if (i >= 0) this.roots.splice(i, 1);
+		}
 	}
 	isInside(target, base) {
 		const rel = path.relative(base, target);
@@ -7427,6 +7484,7 @@ var FileGuard = class {
 	/** 解析真实路径并确认位于某个允许根下、不是符号链接、是普通文件且不超限。 */
 	async resolveReadable(input, options) {
 		const candidate = path.resolve(options.base ?? process.cwd(), input);
+		if (hasNtfsStreamName(candidate)) throw denied$1("路径包含 NTFS 数据流名");
 		let lst;
 		try {
 			lst = await promises.lstat(candidate);
@@ -10609,6 +10667,7 @@ function createWebFetcher(ctx, logger) {
 	if (typeof web?.fetch !== "function") return void 0;
 	const fetchFn = web.fetch.bind(web);
 	return { async fetch(url, callerSignal) {
+		let cleanup = () => void 0;
 		try {
 			const timeoutSignal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : void 0;
 			let signal = timeoutSignal;
@@ -10619,7 +10678,19 @@ function createWebFetcher(ctx, logger) {
 					reason: "web.fetch 已取消"
 				};
 				const anyFn = AbortSignal.any;
-				signal = typeof anyFn === "function" ? anyFn.call(AbortSignal, [callerSignal, ...timeoutSignal ? [timeoutSignal] : []]) : callerSignal;
+				if (typeof anyFn === "function") signal = anyFn.call(AbortSignal, [callerSignal, ...timeoutSignal ? [timeoutSignal] : []]);
+				else {
+					const controller = new AbortController();
+					const onCallerAbort = () => controller.abort(callerSignal.reason);
+					callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+					const timer = setTimeout(() => controller.abort(/* @__PURE__ */ new Error("web.fetch timeout")), FETCH_TIMEOUT_MS);
+					timer.unref?.();
+					cleanup = () => {
+						clearTimeout(timer);
+						callerSignal.removeEventListener("abort", onCallerAbort);
+					};
+					signal = controller.signal;
+				}
 			}
 			const res = await fetchFn({ url }, signal);
 			const kind = res?.body?.kind;
@@ -10653,6 +10724,8 @@ function createWebFetcher(ctx, logger) {
 				...code ? { code } : {},
 				reason: (message || "web provider unavailable").slice(0, 160)
 			};
+		} finally {
+			cleanup();
 		}
 	} };
 }
@@ -13648,6 +13721,7 @@ function runGit(args, options) {
 		child.stdout?.setEncoding("utf8");
 		child.stderr?.setEncoding("utf8");
 		child.stdout?.on("data", (chunk) => {
+			if (settled) return;
 			outBytes += Buffer.byteLength(chunk, "utf8");
 			if (outBytes > maxBuffer) {
 				abortTree();
@@ -13665,6 +13739,7 @@ function runGit(args, options) {
 			out += chunk;
 		});
 		child.stderr?.on("data", (chunk) => {
+			if (settled) return;
 			errBytes += Buffer.byteLength(chunk, "utf8");
 			if (errBytes > maxBuffer) {
 				abortTree();
@@ -13682,6 +13757,7 @@ function runGit(args, options) {
 			err += chunk;
 		});
 		child.on("error", (spawnErr) => {
+			if (settled) return;
 			finish({
 				ok: false,
 				code: null,
@@ -15905,9 +15981,9 @@ async function loadConfiguredPack(pack, deps) {
 	if (pack.source === "local-dir") return loadPackFromDir(await resolvePackDir(pack.ref, deps), deps.guard, pack.id);
 	if (pack.source === "release-asset") return loadPackFromTarGz(pack.ref, deps, pack.id);
 	if (!deps.materializeGitPack) throw packError("unsupported_source", "git 知识包来源当前不可用");
-	const dir = await deps.materializeGitPack(pack);
+	const dir = path.resolve(await deps.materializeGitPack(pack));
 	await assertNoSymlinkAncestors(dir);
-	if (!deps.guard.roots.some((root) => deps.guard.isInside(dir, root))) deps.guard.addRoot(dir);
+	if (!deps.guard.roots.some((root) => deps.guard.isInside(dir, root))) throw new DomainError("AW_PACK_SOURCE_DENIED", "git 知识包物化目录不在授权根内，已拒绝读取", "将知识包物化在数据根或缓存目录内后重试");
 	await verifyManifestId(dir, deps.guard, pack.id);
 	return loadPackFromDir(dir, deps.guard, pack.id);
 }
@@ -16721,7 +16797,7 @@ function createWorkspaceResolver(guard, fallbackDir) {
 			if (candidate) try {
 				const real = await promises.realpath(candidate);
 				if ((await promises.stat(real)).isDirectory()) {
-					guard.addRoot(real);
+					guard.addRoot(real, { dynamicLimit: 8 });
 					lastSessionDir = real;
 					return {
 						dir: real,
@@ -17336,8 +17412,10 @@ function createStatusTool(rt) {
 		const dto = await rt.status();
 		const last = dto.lastRecall ? `最近召回 ${dto.lastRecall.traceId}（${dto.lastRecall.route}/${dto.lastRecall.tokens.total}tk/${dto.lastRecall.latencyMs}ms）` : "尚无召回记录";
 		const deg = dto.degraded.length ? `；降级：${dto.degraded.join(", ")}` : "";
+		const assumed = dto.host.assumed && dto.host.assumed.length > 0 ? `（含声明性假设 ${dto.host.assumed.join(",")}）` : "";
+		const wiring = dto.wiring ? `；事件接线 召回${dto.wiring.recallWired ? `已接线(${dto.wiring.preStepSeen}次)` : "待验证"}、捕获${dto.wiring.captureWired ? "已接线" : "待验证"}` : "";
 		const st = dto.storage ? `存储 ${dto.storage.mode}/${dto.storage.snapshotPolicy}，知识包 ${dto.storage.packs.length}${dto.storage.git ? `，git ${dto.storage.git.initialized ? dto.storage.git.readOnly ? "只读" : "就绪" : "未初始化"}` : ""}` : "";
-		return okEnvelope([`anic-wiki ${dto.version}：证据 ${dto.evidence.backend}（${dto.evidence.documents} 文档/${dto.evidence.chunks} 片段），Wiki ${dto.compilation.vault}（${dto.compilation.pages} 页面/${dto.compilation.proposalsPending} 待审提案）。`, `${st ? `${st}；` : ""}工具已注册 ${dto.tools.registered}${dto.tools.failed ? `（失败 ${dto.tools.failed}）` : ""}；宿主能力 ${dto.host.caps.available}/${dto.host.caps.total}${dto.host.caps.missing.length ? `（缺 ${dto.host.caps.missing.join(",")}）` : ""}；${last}${deg}。`].join("\n"), dto, dto.degraded.length > 0);
+		return okEnvelope([`anic-wiki ${dto.version}：证据 ${dto.evidence.backend}（${dto.evidence.documents} 文档/${dto.evidence.chunks} 片段），Wiki ${dto.compilation.vault}（${dto.compilation.pages} 页面/${dto.compilation.proposalsPending} 待审提案）。`, `${st ? `${st}；` : ""}工具已注册 ${dto.tools.registered}${dto.tools.failed ? `（失败 ${dto.tools.failed}）` : ""}；宿主能力 ${dto.host.caps.available}/${dto.host.caps.total}${dto.host.caps.missing.length ? `（缺 ${dto.host.caps.missing.join(",")}）` : ""}${assumed}${wiring}；${last}${deg}。`].join("\n"), dto, dto.degraded.length > 0);
 	}));
 }
 // src/tools/import.ts

@@ -290,15 +290,12 @@ export async function prepareWebDocument(
     }
     throw toDomainError(err);
   }
-  // 跨主机/协议降级跳转即使最终地址合规，也说明中间跳可能已访问过内网；
+  // 跨源（主机/端口/协议任一不同）跳转即使最终地址合规，也说明中间跳可能已访问过内网；
   // 宿主一次性跟随的 provider 无法逐跳校验，故对跳转本身采取 fail-closed。
-  if (
-    finalUrl.hostname !== parsedRequest.hostname ||
-    finalUrl.protocol !== parsedRequest.protocol
-  ) {
+  if (finalUrl.origin !== parsedRequest.origin) {
     throw new DomainError(
       "AW_PATH_DENIED",
-      "网页发生了跨主机或跨协议跳转，无法逐跳校验目标地址，已拒绝导入",
+      "网页发生了跨主机、跨端口或跨协议跳转，无法逐跳校验目标地址，已拒绝导入",
       "把跳转后的最终地址直接作为 url 重试",
     );
   }

@@ -281,7 +281,32 @@ export function StatusPanel(props: StatusPanelProps) {
                   ? `（缺 ${status.host.caps.missing.join(",")}）`
                   : ""}
               </div>
+              {status.host.assumed && status.host.assumed.length > 0 ? (
+                <div className={styles.subtle}>含声明性假设：{status.host.assumed.join(",")}</div>
+              ) : null}
             </div>
+            {status.wiring ? (
+              <div
+                className={styles.card}
+                data-wiring-status={
+                  status.wiring.recallWired && status.wiring.captureWired ? "wired" : "pending"
+                }
+              >
+                <div className={styles.cardLabel}>事件接线</div>
+                <div className={styles.cardValue}>
+                  召回{" "}
+                  {status.wiring.recallWired
+                    ? `已接线（${status.wiring.preStepSeen} 次）`
+                    : "待验证"}
+                </div>
+                <div className={styles.subtle}>
+                  捕获 {status.wiring.captureWired ? "已接线" : "待验证"}
+                  {status.wiring.preStepSeen > 0 && !status.wiring.captureWired
+                    ? " · 已见步骤派发，未见会话事件"
+                    : ""}
+                </div>
+              </div>
+            ) : null}
             <div className={styles.card}>
               <div className={styles.cardLabel}>宿主降级</div>
               <div className={styles.cardValue}>

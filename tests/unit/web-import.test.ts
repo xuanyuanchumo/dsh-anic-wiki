@@ -78,6 +78,12 @@ describe("web URL validation", () => {
       "http://[ff02::1]/x",
       "http://[::]/x",
       "http://[64:ff9b:1::a00:1]/x",
+      "http://[64:ff9b:1:1::1]/x",
+      "http://[::ffff:0:127.0.0.1]/x",
+      "http://[::2:0:0:1]/x",
+      "http://[5f00::1]/x",
+      "http://[2001:4:112::1]/x",
+      "http://[2620:4f:8000::1]/x",
       "http://[100::1]/x",
       "http://[2001:2::1]/x",
       "http://[2001:10::1]/x",
@@ -90,6 +96,9 @@ describe("web URL validation", () => {
       "http://198.51.100.1/x",
       "http://203.0.113.1/x",
       "http://192.0.0.8/x",
+      "http://192.31.196.1/x",
+      "http://192.52.193.1/x",
+      "http://192.175.48.1/x",
     ];
     for (const url of blocked) {
       expect(
@@ -103,6 +112,9 @@ describe("web URL validation", () => {
       "http://[2404:6800:4005:80b::200e]/x",
       "http://8.8.8.8/x",
       "http://203.0.114.1/x",
+      "http://[5f01::1]/x",
+      "http://192.31.197.1/x",
+      "http://[::ffff:0:8.8.8.8]/x",
     ];
     for (const url of allowed) {
       expect(
@@ -400,6 +412,36 @@ describe("SSRF hardening", () => {
         ),
       ),
     ).toBe("AW_PATH_DENIED");
+  });
+
+  it("rejects cross-port redirects on the same host (origin boundary)", async () => {
+    expect(
+      await errorCodeAsync(() =>
+        prepareWebDocument(
+          okFetcher("https://example.com:8443/start"),
+          "https://example.com/start",
+          base,
+        ),
+      ),
+    ).toBe("AW_PATH_DENIED");
+  });
+
+  it("honors the explicit resolveHost option over the global resolver", async () => {
+    expect(
+      await errorCodeAsync(() =>
+        prepareWebDocument(
+          okFetcher("https://explicit.example.com/a"),
+          "https://explicit.example.com/a",
+          { ...base, resolveHost: async () => ["10.0.0.7"] },
+        ),
+      ),
+    ).toBe("AW_PATH_DENIED");
+    const prepared = await prepareWebDocument(
+      okFetcher("https://explicit.example.com/a"),
+      "https://explicit.example.com/a",
+      { ...base, resolveHost: async () => ["93.184.216.34"] },
+    );
+    expect(prepared.sourceUrl).toBe("https://explicit.example.com/a");
   });
 
   it("still accepts same-host single-hop fetches", async () => {

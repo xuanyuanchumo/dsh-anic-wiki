@@ -16,28 +16,44 @@ export function parseIPv4(host: string): number | undefined {
   return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
 }
 
+/** 点分 IPv4 四段转 32 位无符号整数（仅用于静态表构造）。 */
+function v4(a: number, b: number, c: number, d: number): number {
+  return (((a << 24) | (b << 16) | (c << 8) | d) >>> 0) >>> 0;
+}
+
 /**
- * 非公网 IPv4 判定（IANA 特殊用途地址段 + 保留/组播/广播）。
- * 含 CGNAT 100.64/10、链路本地 169.254/16、私网 10/8·172.16/12·192.168/16、
- * 文档段 192.0.2/24·198.51.100/24·203.0.113/24、基准段 198.18/15、6to4 中继 192.88.99/24、
- * 保留 192.0.0/24、组播 224/4 及以上、未指定 0/8、回环 127/8。
+ * IANA IPv4 Special-Purpose Address Registry 中不应作为公网抓取目标的网段：
+ * 未指定 0/8、私网 10/8·172.16/12·192.168/16、CGNAT 100.64/10、回环 127/8、
+ * 链路本地 169.254/16、协议分配 192.0.0/24、文档段 192.0.2/24·198.51.100/24·203.0.113/24、
+ * 基准段 198.18/15、6to4 中继 192.88.99/24，以及 AS112（192.31.196/24、192.175.48/24）
+ * 与 AMT（192.52.193/24）专用基础设施段；组播 224/4 及以上、保留/广播 240/4。
+ * 数据表形式便于审计与新增网段，避免散落的条件判断。
  */
+const SPECIAL_IPV4_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [v4(0, 0, 0, 0), v4(0, 255, 255, 255)], // 0.0.0.0/8
+  [v4(10, 0, 0, 0), v4(10, 255, 255, 255)], // 10.0.0.0/8
+  [v4(100, 64, 0, 0), v4(100, 127, 255, 255)], // 100.64.0.0/10 CGNAT
+  [v4(127, 0, 0, 0), v4(127, 255, 255, 255)], // 127.0.0.0/8
+  [v4(169, 254, 0, 0), v4(169, 254, 255, 255)], // 169.254.0.0/16
+  [v4(172, 16, 0, 0), v4(172, 31, 255, 255)], // 172.16.0.0/12
+  [v4(192, 0, 0, 0), v4(192, 0, 0, 255)], // 192.0.0.0/24 IETF Protocol Assignments
+  [v4(192, 0, 2, 0), v4(192, 0, 2, 255)], // 192.0.2.0/24 TEST-NET-1
+  [v4(192, 31, 196, 0), v4(192, 31, 196, 255)], // 192.31.196.0/24 AS112-v4 (RFC 7534)
+  [v4(192, 52, 193, 0), v4(192, 52, 193, 255)], // 192.52.193.0/24 AMT (RFC 7450)
+  [v4(192, 88, 99, 0), v4(192, 88, 99, 255)], // 192.88.99.0/24 6to4 Relay Anycast (RFC 3068)
+  [v4(192, 168, 0, 0), v4(192, 168, 255, 255)], // 192.168.0.0/16
+  [v4(192, 175, 48, 0), v4(192, 175, 48, 255)], // 192.175.48.0/24 Direct Delegation AS112 (RFC 7534)
+  [v4(198, 18, 0, 0), v4(198, 19, 255, 255)], // 198.18.0.0/15 Benchmarking
+  [v4(198, 51, 100, 0), v4(198, 51, 100, 255)], // 198.51.100.0/24 TEST-NET-2
+  [v4(203, 0, 113, 0), v4(203, 0, 113, 255)], // 203.0.113.0/24 TEST-NET-3
+  [v4(224, 0, 0, 0), v4(239, 255, 255, 255)], // 224.0.0.0/4 Multicast
+  [v4(240, 0, 0, 0), v4(255, 255, 255, 255)], // 240.0.0.0/4 Reserved + 广播
+];
+
+/** 非公网 IPv4 判定（32 位无符号整数输入）；精确匹配上表任一网段即受限。 */
 export function isNonPublicIPv4(n: number): boolean {
-  const a = n >>> 24;
-  const b = (n >>> 16) & 0xff;
-  const c = (n >>> 8) & 0xff;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
-  if (a === 192 && b === 88 && c === 99) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a === 198 && b === 51 && c === 100) return true;
-  if (a === 203 && b === 0 && c === 113) return true;
-  if (a >= 224) return true;
-  return false;
+  const value = n >>> 0;
+  return SPECIAL_IPV4_RANGES.some(([start, end]) => value >= start && value <= end);
 }
 
 /** 解析 IPv6 字面量为 8 个 16 位分组（支持 :: 压缩与末尾内嵌 IPv4）；非法返回 undefined。 */
@@ -78,35 +94,52 @@ function ipv4FromGroups(hi: number, lo: number): number {
   return (((hi & 0xffff) << 16) | (lo & 0xffff)) >>> 0;
 }
 
-/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/特殊用途/本地/组播。 */
+/**
+ * IPv6 受限地址判定：未指定/回环/内嵌 IPv4 的兼容·映射·转换形态/NAT64/6to4/Teredo/
+ * 特殊用途/本地/组播/SRv6 SID 与 AS112 专用前缀。
+ */
 export function isBlockedIPv6(groups: readonly number[]): boolean {
   const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
   if (groups.every((g) => g === 0)) return true;
   const embedded = ipv4FromGroups(g6, g7);
+  // ::/96（IPv4-compatible，已废弃）
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
     return isNonPublicIPv4(embedded);
   }
+  // ::ffff:0:0/96（IPv4-mapped）
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
     return isNonPublicIPv4(embedded);
   }
-  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+  // ::ffff:0:0:0/96（IPv4-translated，RFC 2765）：仅按内嵌 IPv4 是否为公网判定
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
     return isNonPublicIPv4(embedded);
   }
-  // 本地用途 NAT64 前缀 64:ff9b:1::/48 不保证可公网路由
-  if (g0 === 0x64 && g1 === 0xff9b && g2 === 1 && g3 === 0) return true;
+  // 64:ff9b::/96（NAT64 well-known）与 64:ff9b:1::/48（local-use NAT64，整个 /48 不保证公网路由）
+  if (g0 === 0x64 && g1 === 0xff9b) {
+    if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isNonPublicIPv4(embedded);
+    if (g2 === 1) return true;
+  }
   if (g0 === 0x2002) return isNonPublicIPv4(ipv4FromGroups(g1, g2));
-  // Teredo/文档/基准/ORCHID(v1/v2)：2001::/32、2001:db8::/32、2001:2::/48、2001:10::/28、2001:20::/28
+  // Teredo/AS112-v6/文档/基准/ORCHID(v1/v2)：2001::/32、2001:4:112::/48、2001:db8::/32、
+  // 2001:2::/48、2001:10::/28、2001:20::/28
   if (g0 === 0x2001) {
     if (g1 === 0 || g1 === 0xdb8) return true;
+    if (g1 === 0x0004 && g2 === 0x0112) return true;
     if (g1 === 0x0002 && g2 === 0) return true;
     if ((g1 & 0xfff0) === 0x0010 || (g1 & 0xfff0) === 0x0020) return true;
   }
+  // 2620:4f:8000::/48 Direct Delegation AS112 Service (RFC 7535)
+  if (g0 === 0x2620 && g1 === 0x004f && g2 === 0x8000) return true;
+  // 5f00::/16 Segment Routing (SRv6) SIDs (RFC 9602)，不具公网可达性
+  if (g0 === 0x5f00) return true;
   // 丢弃专用 100::/64 与新文档前缀 3fff::/20
   if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
   if (g0 === 0x3fff && (g1 & 0xf000) === 0) return true;
   if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true;
   if ((g0 & 0xfe00) === 0xfc00) return true;
   if ((g0 & 0xff00) === 0xff00) return true;
+  // 0000::/8 其余 IETF 保留空间（已放行上述内嵌 IPv4 形态）：如 ::2:0:0:1 一律拒绝。
+  if (g0 === 0) return true;
   return false;
 }
 

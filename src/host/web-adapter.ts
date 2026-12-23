@@ -34,6 +34,7 @@ export function createWebFetcher(ctx: unknown, logger?: HostLogger): WebFetcher 
   const fetchFn = web.fetch.bind(web);
   return {
     async fetch(url: string, callerSignal?: AbortSignal): Promise<WebFetchOutcome> {
+      let cleanup = (): void => undefined;
       try {
         const timeoutSignal =
           typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
@@ -46,10 +47,27 @@ export function createWebFetcher(ctx: unknown, logger?: HostLogger): WebFetcher 
           }
           const anyFn = (AbortSignal as unknown as { any?: (list: AbortSignal[]) => AbortSignal })
             .any;
-          signal =
-            typeof anyFn === "function"
-              ? anyFn.call(AbortSignal, [callerSignal, ...(timeoutSignal ? [timeoutSignal] : [])])
-              : callerSignal;
+          if (typeof anyFn === "function") {
+            signal = anyFn.call(AbortSignal, [
+              callerSignal,
+              ...(timeoutSignal ? [timeoutSignal] : []),
+            ]);
+          } else {
+            // 旧运行时无 AbortSignal.any：手工桥接调用方取消与超时，避免回退分支把超时信号丢弃。
+            const controller = new AbortController();
+            const onCallerAbort = (): void => controller.abort(callerSignal.reason);
+            callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+            const timer = setTimeout(
+              () => controller.abort(new Error("web.fetch timeout")),
+              FETCH_TIMEOUT_MS,
+            );
+            timer.unref?.();
+            cleanup = () => {
+              clearTimeout(timer);
+              callerSignal.removeEventListener("abort", onCallerAbort);
+            };
+            signal = controller.signal;
+          }
         }
         const res = await fetchFn({ url }, signal);
         const kind = res?.body?.kind;
@@ -91,6 +109,8 @@ export function createWebFetcher(ctx: unknown, logger?: HostLogger): WebFetcher 
           ...(code ? { code } : {}),
           reason: (message || "web provider unavailable").slice(0, 160),
         };
+      } finally {
+        cleanup();
       }
     },
   };

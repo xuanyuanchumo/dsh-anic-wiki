@@ -233,6 +233,7 @@ export function runGit(args: readonly string[], options: GitRunOptions): Promise
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
+      if (settled) return;
       outBytes += Buffer.byteLength(chunk, "utf8");
       if (outBytes > maxBuffer) {
         abortTree();
@@ -250,6 +251,7 @@ export function runGit(args: readonly string[], options: GitRunOptions): Promise
       out += chunk;
     });
     child.stderr?.on("data", (chunk: string) => {
+      if (settled) return;
       errBytes += Buffer.byteLength(chunk, "utf8");
       if (errBytes > maxBuffer) {
         abortTree();
@@ -267,6 +269,7 @@ export function runGit(args: readonly string[], options: GitRunOptions): Promise
       err += chunk;
     });
     child.on("error", (spawnErr: NodeJS.ErrnoException) => {
+      if (settled) return;
       finish({
         ok: false,
         code: null,
