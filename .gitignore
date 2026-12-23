@@ -7,3 +7,5 @@ build/packs/
 .DS_Store
 # 知识语料暂存区（仅用于导入证据库，不入库）
 .kb-corpus/
+# 审计中间产物（一次性脚本与报告，结论已并入 docs/ 与 CHANGELOG，不入库）
+.audit/

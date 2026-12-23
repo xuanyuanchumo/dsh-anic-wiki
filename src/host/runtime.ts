@@ -229,6 +229,8 @@ export async function createRuntime(
       return { enabled, reason };
     };
     const toolStats = { registered: 0, failed: 0 };
+    // status 先于 session 创建；用 ref 承接，wiring 读取时再解引用。
+    let sessionRef: SessionIntegration | undefined;
     const status = createStatusProvider({
       probe,
       config: cfg,
@@ -242,6 +244,8 @@ export async function createRuntime(
       tools: () => ({ ...toolStats }),
       knowledgeBases: kbDescriptors,
       storage: () => storage.status(),
+      // session 在下方创建；用闭包延迟解析，避免装配顺序耦合。
+      wiring: () => (sessionRef ? sessionRef.wiringStatus() : undefined),
     });
     const consoleService = createConsoleService({
       ctx,
@@ -308,6 +312,7 @@ export async function createRuntime(
       saveSessionRecord: saveRecord,
     });
     cleanupParts.session = session;
+    sessionRef = session;
     const settingsResult = configureSettings(ctx, logger);
     if (settingsResult.configured) disposers.push(settingsResult.dispose);
     else if (probe.present.settings) degraded.push("settings");

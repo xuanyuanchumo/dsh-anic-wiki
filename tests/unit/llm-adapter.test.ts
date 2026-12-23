@@ -94,7 +94,9 @@ describe("host llm adapter", () => {
     expect(calls[0]?.options.model).toBe("fake-model");
     expect(calls[0]?.options.maxTokens).toBe(123);
     expect(calls[0]?.options.temperature).toBe(0);
-    expect(calls[0]?.options.purpose).toBe("anic-wiki-compile");
+    // purpose 是宿主 LlmRequestPurposeMap 的声明合并键（默认空 map），传未声明的串属越界契约，
+    // 故未显式指定时不透传（fail-safe）；显式指定时才原样转发（见下一个断言）。
+    expect(calls[0]?.options.purpose).toBeUndefined();
     expect(calls[0]?.options.signal).toBeInstanceOf(AbortSignal);
     expect(calls[0]?.options.messages).toEqual([
       { role: "user", content: [{ type: "text", text: "question" }] },
@@ -109,6 +111,16 @@ describe("host llm adapter", () => {
       model: "fake-model",
     });
     expect(calls[1]?.options.system).toBe("block-end");
+
+    // 显式指定 purpose 时原样透传（学习辅助等已声明用途的调用方）
+    const withPurpose = makeAdapter(() =>
+      chunks([
+        { type: "text-delta", index: 0, text: "ok" },
+        { type: "finish", reason: { kind: "stop" } },
+      ]),
+    );
+    await withPurpose.adapter.complete({ system: "s", user: "u", purpose: "anic-wiki-study" });
+    expect(withPurpose.calls[0]?.options.purpose).toBe("anic-wiki-study");
 
     // 空响应 / 流异常均返回原因，不抛出
     const empty = makeAdapter(() => chunks([{ type: "finish", reason: "stop" }]));

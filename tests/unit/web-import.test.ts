@@ -1,11 +1,12 @@
 /**
  * 网页导入与来源元数据测试：URL 防御、HTML→文本、宿主 WebFetcher 边界与来源标签。
  */
-import { describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import {
   htmlToText,
   isBlockedWebHost,
   prepareWebDocument,
+  setWebHostResolver,
   validateWebUrl,
 } from "../../src/engines/import-web";
 import {
@@ -16,6 +17,25 @@ import {
 } from "../../src/shared/document-source";
 import type { WebFetcher, WebFetchOutcome } from "../../src/engines/import-types";
 import { DomainError } from "../../src/contracts/errors";
+
+/**
+ * 测试用 DNS 解析器：文档里的 example.com 等为虚构域名，真实解析不可用。
+ * 统一解析为公网文档地址段 203.0.113.10（TEST-NET-3 在 isNonPublicIPv4 中是被拒绝的！）
+ * —— 为保证"公网"语义，这里用 198.51.100.x 之外的可用公网地址 93.184.216.34。
+ * 受限域名（127.0.0.1 等）仍由字面量或测试内的显式分支覆盖。
+ */
+const PUBLIC_TEST_IP = "93.184.216.34";
+beforeAll(() => {
+  setWebHostResolver(async (hostname: string) => {
+    if (hostname === "rebind.example.com") return ["93.184.216.34", "127.0.0.1"];
+    if (hostname === "intranet.example.com") return ["10.0.0.7"];
+    if (hostname === "unresolvable.example.com") throw new Error("ENOTFOUND");
+    return [PUBLIC_TEST_IP];
+  });
+});
+afterAll(() => {
+  setWebHostResolver(undefined);
+});
 
 function errorCode(fn: () => unknown): string | undefined {
   try {
@@ -304,5 +324,90 @@ describe("document source metadata", () => {
     ).toBe("工作区基线 demo（abcdef012345）");
     expect(describeDocumentSource("session_review", undefined)).toBe("会话复盘候选");
     expect(describeDocumentSource(undefined, undefined)).toBe("本地文件");
+  });
+});
+
+describe("SSRF hardening", () => {
+  const base = { maxSourceBytes: 4096, nowIso: "2026-12-20T08:00:00.000Z" };
+  const okFetcher = (url: string, content = "<p>正文</p>"): WebFetcher => ({
+    fetch: async () => ({
+      ok: true,
+      url,
+      statusCode: 200,
+      kind: "html",
+      content,
+      truncated: false,
+    }),
+  });
+
+  it("rejects domains that resolve to loopback or private ranges", async () => {
+    // 只看字面量的话 intranet.example.com 完全无害；必须靠解析结果判定。
+    expect(
+      await errorCodeAsync(() =>
+        prepareWebDocument(
+          okFetcher("https://intranet.example.com/a"),
+          "https://intranet.example.com/a",
+          base,
+        ),
+      ),
+    ).toBe("AW_PATH_DENIED");
+  });
+
+  it("rejects when any resolved address is blocked (DNS rebinding shape)", async () => {
+    expect(
+      await errorCodeAsync(() =>
+        prepareWebDocument(
+          okFetcher("https://rebind.example.com/a"),
+          "https://rebind.example.com/a",
+          base,
+        ),
+      ),
+    ).toBe("AW_PATH_DENIED");
+  });
+
+  it("fails closed when the host cannot be resolved", async () => {
+    expect(
+      await errorCodeAsync(() =>
+        prepareWebDocument(
+          okFetcher("https://unresolvable.example.com/a"),
+          "https://unresolvable.example.com/a",
+          base,
+        ),
+      ),
+    ).toBe("AW_PATH_DENIED");
+  });
+
+  it("rejects cross-host redirects instead of validating only the final hop", async () => {
+    // 公网 302 → 另一个主机：即使最终地址合规，中间跳可能已打过内网，故 fail-closed。
+    expect(
+      await errorCodeAsync(() =>
+        prepareWebDocument(
+          okFetcher("https://other.example.org/final"),
+          "https://example.com/start",
+          base,
+        ),
+      ),
+    ).toBe("AW_PATH_DENIED");
+  });
+
+  it("rejects cross-protocol downgrade redirects", async () => {
+    expect(
+      await errorCodeAsync(() =>
+        prepareWebDocument(
+          okFetcher("http://example.com/start"),
+          "https://example.com/start",
+          base,
+        ),
+      ),
+    ).toBe("AW_PATH_DENIED");
+  });
+
+  it("still accepts same-host single-hop fetches", async () => {
+    const prepared = await prepareWebDocument(
+      okFetcher("https://example.com/a"),
+      "https://example.com/a",
+      base,
+    );
+    expect(prepared.sourceUrl).toBe("https://example.com/a");
   });
 });

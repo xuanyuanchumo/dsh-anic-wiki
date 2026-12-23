@@ -48,7 +48,7 @@ export default defineConfig({
     },
   },
   lint: {
-    ignorePatterns: ["dist/**"],
+    ignorePatterns: ["dist/**", ".audit/**"],
     options: {
       typeAware: true,
       typeCheck: true,

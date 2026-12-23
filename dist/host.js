@@ -485,10 +485,14 @@ function normalizeStorageConfig(raw, degraded) {
 // src/contracts/constants.ts
 const ROUTE_PREFIX = "/api/anic-wiki";
 const HOME_ENV = "ANIC_WIKI_HOME";
+/** 系统提示词上下文段的注册名与序号（唯一真相源；宿主对重名注册 fail-loud）。PROMPT-01。 */
+const PROMPT_CONTEXT_NAME = "anic-wiki-kb-digest";
 const CHUNK_MAX_CHARS = 1200;
 const MAX_SOURCE_BYTES = 8388608;
 const ASYNC_IMPORT_THRESHOLD_BYTES = 2097152;
 const MAX_PAGE_BYTES = 262144;
+const MAX_READ_CHARS = 2400;
+const DEFAULT_READ_CHARS = 1200;
 const CAPTURE_ASSISTANT_MAX = 2400;
 const CAPTURE_TOTAL_BYTES = 4096;
 const RRF_WEIGHTS = {
@@ -528,6 +532,15 @@ const DOCUMENT_SOURCE_TYPES = [
 	"offline",
 	"pack"
 ];
+/** 来源类型的简短中文标签（UI 徽标/筛选项统一文案，不暴露路径或元数据）。 */
+const DOCUMENT_SOURCE_LABELS = {
+	file: "本地文件",
+	web: "网页",
+	workspace_scan: "工作区基线",
+	session_review: "会话复盘",
+	offline: "内置离线",
+	pack: "知识包"
+};
 function isDocumentSourceType(value) {
 	return typeof value === "string" && DOCUMENT_SOURCE_TYPES.includes(value);
 }
@@ -592,15 +605,45 @@ function describeDocumentSource(sourceType, meta) {
 	if (type === "pack") return `知识包 ${meta?.packId || "知识包"}${meta?.packVersion ? ` v${meta.packVersion}` : ""}${meta?.pageTitle ? `《${meta.pageTitle}》` : ""}`;
 	return "本地文件";
 }
-// src/shared/guards-core.ts
+// src/shared/page-types.ts
 /**
-* 共享运行时守卫原语与枚举集合（Host/Client 共用，无 Node/DOM 依赖）。
-* 边界：仅类型判断与只读集合；不抛异常、不做 IO。
-* 质量属性：SEC-06、MNT-01。
+* 页面类型枚举（唯一真相源）。
+* 职责：定义页面类型的类型与运行时清单，供编译校验、Vault 解析、控制台守卫与 UI 共用。
+* 边界：L0 纯常量；不依赖 Node/DOM/宿主；不得在别处重复声明同一清单。
+* 失败模式：N/A（纯常量）。
+* 质量属性：MNT-01、UP-07、REL-04。
 */
+/** 页面类型清单（顺序即 UI 展示与错误文案顺序）。新增类型只改这一处。 */
+const PAGE_TYPES$2 = [
+	"entity",
+	"concept",
+	"comparison",
+	"project",
+	"query",
+	"daily",
+	"other"
+];
+/**
+* 运行时成员判定集合（从 PAGE_TYPES 派生）。
+* 显式放宽为 ReadonlySet<string>：守卫的输入是 unknown 收窄后的任意字符串，
+* 若类型收窄为 ReadonlySet<PageTypeDto> 会迫使调用方先断言，反而削弱守卫作用。
+*/
+const PAGE_TYPE_SET = new Set(PAGE_TYPES$2);
+// src/shared/guards-core.ts
 function isObj$7(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
+/**
+* 反馈类型清单（唯一真相源）：engines/governance 与 settings 校验都从这里取。
+* 顺序即 UI 与错误文案顺序。
+*/
+const FEEDBACK_KIND_LIST = [
+	"wrong",
+	"missing",
+	"stale",
+	"misjudged"
+];
+new Set(FEEDBACK_KIND_LIST);
 // src/shared/kb-study.ts
 const KB_STUDY_ACTIONS = [
 	"summary",
@@ -1898,43 +1941,6 @@ var ErrorBookStore = class {
 		return this.open().length;
 	}
 };
-// src/core/bm25.ts
-/** 非重叠出现次数（受限上限避免长文本开销失控）。 */
-function countOccurrences(haystack, needle, cap = 64) {
-	if (!needle) return 0;
-	let count = 0;
-	let from = 0;
-	while (count < cap) {
-		const idx = haystack.indexOf(needle, from);
-		if (idx === -1) break;
-		count += 1;
-		from = idx + needle.length;
-	}
-	return count;
-}
-function normalizeScore(x) {
-	if (!Number.isFinite(x) || x <= 0) return 0;
-	return Math.round(x / (1 + x) * 1e6) / 1e6;
-}
-/** LIKE 回退：sum(3h+b)/|terms|。 */
-function likeScore(headingLower, contentLower, terms) {
-	if (terms.length === 0) return 0;
-	let total = 0;
-	for (const t of terms) total += 3 * countOccurrences(headingLower, t) + countOccurrences(contentLower, t);
-	return total / terms.length;
-}
-/** 内存倒排 BM25F（heading 权重 3，content 权重 1，k1=1.2，b=0.75）。 */
-function bm25fScore(input) {
-	const wHeading = 3;
-	const wContent = 1;
-	const k1 = 1.2;
-	const b = .75;
-	const tfWeighted = (wHeading * input.tfHeading + wContent * input.tfContent) / 4;
-	if (tfWeighted <= 0) return 0;
-	const avg = input.avgLength > 0 ? input.avgLength : 1;
-	const norm = .25 + b * input.length / avg;
-	return Math.log(1 + (input.docCount - input.docFreq + .5) / (input.docFreq + .5)) * (tfWeighted * 2.2) / (tfWeighted + k1 * norm);
-}
 // src/core/tokenize.ts
 /**
 * 查询规范化、词项切分与内存倒排键（数学模型 §5.1）。
@@ -2033,6 +2039,147 @@ function str(v) {
 	if (typeof v === "string") return v;
 	if (typeof v === "number" || typeof v === "bigint") return String(v);
 	return "";
+}
+// src/core/bm25.ts
+/** 非重叠出现次数（受限上限避免长文本开销失控）。 */
+function countOccurrences(haystack, needle, cap = 64) {
+	if (!needle) return 0;
+	let count = 0;
+	let from = 0;
+	while (count < cap) {
+		const idx = haystack.indexOf(needle, from);
+		if (idx === -1) break;
+		count += 1;
+		from = idx + needle.length;
+	}
+	return count;
+}
+function normalizeScore(x) {
+	if (!Number.isFinite(x) || x <= 0) return 0;
+	return Math.round(x / (1 + x) * 1e6) / 1e6;
+}
+/** LIKE 回退：sum(3h+b)/|terms|。 */
+function likeScore(headingLower, contentLower, terms) {
+	if (terms.length === 0) return 0;
+	let total = 0;
+	for (const t of terms) total += 3 * countOccurrences(headingLower, t) + countOccurrences(contentLower, t);
+	return total / terms.length;
+}
+/** 内存倒排 BM25F（heading 权重 3，content 权重 1，k1=1.2，b=0.75）。 */
+function bm25fScore(input) {
+	const wHeading = 3;
+	const wContent = 1;
+	const k1 = 1.2;
+	const b = .75;
+	const tfWeighted = (wHeading * input.tfHeading + wContent * input.tfContent) / 4;
+	if (tfWeighted <= 0) return 0;
+	const avg = input.avgLength > 0 ? input.avgLength : 1;
+	const norm = .25 + b * input.length / avg;
+	return Math.log(1 + (input.docCount - input.docFreq + .5) / (input.docFreq + .5)) * (tfWeighted * 2.2) / (tfWeighted + k1 * norm);
+}
+// src/adapters/sqlite-search-paths.ts
+/** LIKE 回退的 top-K 上限（防止极端 topK 放大内存）。 */
+const LIKE_TOP_K_LIMIT = 50;
+/** 命中排序：分数降序 → docId 升序 → ordinal 升序（与全量排序语义一致）。 */
+function compareHits(a, b) {
+	return b.rawScore - a.rawScore || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0) || a.ordinal - b.ordinal;
+}
+/** FTS5 MATCH 查询：BM25(heading 权重 3, content 权重 1)，固定候选上限 100。 */
+function searchFts(db, terms, query) {
+	const match = terms.map(escapeFts5Phrase).join(" OR ");
+	const clauses = ["chunks_fts MATCH ?"];
+	const params = [match];
+	if (query.docId) {
+		clauses.push("c.doc_id = ?");
+		params.push(query.docId);
+	}
+	if (query.kbIds !== void 0) {
+		clauses.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
+		params.push(...query.kbIds);
+	}
+	if (query.sourceTypes !== void 0) {
+		clauses.push(`d.source_type IN (${query.sourceTypes.map(() => "?").join(", ")})`);
+		params.push(...query.sourceTypes.map((t) => normalizeDocumentSourceType(t)));
+	}
+	return db.prepare(`SELECT c.id AS row_id, c.doc_id AS doc_id, c.ordinal AS ordinal, c.heading_path AS heading_path,
+              c.content AS content, c.start_offset AS start_offset, c.end_offset AS end_offset,
+              -bm25(chunks_fts, 3.0, 1.0) AS m
+       FROM chunks_fts
+       JOIN chunks c ON c.id = chunks_fts.rowid
+       JOIN documents d ON d.doc_id = c.doc_id
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY m DESC, c.id ASC LIMIT 100`).all(...params).slice(0, query.topK).map((r) => {
+		const raw = Math.max(0, num(r.m));
+		return {
+			docId: str(r.doc_id),
+			chunkId: num(r.ordinal),
+			ordinal: num(r.ordinal),
+			headingPath: str(r.heading_path),
+			content: str(r.content),
+			start: num(r.start_offset),
+			end: num(r.end_offset),
+			score: normalizeScore(raw),
+			rawScore: Math.round(raw * 1e6) / 1e6
+		};
+	});
+}
+/**
+* LIKE 回退查询：无索引，不能简单加 LIMIT（会把排在后面的高分行截掉）。
+* 采用流式扫描 + 有界 top-K：内存只保留 K 条，同时保持与全量排序一致的顺序。
+*/
+function searchLike(db, terms, query) {
+	const clauses = terms.map(() => "(c.heading_path LIKE ? ESCAPE '\\' OR c.content LIKE ? ESCAPE '\\')");
+	const filters = [];
+	const params = [];
+	if (query.docId) {
+		filters.push("c.doc_id = ?");
+		params.push(query.docId);
+	}
+	if (query.kbIds !== void 0) {
+		filters.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
+		params.push(...query.kbIds);
+	}
+	if (query.sourceTypes !== void 0) {
+		filters.push(`d.source_type IN (${query.sourceTypes.map(() => "?").join(", ")})`);
+		params.push(...query.sourceTypes.map((t) => normalizeDocumentSourceType(t)));
+	}
+	for (const t of terms) {
+		const pattern = `%${escapeLike(t)}%`;
+		params.push(pattern, pattern);
+	}
+	const stmt = db.prepare(`SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.heading_path AS heading_path,
+            c.content AS content, c.start_offset AS start_offset, c.end_offset AS end_offset
+     FROM chunks c JOIN documents d ON d.doc_id = c.doc_id
+     WHERE 1=1 ${filters.map((f) => `AND ${f}`).join(" ")} AND (${clauses.join(" OR ")})`);
+	const lowered = terms.map((t) => t.toLowerCase());
+	const keep = Math.max(1, Math.min(query.topK, LIKE_TOP_K_LIMIT));
+	const top = [];
+	const consider = (row) => {
+		const heading = str(row.heading_path);
+		const content = str(row.content);
+		const raw = likeScore(heading.toLowerCase(), content.toLowerCase(), lowered);
+		const hit = {
+			docId: str(row.doc_id),
+			chunkId: num(row.ordinal),
+			ordinal: num(row.ordinal),
+			headingPath: heading,
+			content,
+			start: num(row.start_offset),
+			end: num(row.end_offset),
+			score: normalizeScore(raw),
+			rawScore: Math.round(raw * 1e6) / 1e6
+		};
+		if (top.length < keep) {
+			top.push(hit);
+			return;
+		}
+		let worst = 0;
+		for (let i = 1; i < top.length; i += 1) if (compareHits(top[i], top[worst]) > 0) worst = i;
+		if (compareHits(hit, top[worst]) < 0) top[worst] = hit;
+	};
+	if (typeof stmt.iterate === "function") for (const row of stmt.iterate(...params)) consider(row);
+	else for (const row of stmt.all(...params)) consider(row);
+	return top.sort(compareHits);
 }
 /** 统一 source_meta 的哈希输入表示：解析旧行后按 sanitize + canonicalJson 归一，跨后端与键序一致。 */
 function canonicalSourceMeta(raw) {
@@ -2173,90 +2320,10 @@ var SqliteFts5Index = class {
 		if (query.kbIds !== void 0 && query.kbIds.length === 0) return [];
 		if (query.sourceTypes !== void 0 && query.sourceTypes.length === 0) return [];
 		if (shouldUseFts5(nq.codePointLen)) try {
-			const hits = this.searchFts(db, terms, query);
+			const hits = searchFts(db, terms, query);
 			if (hits.length > 0) return hits;
 		} catch {}
-		return this.searchLike(db, terms, query);
-	}
-	searchFts(db, terms, query) {
-		const match = terms.map(escapeFts5Phrase).join(" OR ");
-		const clauses = ["chunks_fts MATCH ?"];
-		const params = [match];
-		if (query.docId) {
-			clauses.push("c.doc_id = ?");
-			params.push(query.docId);
-		}
-		if (query.kbIds !== void 0) {
-			clauses.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
-			params.push(...query.kbIds);
-		}
-		if (query.sourceTypes !== void 0) {
-			clauses.push(`d.source_type IN (${query.sourceTypes.map(() => "?").join(", ")})`);
-			params.push(...query.sourceTypes.map((t) => normalizeDocumentSourceType(t)));
-		}
-		return db.prepare(`SELECT c.id AS row_id, c.doc_id AS doc_id, c.ordinal AS ordinal, c.heading_path AS heading_path,
-                c.content AS content, c.start_offset AS start_offset, c.end_offset AS end_offset,
-                -bm25(chunks_fts, 3.0, 1.0) AS m
-         FROM chunks_fts
-         JOIN chunks c ON c.id = chunks_fts.rowid
-         JOIN documents d ON d.doc_id = c.doc_id
-         WHERE ${clauses.join(" AND ")}
-         ORDER BY m DESC, c.id ASC LIMIT 100`).all(...params).slice(0, query.topK).map((r) => {
-			const raw = Math.max(0, num(r.m));
-			return {
-				docId: str(r.doc_id),
-				chunkId: num(r.ordinal),
-				ordinal: num(r.ordinal),
-				headingPath: str(r.heading_path),
-				content: str(r.content),
-				start: num(r.start_offset),
-				end: num(r.end_offset),
-				score: normalizeScore(raw),
-				rawScore: Math.round(raw * 1e6) / 1e6
-			};
-		});
-	}
-	searchLike(db, terms, query) {
-		const clauses = terms.map(() => "(c.heading_path LIKE ? ESCAPE '\\' OR c.content LIKE ? ESCAPE '\\')");
-		const filters = [];
-		const params = [];
-		if (query.docId) {
-			filters.push("c.doc_id = ?");
-			params.push(query.docId);
-		}
-		if (query.kbIds !== void 0) {
-			filters.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
-			params.push(...query.kbIds);
-		}
-		if (query.sourceTypes !== void 0) {
-			filters.push(`d.source_type IN (${query.sourceTypes.map(() => "?").join(", ")})`);
-			params.push(...query.sourceTypes.map((t) => normalizeDocumentSourceType(t)));
-		}
-		for (const t of terms) {
-			const pattern = `%${escapeLike(t)}%`;
-			params.push(pattern, pattern);
-		}
-		const rows = db.prepare(`SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.heading_path AS heading_path,
-                c.content AS content, c.start_offset AS start_offset, c.end_offset AS end_offset
-         FROM chunks c JOIN documents d ON d.doc_id = c.doc_id
-         WHERE 1=1 ${filters.map((f) => `AND ${f}`).join(" ")} AND (${clauses.join(" OR ")})`).all(...params);
-		const lowered = terms.map((t) => t.toLowerCase());
-		return rows.map((r) => {
-			const heading = str(r.heading_path);
-			const content = str(r.content);
-			const raw = likeScore(heading.toLowerCase(), content.toLowerCase(), lowered);
-			return {
-				docId: str(r.doc_id),
-				chunkId: num(r.ordinal),
-				ordinal: num(r.ordinal),
-				headingPath: heading,
-				content,
-				start: num(r.start_offset),
-				end: num(r.end_offset),
-				score: normalizeScore(raw),
-				rawScore: Math.round(raw * 1e6) / 1e6
-			};
-		}).sort((a, b) => b.rawScore - a.rawScore || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0) || a.ordinal - b.ordinal).slice(0, query.topK);
+		return searchLike(db, terms, query);
 	}
 	async documentCount() {
 		return num(this.requireDb().prepare("SELECT COUNT(*) AS n FROM documents").get()?.n);
@@ -3215,15 +3282,6 @@ function isApplicabilityMissing(appliesTo) {
 * Vault 页面格式辅助：frontmatter 序列化/解析、页面记录构造、类型目录与遗留索引识别。
 * 边界：纯函数，仅处理内存文本/路径约定；不读写文件系统。
 */
-const PAGE_TYPES$2 = [
-	"entity",
-	"concept",
-	"comparison",
-	"project",
-	"query",
-	"daily",
-	"other"
-];
 const FM_ORDER = [
 	"pageId",
 	"kb",
@@ -5475,13 +5533,14 @@ function applyDocxParagraphAnchors(text) {
 	}
 	return blocks.join("\n\n");
 }
-// src/engines/import-web.ts
+// src/engines/net-guard.ts
 /**
-* 网页导入预处理：URL 校验（协议/长度/凭据/内网地址拒绝）→ 宿主 web.fetch → HTML→文本 → 受控元数据。
-* 边界：不直接发起网络请求；传输策略/超时/重定向由宿主 ctx.web provider 负责；本层只做防御性校验与确定性文本化。
-* 失败模式：非法 URL/受限主机 AW_PATH_DENIED；非 2xx/空正文/超限/抓取异常 AW_IMPORT_UNSUPPORTED/AW_IMPORT_TOO_LARGE。
+* 网络目的地受限判定（SSRF 防御的纯函数集合，从 import-web 拆出以控制单文件规模）。
+* 职责：IPv4/IPv6 字面量解析与 IANA 特殊用途地址段判定；主机名黑名单。
+* 边界：纯函数，零 IO、零网络；不抛异常（非法输入按"受限" fail-closed 处理）。
+* 失败模式：无法解析的 IPv6 字面量返回受限（fail-closed）。
+* 质量属性：SEC-01、SEC-05。
 */
-const MAX_WEB_URL_LENGTH = 2048;
 /** 解析点分十进制 IPv4 为 32 位无符号整数；非法返回 undefined。 */
 function parseIPv4(host) {
 	const parts = host.split(".");
@@ -5491,7 +5550,12 @@ function parseIPv4(host) {
 	const [a, b, c, d] = nums;
 	return (a << 24 | b << 16 | c << 8 | d) >>> 0;
 }
-/** 非公网 IPv4 判定（IANA 特殊用途地址段 + 保留/组播/广播，含 CGNAT/文档/基准/6to4）。 */
+/**
+* 非公网 IPv4 判定（IANA 特殊用途地址段 + 保留/组播/广播）。
+* 含 CGNAT 100.64/10、链路本地 169.254/16、私网 10/8·172.16/12·192.168/16、
+* 文档段 192.0.2/24·198.51.100/24·203.0.113/24、基准段 198.18/15、6to4 中继 192.88.99/24、
+* 保留 192.0.0/24、组播 224/4 及以上、未指定 0/8、回环 127/8。
+*/
 function isNonPublicIPv4(n) {
 	const a = n >>> 24;
 	const b = n >>> 16 & 255;
@@ -5571,7 +5635,11 @@ function isBlockedIPv6(groups) {
 	if ((g0 & 65280) === 65280) return true;
 	return false;
 }
-/** 防御性拒绝明显的内网/回环/链路本地/元数据主机（宿主 HTTP provider 不限制目的地址）。 */
+/**
+* 防御性拒绝明显的内网/回环/链路本地/元数据主机（宿主 HTTP provider 不限制目的地址）。
+* 注意：非 IP 字面量的普通域名一律返回 false —— 域名是否指向内网必须靠 DNS 解析结果判定
+* （见 import-web 的 assertHostResolvesPublic），本函数不负责该判断。
+*/
 function isBlockedWebHost(hostname) {
 	const host = hostname.trim().toLowerCase().replace(/\.$/, "");
 	if (!host) return true;
@@ -5587,6 +5655,44 @@ function isBlockedWebHost(hostname) {
 	const v4 = parseIPv4(host);
 	if (v4 !== void 0) return isNonPublicIPv4(v4);
 	return false;
+}
+// src/engines/import-web.ts
+/**
+* 网页导入预处理：URL 校验（协议/长度/凭据/内网地址拒绝）→ 宿主 web.fetch → HTML→文本 → 受控元数据。
+* 边界：不直接发起网络请求；传输策略/超时/重定向由宿主 ctx.web provider 负责；本层只做防御性校验与确定性文本化。
+* 失败模式：非法 URL/受限主机 AW_PATH_DENIED；非 2xx/空正文/超限/抓取异常 AW_IMPORT_UNSUPPORTED/AW_IMPORT_TOO_LARGE。
+*/
+const MAX_WEB_URL_LENGTH = 2048;
+/** 默认解析器：仅在引擎层按需动态导入 node:dns，保持纯层无 Node 依赖。 */
+async function defaultResolve(hostname) {
+	return (await (await import("node:dns/promises")).lookup(hostname, {
+		all: true,
+		verbatim: true
+	})).map((entry) => entry.address);
+}
+/** 判定单个已解析 IP 是否受限（复用字面量判定，IPv4/IPv6 均覆盖）。 */
+function isBlockedResolvedAddress(address) {
+	return isBlockedWebHost(address);
+}
+/**
+* 解析并校验主机：受限即抛 AW_PATH_DENIED。
+* 解析失败（ENOTFOUND/EAI_AGAIN 等）按"无法证明安全"处理 → 拒绝（fail-closed）。
+*/
+async function assertHostResolvesPublic(hostname) {
+	const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+	if (!host) throw new DomainError("AW_PATH_DENIED", "url 主机为空", "改用公网可访问的网页地址");
+	if (parseIPv4(host) !== void 0 || host.includes(":")) {
+		if (isBlockedWebHost(host)) throw new DomainError("AW_PATH_DENIED", "url 指向受限主机（本地/内网/元数据地址），已拒绝抓取", "改用公网可访问的网页地址");
+		return;
+	}
+	let addresses;
+	try {
+		addresses = await defaultResolve(host);
+	} catch {
+		throw new DomainError("AW_PATH_DENIED", "域名解析失败，无法确认目标为公网地址，已拒绝抓取", "确认域名可解析后重试，或转存为 md/txt 后导入");
+	}
+	if (addresses.length === 0) throw new DomainError("AW_PATH_DENIED", "域名未解析到任何地址，已拒绝抓取", "确认域名 A/AAAA 记录后重试");
+	for (const address of addresses) if (isBlockedResolvedAddress(address)) throw new DomainError("AW_PATH_DENIED", "域名解析到受限地址（本地/内网/元数据），已拒绝抓取", "改用解析到公网地址的域名");
 }
 /** 校验并规范化 URL：仅 http/https、≤2048 字符、无 userinfo、拒绝受限主机；移除 fragment。 */
 function validateWebUrl(raw) {
@@ -5649,6 +5755,7 @@ function toDomainError(err) {
 /** 抓取并预处理网页为可导入文档；失败一律映射为明确 DomainError，不污染索引。 */
 async function prepareWebDocument(fetcher, rawUrl, options) {
 	const { requestedUrl, url: parsedRequest } = validateWebUrl(rawUrl);
+	await assertHostResolvesPublic(parsedRequest.hostname);
 	assertImportActive(options.signal, "网页抓取");
 	let outcome;
 	try {
@@ -5662,10 +5769,13 @@ async function prepareWebDocument(fetcher, rawUrl, options) {
 	let finalUrl;
 	try {
 		finalUrl = validateWebUrl(outcome.url || parsedRequest.href).url;
+		await assertHostResolvesPublic(finalUrl.hostname);
 	} catch (err) {
 		if (err instanceof DomainError) throw new DomainError("AW_PATH_DENIED", `重定向后的地址被拒绝：${err.message}`, "改用可直接访问的公网网页地址");
 		throw toDomainError(err);
 	}
+	if (finalUrl.hostname !== parsedRequest.hostname || finalUrl.protocol !== parsedRequest.protocol) throw new DomainError("AW_PATH_DENIED", "网页发生了跨主机或跨协议跳转，无法逐跳校验目标地址，已拒绝导入", "把跳转后的最终地址直接作为 url 重试");
+	if (new TextEncoder().encode(outcome.content).byteLength > options.maxSourceBytes) throw new DomainError("AW_IMPORT_TOO_LARGE", `网页原始正文超过 maxSourceBytes=${options.maxSourceBytes}`, "改用更短的页面，或调整 evidence.maxSourceBytes");
 	const converted = outcome.kind === "html" ? htmlToText(outcome.content) : { text: outcome.content.replace(/\r\n/g, "\n").trim() };
 	const text = converted.text.trim();
 	if (!text) throw new DomainError("AW_IMPORT_UNSUPPORTED", "网页正文为空（可能为纯脚本渲染或仅包含二进制/附件内容）", "改用可提取文本的网页，或转存为 md/txt 后导入");
@@ -6806,15 +6916,7 @@ function cleanLabels(values, maxItems = 20) {
 	return out;
 }
 // src/engines/compiler-validation.ts
-const PAGE_TYPES$1 = [
-	"entity",
-	"concept",
-	"comparison",
-	"project",
-	"query",
-	"daily",
-	"other"
-];
+const PAGE_TYPES$1 = PAGE_TYPES$2;
 const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 /** 会话复盘来源引用：只含会话 ID 的 16 位哈希，不暴露原始会话 ID，也不依赖证据索引。 */
 const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
@@ -7162,12 +7264,8 @@ var CompilerEngine = class {
 	}
 };
 // src/engines/governance.ts
-const FEEDBACK_KINDS = [
-	"wrong",
-	"missing",
-	"stale",
-	"misjudged"
-];
+/** 反馈类型清单（再导出唯一真相源，保持既有 import 兼容）。 */
+const FEEDBACK_KINDS = FEEDBACK_KIND_LIST;
 var GovernanceEngine = class {
 	now;
 	emit;
@@ -7205,17 +7303,27 @@ var GovernanceEngine = class {
 * 职责：同步探测可选服务/事件面，输出去重缺失列表供 status 与降级策略使用。
 * 边界：只读 ctx.get/ctx.on 存在性；不调用服务方法；不抛异常。
 * 失败模式：任何读取异常按缺失处理。
-* 质量属性：COMPAT-02、OBS-06、EXT-03。
+*
+* ANIC-69 变更（基于宿主 asar 实证）：
+*   - `preStep` / `sessionEvent` 无法通过内省证明：宿主 Cordis 的 `ctx.on(name, fn)` 对任意
+*     事件名都注册成功，运行期不校验。因此这两项从 `present`（已证实）移入 `assumed`（已声明），
+*     不计入 available 分子，避免 `caps=14/14` 全绿而召回/捕获实际一条不触发的静默失效。
+*     真实接线状态由 SessionIntegration 首次派发打点后经 status 的 recallWired 暴露。
+*   - `settings` 探测对齐实际用法：读路径需要 describe，写路径需要 update；只探测 configure
+*     会让"能打开设置页但保存必失败"迟迟不降级。拆为 settings / settingsWrite。
+*   - 新增 `modelSelection`（agentDefaultModel）与 `layout`（client 侧），此前完全未探测。
+* 质量属性：COMPAT-02、OBS-06、EXT-03、REL-05。
 */
+/** 可被内省证实的服务类能力。 */
 const CAPABILITIES = [
 	"tools",
-	"preStep",
-	"sessionEvent",
 	"sessionRecords",
 	"sessionQuery",
 	"approval",
 	"jobs",
 	"settings",
+	"settingsWrite",
+	"modelSelection",
 	"webServer",
 	"commands",
 	"systemPromptContext",
@@ -7223,6 +7331,11 @@ const CAPABILITIES = [
 	"subprocess",
 	"webFetch"
 ];
+/**
+* 只能"声明"、无法内省证实的事件类能力。
+* 宿主对未声明事件名同样注册成功，故只能由实际派发打点来确认接线。
+*/
+const ASSUMED_CAPABILITIES = ["preStep", "sessionEvent"];
 function probeHost(ctx) {
 	const c = ctx;
 	const read = (name) => getService(ctx, name);
@@ -7234,15 +7347,17 @@ function probeHost(ctx) {
 	const sessionStore = read("sessionStore");
 	const sessionRecords = read("sessionRecords");
 	const sessionQuery = read("sessionQuery");
+	const settings = read("settings");
+	const defaultModel = read("agentDefaultModel");
 	const present = {
 		tools: typeof tools?.register === "function",
-		preStep: typeof c?.on === "function",
-		sessionEvent: typeof c?.on === "function",
 		sessionRecords: Boolean(typeof sessionRecords?.append === "function" || typeof sessions?.appendPluginRecord === "function" || typeof sessionStore?.appendPluginRecord === "function"),
 		sessionQuery: Boolean(typeof sessionQuery?.listSessions === "function" && typeof sessionQuery?.filterEvents === "function"),
 		approval: Boolean(approval && (typeof approval.request === "function" || typeof approval.ask === "function" || typeof approval.approve === "function")),
 		jobs: typeof read("jobs")?.start === "function",
-		settings: typeof read("settings")?.configure === "function",
+		settings: Boolean(typeof settings?.configure === "function" && typeof settings?.describe === "function"),
+		settingsWrite: Boolean(typeof settings?.update === "function"),
+		modelSelection: Boolean(typeof defaultModel?.saveSelection === "function" || typeof defaultModel?.currentSelection === "function"),
 		webServer: typeof webServer?.register === "function",
 		commands: typeof read("commands")?.register === "function",
 		systemPromptContext: typeof systemPrompt?.context === "function",
@@ -7250,14 +7365,20 @@ function probeHost(ctx) {
 		subprocess: typeof read("subprocess")?.spawn === "function",
 		webFetch: typeof read("web")?.fetch === "function"
 	};
+	const assumed = {
+		preStep: typeof c?.on === "function",
+		sessionEvent: typeof c?.on === "function"
+	};
 	const missing = CAPABILITIES.filter((k) => !present[k]);
 	const available = CAPABILITIES.length - missing.length;
+	const assumedOff = ASSUMED_CAPABILITIES.filter((k) => !assumed[k]);
 	return {
 		present,
+		assumed,
 		available,
 		total: CAPABILITIES.length,
 		missing,
-		text: `caps=${available}/${CAPABILITIES.length}${missing.length ? ` missing=${missing.join(",")}` : ""}`
+		text: `caps=${available}/${CAPABILITIES.length}${missing.length ? ` missing=${missing.join(",")}` : ""}${assumedOff.length ? ` unassumed=${assumedOff.join(",")}` : ""}`
 	};
 }
 // src/stores/file-guard.ts
@@ -7269,6 +7390,17 @@ function probeHost(ctx) {
 * 质量属性：SEC-04、REL-03、REL-06、MNT-02。
 */
 const DEFAULT_READ_MAX_BYTES = 16777216;
+/**
+* Windows 保留设备名（大小写无关，含带扩展名形式）。
+* 实测：写 `vault/con.md` 会"成功"但随后无法删除，导致备份/清理链路被永久阻塞，
+* 且设备别名可能静默丢弃写入内容。因此 pageId 与任何末段文件名都必须拒绝这些名字。
+*/
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+/** 判定文件名是否为 Windows 保留设备名（仅 win32 生效，其他平台无此概念）。 */
+function isWindowsReservedName(name) {
+	if (process.platform !== "win32") return false;
+	return WINDOWS_RESERVED.test(name.trim());
+}
 function denied$1(message) {
 	return new DomainError("AW_PATH_DENIED", message, "改用允许目录内的普通文件");
 }
@@ -7317,6 +7449,7 @@ var FileGuard = class {
 	/** 校验 pageId 仅允许 kebab-case 且禁止路径穿越。 */
 	resolvePagePath(vaultDir, pageId) {
 		if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) throw denied$1("页面 ID 非法");
+		if (isWindowsReservedName(`${pageId}.md`)) throw denied$1("页面 ID 命中操作系统保留设备名");
 		const target = path.resolve(vaultDir, `${pageId}.md`);
 		if (!this.isInside(target, path.resolve(vaultDir))) throw denied$1("页面路径越界");
 		return target;
@@ -7327,6 +7460,7 @@ var FileGuard = class {
 		const root = this.roots.find((r) => this.isInside(abs, r));
 		if (!root) throw denied$1("路径超出允许目录");
 		const rel = path.relative(root, abs);
+		if (rel.includes(":")) throw denied$1("路径包含 NTFS 数据流名");
 		const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
 		if (segs.length === 0) {
 			if (kind === "file") throw denied$1("不是普通文件");
@@ -7428,6 +7562,8 @@ var FileGuard = class {
 			await handle.sync();
 			await handle.close();
 			handle = void 0;
+			await this.assertSafePath(dir, "dir", false);
+			await this.assertSafePath(abs, "file", true);
 			await this.renameWithRetry(tmp, abs);
 			try {
 				const dirHandle = await promises.open(dir, "r");
@@ -7627,7 +7763,7 @@ function normalizeApproval(raw) {
 	if (typeof raw === "string") {
 		const v = raw.toLowerCase();
 		if (v === "approved" || v === "approve" || v === "allow" || v === "allowed" || v === "allowed-once" || v === "allowed_once" || v === "yes") return "approved";
-		if (v === "denied" || v === "deny" || v === "reject" || v === "rejected" || v === "no") return "denied";
+		if (v === "denied" || v === "deny" || v === "reject" || v === "rejected" || v === "no" || v === "cancelled" || v === "canceled") return "denied";
 		return "unavailable";
 	}
 	if (raw && typeof raw === "object") {
@@ -7662,7 +7798,7 @@ var ApprovalAdapter = class {
 		const svc = this.service();
 		if (!svc) return "unavailable";
 		const fn = svc.request ?? svc.ask ?? svc.approve;
-		const isDshService = typeof svc.setPolicy === "function" || typeof svc.effectivePolicy === "function";
+		const isDshService = typeof svc.setPolicy === "function" && typeof svc.request === "function";
 		let payload = req;
 		if (isDshService) {
 			const exec = hostExec && typeof hostExec === "object" ? hostExec : void 0;
@@ -8002,8 +8138,23 @@ var SessionIntegration = class {
 	pendingRecords = /* @__PURE__ */ new Set();
 	pendingSteps = /* @__PURE__ */ new Set();
 	disposed = false;
+	/** 接线打点（ANIC-69）：宿主对未声明事件名也注册成功，只能靠首次派发证明真的接线。 */
+	firstPreStepAt = null;
+	firstSessionEventAt = null;
+	/** 首轮 pre-step 已到达但最终未注入任何内容的次数（用于区分"接线了但无命中"与"没接线"）。 */
+	preStepSeen = 0;
 	constructor(deps) {
 		this.deps = deps;
+	}
+	/** 接线状态：recallWired 由首次 agent/pre-step 派发证明；captureWired 由首次 session/event 证明。 */
+	wiringStatus() {
+		return {
+			recallWired: this.firstPreStepAt !== null,
+			captureWired: this.firstSessionEventAt !== null,
+			preStepSeen: this.preStepSeen,
+			firstPreStepAt: this.firstPreStepAt,
+			firstSessionEventAt: this.firstSessionEventAt
+		};
 	}
 	trackRecord(promise) {
 		this.pendingRecords.add(promise);
@@ -8061,6 +8212,11 @@ var SessionIntegration = class {
 	}
 	/** pre-step 实现：先 next()；卸载/热重载开始后立即透传原决策，不再召回、注入或写会话记录。 */
 	async runPreStep(payload, next) {
+		if (this.firstPreStepAt === null) {
+			this.firstPreStepAt = this.deps.now().toISOString();
+			this.deps.logger.info?.(`anic-wiki: 首次收到 agent/pre-step，逐轮召回已接线`);
+		}
+		this.preStepSeen += 1;
 		const decision = await next();
 		if (this.disposed) return decision;
 		try {
@@ -8133,6 +8289,10 @@ var SessionIntegration = class {
 	/** session/event 回调：兼容真实 (session, event) 与旧测试合成载荷；只折叠状态，turn/end 入队。 */
 	handleSessionEvent(payload, second) {
 		if (this.disposed) return;
+		if (this.firstSessionEventAt === null) {
+			this.firstSessionEventAt = this.deps.now().toISOString();
+			this.deps.logger.info?.(`anic-wiki: 首次收到 session/event，会话捕获已接线`);
+		}
 		try {
 			const parsed = this.extractEvent(payload, second);
 			if (!parsed) return;
@@ -8609,12 +8769,8 @@ function validateStorageSettingsPatch(raw, context = {}) {
 }
 /** JSON 写请求体硬上限（字节）。 */
 const WRITE_BODY_MAX_BYTES = 16384;
-const FEEDBACK_KIND_VALUES = [
-	"wrong",
-	"missing",
-	"stale",
-	"misjudged"
-];
+/** 反馈类型清单：唯一真相源在 shared/guards-core，此处仅再导出。 */
+const FEEDBACK_KIND_VALUES = FEEDBACK_KIND_LIST;
 function isObj$3(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -9725,6 +9881,7 @@ function mountReadonlyUiRoutes(opts) {
 		} catch {}
 	};
 	const mount = () => {
+		unmount();
 		disposeRoute = registerWebRoutes(webServer, createUiHandler(services, enabled, currentPrefix, opts.knownKbIds), logger, currentPrefix);
 	};
 	mount();
@@ -9804,45 +9961,91 @@ function mountRuntimeUiRoutes(deps) {
 /**
 * systemPrompt.context 慢快照段挂载：存在时注册并返回 disposer，缺失或异常 fail-soft。
 * 边界：只读写快照回调文本；不持有业务状态；不抛异常。
-* 质量属性：FR-06、COMPAT-02、REL-05。
+* 注册名/序号来自 contracts/constants 单一真相源 —— 宿主对同名注册 fail-loud，
+* 双 apply 若用不同名字会静默丢掉提示段，故禁止在此硬编码。
+* 失败模式：缺能力/抛错返回 undefined 并记 warn；调用方据此把 "prompt" 记入 degraded。
+* 质量属性：FR-06、COMPAT-02、REL-05、PROMPT-01。
 */
 function mountSystemPromptContext(ctx, text, logger) {
 	const systemPrompt = getService(ctx, "systemPrompt");
 	if (!systemPrompt || typeof systemPrompt.context !== "function") return void 0;
 	try {
 		const d = systemPrompt.context({
-			name: "anic-wiki-kb-digest",
+			name: PROMPT_CONTEXT_NAME,
 			order: 95,
 			text
 		});
 		return typeof d === "function" ? d : void 0;
 	} catch (err) {
-		logger?.warn?.(`anic-wiki: systemPrompt.context 注册失败：${err instanceof Error ? err.message : String(err)}`);
+		logger?.warn?.(`anic-wiki: systemPrompt.context 注册失败（${PROMPT_CONTEXT_NAME}@95）：${err instanceof Error ? err.message : String(err)}`);
 		return;
 	}
 }
 // src/host/settings-adapter.ts
 /**
 * 宿主设置页适配（FR-22）：经 ctx.get('settings') 注册自动设置页策略。
-* 职责：按 DSH 0.3.0-rc.4 `settings.configure({ auto: true })` 契约声明设置页展示并返回 disposer。
+* 职责：按 DSH `settings.configure({ auto: true })` 契约声明设置页展示并返回 disposer。
 * 边界：不传 schema/初始值/scope；不直接访问 ctx.settings 属性；不写配置文件。
 * 失败模式：服务缺失返回 unsupported；configure 抛错返回 error 并记录日志。
-* 质量属性：FR-22、COMPAT-02、MNT-01。
+*
+* 幂等语义（ANIC-69）：宿主对同一 plugin instance 的二次 configure 是 fail-loud
+* （`Settings presentation is already configured for this plugin instance`）。
+* 热重载/重复 apply 时这不是"能力缺失"，而是"已经配置过"，必须区分：
+*   - 已配置过 → 返回 configured:true 且 dispose 为空操作（旧 registration 由宿主随旧 fiber 回收）
+*   - 真缺失/真异常 → configured:false + error，由调用方记 degraded
+* 否则会把热重载误报为设置页降级。
+* 质量属性：FR-22、COMPAT-02、MNT-01、REL-05。
 */
+/** 宿主"已配置"错误的稳定识别：只认语义关键词，不依赖具体错误类。 */
+function isAlreadyConfigured(message) {
+	const m = message.toLowerCase();
+	return m.includes("already configured") || m.includes("already been configured");
+}
+const registrations = /* @__PURE__ */ new WeakMap();
 function configureSettings(ctx, logger) {
 	const settings = getService(ctx, "settings");
 	if (!settings || typeof settings.configure !== "function") return {
 		configured: false,
 		dispose: () => void 0
 	};
+	const ctxKey = ctx !== null && (typeof ctx === "object" || typeof ctx === "function") ? ctx : void 0;
+	const existing = ctxKey ? registrations.get(ctxKey) : void 0;
+	if (existing && !existing.disposed) return {
+		configured: true,
+		reused: true,
+		dispose: () => void 0
+	};
 	try {
 		const d = settings.configure({ auto: true });
+		const hostDispose = typeof d === "function" ? d : () => void 0;
+		const entry = {
+			disposed: false,
+			dispose: () => {
+				if (entry.disposed) return;
+				entry.disposed = true;
+				hostDispose();
+			}
+		};
+		if (ctxKey) registrations.set(ctxKey, entry);
 		return {
 			configured: true,
-			dispose: typeof d === "function" ? d : () => void 0
+			dispose: entry.dispose
 		};
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
+		if (isAlreadyConfigured(message)) {
+			logger?.info?.(`anic-wiki: settings 已由既有实例配置，复用而不重复注册`);
+			const entry = {
+				disposed: false,
+				dispose: () => void 0
+			};
+			if (ctxKey) registrations.set(ctxKey, entry);
+			return {
+				configured: true,
+				reused: true,
+				dispose: () => void 0
+			};
+		}
 		logger?.warn?.(`anic-wiki: settings.configure 失败（已降级）：${message}`);
 		return {
 			configured: false,
@@ -10191,7 +10394,7 @@ var HostLlmAdapter = class {
 				...request.maxTokens !== void 0 ? { maxTokens: request.maxTokens } : {},
 				...request.temperature !== void 0 ? { temperature: request.temperature } : {},
 				signal: controller.signal,
-				purpose: request.purpose ?? "anic-wiki-compile"
+				...request.purpose ? { purpose: request.purpose } : {}
 			});
 			if (!stream || typeof stream[Symbol.asyncIterator] !== "function") return {
 				ok: false,
@@ -10391,6 +10594,13 @@ function createLlmAdapter(ctx, logger) {
 * 边界：能力缺失返回 undefined（fail-soft）；所有异常转结构化 {ok:false}，不向工具层抛裸错误。
 */
 const FETCH_TIMEOUT_MS = 2e4;
+/**
+* 正文硬上限（字符）。宿主 web.fetch 不限制响应体大小，也不做解压炸弹防护；
+* 若不在适配器层拦截，超大 HTML 会先被整串驻留内存、再经 htmlToText 的 8 次全文正则替换，
+* 峰值可达输入的数倍 → 插件/宿主 OOM（NET-1，ANIC-69）。
+* 取值 = MAX_SOURCE_BYTES（8 MiB）的 2 倍字符数，为 HTML 标签与实体留出余量。
+*/
+const MAX_RESPONSE_CHARS = 16777216;
 function createWebFetcher(ctx, logger) {
 	const web = getService(ctx, "web");
 	if (typeof web?.fetch !== "function") return void 0;
@@ -10417,6 +10627,11 @@ function createWebFetcher(ctx, logger) {
 				reason: "web.fetch 返回不支持的正文类型"
 			};
 			const statusCode = typeof res?.statusCode === "number" ? res.statusCode : 0;
+			if (content.length > MAX_RESPONSE_CHARS) return {
+				ok: false,
+				code: "WEB_TOO_LARGE",
+				reason: `web.fetch 正文 ${content.length} 字符超过上限 ${MAX_RESPONSE_CHARS}`
+			};
 			return {
 				ok: true,
 				url: typeof res?.url === "string" && res.url ? res.url : url,
@@ -11445,6 +11660,12 @@ function createStatusProvider(deps) {
 		const lastRecall = recall.listTraces(1)[0] ?? null;
 		const deg = Array.from(new Set(degraded()));
 		const ui = deps.ui();
+		let wiring;
+		try {
+			wiring = deps.wiring?.();
+		} catch {
+			wiring = void 0;
+		}
 		return {
 			version: PLUGIN_VERSION,
 			host: {
@@ -11454,7 +11675,8 @@ function createStatusProvider(deps) {
 					total: probe.total,
 					missing: [...probe.missing]
 				},
-				degraded: [...deg]
+				degraded: [...deg],
+				assumed: Object.entries(probe.assumed).filter(([, on]) => on).map(([name]) => name)
 			},
 			evidence: {
 				backend: index.kind === "sqlite-fts5" ? "sqlite-fts5" : "memory",
@@ -11485,7 +11707,8 @@ function createStatusProvider(deps) {
 				defaultWrite,
 				recallScope
 			},
-			...storage ? { storage } : {}
+			...storage ? { storage } : {},
+			...wiring ? { wiring } : {}
 		};
 	};
 }
@@ -11690,15 +11913,8 @@ const MAX_PAGE_BODY_CHARS = 2e4;
 const MAX_META_ITEMS = 50;
 const MAX_META_ITEM_CHARS = 200;
 const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const PAGE_TYPES = /* @__PURE__ */ new Set([
-	"entity",
-	"concept",
-	"comparison",
-	"project",
-	"query",
-	"daily",
-	"other"
-]);
+/** 页面类型集合：派生于 shared/page-types 的唯一清单，禁止本地复制。 */
+const PAGE_TYPES = PAGE_TYPE_SET;
 function clipText(value, max) {
 	if (typeof value !== "string") return "";
 	let out = "";
@@ -15385,8 +15601,7 @@ async function loadPackFromDir(dir, guard, expectedId) {
 async function loadPackFromTarGz(ref, deps, expectedId) {
 	const file = path.resolve(deps.cwd, ref);
 	await assertNoSymlinkAncestors(file);
-	const parent = path.dirname(file);
-	if (!deps.guard.roots.some((root) => deps.guard.isInside(file, root))) deps.guard.addRoot(parent);
+	if (!deps.guard.roots.some((root) => deps.guard.isInside(file, root))) throw new DomainError("AW_PACK_SOURCE_DENIED", "知识包路径不在授权目录内，已拒绝读取", "把知识包放在数据根、缓存目录或当前工作区内（必要时调整 storage.packs[].ref）");
 	let resolved;
 	try {
 		resolved = await deps.guard.resolveReadable(file, { maxBytes: PACK_MAX_BYTES });
@@ -16496,6 +16711,13 @@ async function defaultSaveSessionRecord(session, type, data) {
 	}
 }
 // src/contracts/tools.ts
+/**
+* 工具 schema 单类型快照与公共参数定义。
+* 职责：保证 JSON Schema type 恒为单字符串，并可被 measure-schemas 静态分析。
+* 边界：L0 无条件逻辑；只导出纯对象。
+* 失败模式：N/A。
+* 质量属性：COMPAT-04、MNT-02、FR-27。
+*/
 function objectSchema(properties, required = []) {
 	return {
 		type: "object",
@@ -16532,14 +16754,8 @@ const SEARCH_SCHEMA = objectSchema({
 	},
 	sourceType: {
 		type: "string",
-		enum: [
-			"file",
-			"web",
-			"workspace_scan",
-			"session_review",
-			"pack"
-		],
-		description: "限定来源类型：file 本地文件、web 网页、workspace_scan 工作区基线、session_review 会话复盘、pack 知识包"
+		enum: [...DOCUMENT_SOURCE_TYPES],
+		description: `限定来源类型：${DOCUMENT_SOURCE_TYPES.map((t) => `${t} ${DOCUMENT_SOURCE_LABELS[t]}`).join("、")}`
 	}
 }, ["query"]);
 const READ_SCHEMA = objectSchema({
@@ -16741,7 +16957,7 @@ function createSearchTool(rt) {
 		const docId = optStr(args, "docId", 128);
 		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		const sourceTypeRaw = optStr(args, "sourceType", 32);
-		if (sourceTypeRaw !== void 0 && !isDocumentSourceType(sourceTypeRaw)) throw new DomainError("AW_BAD_REQUEST", "sourceType 只能为 file/web/workspace_scan/session_review", "改用合法来源类型或省略该参数");
+		if (sourceTypeRaw !== void 0 && !isDocumentSourceType(sourceTypeRaw)) throw new DomainError("AW_BAD_REQUEST", `sourceType 只能为 ${DOCUMENT_SOURCE_TYPES.join("/")}`, "改用合法来源类型或省略该参数");
 		const sourceTypes = sourceTypeRaw ? [sourceTypeRaw] : void 0;
 		const res = await rt.recall.searchEvidence(query, {
 			topK,
@@ -16782,7 +16998,7 @@ function createSearchTool(rt) {
 * 质量属性：FR-10、REL-05、SEC-06。
 */
 function createReadTool(rt) {
-	return makeTool("awiki_read", "读取已导入文档的片段正文；可指定 chunkId 在块内偏移读取，默认 1200 字符（上限 2400）。", READ_SCHEMA, (raw) => guarded(async () => {
+	return makeTool("awiki_read", `读取已导入文档的片段正文；可指定 chunkId 在块内偏移读取，默认 ${DEFAULT_READ_CHARS} 字符（上限 ${MAX_READ_CHARS}）。`, READ_SCHEMA, (raw) => guarded(async () => {
 		const args = asObject(raw);
 		const docId = reqStr(args, "docId", 1, 128);
 		const chunkId = optInt(args, "chunkId", 0, 1e6, void 0);
@@ -18326,6 +18542,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			registered: 0,
 			failed: 0
 		};
+		let sessionRef;
 		const status = createStatusProvider({
 			probe,
 			config: cfg,
@@ -18338,7 +18555,8 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			hostVersion: () => hostVersion(ctx),
 			tools: () => ({ ...toolStats }),
 			knowledgeBases: kbDescriptors,
-			storage: () => storage.status()
+			storage: () => storage.status(),
+			wiring: () => sessionRef ? sessionRef.wiringStatus() : void 0
 		});
 		const consoleService = createConsoleService({
 			ctx,
@@ -18410,6 +18628,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			saveSessionRecord: saveRecord
 		});
 		cleanupParts.session = session;
+		sessionRef = session;
 		const settingsResult = configureSettings(ctx, logger);
 		if (settingsResult.configured) disposers.push(settingsResult.dispose);
 		else if (probe.present.settings) degraded.push("settings");

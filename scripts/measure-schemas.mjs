@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { loadHost, makeFakeCtx } from "./harness.mjs";
 import { fail, finish, frontmatter, ok, read } from "./lib.mjs";
+import { numericConstant } from "./constants.mjs";
 
-const TOOL_BUDGET = 1600;
+// 预算单一真相源 = src/contracts/constants.ts（禁止在此另写一份）。
+const TOOL_BUDGET = numericConstant("TOOL_SCHEMA_BUDGET_TOKENS");
 const SKILL_BUDGET = 250;
 const PROMPT_BUDGET = 400;
 const estTokens = (text) => Math.ceil(Buffer.byteLength(text, "utf8") / 4);

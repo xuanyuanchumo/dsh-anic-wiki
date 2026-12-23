@@ -11,6 +11,7 @@ import { sha256Hex } from "../core/hash";
 import { extractWikilinks } from "../core/graph";
 import { serializeFrontmatter } from "../core/frontmatter";
 import { hasControlChars } from "../core/sanitize";
+import { PAGE_TYPES as PAGE_TYPES_SOURCE } from "../shared/page-types";
 import { errorIdOf } from "../stores/errorbook-store";
 import {
   inferLegacyKnowledgeBaseId,
@@ -23,15 +24,7 @@ import {
   type ApplicabilityFields,
 } from "../shared/applicability";
 
-export const PAGE_TYPES = [
-  "entity",
-  "concept",
-  "comparison",
-  "project",
-  "query",
-  "daily",
-  "other",
-] as const;
+export const PAGE_TYPES = PAGE_TYPES_SOURCE;
 const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 /** 会话复盘来源引用：只含会话 ID 的 16 位哈希，不暴露原始会话 ID，也不依赖证据索引。 */
 const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;

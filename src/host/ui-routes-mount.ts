@@ -37,6 +37,10 @@ export function mountReadonlyUiRoutes(opts: MountReadonlyUiRoutesOptions): () =>
   };
 
   const mount = (): void => {
+    // 宿主 webServer.register 对重复 (kind,path) 是 fail-loud 抛错。热重载/prefix 变更时
+    // 若旧路由未撤干净，registerWebRoutes 会 catch 成 noop，导致整个 /api/anic-wiki/* 静默 404，
+    // 且 disposeRoute 退化为 noop 后无法再卸载。故挂载前无条件先卸载。
+    unmount();
     disposeRoute = registerWebRoutes(
       webServer,
       createUiHandler(services, enabled, currentPrefix, opts.knownKbIds),

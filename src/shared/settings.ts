@@ -15,6 +15,7 @@ import type {
   SettingsPatchDto,
 } from "./dto";
 import { normalizeKnowledgeBaseId, type KnowledgeBaseDescriptor } from "./knowledge-bases";
+import { FEEDBACK_KIND_LIST } from "./guards-core";
 import { validateKnowledgeBasesPatch, type SettingsPatchContext } from "./settings-kb-patch";
 import { projectStorageSettings, validateStorageSettingsPatch } from "./settings-storage-patch";
 import { isValidMaxSearchResults, isValidRefreshIntervalMs } from "./ui-api";
@@ -28,7 +29,8 @@ export const WRITE_REQUEST_HEADER_VALUE = "1";
 export const WRITE_BODY_MAX_BYTES = 16 * 1024;
 export const MAX_FEEDBACK_TARGET_CHARS = 200;
 export const MAX_FEEDBACK_NOTE_CHARS = 500;
-export const FEEDBACK_KIND_VALUES = ["wrong", "missing", "stale", "misjudged"] as const;
+/** 反馈类型清单：唯一真相源在 shared/guards-core，此处仅再导出。 */
+export const FEEDBACK_KIND_VALUES = FEEDBACK_KIND_LIST;
 
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; reason: string };
 

@@ -108,6 +108,11 @@ export interface StatusDto {
     version: string;
     caps: { available: number; total: number; missing: string[] };
     degraded: string[];
+    /**
+     * 仅声明、无法内省证实的事件能力（preStep/sessionEvent）。
+     * 宿主 ctx.on 对任意事件名都注册成功，故这两项只能靠运行期派发证明。旧 Host 可缺省。
+     */
+    assumed?: string[];
   };
   evidence: {
     backend: "sqlite-fts5" | "memory" | "unavailable";
@@ -143,6 +148,17 @@ export interface StatusDto {
   };
   /** 存储模式/知识包/git/向量缓存摘要；旧 Host 可缺省。 */
   storage?: StorageStatusDto;
+  /**
+   * 事件接线实况（ANIC-69）：证明 agent/pre-step 与 session/event 是否真的被宿主派发。
+   * 未接线时召回/捕获静默失效且 caps 仍可能全绿，故单独暴露。旧 Host 可缺省。
+   */
+  wiring?: {
+    recallWired: boolean;
+    captureWired: boolean;
+    preStepSeen: number;
+    firstPreStepAt: string | null;
+    firstSessionEventAt: string | null;
+  };
 }
 
 export type { PageTypeDto } from "./page-types";
@@ -365,36 +381,11 @@ export type {
   HealthStaleReasonDto,
 } from "./health-dto";
 
-export const UI_ROUTES = {
-  status: "/status",
-  search: "/search",
-  recall: "/recall",
-  proposals: "/proposals",
-  kb: "/kb",
-  kbPage: "/kb/page",
-  kbDocument: "/kb/document",
-  kbStudy: "/kb/study",
-  health: "/health",
-  settings: "/settings",
-  config: "/config",
-  model: "/model",
-  feedback: "/feedback",
-} as const;
-
-export type UiReadRoute =
-  | "status"
-  | "search"
-  | "recall"
-  | "proposals"
-  | "kb"
-  | "health"
-  | "settings";
-export type UiWriteRoute = "config" | "model" | "feedback" | "kbStudy";
-export type UiRoute = keyof typeof UI_ROUTES;
-
-export interface UiApiErrorDto {
-  ok: false;
-  code: string;
-  text: string;
-  fix: string;
-}
+// UI 路由表与错误信封已迁至 shared/ui-routes（控制本文件规模）；此处再导出保持既有导入不变。
+export {
+  UI_ROUTES,
+  type UiApiErrorDto,
+  type UiReadRoute,
+  type UiRoute,
+  type UiWriteRoute,
+} from "./ui-routes";

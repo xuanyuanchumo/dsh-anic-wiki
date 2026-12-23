@@ -78,6 +78,29 @@ describe("tool output contract", () => {
     }
   });
 
+  it("every envelope carries the five required keys against OUTPUT_SCHEMA", () => {
+    // 宿主对每个成功 canonical value 强校验 output.schema；缺键即被宿主判 schema 失败，
+    // 模型侧看到的是宿主 schema 错而非插件信封。故断言五键恒定存在。
+    const required = OUTPUT_SCHEMA.required as string[];
+    expect(required.sort()).toEqual(["code", "degraded", "fix", "ok", "text"]);
+    const samples = [
+      okEnvelope("ok", {}),
+      okEnvelope("ok", { items: [] }, true),
+      failEnvelope("AW_BAD_REQUEST", "坏", "改"),
+      failEnvelope("AW_DEGRADED", "降级", "重试", { extra: 1 }, true),
+    ];
+    for (const env of samples) {
+      for (const key of required) {
+        expect(Object.hasOwn(env, key)).toBe(true);
+      }
+      expect(env.code === null || typeof env.code === "string").toBe(true);
+      expect(env.fix === null || typeof env.fix === "string").toBe(true);
+      expect(typeof env.ok).toBe("boolean");
+      expect(typeof env.text).toBe("string");
+      expect(typeof env.degraded).toBe("boolean");
+    }
+  });
+
   it("renders compact text and appends fix advice for failure envelopes", () => {
     const ok = okEnvelope("找到 1 条证据", { items: [{ docId: "d1" }] });
     expect(renderToolOutput({}, ok)).toEqual([{ type: "text", text: "找到 1 条证据" }]);

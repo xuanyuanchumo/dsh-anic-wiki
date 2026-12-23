@@ -2,12 +2,13 @@
 import fs from "node:fs";
 import zlib from "node:zlib";
 import { abs, exists, fail, finish, ok, read } from "./lib.mjs";
+import { numericConstant } from "./constants.mjs";
 
-// v0.3.0 7 页签+阅读器 raw 176→200 KiB；v0.7.0 远端/最近同步可观测 UI gzip 50→52 KiB；
-// v0.8.0 引用锚点/片段定位/多轮追问线程 raw 200→216 KiB、gzip 52→56 KiB（PERF-05）。
-// v0.9.0 提案/召回详情+编译预览+知识包管理 UI raw 216→256 KiB、gzip 56→64 KiB（PERF-05）。
-const MAX_CLIENT = 256 * 1024;
-const MAX_CLIENT_GZIP = 64 * 1024;
+// 体积预算单一真相源 = src/contracts/constants.ts（禁止在此另写一份，历史上曾双源漂移）。
+// 变更预算必须同时更新 constants.ts 与文档，并说明原因（PERF-05）。
+const MAX_CLIENT = numericConstant("CLIENT_BUNDLE_MAX_BYTES");
+const MAX_CLIENT_GZIP = numericConstant("CLIENT_BUNDLE_MAX_GZIP_BYTES");
+const WARN_RATIO = numericConstant("CLIENT_BUNDLE_WARN_RATIO");
 const required = ["dist/host.js", "dist/host.d.ts", "dist/client.js"];
 for (const file of required) {
   if (!exists(file)) fail(`missing ${file}`);
@@ -77,9 +78,20 @@ if (!/\[data-anic-wiki\]\s*\{\s*display\s*:\s*contents\s*;?\s*\}/.test(client)) 
 if (client.includes("sourceMappingURL")) fail("dist/client.js contains inline sourcemap reference");
 const size = fs.statSync(abs("dist/client.js")).size;
 const gzipSize = zlib.gzipSync(Buffer.from(client, "utf8")).length;
+const rawRatio = size / MAX_CLIENT;
+const gzipRatio = gzipSize / MAX_CLIENT_GZIP;
 if (size > MAX_CLIENT) fail(`dist/client.js ${size} > ${MAX_CLIENT} bytes`);
-else ok(`client bundle ${size} bytes (limit ${MAX_CLIENT}), gzip ${gzipSize} bytes`);
+else ok(`client bundle ${size} bytes (limit ${MAX_CLIENT}, ${(rawRatio * 100).toFixed(1)}%)`);
 if (gzipSize > MAX_CLIENT_GZIP) fail(`dist/client.js gzip ${gzipSize} > ${MAX_CLIENT_GZIP} bytes`);
+else
+  ok(`client gzip ${gzipSize} bytes (limit ${MAX_CLIENT_GZIP}, ${(gzipRatio * 100).toFixed(1)}%)`);
+// 余量预警：不失败，但把"预算快被吃光"变成显式信号，避免下次又靠人发现。
+if (rawRatio > WARN_RATIO || gzipRatio > WARN_RATIO) {
+  console.warn(
+    `warn client bundle is close to budget: raw ${(rawRatio * 100).toFixed(1)}%, gzip ${(gzipRatio * 100).toFixed(1)}% (warn at ${(WARN_RATIO * 100).toFixed(0)}%); ` +
+      `review recent UI additions or raise the budget in src/contracts/constants.ts with a documented reason`,
+  );
+}
 
 for (const map of ["dist/host.js.map", "dist/host.d.ts.map", "dist/client.js.map"]) {
   if (exists(map)) fail(`unexpected sourcemap ${map}`);

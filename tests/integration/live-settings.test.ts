@@ -68,6 +68,14 @@ function makeCtx() {
           disposed = true;
         };
       },
+      // 宿主真实 SettingsService 同时提供 describe/update；能力探测按实际读路径判定，
+      // 故 fake 必须与真实形状一致，否则会被正确判为 settings 能力不足。
+      describe: () => ({ descriptors: [] }),
+      update: async () => undefined,
+    },
+    agentDefaultModel: {
+      currentSelection: () => undefined,
+      saveSelection: async () => undefined,
     },
     approval: { request: async () => "approved" },
     systemPrompt: { context: () => () => undefined },

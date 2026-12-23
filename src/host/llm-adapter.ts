@@ -154,7 +154,9 @@ export class HostLlmAdapter implements LlmEnhancer {
         ...(request.maxTokens !== undefined ? { maxTokens: request.maxTokens } : {}),
         ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
         signal: controller.signal,
-        purpose: request.purpose ?? "anic-wiki-compile",
+        // purpose 是宿主 LlmRequestPurposeMap 的声明合并键，默认空 map；
+        // 传未声明的串属于越界契约，故仅在调用方显式给出时才透传。ANIC-69。
+        ...(request.purpose ? { purpose: request.purpose } : {}),
       });
       if (!stream || typeof stream[Symbol.asyncIterator] !== "function") {
         return { ok: false, reason: "llm_stream_invalid" };
