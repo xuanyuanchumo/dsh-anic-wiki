@@ -153,9 +153,16 @@ async function loadPackFromTarGz(
 ): Promise<LoadedKnowledgePack> {
   const file = path.resolve(deps.cwd, ref);
   await assertNoSymlinkAncestors(file);
-  const parent = path.dirname(file);
+  // 安全约束（PATH-1，ANIC-69）：知识包 ref 必须已位于某个授权根内。
+  // 旧实现会把"包含该文件的父目录"addRoot —— 配置 ref 为任意绝对路径
+  // （如 C:\Windows\System32\drivers\etc\x.tar.gz）即可把该目录升级为全局可读根，
+  // 造成持久化的读权限放大。现改为越界直接拒绝，由用户把包放到数据根/工作区内。
   if (!deps.guard.roots.some((root) => deps.guard.isInside(file, root))) {
-    deps.guard.addRoot(parent);
+    throw new DomainError(
+      "AW_PACK_SOURCE_DENIED",
+      "知识包路径不在授权目录内，已拒绝读取",
+      "把知识包放在数据根、缓存目录或当前工作区内（必要时调整 storage.packs[].ref）",
+    );
   }
   let resolved: Awaited<ReturnType<FileGuard["resolveReadable"]>>;
   try {

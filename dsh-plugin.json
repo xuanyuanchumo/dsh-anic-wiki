@@ -43,8 +43,8 @@
     ],
     "x-prompt-sections": [
       {
-        "name": "anic-wiki:snapshot",
-        "order": 100,
+        "name": "anic-wiki-kb-digest",
+        "order": 95,
         "summary": "注入 ≤300 token 的慢快照（能力/降级/最近召回摘要）；可在设置中关闭召回后不发布。"
       }
     ],

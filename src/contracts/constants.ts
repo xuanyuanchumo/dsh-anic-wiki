@@ -6,11 +6,20 @@
  * 质量属性：MNT-01、PERF-01、SEC-02。
  */
 export const PLUGIN_ID = "dsh-anic-wiki";
-export const PLUGIN_NAME = "anic-wiki";
+/**
+ * 日志/观测作用域前缀。
+ * 注意：这不是插件注册名 —— 包名与 `name` 导出的唯一真相源是 `src/version.ts` 的 PLUGIN_NAME。
+ * 历史上此处也曾叫 PLUGIN_NAME 且值为 "anic-wiki"（与 version.ts 的 "dsh-anic-wiki" 同名异值），
+ * 极易误 import，故显式改名区分。
+ */
+export const LOG_SCOPE = "anic-wiki";
 export const TOOL_PREFIX = "awiki_";
 export const ROUTE_PREFIX = "/api/anic-wiki";
 export const RECALL_SOURCE_KIND = "plugin:anic-wiki/recall";
 export const HOME_ENV = "ANIC_WIKI_HOME";
+/** 系统提示词上下文段的注册名与序号（唯一真相源；宿主对重名注册 fail-loud）。PROMPT-01。 */
+export const PROMPT_CONTEXT_NAME = "anic-wiki-kb-digest";
+export const PROMPT_CONTEXT_ORDER = 95;
 
 export const CHUNK_MAX_CHARS = 1200;
 export const CHUNK_MIN_CHARS = 400;
@@ -53,9 +62,19 @@ export const UI_MIN_REFRESH_INTERVAL_MS = 500;
 export const UI_MAX_REFRESH_INTERVAL_MS = 60_000;
 export const CORE_LINE_COVERAGE_MIN = 90;
 export const CORE_FUNCTION_COVERAGE_MIN = 85;
-// 7 页签工作台 + 学习阅读器/Markdown/学习辅助（v0.3.0）后 raw 预算 176→200 KiB；gzip 仍 ≤50 KiB（PERF-05）。
-export const CLIENT_BUNDLE_MAX_BYTES = 200 * 1024;
-export const CLIENT_BUNDLE_MAX_GZIP_BYTES = 50 * 1024;
+/**
+ * 客户端产物体积预算（单一真相源）。
+ * scripts/check-build.mjs 直接从本文件解析这两个值，禁止在脚本里另写一份；
+ * 文档（README / 详细设计）引用同一数值。变更时必须同步 docs 并说明原因。
+ * 历史：v0.3.0 起 176→200 KiB(raw)/50 KiB(gzip)；v0.9.0 提案/召回详情+编译预览+知识包管理 UI
+ *   后实际门禁放宽到 256/64 KiB，但本文件未同步 → 长期双源漂移（本次 ANIC-69 修正）。
+ * PERF-05。
+ */
+export const CLIENT_BUNDLE_MAX_BYTES = 256 * 1024;
+export const CLIENT_BUNDLE_MAX_GZIP_BYTES = 64 * 1024;
+/** 产物占预算的告警阈值：超过即输出预警（不失败），防止余量被悄悄耗尽。PERF-05。 */
+export const CLIENT_BUNDLE_WARN_RATIO = 0.9;
+/** 单个工具 schema 的 token 预算；scripts/measure-schemas.mjs 从本文件解析。 */
 export const TOOL_SCHEMA_BUDGET_TOKENS = 1600;
 export const CHRONICLE_DIR = "chronicle/daily";
 export const PROPOSALS_DIR = ".proposals";

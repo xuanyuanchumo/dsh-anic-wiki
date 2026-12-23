@@ -78,8 +78,30 @@ export class SessionIntegration {
   private pendingRecords = new Set<Promise<unknown>>();
   private pendingSteps = new Set<Promise<unknown>>();
   private disposed = false;
+  /** 接线打点（ANIC-69）：宿主对未声明事件名也注册成功，只能靠首次派发证明真的接线。 */
+  private firstPreStepAt: string | null = null;
+  private firstSessionEventAt: string | null = null;
+  /** 首轮 pre-step 已到达但最终未注入任何内容的次数（用于区分"接线了但无命中"与"没接线"）。 */
+  private preStepSeen = 0;
 
   constructor(private readonly deps: SessionIntegrationDeps) {}
+
+  /** 接线状态：recallWired 由首次 agent/pre-step 派发证明；captureWired 由首次 session/event 证明。 */
+  wiringStatus(): {
+    recallWired: boolean;
+    captureWired: boolean;
+    preStepSeen: number;
+    firstPreStepAt: string | null;
+    firstSessionEventAt: string | null;
+  } {
+    return {
+      recallWired: this.firstPreStepAt !== null,
+      captureWired: this.firstSessionEventAt !== null,
+      preStepSeen: this.preStepSeen,
+      firstPreStepAt: this.firstPreStepAt,
+      firstSessionEventAt: this.firstSessionEventAt,
+    };
+  }
 
   private trackRecord(promise: Promise<unknown>): void {
     this.pendingRecords.add(promise);
@@ -151,6 +173,13 @@ export class SessionIntegration {
     payload: PreStepPayload,
     next: () => Promise<PreStepDecision>,
   ): Promise<PreStepDecision> {
+    // 打点必须在 next() 之前：只要宿主派发了 pre-step，就证明接线成功，
+    // 与后续是否命中/是否注入无关（否则"无命中"会被误判为"未接线"）。
+    if (this.firstPreStepAt === null) {
+      this.firstPreStepAt = this.deps.now().toISOString();
+      this.deps.logger.info?.(`anic-wiki: 首次收到 agent/pre-step，逐轮召回已接线`);
+    }
+    this.preStepSeen += 1;
     const decision = await next();
     if (this.disposed) return decision;
     try {
@@ -227,6 +256,11 @@ export class SessionIntegration {
   /** session/event 回调：兼容真实 (session, event) 与旧测试合成载荷；只折叠状态，turn/end 入队。 */
   handleSessionEvent(payload: unknown, second?: unknown): void {
     if (this.disposed) return;
+    // 接线打点：首次收到 session/event 才能证明宿主真的派发（ctx.on 对任意名都注册成功）。
+    if (this.firstSessionEventAt === null) {
+      this.firstSessionEventAt = this.deps.now().toISOString();
+      this.deps.logger.info?.(`anic-wiki: 首次收到 session/event，会话捕获已接线`);
+    }
     try {
       const parsed = this.extractEvent(payload, second);
       if (!parsed) return;

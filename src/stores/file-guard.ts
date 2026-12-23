@@ -12,6 +12,19 @@ import { MAX_PAGE_BYTES } from "../contracts/constants";
 
 const DEFAULT_READ_MAX_BYTES = 16 * 1024 * 1024;
 
+/**
+ * Windows 保留设备名（大小写无关，含带扩展名形式）。
+ * 实测：写 `vault/con.md` 会"成功"但随后无法删除，导致备份/清理链路被永久阻塞，
+ * 且设备别名可能静默丢弃写入内容。因此 pageId 与任何末段文件名都必须拒绝这些名字。
+ */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+/** 判定文件名是否为 Windows 保留设备名（仅 win32 生效，其他平台无此概念）。 */
+export function isWindowsReservedName(name: string): boolean {
+  if (process.platform !== "win32") return false;
+  return WINDOWS_RESERVED.test(name.trim());
+}
+
 export interface ReadableInfo {
   realPath: string;
   size: number;
@@ -79,6 +92,11 @@ export class FileGuard {
     if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) {
       throw denied("页面 ID 非法");
     }
+    // Windows 设备名（con/prn/aux/nul/com1-9/lpt1-9）会写到设备而非文件，
+    // 产生不可删除的残留并阻塞备份/清理链路，必须在入口拒绝（PATH-3）。
+    if (isWindowsReservedName(`${pageId}.md`)) {
+      throw denied("页面 ID 命中操作系统保留设备名");
+    }
     const target = path.resolve(vaultDir, `${pageId}.md`);
     if (!this.isInside(target, path.resolve(vaultDir))) {
       throw denied("页面路径越界");
@@ -96,6 +114,10 @@ export class FileGuard {
     const root = this.roots.find((r) => this.isInside(abs, r));
     if (!root) throw denied("路径超出允许目录");
     const rel = path.relative(root, abs);
+    // NTFS 备用数据流（`file.txt:hidden`）会被 lstat/realpath 正常接受，
+    // 但 fs.readdir 不列出它 → 备份/迁移/lint 全部漏检（PATH-5）。
+    // 盘符位置的 `X:` 已由 path.relative 除去，故剩余的 `:` 一定是流名分隔符。
+    if (rel.includes(":")) throw denied("路径包含 NTFS 数据流名");
     const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
     if (segs.length === 0) {
       if (kind === "file") throw denied("不是普通文件");
@@ -223,6 +245,12 @@ export class FileGuard {
       await handle.sync();
       await handle.close();
       handle = undefined;
+      // TOCTOU 收窄（PATH-2）：Windows 上 O_NOFOLLOW 恒为 undefined，且 rename 前
+      // 目录可能已被替换为 junction。raname 前对目标目录与目标文件各复检一次，
+      // 把"校验→使用"窗口从三次异步 IO 缩到一次 rename。
+      // 残余风险：单次 rename 仍非原子校验，已在 SEC 文档标注。
+      await this.assertSafePath(dir, "dir", false);
+      await this.assertSafePath(abs, "file", true);
       await this.renameWithRetry(tmp, abs);
       try {
         const dirHandle = await fs.open(dir, "r");

@@ -6,6 +6,8 @@ export interface SqlStatement {
   run(...params: unknown[]): unknown;
   all(...params: unknown[]): Array<Record<string, unknown>>;
   get(...params: unknown[]): Record<string, unknown> | undefined;
+  /** 流式迭代（Node DatabaseSync 提供）；缺失时调用方回退 all()。 */
+  iterate?(...params: unknown[]): IterableIterator<Record<string, unknown>>;
 }
 export interface SqlDatabase {
   exec(sql: string): void;

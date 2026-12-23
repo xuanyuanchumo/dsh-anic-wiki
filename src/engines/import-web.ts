@@ -8,130 +8,98 @@ import { sha256Hex } from "../core/hash";
 import type { DocumentSourceMeta } from "../contracts/ports";
 import type { WebFetcher } from "./import-types";
 import { assertImportActive } from "./import-signal";
+import { isBlockedWebHost, parseIPv4 } from "./net-guard";
 
 export const MAX_WEB_URL_LENGTH = 2048;
 
-/** 解析点分十进制 IPv4 为 32 位无符号整数；非法返回 undefined。 */
-function parseIPv4(host: string): number | undefined {
-  const parts = host.split(".");
-  if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return undefined;
-  const nums = parts.map((p) => Number.parseInt(p, 10));
-  if (nums.some((n) => n < 0 || n > 255)) return undefined;
-  const [a, b, c, d] = nums as [number, number, number, number];
-  return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
-}
-
-/** 非公网 IPv4 判定（IANA 特殊用途地址段 + 保留/组播/广播，含 CGNAT/文档/基准/6to4）。 */
-function isNonPublicIPv4(n: number): boolean {
-  const a = n >>> 24;
-  const b = (n >>> 16) & 0xff;
-  const c = (n >>> 8) & 0xff;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
-  if (a === 192 && b === 88 && c === 99) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a === 198 && b === 51 && c === 100) return true;
-  if (a === 203 && b === 0 && c === 113) return true;
-  if (a >= 224) return true;
-  return false;
-}
-
-/** 解析 IPv6 字面量为 8 个 16 位分组（支持 :: 压缩与末尾内嵌 IPv4）；非法返回 undefined。 */
-function parseIPv6Groups(raw: string): number[] | undefined {
-  const input = raw.toLowerCase();
-  const dbl = input.indexOf("::");
-  if (dbl >= 0 && dbl !== input.lastIndexOf("::")) return undefined;
-  const head = dbl >= 0 ? input.slice(0, dbl) : input;
-  const tail = dbl >= 0 ? input.slice(dbl + 2) : "";
-  const toGroups = (part: string): number[] | undefined => {
-    if (!part) return [];
-    const tokens = part.split(":");
-    const out: number[] = [];
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i] ?? "";
-      if (tok.includes(".")) {
-        if (i !== tokens.length - 1) return undefined;
-        const v4 = parseIPv4(tok);
-        if (v4 === undefined) return undefined;
-        out.push((v4 >>> 16) & 0xffff, v4 & 0xffff);
-      } else {
-        if (!/^[0-9a-f]{1,4}$/.test(tok)) return undefined;
-        out.push(Number.parseInt(tok, 16));
-      }
-    }
-    return out;
-  };
-  const h = toGroups(head);
-  const t = toGroups(tail);
-  if (!h || !t) return undefined;
-  if (dbl < 0) return h.length === 8 ? h : undefined;
-  const zeros = 8 - h.length - t.length;
-  if (zeros < 1) return undefined;
-  return [...h, ...Array.from({ length: zeros }, () => 0), ...t];
-}
-
-function ipv4FromGroups(hi: number, lo: number): number {
-  return (((hi & 0xffff) << 16) | (lo & 0xffff)) >>> 0;
-}
-
-/** IPv6 受限地址判定：未指定/回环/IPv4-compatible/IPv4-mapped/NAT64/6to4/Teredo/特殊用途/本地/组播。 */
-function isBlockedIPv6(groups: readonly number[]): boolean {
-  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
-  if (groups.every((g) => g === 0)) return true;
-  const embedded = ipv4FromGroups(g6, g7);
-  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
-    return isNonPublicIPv4(embedded);
-  }
-  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
-    return isNonPublicIPv4(embedded);
-  }
-  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
-    return isNonPublicIPv4(embedded);
-  }
-  // 本地用途 NAT64 前缀 64:ff9b:1::/48 不保证可公网路由
-  if (g0 === 0x64 && g1 === 0xff9b && g2 === 1 && g3 === 0) return true;
-  if (g0 === 0x2002) return isNonPublicIPv4(ipv4FromGroups(g1, g2));
-  // Teredo/文档/基准/ORCHID(v1/v2)：2001::/32、2001:db8::/32、2001:2::/48、2001:10::/28、2001:20::/28
-  if (g0 === 0x2001) {
-    if (g1 === 0 || g1 === 0xdb8) return true;
-    if (g1 === 0x0002 && g2 === 0) return true;
-    if ((g1 & 0xfff0) === 0x0010 || (g1 & 0xfff0) === 0x0020) return true;
-  }
-  // 丢弃专用 100::/64 与新文档前缀 3fff::/20
-  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
-  if (g0 === 0x3fff && (g1 & 0xf000) === 0) return true;
-  if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true;
-  if ((g0 & 0xfe00) === 0xfc00) return true;
-  if ((g0 & 0xff00) === 0xff00) return true;
-  return false;
-}
-
-/** 防御性拒绝明显的内网/回环/链路本地/元数据主机（宿主 HTTP provider 不限制目的地址）。 */
-export function isBlockedWebHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/\.$/, "");
-  if (!host) return true;
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (host.endsWith(".local") || host.endsWith(".internal")) return true;
-  if (host === "metadata.google.internal" || host === "metadata") return true;
-  const bracketed = host.startsWith("[") && host.endsWith("]");
-  if (bracketed || host.includes(":")) {
-    const inner = bracketed ? host.slice(1, -1) : host;
-    const groups = parseIPv6Groups(inner);
-    if (!groups) return true;
-    return isBlockedIPv6(groups);
-  }
-  const v4 = parseIPv4(host);
-  if (v4 !== undefined) return isNonPublicIPv4(v4);
-  return false;
-}
+// 地址判定逻辑已迁至 engines/net-guard（纯函数、可独立测试）；此处再导出保持既有导入不变。
+export { isBlockedWebHost } from "./net-guard";
 
 export interface ValidatedWebUrl {
   requestedUrl: string;
   url: URL;
+}
+
+/**
+ * DNS 解析结果校验（SSRF-1，ANIC-69）。
+ * 字面量校验只能挡住 IP 字面量；`localtest.me`、`127.0.0.1.nip.io` 这类域名解析到回环/内网，
+ * 以及 DNS rebinding（先返回公网 IP 通过校验再换成内网 IP）都只能靠"对解析结果做判定"来拦。
+ * 这里对所有 A/AAAA 结果套用与字面量相同的受限判定：任一结果受限即整体拒绝（fail-closed）。
+ *
+ * 注意：本函数在**请求前**做一次解析校验，属于防御性最小实现；真正的"钉住 IP"要求宿主
+ * web provider 支持自定义 lookup（当前 DSH 未暴露该接缝），因此残余 rebinding 风险由
+ * 宿主网络策略兜底，已在 SEC 文档标注为已知残余风险。
+ */
+export type HostResolver = (hostname: string) => Promise<string[]>;
+
+/** 默认解析器：仅在引擎层按需动态导入 node:dns，保持纯层无 Node 依赖。 */
+async function defaultResolve(hostname: string): Promise<string[]> {
+  const dns = await import("node:dns/promises");
+  const results = await dns.lookup(hostname, { all: true, verbatim: true });
+  return results.map((entry) => entry.address);
+}
+
+let resolver: HostResolver | undefined;
+
+/** 测试注入点：替换 DNS 解析器（不影响生产默认行为）。 */
+export function setWebHostResolver(fn: HostResolver | undefined): void {
+  resolver = fn;
+}
+
+/** 判定单个已解析 IP 是否受限（复用字面量判定，IPv4/IPv6 均覆盖）。 */
+export function isBlockedResolvedAddress(address: string): boolean {
+  return isBlockedWebHost(address);
+}
+
+/**
+ * 解析并校验主机：受限即抛 AW_PATH_DENIED。
+ * 解析失败（ENOTFOUND/EAI_AGAIN 等）按"无法证明安全"处理 → 拒绝（fail-closed）。
+ */
+export async function assertHostResolvesPublic(hostname: string): Promise<void> {
+  const host = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (!host) {
+    throw new DomainError("AW_PATH_DENIED", "url 主机为空", "改用公网可访问的网页地址");
+  }
+  // IP 字面量无需 DNS：validateWebUrl 已判过，这里再判一次保持单一入口。
+  if (parseIPv4(host) !== undefined || host.includes(":")) {
+    if (isBlockedWebHost(host)) {
+      throw new DomainError(
+        "AW_PATH_DENIED",
+        "url 指向受限主机（本地/内网/元数据地址），已拒绝抓取",
+        "改用公网可访问的网页地址",
+      );
+    }
+    return;
+  }
+  let addresses: string[];
+  try {
+    addresses = await (resolver ?? defaultResolve)(host);
+  } catch {
+    throw new DomainError(
+      "AW_PATH_DENIED",
+      "域名解析失败，无法确认目标为公网地址，已拒绝抓取",
+      "确认域名可解析后重试，或转存为 md/txt 后导入",
+    );
+  }
+  if (addresses.length === 0) {
+    throw new DomainError(
+      "AW_PATH_DENIED",
+      "域名未解析到任何地址，已拒绝抓取",
+      "确认域名 A/AAAA 记录后重试",
+    );
+  }
+  for (const address of addresses) {
+    if (isBlockedResolvedAddress(address)) {
+      throw new DomainError(
+        "AW_PATH_DENIED",
+        "域名解析到受限地址（本地/内网/元数据），已拒绝抓取",
+        "改用解析到公网地址的域名",
+      );
+    }
+  }
 }
 
 /** 校验并规范化 URL：仅 http/https、≤2048 字符、无 userinfo、拒绝受限主机；移除 fragment。 */
@@ -263,6 +231,9 @@ export async function prepareWebDocument(
   options: { maxSourceBytes: number; nowIso: string; signal?: AbortSignal },
 ): Promise<PreparedWebDocument> {
   const { requestedUrl, url: parsedRequest } = validateWebUrl(rawUrl);
+  // 字面量校验之外还要校验 DNS 解析结果：localtest.me / *.nip.io 这类域名可解析到 127.0.0.1，
+  // 仅做字面量校验等于没有防护（SSRF-1，ANIC-69）。
+  await assertHostResolvesPublic(parsedRequest.hostname);
   assertImportActive(options.signal, "网页抓取");
   let outcome;
   try {
@@ -292,6 +263,8 @@ export async function prepareWebDocument(
   let finalUrl: URL;
   try {
     finalUrl = validateWebUrl(outcome.url || parsedRequest.href).url;
+    // 重定向后的主机也必须过 DNS 解析校验，否则"公网 302 → 内网域名"可绕过首跳校验。
+    await assertHostResolvesPublic(finalUrl.hostname);
   } catch (err) {
     if (err instanceof DomainError) {
       throw new DomainError(
@@ -301,6 +274,26 @@ export async function prepareWebDocument(
       );
     }
     throw toDomainError(err);
+  }
+  // 跨主机/协议降级跳转即使最终地址合规，也说明中间跳可能已访问过内网；
+  // 宿主一次性跟随的 provider 无法逐跳校验，故对跳转本身采取 fail-closed。
+  if (
+    finalUrl.hostname !== parsedRequest.hostname ||
+    finalUrl.protocol !== parsedRequest.protocol
+  ) {
+    throw new DomainError(
+      "AW_PATH_DENIED",
+      "网页发生了跨主机或跨协议跳转，无法逐跳校验目标地址，已拒绝导入",
+      "把跳转后的最终地址直接作为 url 重试",
+    );
+  }
+  // 转换前先按字节上限拦截原始正文：htmlToText 会做多次全文正则替换，超大输入会放大内存峰值。
+  if (new TextEncoder().encode(outcome.content).byteLength > options.maxSourceBytes) {
+    throw new DomainError(
+      "AW_IMPORT_TOO_LARGE",
+      `网页原始正文超过 maxSourceBytes=${options.maxSourceBytes}`,
+      "改用更短的页面，或调整 evidence.maxSourceBytes",
+    );
   }
   const converted =
     outcome.kind === "html"

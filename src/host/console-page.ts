@@ -5,6 +5,7 @@
  */
 import type { AppliesTo } from "../shared/applicability";
 import type { KnowledgeBasePageDetailDto, PageTypeDto } from "../shared/dto";
+import { PAGE_TYPE_SET } from "../shared/page-types";
 
 export const MAX_TITLE_CHARS = 200;
 export const MAX_SUMMARY_CHARS = 300;
@@ -13,15 +14,8 @@ export const MAX_PAGE_BODY_CHARS = 20_000;
 const MAX_META_ITEMS = 50;
 const MAX_META_ITEM_CHARS = 200;
 export const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const PAGE_TYPES = new Set<PageTypeDto>([
-  "entity",
-  "concept",
-  "comparison",
-  "project",
-  "query",
-  "daily",
-  "other",
-]);
+/** 页面类型集合：派生于 shared/page-types 的唯一清单，禁止本地复制。 */
+const PAGE_TYPES = PAGE_TYPE_SET;
 
 export function clipText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";

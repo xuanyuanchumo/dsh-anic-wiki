@@ -7,7 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
-### Added
+### Security
+
+- 2026-12-23 SSRF 纵深防御闭环（分支 `feature/ANIC-69-contract-single-source`）：
+  - **DNS 解析结果校验（P0）**：此前 `isBlockedWebHost` 对非 IP 字面量直接放行，`localtest.me`、`127.0.0.1.nip.io` 等公网可解析到回环的域名可直达宿主本地管理端口。新增 `assertHostResolvesPublic`，抓取前对所有 A/AAAA 结果套用与字面量相同的受限判定，任一结果受限即整体拒绝；解析失败按 fail-closed 拒绝（"无法证明安全"不等于"安全"）。
+  - **重定向逐跳语义（P0）**：此前只在抓取完成后校验最终 URL，`302 → 169.254.169.254` 这类跳转的请求**已经发出**，事后拒绝只是掩盖既成事实。现改为：最终地址重新做 URL + DNS 双重校验，且**跨主机/跨协议降级的跳转一律拒绝**（宿主一次性跟随的 provider 无法逐跳校验，故对跳转本身 fail-closed）。
+  - **响应体体积上限（P1）**：`web.fetch` 适配器新增 16 MiB 字符上限（`WEB_TOO_LARGE`），并在 `htmlToText` **之前**按 `maxSourceBytes` 预检——此前是完整下载 + 8 次全文正则替换之后才比对，压缩炸弹/超大页面可致宿主 OOM。
+  - **知识包读权限放大（P1）**：`pack-loader` 不再把"包含 ref 的父目录"加入可读根（原实现允许 `ref=C:\Windows\System32\drivers\etc\x.tar.gz` 把该目录升级为全局可读根）；越界直接 `AW_PACK_SOURCE_DENIED`。
+  - **Windows 设备名（P2）**：`resolvePagePath` 拒绝 `con/prn/aux/nul/com1-9/lpt1-9`——实测这些名字可写入但随后无法删除，会永久阻塞备份/清理链路。
+  - **NTFS 数据流（P2）**：`assertSafePath` 拒绝路径中的 `:`（盘符位置已被 `path.relative` 消除，剩余 `:` 必为流名），避免写入 `readdir` 不可见的数据绕过备份与 lint。
+  - **写路径 TOCTOU 收窄（P2）**：`atomicWrite` 在 `rename` 前对目标目录与文件各复检一次，把窗口从三次异步 IO 缩到一次 `rename`；残余风险（Windows `O_NOFOLLOW` 恒为 `undefined`）已在文档标注。
+  - 新增 `src/engines/net-guard.ts`（IP 段判定的纯函数模块）与 `tests/unit/web-import.test.ts` 的 6 项 SSRF 用例（解析到内网/部分结果受限/解析失败/跨主机跳转/跨协议降级/同主机正常）。
+  - 真机探针 `tests/unit/ssrf-live.test.ts` 为 **opt-in**（`ANIC_WIKI_SSRF_LIVE=1` 启用，常规门禁整组 `skip`）：它依赖公网 DNS，进常规门禁会因离线 CI / DNS 波动造成偶发失败。实测证据（`localtest.me` / `127.0.0.1.nip.io` 均 block、`example.com` allow）记入宿主冒烟记录 §2.34。
+
+### Fixed
+
+- 2026-12-23 契约单一真相源与门禁漂移修正（分支 `feature/ANIC-69-contract-single-source`）：
+  - **工具 schema 枚举漂移（正确性）**：`awiki_search` 的 `sourceType` 枚举缺 `offline`（内置离线知识种子的真实类型），错误文案又缺 `offline` 与 `pack` —— 模型可见契约与真实能力不一致，直接影响工具调用正确率。现 `SEARCH_SCHEMA` 的枚举与描述均从 `DOCUMENT_SOURCE_TYPES`/`DOCUMENT_SOURCE_LABELS` 派生，错误文案同源。
+  - **体积预算三套口径**：`constants.ts` 声明 200 KiB/50 KiB 但零引用（死常量），`check-build.mjs` 实际用 256 KiB/64 KiB，产物已达 96.5%/97.4%。现预算以 `constants.ts` 为单一真相源，`check-build.mjs` 通过新增的 `scripts/constants.mjs`（无 eval 的表达式求值器）解析；新增 `CLIENT_BUNDLE_WARN_RATIO=0.9` 余量预警，把"预算快被吃光"变成显式信号。
+  - **`PAGE_TYPES` 四份副本 / `FEEDBACK_KINDS` 两份**：合并到 `src/shared/page-types.ts`（唯一真相源）与 `shared/guards-core.ts`，其余模块改为派生/再导出。新增页面类型此前必须改 4 处，漏一处即"写进去能存但读回被判非法"。
+  - **`PLUGIN_NAME` 同名异值陷阱**：`contracts/constants.ts` 的 `PLUGIN_NAME="anic-wiki"` 与 `version.ts` 的 `PLUGIN_NAME="dsh-anic-wiki"` 同名不同义，极易误 import；前者改名为 `LOG_SCOPE`。
+  - **死常量接通**：`awiki_read` 的 2400/1200 硬编码改为 `MAX_READ_CHARS`/`DEFAULT_READ_CHARS`；`measure-schemas.mjs` 的 1600 改为读取 `TOOL_SCHEMA_BUDGET_TOKENS`；`config.ts` 的 topK 默认值改用 `DEFAULT_RECALL_TOP_K`/`DEFAULT_WIKI_TOP_K`。
+  - **`intent-score` 之外的一处实现缺陷（自测暴露）**：LIKE 回退改为流式扫描 + 有界 top-K 后，原先"少于 K 条时不排序"导致同分项顺序不稳定（`short-query` 黄金夹具测试捕获）；改为结束时统一按 `(-score, docId, ordinal)` 排序，保证与全量排序一致。
+
+### Changed
+
+- 2026-12-23 宿主兼容性诚实化（分支 `feature/ANIC-69-contract-single-source`，基于宿主 asar 实证）：
+  - **能力探测不再过度声称**：`preStep`/`sessionEvent` 从"已证实能力"移入 `assumed`（宿主 Cordis 的 `ctx.on` 对任意事件名都注册成功，运行期不校验，无法内省证明），不再计入 `caps` 分子。新增接线打点（首次派发时间戳）与 `StatusDto.wiring`（`recallWired`/`captureWired`/`preStepSeen`），把"注册成功但一条不触发"的静默失效变成可见状态。
+  - **探测对齐实际用法**：`settings` 现在要求 `configure` **且** `describe`（此前只有 `configure`，导致"能打开设置页但保存必失败"迟迟不降级）；新增 `settingsWrite`（`update`）与 `modelSelection`（`agentDefaultModel`）两项此前完全未探测的能力。能力总数由 12 项调整为 14 项。
+  - **三个 fail-loud 注册点改为幂等**：`settings.configure` 在宿主对同一 fiber 重复调用会抛错，此前被吞成"热重载后设置页降级"的假告警；现按 ctx 记忆存活注册并复用，`dispose` 后允许重新注册。`systemPrompt.context` 的注册名/序号抽为 `PROMPT_CONTEXT_NAME`/`PROMPT_CONTEXT_ORDER` 常量（`dsh-plugin.json` 同源修正，此前代码 `anic-wiki-kb-digest`@95、清单 `anic-wiki:snapshot`@100 不一致）。`webServer.register` 挂载前无条件先 `unmount`（宿主对重复 `(kind,path)` 抛错，旧实现会 catch 成 noop 导致整个 UI API 静默 404）。
+  - **审批词表与指纹**：`cancelled` 由 `unavailable` 改为 `denied`（用户主动取消被误报成"服务不可用"会让提案永久 pending）；DSH 实现指纹从依赖宿主 **private** 方法 `effectivePolicy` 改为公开的 `setPolicy` + `request` 组合。
+  - **`llm.stream` 不再传未声明的 `purpose`**：`purpose` 是宿主 `LlmRequestPurposeMap` 的声明合并键（默认空 map），此前硬编码 `"anic-wiki-compile"` 属越界契约；现仅在调用方显式给出时透传（学习辅助的 `anic-wiki-study` 保持原样）。
+  - `engines.dsh` **保持仅下界无上界**（未采纳"加 `<0.4.0` 上界"的建议——那与"不限制宿主版本上界"的要求冲突）；跨版本兼容靠上述诚实探测 + 显式降级，而非版本闸门。
+
+- 2026-12-23 结构治理：按单文件 ≤400 行门禁拆出 `src/engines/net-guard.ts`（IP 判定）、`src/adapters/sqlite-search-paths.ts`（FTS/LIKE 两条检索路径）、`src/shared/ui-routes.ts`（UI 路由表与错误信封）；`.audit/` 加入 `.prettierignore` 与 lint `ignorePatterns`（审计中间产物不参与格式/类型门禁）。
 
 - 2026-12-23 工作台用户体验（UX）闭环：页签切换的焦点与滚动策略（`docs/ANIC-68-ux-tab-focus-scroll`）：
   - 焦点管理：点击页签与程序化跳转（状态页「在检索中筛选」、编译页跳提案、知识库页「调整知识库配置」）会把焦点移入对应 `role="tabpanel"`（全部 8 个面板补 `tabIndex={-1}`），避免键盘/读屏用户被留在已切换走的页签上；方向键/Home/End 导航按 WAI-ARIA APG 可选模式保持焦点在页签条内部。
