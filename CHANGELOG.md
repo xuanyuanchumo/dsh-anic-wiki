@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 接入 `pnpm run verify` 使门禁由 17 道增至 **18 道**；新增 `tests/unit/check-secrets.test.ts`（6 项）与 `tests/scripts.d.ts` 类型声明。
   - `scripts/check-kb-repo.mjs`：外部知识仓库离线体检，校验协议清单（`repoKind/schemaVersion/snapshotPolicy`）、`raw/` 指针与 `sources/` 快照的 `sha256`/`bytes` 逐一相等、孤儿快照告警、页面 frontmatter 必填与 `pageId`/文件名一致且不重复、非 `daily/query` 页三节必需章节、全部 `[[wikilink]]` 可达、派生层（`derived/evidence/observability/queue`）不得入库。
   - `lint-kb` 追加 `fixtures/anic-wiki-repo` 体检（`AWIKI_KB_REPO` 可重定向），新增 `pnpm run check:kb-repo`（`--dir`/`--json`）；新增 `tests/unit/check-kb-repo.test.ts`（7 项）覆盖哈希篡改、悬空 wikilink、`pageId` 漂移、缺章节、派生层误入库与目录不存在。
-  - 知识填充：私有知识仓库 `xuanyuanchumo/anic-wiki` 新增 7 篇技术栈规范页（Java 平台、Spring Boot、MyBatis-Plus、TypeScript 严格模式、Vue 3 Composition API、Vite 构建、软件工程原则）+ 1 篇索引导航页，配套 7 组可移植快照；内容依据宿主可获取的官方文档整理。
-  - 闭环验证：全新 clone 体检 13 页 / 13 raw / 13 snapshots / 49 wikilinks 通过；隔离 DSH profile 以 `storage.mode=git` 指向该 clone 启动后自动由 `raw/`+`sources/` 重建索引，产出 13 条 `ingest`（76 片段）且无错误事件。
+  - 知识填充（第二批补齐 Python/React/Vite+）：私有知识仓库 `xuanyuanchumo/anic-wiki` 现共 **10 篇技术栈规范页**（Java 平台、Spring Boot、MyBatis-Plus、Python、TypeScript 严格模式、Vue 3 Composition API、React、Vite 构建、Vite+ 工具链、软件工程原则）+ 1 篇索引导航页，配套 10 组可移植快照（commit `5f6fd30` 落地首批 7 篇，`aafafbb` 补齐 Python/React/Vite+）；内容依据宿主可获取的官方文档整理。
+  - 闭环验证：全新 clone 体检 **16 页 / 16 raw / 16 snapshots / 68 wikilinks** 通过；隔离 DSH profile 以 `storage.mode=git` 指向该 clone 启动后自动由 `raw/`+`sources/` 重建索引，产出 **16 条 `ingest`** 且无错误事件。
 
 ### Fixed
 
