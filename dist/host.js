@@ -629,6 +629,9 @@ const PAGE_TYPES$2 = [
 * 若类型收窄为 ReadonlySet<PageTypeDto> 会迫使调用方先断言，反而削弱守卫作用。
 */
 const PAGE_TYPE_SET = new Set(PAGE_TYPES$2);
+function isPageType(value) {
+	return typeof value === "string" && PAGE_TYPE_SET.has(value);
+}
 // src/shared/guards-core.ts
 function isObj$7(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -652,8 +655,8 @@ const KB_STUDY_ACTIONS = [
 ];
 const MAX_STUDY_CONTENT_CHARS = 8e3;
 const KB_STUDY_NOTICE = "AI 生成内容，仅供学习参考；请结合原文核验。";
-const KB_ID_RE$1 = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const KB_ID_RE$2 = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const PAGE_ID_RE$7 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$3 = /^[a-f0-9]{16}$/;
 const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
 const ANSWER_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -742,7 +745,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 		reason: "unknown_field"
 	};
 	const kbId = typeof raw.kbId === "string" ? raw.kbId.trim().toLowerCase() : "";
-	if (!KB_ID_RE$1.test(kbId)) return {
+	if (!KB_ID_RE$2.test(kbId)) return {
 		ok: false,
 		reason: "invalid_kb_id"
 	};
@@ -754,7 +757,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 	let targetId;
 	if (targetType === "page") {
 		targetId = typeof raw.pageId === "string" ? raw.pageId.trim() : "";
-		if (!PAGE_ID_RE$6.test(targetId)) return {
+		if (!PAGE_ID_RE$7.test(targetId)) return {
 			ok: false,
 			reason: "invalid_page_id"
 		};
@@ -4423,21 +4426,15 @@ async function buildVectorFilter(sources, filters, hits) {
 	const meta = /* @__PURE__ */ new Map();
 	for (const docId of new Set(hits.map((h) => h.docId))) try {
 		const doc = await sources.index.getDocument(docId);
+		if (!doc) continue;
 		meta.set(docId, {
-			kbId: doc ? documentKnowledgeBaseId(doc) : "general",
-			sourceType: normalizeDocumentSourceType(doc?.sourceType)
+			kbId: documentKnowledgeBaseId(doc),
+			sourceType: normalizeDocumentSourceType(doc.sourceType)
 		});
-	} catch {
-		meta.set(docId, {
-			kbId: "general",
-			sourceType: "file"
-		});
-	}
+	} catch {}
 	return (docId) => {
-		const m = meta.get(docId) ?? {
-			kbId: "general",
-			sourceType: "file"
-		};
+		const m = meta.get(docId);
+		if (!m) return false;
 		if (allowedKb && !allowedKb.has(m.kbId)) return false;
 		if (allowedType && !allowedType.has(m.sourceType)) return false;
 		return true;
@@ -4501,12 +4498,14 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 		};
 	}
 	if (vectorRequested && lane && laneUsable && terms.length > 0) try {
-		const raw = await lane.search(nq.normalized, hybridLimit);
+		const rawUnknown = await lane.search(nq.normalized, hybridLimit);
+		if (!Array.isArray(rawUnknown)) throw new Error("invalid vector lane response");
+		const raw = rawUnknown.filter((h) => typeof h === "object" && h !== null && typeof h.docId === "string" && h.docId.length > 0 && typeof h.chunkId === "number" && Number.isInteger(h.chunkId) && h.chunkId >= 0 && typeof h.score === "number" && Number.isFinite(h.score));
 		const allowed = await buildVectorFilter(sources, {
 			...kbIds ? { kbIds } : {},
 			...sourceTypes ? { sourceTypes } : {}
 		}, raw);
-		vectorHits = raw.filter((h) => h && typeof h.docId === "string" && Number.isFinite(h.chunkId) && typeof h.score === "number" && Number.isFinite(h.score)).filter((h) => !options.docId || h.docId === options.docId).filter((h) => allowed(h.docId)).slice(0, hybridLimit);
+		vectorHits = raw.filter((h) => !options.docId || h.docId === options.docId).filter((h) => allowed(h.docId)).slice(0, hybridLimit);
 	} catch {
 		vectorHits = [];
 		vectorFailed = true;
@@ -4706,14 +4705,12 @@ function graphDiffusion(seeds, adjacency, options = {}) {
 			add(id, v);
 		}
 	}
-	let factor = 1;
 	for (let d = 1; d <= depth; d += 1) {
-		factor *= alpha;
 		const next = /* @__PURE__ */ new Map();
 		for (const src of Array.from(layer.keys()).sort()) {
 			const targets = adjacency.get(src);
 			if (!targets || targets.length === 0) continue;
-			const share = (layer.get(src) ?? 0) * factor / targets.length;
+			const share = (layer.get(src) ?? 0) * alpha / targets.length;
 			for (const t of [...targets].sort()) next.set(t, (next.get(t) ?? 0) + share);
 		}
 		for (const [id, v] of next) add(id, v);
@@ -6948,7 +6945,7 @@ const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 /** 会话复盘来源引用：只含会话 ID 的 16 位哈希，不暴露原始会话 ID，也不依赖证据索引。 */
 const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
 const WIKILINK_REF_RE = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
-const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function issue(errorType, pageId, detail) {
 	return {
 		errorType,
@@ -6977,14 +6974,14 @@ function validateApplicabilityFields(fields, pageId, knownIds) {
 	}
 	if (fromMs !== void 0 && untilMs !== void 0 && fromMs >= untilMs) issues.push(issue("malformed_ref", pageId, "validFrom 必须早于 validUntil"));
 	if (fields.supersededBy !== void 0) {
-		if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE$5.test(fields.supersededBy)) issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
+		if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE$6.test(fields.supersededBy)) issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
 		else if (fields.supersededBy === pageId) issues.push(issue("malformed_ref", pageId, "supersededBy 不能指向自身"));
 		else if (knownIds && !knownIds.has(fields.supersededBy)) issues.push(issue("dangling_link", pageId, `supersededBy 目标不存在 ${fields.supersededBy}`));
 	}
 	return issues;
 }
 const CONTENT_HASH_RE = /^[a-f0-9]{64}$/;
-function isStringArray(value) {
+function isStringArray$1(value) {
 	return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 /**
@@ -6998,7 +6995,7 @@ function validatePageFrontmatter(input) {
 	const has = (key) => Object.prototype.hasOwnProperty.call(data, key);
 	const rawPageId = data.pageId;
 	if (typeof rawPageId !== "string" || rawPageId.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter 缺少或非法 pageId"));
-	else if (!PAGE_ID_RE$5.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
+	else if (!PAGE_ID_RE$6.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
 	else if (filePageId && rawPageId !== filePageId) issues.push(issue("malformed_ref", pageId, `frontmatter pageId 与文件名推导 ID 不一致（${rawPageId} != ${filePageId}）`));
 	if (has("kb") && normalizeKnowledgeBaseId(data.kb) === void 0) issues.push(issue("malformed_ref", pageId, "frontmatter kb 非法"));
 	if (typeof data.type !== "string" || !PAGE_TYPES$1.includes(data.type)) {
@@ -7007,10 +7004,10 @@ function validatePageFrontmatter(input) {
 	}
 	if (typeof data.title !== "string" || data.title.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter title 缺失或为空"));
 	else if (hasControlChars$2(data.title)) issues.push(issue("incomplete_page", pageId, "frontmatter title 含控制字符或换行"));
-	if (has("aliases") && !isStringArray(data.aliases)) issues.push(issue("incomplete_page", pageId, "frontmatter aliases 非字符串数组"));
-	if (has("tags") && !isStringArray(data.tags)) issues.push(issue("incomplete_page", pageId, "frontmatter tags 非字符串数组"));
+	if (has("aliases") && !isStringArray$1(data.aliases)) issues.push(issue("incomplete_page", pageId, "frontmatter aliases 非字符串数组"));
+	if (has("tags") && !isStringArray$1(data.tags)) issues.push(issue("incomplete_page", pageId, "frontmatter tags 非字符串数组"));
 	if (has("summary") && typeof data.summary !== "string") issues.push(issue("incomplete_page", pageId, "frontmatter summary 非字符串"));
-	if (!has("sources") || !isStringArray(data.sources)) issues.push(issue("incomplete_page", pageId, "frontmatter sources 缺失或非字符串数组"));
+	if (!has("sources") || !isStringArray$1(data.sources)) issues.push(issue("incomplete_page", pageId, "frontmatter sources 缺失或非字符串数组"));
 	if (typeof data.updated !== "string" || data.updated.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter updated 缺失或非法"));
 	if (typeof data.contentHash !== "string" || !CONTENT_HASH_RE.test(data.contentHash)) issues.push(issue("incomplete_page", pageId, "frontmatter contentHash 缺失或非法"));
 	if (data.schemaVersion !== 1) issues.push(issue("incomplete_page", pageId, "frontmatter schemaVersion 缺失或非法"));
@@ -7034,7 +7031,7 @@ function toApplicabilityFields(src) {
 async function validatePageDraft(draft, options = {}) {
 	const issues = [];
 	const pageId = draft.pageId;
-	if (!PAGE_ID_RE$5.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
+	if (!PAGE_ID_RE$6.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
 	if (draft.kbId !== void 0 && !KB_ID_PATTERN.test(draft.kbId)) issues.push(issue("malformed_ref", pageId, "kbId 非法"));
 	const known = new Set(options.allPageIds ?? []);
 	known.add(pageId);
@@ -7599,9 +7596,17 @@ var FileGuard = class {
 			const st = await handle.stat();
 			if (!st.isFile()) throw denied$1("不是普通文件");
 			if (st.size > maxBytes) throw denied$1(`文件超过 ${maxBytes} 字节安全读取上限`);
-			const text = await handle.readFile({ encoding: "utf8" });
-			if (Buffer.byteLength(text, "utf8") > maxBytes) throw denied$1("文件超过安全读取上限");
-			return text;
+			const chunks = [];
+			const buf = Buffer.allocUnsafe(Math.min(65536, Math.max(1, maxBytes + 1)));
+			let total = 0;
+			while (true) {
+				const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+				if (bytesRead === 0) break;
+				total += bytesRead;
+				if (total > maxBytes) throw denied$1(`文件超过 ${maxBytes} 字节安全读取上限`);
+				chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+			}
+			return Buffer.concat(chunks, total).toString("utf8");
 		} finally {
 			await handle.close().catch(() => void 0);
 		}
@@ -7617,8 +7622,10 @@ var FileGuard = class {
 		this.tmpCounter += 1;
 		const tmp = `${abs}.tmp-${process.pid}-${this.tmpCounter}-${Math.random().toString(36).slice(2, 8)}`;
 		let handle;
+		let tmpCreated = false;
 		try {
 			handle = await promises.open(tmp, "wx", 384);
+			tmpCreated = true;
 			await handle.writeFile(content);
 			await handle.sync();
 			await handle.close();
@@ -7633,7 +7640,7 @@ var FileGuard = class {
 			} catch {}
 		} catch (err) {
 			if (handle) await handle.close().catch(() => void 0);
-			await promises.rm(tmp, { force: true }).catch(() => void 0);
+			if (tmpCreated) await promises.rm(tmp, { force: true }).catch(() => void 0);
 			throw err;
 		}
 	}
@@ -8008,7 +8015,7 @@ function buildSnapshotText(input) {
 const MESSAGE_SESSION_CAP = 512;
 const ACTIVE_SESSION_CAP = 64;
 const MEMORY_SAVE_TOOLS = /* @__PURE__ */ new Set(["awiki_memory_save", "wiki_save"]);
-function isRecord$2(value) {
+function isRecord$3(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function numVal(value) {
@@ -8028,16 +8035,16 @@ function sessionIdOf(session) {
 	} catch {}
 	try {
 		const header = obj.header;
-		if (isRecord$2(header) && typeof header.id === "string" && header.id.length > 0) return header.id;
+		if (isRecord$3(header) && typeof header.id === "string" && header.id.length > 0) return header.id;
 	} catch {}
 	return "";
 }
 function messageIdOf(message) {
-	return isRecord$2(message) && typeof message.id === "string" && message.id.length > 0 ? message.id : "";
+	return isRecord$3(message) && typeof message.id === "string" && message.id.length > 0 ? message.id : "";
 }
 function reasonKindOf(raw) {
 	if (typeof raw === "string") return raw;
-	if (isRecord$2(raw) && typeof raw.kind === "string") return raw.kind;
+	if (isRecord$3(raw) && typeof raw.kind === "string") return raw.kind;
 	return "";
 }
 var TurnCaptureTracker = class {
@@ -8075,7 +8082,7 @@ var TurnCaptureTracker = class {
 	observe(session, event) {
 		const type = strVal(event.type);
 		if (!type) return null;
-		const data = isRecord$2(event.data) ? event.data : {};
+		const data = isRecord$3(event.data) ? event.data : {};
 		const sid = sessionIdOf(session) || strVal(data.sessionId) || strVal(event.sessionId) || "unknown";
 		switch (type) {
 			case "turn/start": {
@@ -8099,7 +8106,7 @@ var TurnCaptureTracker = class {
 				return null;
 			}
 			case "user/message": {
-				const message = isRecord$2(data.message) && typeof data.message.role === "string" ? data.message : data;
+				const message = isRecord$3(data.message) && typeof data.message.role === "string" ? data.message : data;
 				const id = messageIdOf(message);
 				if (id) this.rememberMessage(id, session, sid);
 				const kind = sourceKindOf(message);
@@ -8110,7 +8117,7 @@ var TurnCaptureTracker = class {
 				return null;
 			}
 			case "assistant/message": {
-				const message = isRecord$2(data.message) ? data.message : isRecord$2(data) && data.role === "assistant" ? data : void 0;
+				const message = isRecord$3(data.message) ? data.message : isRecord$3(data) && data.role === "assistant" ? data : void 0;
 				if (!message) return null;
 				const text = extractText(message.content).trim();
 				if (!text) return null;
@@ -8385,8 +8392,8 @@ var SessionIntegration = class {
 	}
 	/** 归一化事件回调参数：真实宿主是 (session, event)，兼容旧合成载荷 (eventWithSession)。 */
 	extractEvent(payload, second) {
-		const first = isRecord$2(payload) ? payload : void 0;
-		const other = isRecord$2(second) ? second : void 0;
+		const first = isRecord$3(payload) ? payload : void 0;
+		const other = isRecord$3(second) ? second : void 0;
 		let event;
 		let session;
 		if (first && typeof first.type === "string") {
@@ -8395,10 +8402,10 @@ var SessionIntegration = class {
 		} else if (other && typeof other.type === "string") {
 			event = other;
 			session = first ?? other.session;
-		} else if (other && isRecord$2(other.event) && typeof other.event.type === "string") {
+		} else if (other && isRecord$3(other.event) && typeof other.event.type === "string") {
 			event = other.event;
 			session = first ?? other.session;
-		} else if (first && isRecord$2(first.event) && typeof first.event.type === "string") {
+		} else if (first && isRecord$3(first.event) && typeof first.event.type === "string") {
 			event = first.event;
 			session = other ?? first.session;
 		}
@@ -9280,7 +9287,7 @@ async function readJsonBody(req, maxBytes) {
 	}
 }
 // src/host/web-routes-kb.ts
-const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$2 = /^[a-f0-9]{16}$/;
 function parseKbParam(raw, knownKbIds) {
 	const trimmed = raw.trim();
@@ -9313,7 +9320,7 @@ async function handleKbReadRoute(ctx) {
 			return;
 		}
 		const pageId = (url.searchParams.get("pageId") ?? "").trim();
-		if (!PAGE_ID_RE$4.test(pageId)) {
+		if (!PAGE_ID_RE$5.test(pageId)) {
 			sendJson(res, 400, { error: "invalid_page_id" }, headOnly);
 			return;
 		}
@@ -9386,9 +9393,9 @@ async function handleKbReadRoute(ctx) {
 */
 const PACK_ID_RE$1 = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const PROPOSAL_ID_RE = /^p-[A-Za-z0-9_-]{4,64}$/;
-const KB_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+const KB_ID_RE$1 = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const DOC_ID_RE$1 = /^[a-z0-9][a-z0-9_-]{2,127}$/;
-const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const CONTROL_RE$1 = /[\u0000-\u001f\u007f]/;
 const PACK_ACTIONS = /* @__PURE__ */ new Set([
 	"enable",
@@ -9448,7 +9455,7 @@ function validateCompilePreviewRequest(raw) {
 	])) return { ok: false };
 	const value = {};
 	if (raw.kb !== void 0) {
-		if (!isStr$1(raw.kb) || !KB_ID_RE.test(raw.kb.trim())) return { ok: false };
+		if (!isStr$1(raw.kb) || !KB_ID_RE$1.test(raw.kb.trim())) return { ok: false };
 		value.kb = raw.kb.trim();
 	}
 	if (raw.docId !== void 0) {
@@ -9485,7 +9492,7 @@ function validateCompilePreviewRequest(raw) {
 	if (!isOptionalStringList(raw.relatedPageIds, 5, 64)) return { ok: false };
 	if (raw.relatedPageIds !== void 0) {
 		const ids = raw.relatedPageIds.map((s) => s.trim());
-		if (ids.some((id) => id !== "" && !PAGE_ID_RE$3.test(id))) return { ok: false };
+		if (ids.some((id) => id !== "" && !PAGE_ID_RE$4.test(id))) return { ok: false };
 		value.relatedPageIds = ids.filter(Boolean);
 	}
 	return {
@@ -11988,7 +11995,7 @@ function isWritableDescribe(settings, descriptor) {
 const MAX_PAGE_BODY_CHARS = 2e4;
 const MAX_META_ITEMS = 50;
 const MAX_META_ITEM_CHARS = 200;
-const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 /** 页面类型集合：派生于 shared/page-types 的唯一清单，禁止本地复制。 */
 const PAGE_TYPES = PAGE_TYPE_SET;
 function clipText(value, max) {
@@ -12187,7 +12194,7 @@ async function getKnowledgeBaseDetail(deps, kbIdRaw, limitRaw, pageRaw = 1, docP
 async function getKnowledgeBasePageDetail(deps, kbIdRaw, pageIdRaw) {
 	const descriptor = resolveDescriptor(deps, kbIdRaw);
 	const pageId = typeof pageIdRaw === "string" ? pageIdRaw.trim() : "";
-	if (!PAGE_ID_RE$2.test(pageId)) throw new ConsoleError(400, "invalid_page_id");
+	if (!PAGE_ID_RE$3.test(pageId)) throw new ConsoleError(400, "invalid_page_id");
 	let raw;
 	try {
 		if (typeof deps.wiki.getPage === "function") raw = await deps.wiki.getPage(pageId);
@@ -12924,7 +12931,7 @@ const SYNC_REASON_LABELS = {
 function maintenanceAuditFile(dataRoot) {
 	return path.join(dataRoot, AUDIT_FILE);
 }
-function isRecord$1(v) {
+function isRecord$2(v) {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 function parseAudit$1(text) {
@@ -12934,7 +12941,7 @@ function parseAudit$1(text) {
 		if (!Array.isArray(raw)) return [];
 		const out = [];
 		for (const item of raw.slice(-100)) {
-			if (!isRecord$1(item)) continue;
+			if (!isRecord$2(item)) continue;
 			const { ts, action, ok, detail, durationMs, code } = item;
 			if (typeof ts !== "string" || typeof ok !== "boolean" || typeof detail !== "string") continue;
 			if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) continue;
@@ -14507,9 +14514,20 @@ var SqliteVectorCache = class {
 		const bytesRow = db.prepare("SELECT COALESCE(SUM(LENGTH(vector)), 0) AS b FROM vector_cache").get();
 		const bytes = Number(bytesRow?.b ?? 0);
 		if (count <= this.maxEntries && bytes <= this.maxBytes) return;
-		let removeCount = Math.max(0, count - this.maxEntries);
-		if (bytes > this.maxBytes) removeCount = Math.max(removeCount, Math.ceil(count * .1), 1);
-		const rows = db.prepare("SELECT rowid AS rid FROM vector_cache ORDER BY updated_at ASC, rowid ASC LIMIT ?").all(removeCount);
+		const countTarget = count > this.maxEntries ? Math.max(count - this.maxEntries, Math.ceil(count * .1)) : 0;
+		const bytesTarget = bytes > this.maxBytes ? Math.max(bytes - this.maxBytes, Math.ceil(bytes * .1)) : 0;
+		const rows = db.prepare(`WITH ordered AS (
+           SELECT rowid AS rid,
+                  LENGTH(vector) AS b,
+                  ROW_NUMBER() OVER (ORDER BY updated_at ASC, rowid ASC) AS rn,
+                  SUM(LENGTH(vector)) OVER (
+                    ORDER BY updated_at ASC, rowid ASC
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                  ) AS cum
+           FROM vector_cache
+         )
+         SELECT rid FROM ordered
+         WHERE rn <= ? OR (cum - b) < ?`).all(countTarget, bytesTarget);
 		const del = db.prepare("DELETE FROM vector_cache WHERE rowid = ?");
 		for (const row of rows) del.run(row.rid);
 	}
@@ -14659,6 +14677,7 @@ function kindFor(rel) {
 	if (rel.startsWith("sources/") && rel.endsWith(".md")) return "snapshot";
 	if (rel.startsWith("vault/sources/") && rel.endsWith(".md")) return "snapshot";
 	if (rel.startsWith("raw/") && rel.endsWith(".json")) return "raw";
+	if (rel.startsWith("vault/raw/") && rel.endsWith(".json")) return "raw";
 	if (rel.startsWith("vault/") && rel.endsWith(".md")) return "page";
 }
 async function readAsset(guard, abs, rel, kind) {
@@ -15166,7 +15185,56 @@ function parseSnapshot(raw, docId) {
 		bytes: obj.bytes
 	};
 }
-/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建/更新索引，同时移除 no-longer-present 的孤儿文档（FR-60）。 */
+/**
+* 合并列出主布局 raw/<docId>.json 与 v0.3 旧布局 vault/raw/<docId>.json。
+* 同一 docId 以主布局优先；legacy 目录不可读时标记不可对账，避免误删孤儿。
+*/
+async function listRawPointerFiles(guard, paths, warn) {
+	const primaryDir = path.resolve(paths.rawDir);
+	let primaryEntries;
+	try {
+		primaryEntries = await guard.listDir(primaryDir);
+	} catch {
+		return {
+			files: [],
+			reconcilable: false
+		};
+	}
+	const dirs = [{
+		dir: primaryDir,
+		entries: primaryEntries,
+		legacy: false
+	}];
+	let reconcilable = true;
+	const legacyDir = path.resolve(paths.vaultDir, "raw");
+	if (legacyDir !== primaryDir) try {
+		dirs.push({
+			dir: legacyDir,
+			entries: await guard.listDir(legacyDir),
+			legacy: true
+		});
+	} catch {
+		reconcilable = false;
+		warn?.("anic-wiki: 旧版 vault/raw 目录不可读，跳过孤儿对账");
+	}
+	const byDoc = /* @__PURE__ */ new Map();
+	for (const { dir, entries, legacy } of dirs) for (const file of [...entries].sort()) {
+		if (!file.endsWith(".json")) continue;
+		const docId = file.slice(0, -5);
+		if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+		if (!byDoc.has(docId)) byDoc.set(docId, {
+			docId,
+			file,
+			dir,
+			legacy
+		});
+	}
+	return {
+		files: [...byDoc.values()].sort((a, b) => a.docId.localeCompare(b.docId)),
+		reconcilable
+	};
+}
+/** 扫描 raw/*.json（含 v0.3 vault/raw 旧布局），校验 sources/<docId>.md 哈希并重建/更新索引，同时移除 no-longer-present 的孤儿文档（FR-60）。 */
 async function rebuildIndexFromSnapshots(deps) {
 	const { importer, index, guard, paths, warn } = deps;
 	const stats = {
@@ -15177,23 +15245,17 @@ async function rebuildIndexFromSnapshots(deps) {
 		stale: 0,
 		removed: 0
 	};
-	let entries;
-	try {
-		entries = await guard.listDir(paths.rawDir);
-	} catch {
-		return stats;
-	}
+	const { files: rawFiles, reconcilable } = await listRawPointerFiles(guard, paths, warn);
+	if (!reconcilable && rawFiles.length === 0) return stats;
 	const existing = /* @__PURE__ */ new Map();
 	try {
 		for (const doc of await index.listDocuments()) existing.set(doc.docId, { sha256: doc.sha256 });
 	} catch {}
-	for (const file of entries.sort()) {
-		if (!file.endsWith(".json")) continue;
-		const docId = file.slice(0, -5);
-		if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+	for (const entry of rawFiles) {
+		const { docId, file, dir, legacy } = entry;
 		stats.scanned += 1;
 		try {
-			const rawText = await guard.readTextIfExists(path.join(paths.rawDir, file), { maxBytes: 524288 });
+			const rawText = await guard.readTextIfExists(path.join(dir, file), { maxBytes: 524288 });
 			if (rawText === void 0) continue;
 			const raw = JSON.parse(rawText);
 			if (raw.docId !== void 0 && raw.docId !== docId) {
@@ -15207,6 +15269,11 @@ async function rebuildIndexFromSnapshots(deps) {
 			if (text === void 0) {
 				const legacySnap = path.join(paths.vaultDir, "sources", `${docId}.md`);
 				if (legacySnap !== snapPath) text = await guard.readTextIfExists(legacySnap, { maxBytes: MAX_SOURCE_BYTES });
+			}
+			if (text === void 0 && legacy) {
+				stats.stale += 1;
+				warn?.(`anic-wiki: 旧版快照缺失 ${docId}`);
+				continue;
 			}
 			if (text === void 0) {
 				stats.stale += 1;
@@ -15250,13 +15317,12 @@ async function rebuildIndexFromSnapshots(deps) {
 			warn?.(`anic-wiki: 快照重建失败 ${docId}：${err instanceof Error ? err.message : String(err)}`);
 		}
 	}
-	const presentDocIds = /* @__PURE__ */ new Set();
-	for (const file of entries) {
-		if (!file.endsWith(".json")) continue;
-		const docId = file.slice(0, -5);
-		if (/^[a-f0-9]{16}$/.test(docId)) presentDocIds.add(docId);
-	}
+	const presentDocIds = new Set(rawFiles.map((entry) => entry.docId));
 	const orphans = [...existing.keys()].filter((docId) => !presentDocIds.has(docId));
+	if (!reconcilable) {
+		if (orphans.length > 0) warn?.("anic-wiki: 旧版 raw 目录不可读，跳过孤儿对账");
+		return stats;
+	}
 	for (const docId of orphans.sort()) {
 		if (typeof index.deleteDocument !== "function") {
 			warn?.(`anic-wiki: 当前索引不支持删除文档，跳过孤儿对账 ${docId}`);
@@ -15627,7 +15693,7 @@ const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
 const ENTRY_PATH_RE = /^docs\/[a-z0-9][a-z0-9._/-]{0,120}\.md$/;
 const CATEGORY_RE = /^[a-z][a-z0-9-]{1,24}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/;
-const SHA256_RE = /^[a-f0-9]{64}$/;
+const SHA256_RE$1 = /^[a-f0-9]{64}$/;
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 function isObj(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -15651,7 +15717,7 @@ function parseEntry(raw) {
 	const siteDomain = clean(raw.siteDomain, 253);
 	const capturedAt = clean(raw.capturedAt, 40);
 	const kbId = normalizeKnowledgeBaseId(clean(raw.kbId, 64) ?? "general");
-	if (!entryPath || !safeEntryPath(entryPath) || !title || !category || !CATEGORY_RE.test(category) || !sourceUrl || !/^https:\/\//i.test(sourceUrl) || !siteDomain || !capturedAt || !DATE_RE.test(capturedAt) || !kbId || typeof raw.sha256 !== "string" || !SHA256_RE.test(raw.sha256) || typeof raw.bytes !== "number" || !Number.isInteger(raw.bytes) || raw.bytes <= 0 || raw.bytes > 1048576) return;
+	if (!entryPath || !safeEntryPath(entryPath) || !title || !category || !CATEGORY_RE.test(category) || !sourceUrl || !/^https:\/\//i.test(sourceUrl) || !siteDomain || !capturedAt || !DATE_RE.test(capturedAt) || !kbId || typeof raw.sha256 !== "string" || !SHA256_RE$1.test(raw.sha256) || typeof raw.bytes !== "number" || !Number.isInteger(raw.bytes) || raw.bytes <= 0 || raw.bytes > 1048576) return;
 	return {
 		path: entryPath,
 		title,
@@ -15923,6 +15989,7 @@ async function resolvePackDir(ref, deps) {
 }
 async function loadPackFromDir(dir, guard, expectedId) {
 	const manifestPath = path.join(dir, "pack.json");
+	const realDir = await promises.realpath(dir);
 	const manifestText = await guard.readTextIfExists(manifestPath, { maxBytes: 524288 });
 	if (manifestText === void 0) throw packError("missing_manifest", "知识包缺少 pack.json");
 	let manifestRaw;
@@ -15939,6 +16006,7 @@ async function loadPackFromDir(dir, guard, expectedId) {
 		const entryPath = path.resolve(dir, entry.path);
 		if (!guard.isInside(entryPath, dir)) throw packError("entry_outside");
 		const resolved = await guard.resolveReadable(entryPath, { maxBytes: PACK_ENTRY_MAX_BYTES });
+		if (!guard.isInside(resolved.realPath, realDir)) throw packError("entry_outside");
 		const verified = verifyPackEntryText(entry, normalizeTarGzText(await promises.readFile(resolved.realPath, "utf8")));
 		if (!verified.ok) throw packError(verified.reason, `知识包条目校验失败：${entry.path}`);
 		entries.push({
@@ -16119,17 +16187,17 @@ function packAdminFiles(packsLockFile) {
 		auditFile: path.join(dir, "packs.audit.json")
 	};
 }
-function isRecord(v) {
+function isRecord$1(v) {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 function parseState(text) {
 	if (!text) return {};
 	try {
 		const raw = JSON.parse(text);
-		if (!isRecord(raw) || raw.schemaVersion !== 1 || !isRecord(raw.overrides)) return {};
+		if (!isRecord$1(raw) || raw.schemaVersion !== 1 || !isRecord$1(raw.overrides)) return {};
 		const out = {};
 		for (const [id, value] of Object.entries(raw.overrides)) {
-			if (!PACK_ID_RE$1.test(id) || !isRecord(value)) continue;
+			if (!PACK_ID_RE$1.test(id) || !isRecord$1(value)) continue;
 			if (typeof value.enabled !== "boolean" || typeof value.baseEnabled !== "boolean") continue;
 			const updatedAt = typeof value.updatedAt === "string" ? value.updatedAt : "";
 			if (!updatedAt) continue;
@@ -16203,7 +16271,7 @@ function parseAudit(text) {
 		if (!Array.isArray(raw)) return [];
 		const out = [];
 		for (const item of raw.slice(-100)) {
-			if (!isRecord(item)) continue;
+			if (!isRecord$1(item)) continue;
 			const { ts, action, packId, ok, detail } = item;
 			if (typeof ts !== "string" || typeof packId !== "string" || typeof ok !== "boolean") continue;
 			if (action !== "enable" && action !== "disable" && action !== "reimport") continue;
@@ -16250,9 +16318,9 @@ async function readPackLockVersions(guard, lockFile) {
 		const text = await guard.readTextIfExists(lockFile, { maxBytes: 65536 });
 		if (!text) return out;
 		const raw = JSON.parse(text);
-		const packs = isRecord(raw) && Array.isArray(raw.packs) ? raw.packs : [];
+		const packs = isRecord$1(raw) && Array.isArray(raw.packs) ? raw.packs : [];
 		for (const item of packs) {
-			if (!isRecord(item)) continue;
+			if (!isRecord$1(item)) continue;
 			if (typeof item.id === "string" && typeof item.version === "string") out.set(item.id, item.version);
 		}
 	} catch {}
@@ -17166,6 +17234,10 @@ const STORAGE_SCHEMA = objectSchema({
 		description: "migrate 预览返回的确认 token，确认时必须原样携带"
 	}
 }, ["action"]);
+const PROPOSAL_SCHEMA = objectSchema({ proposalId: {
+	type: "string",
+	description: "待审提案 ID；省略时列出当前待审提案（最多 20 条）"
+} });
 // src/tools/types.ts
 const OUTPUT_SCHEMA = {
 	type: "object",
@@ -17686,7 +17758,7 @@ const MEMORY_SAVE_SCHEMA = objectSchema({
 		description: "目标知识库 ID（缺省使用 defaultWrite；旧编年史仅在同库时续写）"
 	}
 }, ["content"]);
-const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function createMemorySaveTool(rt) {
 	return makeTool("awiki_memory_save", "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（按知识库隔离，general 保持 daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。", MEMORY_SAVE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = asObject(raw);
@@ -17736,7 +17808,7 @@ function createMemorySaveTool(rt) {
 		} else {
 			const pageId = optStr(args, "pageId", 64);
 			if (!pageId) throw new DomainError("AW_BAD_REQUEST", "target=page 时必须提供 pageId", "提供已存在的 pageId 或改用 target=chronicle");
-			if (!PAGE_ID_RE$1.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageId}`, "使用 kebab-case 页面 ID");
+			if (!PAGE_ID_RE$2.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageId}`, "使用 kebab-case 页面 ID");
 			targetPageId = pageId;
 			existingRecord = await rt.wiki.getPage(pageId);
 			if (!existingRecord) throw new DomainError("AW_BAD_REQUEST", `页面不存在：${pageId}`, "先用 awiki_compile 创建页面，或改用 target=chronicle");
@@ -17932,7 +18004,7 @@ function toPublished(item, status, sha256) {
 * 失败模式：非法输入/校验失败 AW_BAD_REQUEST；文档或片段缺失 AW_NOT_FOUND；审批拒绝/待审 NOT_APPROVED。
 * 质量属性：FR-12、FR-15、UP-02、REL-06。
 */
-const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const COMPILE_SCHEMA = objectSchema({
 	docId: {
 		type: "string",
@@ -18095,7 +18167,7 @@ function createCompileTool(rt) {
 		const aliases = optStringList(args, "aliases", 20, 80);
 		const tags = optStringList(args, "tags", 20, 80);
 		const relatedPageIds = optStringList(args, "relatedPageIds", 5, 64);
-		if (relatedPageIds?.some((id) => !PAGE_ID_RE.test(id))) throw new DomainError("AW_BAD_REQUEST", "relatedPageIds 含非法页面 ID", "使用 kebab-case 页面 ID（≤64 字符）");
+		if (relatedPageIds?.some((id) => !PAGE_ID_RE$1.test(id))) throw new DomainError("AW_BAD_REQUEST", "relatedPageIds 含非法页面 ID", "使用 kebab-case 页面 ID（≤64 字符）");
 		const useLlm = optBool(args, "useLlm", false);
 		const kb = optToolKb(rt.config, optStr(args, "kb", 40)) ?? (workspaceBaseline ? "project" : void 0);
 		const appliesToCheck = args.appliesTo !== void 0 ? validateAppliesTo(args.appliesTo) : void 0;
@@ -18103,7 +18175,7 @@ function createCompileTool(rt) {
 		const validFrom = optStr(args, "validFrom", 40);
 		const validUntil = optStr(args, "validUntil", 40);
 		const supersededBy = optStr(args, "supersededBy", 64);
-		if (supersededBy !== void 0 && !PAGE_ID_RE.test(supersededBy)) throw new DomainError("AW_BAD_REQUEST", "supersededBy 非合法页面 ID", "使用同库页面的 kebab-case ID（≤64 字符）");
+		if (supersededBy !== void 0 && !PAGE_ID_RE$1.test(supersededBy)) throw new DomainError("AW_BAD_REQUEST", "supersededBy 非合法页面 ID", "使用同库页面的 kebab-case ID（≤64 字符）");
 		let degraded = false;
 		if (useLlm && !rt.config.compilation.llm.enabled) degraded = true;
 		const common = {
@@ -18499,6 +18571,206 @@ function createStorageTool(rt) {
 		return okEnvelope(sync.status === "disabled" ? "远端同步未启用（仅本地存储）。" : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。`, sync, sync.status === "conflict" || sync.status === "degraded" || sync.status === "blocked");
 	}));
 }
+// src/tools/proposal.ts
+/**
+* awiki_proposal：待审提案列表与重放审批入口（FR-66）。
+* 职责：省略 proposalId 列出最多 20 条待审提案；提供 proposalId 时校验记录后经宿主审批通道重放提交。
+* 边界：从不绕过宿主审批或乐观锁；不信任磁盘 JSON；不改写提案内容；不直写 Vault。
+* 失败模式：非法 ID AW_BAD_REQUEST；记录缺失 AW_NOT_FOUND；损坏 AW_STORE_CORRUPT；
+*   拒绝/过期/审批不可用 NOT_APPROVED；提交冲突 AW_WRITE_CONFLICT（保持 pending）。
+* 质量属性：FR-66、SEC-04、SEC-06、REL-03、COMPAT-04。
+*/
+const LIST_LIMIT = 20;
+const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const KB_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+const SHA256_RE = /^[a-f0-9]{64}$/;
+const KINDS = /* @__PURE__ */ new Set([
+	"chronicle",
+	"page",
+	"repair"
+]);
+const ORIGINS = /* @__PURE__ */ new Set([
+	"capture",
+	"memory_save",
+	"compile",
+	"lint",
+	"session_review"
+]);
+const STATUSES = /* @__PURE__ */ new Set([
+	"pending",
+	"committed",
+	"denied",
+	"expired"
+]);
+const OPERATIONS = /* @__PURE__ */ new Set([
+	"create",
+	"update",
+	"append"
+]);
+function isRecord(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function isBoundedString(value, min, max) {
+	return typeof value === "string" && value.length >= min && value.length <= max;
+}
+function isStringArray(value, maxItems = 200, maxLen = 1024) {
+	return Array.isArray(value) && value.length <= maxItems && value.every((item) => typeof item === "string" && item.length <= maxLen);
+}
+function corrupt() {
+	return new DomainError("AW_STORE_CORRUPT", "提案记录不完整或格式非法，已拒绝重放", "删除损坏提案文件或重新生成提案后再审批");
+}
+function optionalKbId(obj) {
+	if (obj.kbId === void 0) return void 0;
+	if (typeof obj.kbId !== "string" || !KB_ID_RE.test(obj.kbId)) throw corrupt();
+	return obj.kbId;
+}
+function optionalStringField(obj, key, max) {
+	const value = obj[key];
+	if (value === void 0) return void 0;
+	if (typeof value !== "string" || value.length > max) throw corrupt();
+	return value;
+}
+function kbIdOf(rec) {
+	return rec.kbId ?? rec.patch.kbId ?? "general";
+}
+/** 校验磁盘 ProposalRecord 的字段与类型，并投影为仅含白名单字段的干净记录。 */
+function parseStoredRecord(raw, proposalId) {
+	if (!isRecord(raw) || raw.proposalId !== proposalId) throw corrupt();
+	if (typeof raw.status !== "string" || !STATUSES.has(raw.status)) throw corrupt();
+	if (typeof raw.kind !== "string" || !KINDS.has(raw.kind)) throw corrupt();
+	if (typeof raw.origin !== "string" || !ORIGINS.has(raw.origin)) throw corrupt();
+	if (typeof raw.targetPageId !== "string" || !PAGE_ID_RE.test(raw.targetPageId)) throw corrupt();
+	if (raw.baseSha256 !== null && (typeof raw.baseSha256 !== "string" || !SHA256_RE.test(raw.baseSha256))) throw corrupt();
+	if (!isStringArray(raw.sources)) throw corrupt();
+	if (!isBoundedString(raw.summary, 0, 8e3)) throw corrupt();
+	if (!isBoundedString(raw.originRef, 1, 512)) throw corrupt();
+	if (!isBoundedString(raw.createdAt, 1, 64)) throw corrupt();
+	if (!isBoundedString(raw.expiresAt, 0, 64)) throw corrupt();
+	const recordKbId = optionalKbId(raw);
+	if (!isRecord(raw.patch)) throw corrupt();
+	const p = raw.patch;
+	if (typeof p.operation !== "string" || !OPERATIONS.has(p.operation)) throw corrupt();
+	if (!isPageType(p.type)) throw corrupt();
+	if (!isBoundedString(p.title, 1, 500) || p.title.trim().length === 0) throw corrupt();
+	if (!isBoundedString(p.summary, 0, 8e3)) throw corrupt();
+	if (!isBoundedString(p.body, 0, 262144)) throw corrupt();
+	if (!isStringArray(p.aliases) || !isStringArray(p.tags) || !isStringArray(p.sources)) throw corrupt();
+	const patchKbId = optionalKbId(p);
+	const validFrom = optionalStringField(p, "validFrom", 64);
+	const validUntil = optionalStringField(p, "validUntil", 64);
+	const supersededBy = optionalStringField(p, "supersededBy", 64);
+	let appliesTo;
+	if (p.appliesTo !== void 0) {
+		const validated = validateAppliesTo(p.appliesTo);
+		if (!validated.ok) throw corrupt();
+		appliesTo = validated.value;
+	}
+	const patch = {
+		operation: p.operation,
+		title: p.title,
+		type: p.type,
+		aliases: [...p.aliases],
+		tags: [...p.tags],
+		summary: p.summary,
+		body: p.body,
+		sources: [...p.sources],
+		...patchKbId !== void 0 ? { kbId: patchKbId } : {},
+		...appliesTo !== void 0 ? { appliesTo } : {},
+		...validFrom !== void 0 ? { validFrom } : {},
+		...validUntil !== void 0 ? { validUntil } : {},
+		...supersededBy !== void 0 ? { supersededBy } : {}
+	};
+	return {
+		proposalId,
+		kind: raw.kind,
+		targetPageId: raw.targetPageId,
+		baseSha256: raw.baseSha256,
+		patch,
+		sources: [...raw.sources],
+		summary: raw.summary,
+		origin: raw.origin,
+		originRef: raw.originRef,
+		status: raw.status,
+		createdAt: raw.createdAt,
+		expiresAt: raw.expiresAt,
+		...recordKbId !== void 0 ? { kbId: recordKbId } : {}
+	};
+}
+function isExpired(record, nowMs) {
+	const expires = Date.parse(record.expiresAt);
+	return !Number.isFinite(expires) || expires <= nowMs;
+}
+function resultData(record, status, committed) {
+	return {
+		proposalId: record.proposalId,
+		pageId: record.targetPageId,
+		kbId: kbIdOf(record),
+		status,
+		committed
+	};
+}
+function pendingItem(record, nowMs) {
+	const patch = isRecord(record.patch) ? record.patch : {};
+	const title = typeof patch.title === "string" ? sanitizeInlineText(patch.title, 120) : "";
+	const operation = typeof patch.operation === "string" && OPERATIONS.has(patch.operation) ? patch.operation : "";
+	const kbId = typeof record.kbId === "string" && record.kbId ? record.kbId : typeof patch.kbId === "string" && patch.kbId ? patch.kbId : void 0;
+	return {
+		proposalId: record.proposalId,
+		targetPageId: typeof record.targetPageId === "string" ? record.targetPageId.slice(0, 64) : "",
+		...kbId ? { kbId: kbId.slice(0, 40) } : {},
+		title,
+		operation,
+		origin: typeof record.origin === "string" ? record.origin.slice(0, 32) : "",
+		createdAt: typeof record.createdAt === "string" ? record.createdAt.slice(0, 64) : "",
+		expiresAt: typeof record.expiresAt === "string" ? record.expiresAt.slice(0, 64) : "",
+		expired: isExpired(record, nowMs)
+	};
+}
+function createProposalTool(rt) {
+	return makeTool("awiki_proposal", "查看待审提案或重放指定提案：省略 proposalId 列出最多 20 条待审提案；提供 proposalId 时校验记录并经宿主审批通道提交，保留乐观锁与幂等，不绕过审批直接写入。", PROPOSAL_SCHEMA, (raw, exec) => guarded(async () => {
+		const proposalId = optStr(asObject(raw ?? {}), "proposalId", 80);
+		const nowMs = rt.now().getTime();
+		if (!proposalId) {
+			const pending = (await rt.proposals.listAll()).filter((p) => isRecord(p) && typeof p.proposalId === "string" && PROPOSAL_ID_RE.test(p.proposalId) && p.status === "pending");
+			const total = pending.length;
+			const items = pending.slice(0, LIST_LIMIT).map((p) => pendingItem(p, nowMs));
+			const truncated = total > LIST_LIMIT;
+			return okEnvelope(total === 0 ? "当前没有待审提案。" : `待审提案共 ${total} 条${truncated ? `（仅显示最近 ${LIST_LIMIT} 条）` : ""}：${items.map((item) => `${String(item.proposalId)} ${String(item.operation)} ${String(item.targetPageId)}「${String(item.title)}」`).join("；")}。`, {
+				items,
+				total,
+				truncated
+			});
+		}
+		if (!PROPOSAL_ID_RE.test(proposalId)) throw new DomainError("AW_BAD_REQUEST", `proposalId 非法：${proposalId}`, "省略 proposalId 列出待审提案后选择有效 ID");
+		const stored = await rt.proposals.get(proposalId);
+		if (stored === void 0) throw new DomainError("AW_NOT_FOUND", `提案不存在或已清理：${proposalId}`, "省略 proposalId 列出当前待审提案");
+		const rec = parseStoredRecord(stored, proposalId);
+		if (rec.status === "committed") return okEnvelope(`提案 ${rec.proposalId} 已提交到 ${rec.targetPageId}，无需重复审批。`, {
+			...resultData(rec, "committed", true),
+			deduplicated: true
+		});
+		if (rec.status === "denied") return failEnvelope("NOT_APPROVED", `提案 ${rec.proposalId} 已被审批拒绝，不能重放。`, "修改内容后重新生成提案", resultData(rec, "denied", false));
+		if (rec.status === "expired" || isExpired(rec, nowMs)) {
+			if (rec.status === "pending") try {
+				await rt.proposals.updateStatus(rec.proposalId, "expired");
+			} catch (err) {
+				rt.logger?.warn?.(`anic-wiki: 标记过期提案失败 ${rec.proposalId}：${err instanceof Error ? err.message : String(err)}`);
+			}
+			return failEnvelope("NOT_APPROVED", `提案 ${rec.proposalId} 已过期，不能重放。`, "重新生成提案后再审批", resultData(rec, "expired", false));
+		}
+		const published = await rt.publishProposal(rec, exec);
+		if (published.status === "committed") return okEnvelope(`已通过审批并提交提案 ${rec.proposalId}，写入 ${published.pageId}。`, {
+			proposalId: rec.proposalId,
+			pageId: published.pageId,
+			kbId: kbIdOf(rec),
+			status: "committed",
+			...published.sha256 ? { sha256: published.sha256 } : {},
+			committed: true
+		});
+		if (published.status === "denied") return failEnvelope("NOT_APPROVED", `提案 ${rec.proposalId} 被审批拒绝，未写入 ${rec.targetPageId}。`, "确认提案内容或修改后重新生成提案", resultData(rec, "denied", false));
+		return failEnvelope("NOT_APPROVED", `提案 ${rec.proposalId} 尚未获批，保持待审状态。`, "在宿主审批界面通过该提案，或在具备审批上下文的会话中重试 awiki_proposal", resultData(rec, "pending", false));
+	}));
+}
 // src/tools/index.ts
 const LEGACY_ALIASES = {
 	kb_search: "awiki_search",
@@ -18522,7 +18794,8 @@ function buildTools(rt) {
 		createCompileTool(rt),
 		createLintTool(rt),
 		createFeedbackTool(rt),
-		createStorageTool(rt)
+		createStorageTool(rt),
+		createProposalTool(rt)
 	];
 }
 /** 工具执行生命周期包装：draining 期间拒绝新调用并在入口/工具内转发合并后的取消信号。 */

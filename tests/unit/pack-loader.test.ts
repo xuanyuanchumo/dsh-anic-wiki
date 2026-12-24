@@ -112,4 +112,38 @@ describe("pack-loader git materialization boundary", () => {
     expect(summary.packs[0]).toMatchObject({ id: "test.pack", ok: true, unchanged: 1 });
     expect(guard.roots).toEqual(rootsBefore);
   });
+
+  it("rejects local-dir pack entries whose real path escapes the pack directory", async () => {
+    const dataRoot = await makeTemp("anic-pack-data-");
+    const packDir = path.join(dataRoot, "packs", "test");
+    await writePack(packDir, "test.pack");
+    const decoyPath = path.join(dataRoot, "secret.md");
+    const decoyText = "# Pack Doc\n\nBody\n";
+    await fs.writeFile(decoyPath, decoyText, "utf8");
+    const guard = new FileGuard([dataRoot]);
+    const original = guard.resolveReadable.bind(guard);
+    guard.resolveReadable = async (input, options) => {
+      if (String(input).endsWith(`${path.sep}docs${path.sep}a.md`)) {
+        return { realPath: await fs.realpath(decoyPath), size: Buffer.byteLength(decoyText) };
+      }
+      return original(input, options);
+    };
+    const summary = await importKnowledgePacks(
+      [{ id: "test.pack", source: "local-dir", ref: packDir, enabled: true }],
+      {
+        importer: importerStub(),
+        guard,
+        cwd: dataRoot,
+        packsLockFile: path.join(dataRoot, "packs.lock.json"),
+        now: () => new Date("2026-12-23T00:00:00.000Z"),
+      },
+    );
+    expect(summary.failed).toBe(1);
+    expect(summary.packs[0]).toMatchObject({
+      id: "test.pack",
+      ok: false,
+      failed: 1,
+      reason: "AW_PACK_INVALID",
+    });
+  });
 });

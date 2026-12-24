@@ -122,6 +122,7 @@ async function loadPackFromDir(
   expectedId: string,
 ): Promise<LoadedKnowledgePack> {
   const manifestPath = path.join(dir, "pack.json");
+  const realDir = await fs.realpath(dir);
   const manifestText = await guard.readTextIfExists(manifestPath, { maxBytes: 512 * 1024 });
   if (manifestText === undefined) throw packError("missing_manifest", "知识包缺少 pack.json");
   let manifestRaw: unknown;
@@ -138,6 +139,9 @@ async function loadPackFromDir(
     const entryPath = path.resolve(dir, entry.path);
     if (!guard.isInside(entryPath, dir)) throw packError("entry_outside");
     const resolved = await guard.resolveReadable(entryPath, { maxBytes: PACK_ENTRY_MAX_BYTES });
+    // 目录内中间段若是符号链接，realPath 可落到打包目录之外（哪怕仍在全局可读根内），
+    // 必须按真实路径重新限制在知识包目录内，避免知识包越界读取同根其他文件。
+    if (!guard.isInside(resolved.realPath, realDir)) throw packError("entry_outside");
     const text = await fs.readFile(resolved.realPath, "utf8");
     const verified = verifyPackEntryText(entry, normalizeTarGzText(text));
     if (!verified.ok) throw packError(verified.reason, `知识包条目校验失败：${entry.path}`);

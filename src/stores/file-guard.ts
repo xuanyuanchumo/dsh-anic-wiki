@@ -247,10 +247,18 @@ export class FileGuard {
       const st = await handle.stat();
       if (!st.isFile()) throw denied("不是普通文件");
       if (st.size > maxBytes) throw denied(`文件超过 ${maxBytes} 字节安全读取上限`);
-      const text = await handle.readFile({ encoding: "utf8" });
-      // 防御并发追加使打开时的大小检查失效
-      if (Buffer.byteLength(text, "utf8") > maxBytes) throw denied("文件超过安全读取上限");
-      return text;
+      // 分块读取并在累计超限时立即中止：防止 stat/read 之间并发增长导致整文件读入内存。
+      const chunks: Buffer[] = [];
+      const buf = Buffer.allocUnsafe(Math.min(64 * 1024, Math.max(1, maxBytes + 1)));
+      let total = 0;
+      while (true) {
+        const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        if (total > maxBytes) throw denied(`文件超过 ${maxBytes} 字节安全读取上限`);
+        chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+      }
+      return Buffer.concat(chunks, total).toString("utf8");
     } finally {
       await handle.close().catch(() => undefined);
     }
@@ -280,8 +288,10 @@ export class FileGuard {
       .toString(36)
       .slice(2, 8)}`;
     let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+    let tmpCreated = false;
     try {
       handle = await fs.open(tmp, "wx", 0o600);
+      tmpCreated = true;
       await handle.writeFile(content);
       await handle.sync();
       await handle.close();
@@ -302,7 +312,8 @@ export class FileGuard {
       }
     } catch (err) {
       if (handle) await handle.close().catch(() => undefined);
-      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      // 仅清理本实例通过 wx 独占创建成功的临时文件；open 因 EEXIST 失败时不得误删他人文件。
+      if (tmpCreated) await fs.rm(tmp, { force: true }).catch(() => undefined);
       throw err;
     }
   }

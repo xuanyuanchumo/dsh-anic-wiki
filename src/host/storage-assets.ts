@@ -54,6 +54,8 @@ function kindFor(rel: string): ManagedAssetKind | undefined {
   if (rel.startsWith("sources/") && rel.endsWith(".md")) return "snapshot";
   if (rel.startsWith("vault/sources/") && rel.endsWith(".md")) return "snapshot";
   if (rel.startsWith("raw/") && rel.endsWith(".json")) return "raw";
+  // v0.3 旧布局 raw 元数据位于 vault/raw/*.json，需纳入备份/迁移与类型统计。
+  if (rel.startsWith("vault/raw/") && rel.endsWith(".json")) return "raw";
   if (rel.startsWith("vault/") && rel.endsWith(".md")) return "page";
   return undefined;
 }

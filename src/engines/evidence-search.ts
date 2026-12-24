@@ -66,16 +66,20 @@ async function buildVectorFilter(
   for (const docId of new Set(hits.map((h) => h.docId))) {
     try {
       const doc = await sources.index.getDocument(docId);
+      // fail-closed：过滤条件开启时，无法证明归属的向量候选一律排除，
+      // 不回退到 general/file 猜测（否则元数据损坏会越过知识库/来源过滤）。
+      if (!doc) continue;
       meta.set(docId, {
-        kbId: doc ? documentKnowledgeBaseId(doc) : "general",
-        sourceType: normalizeDocumentSourceType(doc?.sourceType),
+        kbId: documentKnowledgeBaseId(doc),
+        sourceType: normalizeDocumentSourceType(doc.sourceType),
       });
     } catch {
-      meta.set(docId, { kbId: "general", sourceType: "file" });
+      // 元数据读取失败视为不可证明归属：不写入 meta，由过滤函数排除。
     }
   }
   return (docId: string) => {
-    const m = meta.get(docId) ?? { kbId: "general", sourceType: "file" as const };
+    const m = meta.get(docId);
+    if (!m) return false;
     if (allowedKb && !allowedKb.has(m.kbId)) return false;
     if (allowedType && !allowedType.has(m.sourceType)) return false;
     return true;
@@ -169,7 +173,21 @@ export async function searchEvidenceHybrid(
   // 词项为空（纯标点/空白）时不调用向量 lane，避免用无意义查询拉回不相关向量命中。
   if (vectorRequested && lane && laneUsable && terms.length > 0) {
     try {
-      const raw = await lane.search(nq.normalized, hybridLimit);
+      const rawUnknown: unknown = await lane.search(nq.normalized, hybridLimit);
+      if (!Array.isArray(rawUnknown)) throw new Error("invalid vector lane response");
+      // 先做条目级结构校验，避免单个畸形命中把整条向量 lane 判成故障。
+      const raw = rawUnknown.filter(
+        (h): h is { docId: string; chunkId: number; score: number } =>
+          typeof h === "object" &&
+          h !== null &&
+          typeof (h as { docId?: unknown }).docId === "string" &&
+          (h as { docId: string }).docId.length > 0 &&
+          typeof (h as { chunkId?: unknown }).chunkId === "number" &&
+          Number.isInteger((h as { chunkId: number }).chunkId) &&
+          (h as { chunkId: number }).chunkId >= 0 &&
+          typeof (h as { score?: unknown }).score === "number" &&
+          Number.isFinite((h as { score: number }).score),
+      );
       const allowed = await buildVectorFilter(
         sources,
         {
@@ -179,14 +197,6 @@ export async function searchEvidenceHybrid(
         raw,
       );
       vectorHits = raw
-        .filter(
-          (h) =>
-            h &&
-            typeof h.docId === "string" &&
-            Number.isFinite(h.chunkId) &&
-            typeof h.score === "number" &&
-            Number.isFinite(h.score),
-        )
         .filter((h) => !options.docId || h.docId === options.docId)
         .filter((h) => allowed(h.docId))
         .slice(0, hybridLimit);

@@ -213,11 +213,29 @@ export class SqliteVectorCache implements VectorCachePort {
       .get();
     const bytes = Number(bytesRow?.b ?? 0);
     if (count <= this.maxEntries && bytes <= this.maxBytes) return;
-    let removeCount = Math.max(0, count - this.maxEntries);
-    if (bytes > this.maxBytes) removeCount = Math.max(removeCount, Math.ceil(count * 0.1), 1);
+    // 一次 trim 内同时满足条数与字节上限：按最旧优先累计，删除到覆盖两项超额
+    // （并保留 10% 摊销批量，避免每写一条都扫描/删除），修复变长向量下只删
+    // 固定条数导致字节上限仍被突破的问题。
+    const countTarget =
+      count > this.maxEntries ? Math.max(count - this.maxEntries, Math.ceil(count * 0.1)) : 0;
+    const bytesTarget =
+      bytes > this.maxBytes ? Math.max(bytes - this.maxBytes, Math.ceil(bytes * 0.1)) : 0;
     const rows = db
-      .prepare("SELECT rowid AS rid FROM vector_cache ORDER BY updated_at ASC, rowid ASC LIMIT ?")
-      .all(removeCount);
+      .prepare(
+        `WITH ordered AS (
+           SELECT rowid AS rid,
+                  LENGTH(vector) AS b,
+                  ROW_NUMBER() OVER (ORDER BY updated_at ASC, rowid ASC) AS rn,
+                  SUM(LENGTH(vector)) OVER (
+                    ORDER BY updated_at ASC, rowid ASC
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                  ) AS cum
+           FROM vector_cache
+         )
+         SELECT rid FROM ordered
+         WHERE rn <= ? OR (cum - b) < ?`,
+      )
+      .all(countTarget, bytesTarget);
     const del = db.prepare("DELETE FROM vector_cache WHERE rowid = ?");
     for (const row of rows) del.run(row.rid);
   }

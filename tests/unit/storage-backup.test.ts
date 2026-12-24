@@ -12,6 +12,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createStorageBackup } from "../../src/host/storage-backup";
+import { collectManagedAssets } from "../../src/host/storage-assets";
 import { FileGuard } from "../../src/stores/file-guard";
 import { prepareStorageDirs, resolvePaths, storageGuardRoots } from "../../src/host/storage-paths";
 import { DEFAULT_STORAGE_CONFIG } from "../../src/shared/storage-config";
@@ -65,6 +66,19 @@ describe("createStorageBackup", () => {
       const bytes = await fs.readFile(file);
       expect(bytes.byteLength).toBe(result.bytes);
     }
+  });
+
+  it("classifies legacy vault/raw metadata and vault/sources snapshots as managed assets", async () => {
+    const { paths, guard } = await makeEnv();
+    const docId = "a".repeat(16);
+    await guard.atomicWrite(path.join(paths.vaultDir, "raw", `${docId}.json`), "{}\n");
+    await guard.atomicWrite(path.join(paths.vaultDir, "sources", `${docId}.md`), "legacy\n");
+    const set = await collectManagedAssets({ paths, guard });
+    const rels = set.assets.map((a) => `${a.kind}:${a.rel}`);
+    expect(rels).toContain(`raw:vault/raw/${docId}.json`);
+    expect(rels).toContain(`snapshot:vault/sources/${docId}.md`);
+    expect(set.counts.raw).toBeGreaterThanOrEqual(1);
+    expect(set.counts.snapshots).toBeGreaterThanOrEqual(1);
   });
 
   it("keeps earlier archives intact when a later backup runs", async () => {

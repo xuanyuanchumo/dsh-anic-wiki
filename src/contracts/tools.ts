@@ -19,6 +19,7 @@ export const TOOL_NAMES = [
   "awiki_lint",
   "awiki_feedback",
   "awiki_storage",
+  "awiki_proposal",
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -98,3 +99,10 @@ export const STORAGE_SCHEMA = objectSchema(
   },
   ["action"],
 );
+
+export const PROPOSAL_SCHEMA = objectSchema({
+  proposalId: {
+    type: "string",
+    description: "待审提案 ID；省略时列出当前待审提案（最多 20 条）",
+  },
+});

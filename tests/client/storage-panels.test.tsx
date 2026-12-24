@@ -18,7 +18,7 @@ const status: StatusDto = {
   evidence: { backend: "sqlite-fts5", documents: 8, chunks: 16 },
   compilation: { vault: "fs", pages: 0, proposalsPending: 0 },
   observability: { enabled: true, retentionDays: 30 },
-  tools: { registered: 11, failed: 0 },
+  tools: { registered: 12, failed: 0 },
   lastRecall: null,
   degraded: [],
   ui: { enabled: true, reason: "" },

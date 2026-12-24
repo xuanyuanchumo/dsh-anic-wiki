@@ -164,7 +164,7 @@ describe("runtime integration", () => {
     const { runtime } = handle;
 
     // 注册齐全
-    expect(state.tools.size).toBe(11);
+    expect(state.tools.size).toBe(12);
     expect([...state.tools.keys()]).toEqual(
       expect.arrayContaining([
         "awiki_search",
@@ -177,6 +177,8 @@ describe("runtime integration", () => {
         "awiki_compile",
         "awiki_lint",
         "awiki_feedback",
+        "awiki_storage",
+        "awiki_proposal",
       ]),
     );
     expect([...state.commands.keys()]).toEqual(
@@ -248,8 +250,8 @@ describe("runtime integration", () => {
     expect(statusData.evidence.documents).toBe(1);
     expect(statusData.evidence.chunks).toBeGreaterThanOrEqual(1);
     expect(statusData.ui.enabled).toBe(true);
-    expect(statusData.tools).toEqual({ registered: 11, failed: 0 });
-    expect(state.tools.size).toBe(11);
+    expect(statusData.tools).toEqual({ registered: 12, failed: 0 });
+    expect(state.tools.size).toBe(12);
 
     // pre-step：注入一次、重复同 turn 不重复、返回新数组
     const preStep = state.handlers.get("agent/pre-step")!;
@@ -571,7 +573,7 @@ describe("runtime integration", () => {
       const { ctx, state } = makeFakeCtx();
       cleanup = await apply(ctx, { observability: { enabled: false }, ui: { enabled: false } });
       expect(typeof cleanup).toBe("function");
-      expect(state.tools.size).toBe(11);
+      expect(state.tools.size).toBe(12);
       expect(state.commands.size).toBeGreaterThan(0);
       await cleanup?.();
       cleanup = undefined;

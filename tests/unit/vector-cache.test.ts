@@ -62,6 +62,32 @@ describe("SqliteVectorCache", () => {
     expect((await cache.stats()).entries).toBe(2);
   });
 
+  it("converges byte capacity in one trim even with variable-sized vectors", async () => {
+    const file = await tempFile();
+    const cache = new SqliteVectorCache(file, { maxEntries: 100, maxBytes: 100 });
+    caches.push(cache);
+    await cache.open();
+    for (let i = 0; i < 17; i += 1) {
+      await cache.put(
+        "m",
+        `small-${i}`,
+        [i],
+        `2026-12-21T00:00:${String(i).padStart(2, "0")}.000Z`,
+      );
+    }
+    await cache.put(
+      "m",
+      "large",
+      Array.from({ length: 20 }, () => 1),
+      "2026-12-21T00:01:00.000Z",
+    );
+    const stats = await cache.stats();
+    expect(stats.bytes).toBeLessThanOrEqual(100);
+    expect(await cache.get("m", "large")).toEqual(Array.from({ length: 20 }, () => 1));
+    expect(await cache.get("m", "small-0")).toBeUndefined();
+    expect(await cache.get("m", "small-16")).not.toBeUndefined();
+  });
+
   it("backs up a corrupt file and rebuilds an empty cache", async () => {
     const file = await tempFile();
     await fs.mkdir(path.dirname(file), { recursive: true });

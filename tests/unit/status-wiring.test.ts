@@ -18,7 +18,7 @@ function baseDto(overrides: Partial<StatusDto> = {}): StatusDto {
     evidence: { backend: "sqlite-fts5", documents: 1, chunks: 2 },
     compilation: { vault: "fs", pages: 0, proposalsPending: 0 },
     observability: { enabled: true, retentionDays: 30 },
-    tools: { registered: 11, failed: 0 },
+    tools: { registered: 12, failed: 0 },
     lastRecall: null,
     degraded: [],
     ui: { enabled: true, reason: "" },

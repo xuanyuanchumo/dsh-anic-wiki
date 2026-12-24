@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
+### Added
+
+- 2026-12-24 后台待审提案检索与重放入口（FR-66，分支 `feature/ANIC-69-contract-single-source`）：
+  - 新增第 12 个工具 `awiki_proposal`（`src/tools/proposal.ts`）。省略 `proposalId` 时列出最多 20 条 `status="pending"` 提案（标题经 `sanitizeInlineText` 截断，不修改数据）；提供 `proposalId` 时先做 `PROPOSAL_ID_RE` 与存储记录字段白名单/身份校验，损坏记录报 `AW_STORE_CORRUPT`，已提交返回 `deduplicated:true`，拒绝/过期/无 `exec.agent` 的审批请求保持或标记 `expired` 并返回 `NOT_APPROVED`，正常经 `publishProposal` 走审批与乐观锁提交（冲突 `AW_WRITE_CONFLICT` 且保持 pending，不绕过审批）。
+  - 同步 `TOOL_NAMES`/`PROPOSAL_SCHEMA`、`src/tools/index.ts`、`dsh-plugin.json`、`scripts/validate-manifest.mjs`（12 工具）、`scripts/smoke.mjs`、`skills/anic-wiki.md`（正文 235 token ≤250）与 10 余处工具计数夹具测试；新增 `tests/integration/proposal-replay.test.ts` 覆盖批准/拒绝/过期/幂等/损坏/冲突全链路。
+
+### Security
+
+- 2026-12-24 第四轮全面审计安全与健壮性修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **向量过滤 fail-open 与畸形命中拖垮 lane**：`src/engines/evidence-search.ts#buildVectorFilter` 在文档元数据读取缺失/异常时不再回退 `general/file`，改为排除（fail-closed）；`searchEvidenceHybrid` 逐项校验 `docId` 非空字符串、`chunkId` 非负整数、`score` 有限数，畸形项仅忽略，仅向量 lane 返回非数组才降级。
+  - **向量缓存字节上限单次不收敛**：`src/adapters/vector-cache-sqlite.ts#trim` 改为 SQL 窗口函数一次删除最旧行，同时满足 `maxEntries` 与 `maxBytes`（此前按条数删完可能仍超字节上限，或反复触发删除）；保留 10% 批量摊销。
+  - **FileGuard 读取上限与临时文件误删**：`src/stores/file-guard.ts#readTextIfExists` 改为 64 KiB 分块累计读取，超 `maxBytes` 立即抛 `AW_PATH_DENIED`，避免先整文件读入内存；`atomicWrite` 新增 `tmpCreated` 标记，仅在 `open(tmp,"wx")` 成功后清理临时文件，避免清理路径误删已有文件。
+  - **知识包目录内真实路径越界**：`src/host/pack-loader.ts#loadPackFromDir` 在 `guard.resolveReadable` 后校验 `resolved.realPath` 仍在包目录真实路径内，防止包内中间段符号链接借全局可读根读取同根其他文件；越界判 `AW_PACK_INVALID`，新增 `pack-loader.test.ts` 回归。
+
+### Fixed
+
+- 2026-12-24 图扩散数学模型错误与 v0.3 旧布局兼容（分支 `feature/ANIC-69-contract-single-source`）：
+  - **图扩散衰减指数错误（P0）**：`src/core/graph.ts#graphDiffusion` 原累计 `factor *= alpha`，两跳实际传播为 `α³`，与数学模型 §6.2 的 `α^d` 不符。现每跳改为 `share = layer.get(src) * alpha / targets.length`，两跳精确值回归为 `{a:0.529412,b:0.333333,c:0.111111}`。
+  - **v0.3 旧布局 `vault/raw` + `vault/sources` 兼容**：`src/host/snapshot-store.ts` 合并扫描 `paths.rawDir` 与 `vault/raw`（同 docId 主布局优先），两处 16 位 hex 文件名均纳入 `presentDocIds` 保护免于孤儿删除；旧 raw 缺快照时给专用 stale 警告，legacy 目录列表异常时 `reconcilable=false` 并告警跳过孤儿对账；`src/host/storage-assets.ts#kindFor` 把 `vault/raw/*.json` 归为 raw，备份受管资产分类完整。
+  - **文档契约口径修正**：宿主集成契约将审批 `cancelled`/`canceled` 统一映射为 `denied`（用户主动取消不再被误报为服务不可用）；schema 预算口径由“总 schema ≤1600 token”修正为“单工具 schema ≤1600 token”（最大 827，`awiki_proposal` 107）；新增 FR-66 与追溯矩阵、数据与存储设计 §20、数学模型 §6.2 实现注记、宿主契约 §21/§22。
+  - 全量门禁 `verify` **18/18 全绿**，测试 **112 文件 565 项通过 + 2 跳过**，覆盖率 93.32/82.77/97.50/96.04；构建产物沙箱探针 15/15、隔离真实 DSH **0.3.0-rc.5** 探针 15/15，详见宿主冒烟记录 §2.37。
+
 ### Security
 
 - 2026-12-24 第三轮全方面审计修复（分支 `feature/ANIC-69-contract-single-source`）：
