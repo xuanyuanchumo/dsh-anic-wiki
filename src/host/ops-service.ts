@@ -20,6 +20,7 @@ import { UiOpError } from "./ops-errors";
 import { cleanKnowledgeText } from "../core/knowledge-clean";
 import { sanitizeInlineText, sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import { normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
+import { isProposalExpired, parseProposalRecord } from "../shared/proposal-record";
 import {
   PROPOSAL_ID_RE,
   validateCompilePreviewRequest,
@@ -104,8 +105,7 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
     const nowMs = deps.now().getTime();
     const expiresMs = Date.parse(rec.expiresAt);
     const pending = rec.status === "pending";
-    const expired =
-      rec.status === "expired" || (pending && Number.isFinite(expiresMs) && expiresMs <= nowMs);
+    const expired = rec.status === "expired" || (pending && isProposalExpired(rec, nowMs));
     const daysRemaining =
       pending && Number.isFinite(expiresMs)
         ? Math.max(0, Math.ceil((expiresMs - nowMs) / 86_400_000))
@@ -121,7 +121,7 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
       targetPageExists = false;
     }
     const patch = rec.patch;
-    const kbId = rec.kbId ?? patch.kbId;
+    const kbId = patch.kbId ?? rec.kbId;
     return {
       proposalId: rec.proposalId,
       kind: rec.kind,
@@ -241,11 +241,20 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
       if (!PROPOSAL_ID_RE.test(id)) {
         throw new UiOpError("invalid_proposal_id", "提案 ID 非法", "从提案列表选择条目后重试", 400);
       }
-      const rec = await deps.proposals.get(id);
-      if (!rec) {
+      const stored = await deps.proposals.get(id);
+      if (!stored) {
         throw new UiOpError("proposal_not_found", "提案不存在或已过期清理", "刷新提案列表", 404);
       }
-      return projectProposal(rec);
+      const parsed = parseProposalRecord(stored, id);
+      if (!parsed.ok) {
+        throw new UiOpError(
+          "proposal_corrupt",
+          `提案记录损坏，无法展示（${parsed.detail}）`,
+          "删除损坏提案文件或重新生成提案",
+          400,
+        );
+      }
+      return projectProposal(parsed.record);
     },
     packs: () => deps.storage.packsSnapshot(),
     async managePack(body: unknown): Promise<PacksDto> {

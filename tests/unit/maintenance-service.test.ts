@@ -216,6 +216,33 @@ describe("maintenance service run", () => {
     expect(warn).toHaveBeenCalled();
   });
 
+  it("marks rebuild degraded on stale/failed snapshots and maps schema-too-new errors", async () => {
+    const partial = await makeStorage({
+      rebuild: vi.fn(async () => ({
+        scanned: 2,
+        restored: 1,
+        unchanged: 0,
+        stale: 1,
+        failed: 0,
+        removed: 0,
+      })),
+    });
+    const degraded = await partial.svc.run("rebuild");
+    expect(degraded.ok).toBe(false);
+    expect(degraded.code).toBe("AW_DEGRADED");
+    expect(degraded.detail).toContain("失效 1");
+
+    const tooNew = await makeStorage({
+      rebuild: vi.fn(async () => {
+        throw new DomainError("AW_STORAGE_SCHEMA_TOO_NEW", "schema", "upgrade");
+      }),
+    });
+    const blocked = await tooNew.svc.run("rebuild");
+    expect(blocked.ok).toBe(false);
+    expect(blocked.code).toBe("AW_STORAGE_SCHEMA_TOO_NEW");
+    expect(blocked.detail).toContain("只读降级");
+  });
+
   it("serializes concurrent maintenance runs in call order", async () => {
     const order: string[] = [];
     let finishRebuild = (): void => undefined;

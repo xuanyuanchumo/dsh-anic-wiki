@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 2026-12-24 第五轮全面审计与闭环迭代（FR-67，分支 `feature/ANIC-69-contract-single-source`）：
+  - **提案 TTL 单一口径**：新增 `src/shared/proposal-ttl.ts`（`normalizeProposalTtlDays` 缺省/非法回退 `PROPOSAL_TTL_DAYS=7`、夹取 1..365；`proposalExpiresAt` 统一计算过期时间）；`CompilerEngine`、`CaptureQueue` 增加 `proposalTtlDays?: () => number` 并由 `runtime.ts` 注入 `governance.proposalRetentionDays`，`awiki_memory_save`、`awiki_lint`、`session-review-service` 同步改用同一 helper，消除各路径硬编码 7 天导致的过期时间漂移。
+  - **共享提案记录校验**：新增 `src/shared/proposal-record.ts`（`parseProposalRecord` 对枚举/长度/`MAX_PAGE_BYTES`/`appliesTo`/`proposalId` 匹配/`kbId` 冲突做白名单投影校验；`proposalKbId` 以 `patch.kbId ?? record.kbId ?? "general"` 为准；`isProposalExpired` 对非法时间或 `<= now` 判过期）；`awiki_proposal`、`ops-service#proposalDetail`、`projectProposal` 复用同一解析器与过期口径。
+  - **v0.3 旧布局原始指针与状态投影**：`snapshot-store.ts` 导出 `RawPointerFile` 与 `listRawPointerFiles`，合并扫描主 raw 与 `vault/raw`（主布局优先，主目录不可读时告警继续旧布局并置 `reconcilable=false`）；抽出 `src/host/storage-runtime-status.ts#buildStorageStatusSnapshot` 与 `storage-runtime-support.ts#applySyncOutcome`，保持 `storage-runtime.ts` 职责与行数边界清晰。
+
+### Security
+
+- 2026-12-24 第五轮安全与健壮性加固（分支 `feature/ANIC-69-contract-single-source`）：
+  - **git schema 过新只读降级而非回退本地**：`storage-runtime` 在 `GitRepository.init()` 抛 `AW_STORAGE_SCHEMA_TOO_NEW` 或 `repo.isReadOnly` 时保持 `mode="git"`、`git.readOnly=true`，通过 `FileGuard.denyWritesUnder(knowledgeRoot, () => DomainError("AW_STORAGE_SCHEMA_TOO_NEW", ...))` 拒绝知识根全部写入/删除（派生层 `home/derived` 仍可写）；启动跳过知识包导入/同步；`importPacks`/`managePack`/`commit`/`onProposalCommitted` 在只读期间拒绝或跳过，状态文本与旧 Host UI 优先显示「git 只读降级」。
+  - **ProposalStore 限读与身份一致性**：导出 `PROPOSAL_READ_MAX_BYTES=512*1024` 与文件名 ID 正则；`fileOf` 校验 ID；列表/读取跳过非法文件名、超限、读取失败、非对象及 `proposalId !== fileId` 的记录；维护清理对非法 `expiresAt` 按过期处理；损坏记录不再拖垮整个提案面板或工具列表。
+  - **损坏提案工作台错误映射**：`ops-service#proposalDetail` 对损坏或 `kbId` 冲突记录抛 `UiOpError("proposal_corrupt", ..., 400)`；`src/host/web-errors.ts` 显式登记 `proposal_corrupt: 400`（避免宿主路由把未知 detail 归一成 `bad_request`）；`src/client/api-errors.ts` 将 `proposal_corrupt` 映射 `AW_STORE_CORRUPT`；`awiki_proposal` 列表仅展示校验通过的 pending 并跳过/告警损坏项。
+  - **导入降级与检索边界**：`import-hook.ts#writeRawPointer` 失败捕获后记 `degraded.push("snapshot")` 与 warn，保留不阻断导入语义；`sqlite-search-paths.ts#normalizedTopK` 对非有限/非正 `topK` 返回 `[]`，FTS cap 100、LIKE cap 50，防止异常参数穿透到 SQL 限流层。
+  - **停用知识包重建不复活**：`StoragePackManager#isPackEnabled` 读取覆盖后启用状态；`rebuildIndexFromSnapshots` 按 `sourceMeta.packId` 或 `sourcePath="pack:<packId>:..."` 识别 `sourceType="pack"` 文档，跳过停用/未配置包文档并加入 `excludedDocIds` 供孤儿对账从索引移除；维护 `rebuild` 在 `failed>0 || stale>0` 时返回 `ok:false` 与 `code:"AW_DEGRADED"`，与审计和 UI 结果口径一致。
+
+### Fixed
+
+- 2026-12-24 第五轮业务闭环与文档漂移修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **v0.3 旧布局健康检查与损坏指针**：`storage-health.ts#probeSnapshots` 复用 `listRawPointerFiles`；raw 读取失败/JSON 解析失败/非对象/`docId` 与文件名不一致/快照元数据非法/哈希或字节不一致统一计 `stale` 并写入 `snapshotIssues`，受 `STORAGE_HEALTH_MAX_SCAN` 截断；`rebuildIndexFromSnapshots` 对 `docId` 不一致增加 warn。
+  - **停用知识包与维护重建**：解决停用知识包在快照重建/孤儿对账中被重新导入复活的问题；`maintenance-service` 与底层 `awiki_storage rebuild` 对失效/失败计数口径一致。
+  - **结构治理与文档漂移**：`storage-runtime.ts` 拆出状态投影/同步结果应用后通过 400 行门禁；修正总览/验收/架构/测试矩阵「七页签」为实际八页签、FR-25 测试计数、FR-46 向量缓存按 `updated_at` 淘汰口径；追溯矩阵新增 FR-67，`check-trace` 覆盖 FR-01..FR-67。
+  - **验证基线**：`vp check` 415 文件格式化通过、391 文件 0 告警/0 lint/0 类型错误；`verify` **18/18 全绿**；测试 **116 文件 585 项通过 + 2 跳过（118 文件 587 项）**；覆盖率 93.32/82.77/97.50/96.04；构建产物沙箱探针 **21/21**、隔离真实 DSH **0.3.0-rc.5** 探针 **15/15**，详见宿主冒烟记录 §2.38 与测试计划 §21.4。
+
+### Docs
+
+- 2026-12-24 第五轮文档集同步（`docs/01-需求`、`docs/02-总体设计`、`docs/03-详细设计`、`docs/05-测试`、`docs/01-研究/04-追溯矩阵与路线图.md`、`docs/README.md`）：补充 FR-67、数据与存储设计 §21、宿主契约 §23、核心算法 §10.13、数学模型 §13、测试计划 §21.4、宿主冒烟记录 §2.38；保留已发布版本 0.11.0 与未发布 0.12.0 迭代状态区分，不触碰版本号与发布资产。
+
+### Added
+
 - 2026-12-24 后台待审提案检索与重放入口（FR-66，分支 `feature/ANIC-69-contract-single-source`）：
   - 新增第 12 个工具 `awiki_proposal`（`src/tools/proposal.ts`）。省略 `proposalId` 时列出最多 20 条 `status="pending"` 提案（标题经 `sanitizeInlineText` 截断，不修改数据）；提供 `proposalId` 时先做 `PROPOSAL_ID_RE` 与存储记录字段白名单/身份校验，损坏记录报 `AW_STORE_CORRUPT`，已提交返回 `deduplicated:true`，拒绝/过期/无 `exec.agent` 的审批请求保持或标记 `expired` 并返回 `NOT_APPROVED`，正常经 `publishProposal` 走审批与乐观锁提交（冲突 `AW_WRITE_CONFLICT` 且保持 pending，不绕过审批）。
   - 同步 `TOOL_NAMES`/`PROPOSAL_SCHEMA`、`src/tools/index.ts`、`dsh-plugin.json`、`scripts/validate-manifest.mjs`（12 工具）、`scripts/smoke.mjs`、`skills/anic-wiki.md`（正文 235 token ≤250）与 10 余处工具计数夹具测试；新增 `tests/integration/proposal-replay.test.ts` 覆盖批准/拒绝/过期/幂等/损坏/冲突全链路。

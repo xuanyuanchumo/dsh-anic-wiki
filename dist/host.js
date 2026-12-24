@@ -1374,6 +1374,12 @@ function asDomainError(err) {
 * 失败模式：配额满抛 AW_QUOTA_EXCEEDED；损坏 JSON 跳过并计数。
 * 质量属性：UP-06、REL-02、SEC-02。
 */
+/** 单条提案 JSON 读取字节上限：正常提案远小于该值，防止损坏/恶意大文件拖垮列表与维护。 */
+const PROPOSAL_READ_MAX_BYTES = 524288;
+const PROPOSAL_FILE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,79}$/i;
+function isRecordObject(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 function positiveInt(raw, fallback, min = 1, max = 365) {
 	return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.floor(raw))) : fallback;
 }
@@ -1415,18 +1421,25 @@ var ProposalStore = class {
 		return this.options.now ? this.options.now() : Date.now();
 	}
 	fileOf(proposalId) {
-		if (!/^[a-z0-9][a-z0-9-_]{0,79}$/i.test(proposalId)) throw new DomainError("AW_PATH_DENIED", "非法提案 ID", "使用字母数字与连字符的 proposalId");
+		if (!PROPOSAL_FILE_ID_RE.test(proposalId)) throw new DomainError("AW_PATH_DENIED", "非法提案 ID", "使用字母数字与连字符的 proposalId");
 		return path.join(this.dir, `${proposalId}.json`);
 	}
 	async listAllUnlocked() {
 		const files = (await this.guard.listDir(this.dir)).filter((f) => f.endsWith(".json"));
 		const out = [];
 		for (const file of files) {
-			const text = await this.guard.readTextIfExists(path.join(this.dir, file));
+			const fileId = file.slice(0, -5);
+			if (!PROPOSAL_FILE_ID_RE.test(fileId)) continue;
+			let text;
+			try {
+				text = await this.guard.readTextIfExists(path.join(this.dir, file), { maxBytes: PROPOSAL_READ_MAX_BYTES });
+			} catch {
+				continue;
+			}
 			if (!text) continue;
 			try {
 				const parsed = JSON.parse(text);
-				if (parsed && typeof parsed.proposalId === "string") out.push(parsed);
+				if (isRecordObject(parsed) && parsed.proposalId === fileId) out.push(parsed);
 			} catch {}
 		}
 		return out.sort(byCreatedDesc);
@@ -1444,10 +1457,18 @@ var ProposalStore = class {
 		});
 	}
 	async get(proposalId) {
-		const text = await this.guard.readTextIfExists(this.fileOf(proposalId));
+		const file = this.fileOf(proposalId);
+		let text;
+		try {
+			text = await this.guard.readTextIfExists(file, { maxBytes: PROPOSAL_READ_MAX_BYTES });
+		} catch {
+			return;
+		}
 		if (text === void 0) return void 0;
 		try {
-			return JSON.parse(text);
+			const parsed = JSON.parse(text);
+			if (isRecordObject(parsed) && parsed.proposalId === proposalId) return parsed;
+			return;
 		} catch {
 			return;
 		}
@@ -1493,15 +1514,18 @@ var ProposalStore = class {
 		const all = await this.listAllUnlocked();
 		let expired = 0;
 		const current = [];
-		for (const p of all) if (p.status === "pending" && Date.parse(p.expiresAt) <= nowMs) {
-			const updated = {
-				...p,
-				status: "expired"
-			};
-			await this.guard.atomicWrite(this.fileOf(p.proposalId), `${JSON.stringify(updated, null, 2)}\n`);
-			current.push(updated);
-			expired += 1;
-		} else current.push(p);
+		for (const p of all) {
+			const expiresMs = Date.parse(p.expiresAt);
+			if (p.status === "pending" && (!Number.isFinite(expiresMs) || expiresMs <= nowMs)) {
+				const updated = {
+					...p,
+					status: "expired"
+				};
+				await this.guard.atomicWrite(this.fileOf(p.proposalId), `${JSON.stringify(updated, null, 2)}\n`);
+				current.push(updated);
+				expired += 1;
+			} else current.push(p);
+		}
 		const remove = /* @__PURE__ */ new Set();
 		const cutoff = nowMs - this.retentionDays() * 864e5;
 		for (const p of current) {
@@ -2083,12 +2107,19 @@ function bm25fScore(input) {
 // src/adapters/sqlite-search-paths.ts
 /** LIKE 回退的 top-K 上限（防止极端 topK 放大内存）。 */
 const LIKE_TOP_K_LIMIT = 50;
+/** 归一化 top-K：非有限/非正数一律 0（返回空），正数向下取整并封顶。 */
+function normalizedTopK(raw, cap) {
+	if (!Number.isFinite(raw)) return 0;
+	return Math.max(0, Math.min(Math.floor(raw), cap));
+}
 /** 命中排序：分数降序 → docId 升序 → ordinal 升序（与全量排序语义一致）。 */
 function compareHits(a, b) {
 	return b.rawScore - a.rawScore || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0) || a.ordinal - b.ordinal;
 }
 /** FTS5 MATCH 查询：BM25(heading 权重 3, content 权重 1)，固定候选上限 100。 */
 function searchFts(db, terms, query) {
+	const topK = normalizedTopK(query.topK, 100);
+	if (topK <= 0) return [];
 	const match = terms.map(escapeFts5Phrase).join(" OR ");
 	const clauses = ["chunks_fts MATCH ?"];
 	const params = [match];
@@ -2111,7 +2142,7 @@ function searchFts(db, terms, query) {
        JOIN chunks c ON c.id = chunks_fts.rowid
        JOIN documents d ON d.doc_id = c.doc_id
        WHERE ${clauses.join(" AND ")}
-       ORDER BY m DESC, c.id ASC LIMIT 100`).all(...params).slice(0, query.topK).map((r) => {
+       ORDER BY m DESC, c.id ASC LIMIT 100`).all(...params).slice(0, topK).map((r) => {
 		const raw = Math.max(0, num(r.m));
 		return {
 			docId: str(r.doc_id),
@@ -2131,6 +2162,8 @@ function searchFts(db, terms, query) {
 * 采用流式扫描 + 有界 top-K：内存只保留 K 条，同时保持与全量排序一致的顺序。
 */
 function searchLike(db, terms, query) {
+	const keep = normalizedTopK(query.topK, LIKE_TOP_K_LIMIT);
+	if (keep <= 0) return [];
 	const clauses = terms.map(() => "(c.heading_path LIKE ? ESCAPE '\\' OR c.content LIKE ? ESCAPE '\\')");
 	const filters = [];
 	const params = [];
@@ -2155,7 +2188,6 @@ function searchLike(db, terms, query) {
      FROM chunks c JOIN documents d ON d.doc_id = c.doc_id
      WHERE 1=1 ${filters.map((f) => `AND ${f}`).join(" ")} AND (${clauses.join(" OR ")})`);
 	const lowered = terms.map((t) => t.toLowerCase());
-	const keep = Math.max(1, Math.min(query.topK, LIKE_TOP_K_LIMIT));
 	const top = [];
 	const consider = (row) => {
 		const heading = str(row.heading_path);
@@ -6391,6 +6423,21 @@ var ImportService = class {
 		});
 	}
 };
+// src/shared/proposal-ttl.ts
+/**
+* 提案有效期统一口径（L0 纯函数）：与 governance.proposalRetentionDays 配置保持一致。
+* 职责：把配置值规范到 1–365 天并计算 expiresAt；缺省/非法值回退常量 PROPOSAL_TTL_DAYS。
+* 边界：零 Node/DOM 依赖；不读写时钟以外的状态；不抛异常。
+* 质量属性：FR-14、FR-22、MNT-01。
+*/
+function normalizeProposalTtlDays(raw) {
+	return typeof raw === "number" && Number.isFinite(raw) ? Math.max(1, Math.min(365, Math.floor(raw))) : 7;
+}
+/** 以 now 为基准计算提案过期时间（ISO 8601）；ttlDays 非法时回退默认 7 天。 */
+function proposalExpiresAt(now, ttlDays) {
+	const days = normalizeProposalTtlDays(ttlDays);
+	return new Date(now.getTime() + days * 864e5).toISOString();
+}
 // src/engines/capture-queue.ts
 function trimByCodePoints(text, maxCodePoints) {
 	const arr = Array.from(text);
@@ -6465,7 +6512,7 @@ function skipReason(input) {
 function originRefOf(sessionId, turn, seq) {
 	return sha256Hex(`${sessionId}:${turn}:${seq}`).slice(0, 16);
 }
-function buildDailyProposal(item, now, existingSha, targetPageId) {
+function buildDailyProposal(item, now, existingSha, targetPageId, ttlDays) {
 	const date = localDateKey(now);
 	const userLine = cleanSessionExperienceText(item.userText ?? "", {
 		maxChars: 800,
@@ -6507,7 +6554,7 @@ function buildDailyProposal(item, now, existingSha, targetPageId) {
 		originRef: item.key,
 		status: "pending",
 		createdAt: created,
-		expiresAt: new Date(now.getTime() + 6048e5).toISOString()
+		expiresAt: proposalExpiresAt(now, ttlDays)
 	};
 }
 var CaptureQueue = class {
@@ -6607,7 +6654,7 @@ var CaptureQueue = class {
 				qualifiedExists: Boolean(qualifiedPage),
 				legacy: legacyPage ?? null
 			});
-			const proposal = buildDailyProposal(item, now, (target.pageId === qualifiedId ? qualifiedPage : legacyPage)?.sha256 ?? null, target.pageId);
+			const proposal = buildDailyProposal(item, now, (target.pageId === qualifiedId ? qualifiedPage : legacyPage)?.sha256 ?? null, target.pageId, this.deps.proposalTtlDays?.());
 			await this.deps.proposals.save(proposal);
 			if (this.deps.onProposal) await this.deps.onProposal(proposal);
 			await this.deps.queue.complete(item.key);
@@ -7266,7 +7313,7 @@ var CompilerEngine = class {
 			originRef: sha256Hex(`${pageId}:${created}`).slice(0, 16),
 			status: "pending",
 			createdAt: created,
-			expiresAt: new Date(now.getTime() + 6048e5).toISOString()
+			expiresAt: proposalExpiresAt(now, this.deps.proposalTtlDays?.())
 		};
 		if (input.preview !== true) await this.deps.proposals.save(proposal);
 		return {
@@ -7438,6 +7485,8 @@ var FileGuard = class {
 	tmpCounter = 0;
 	staticRoots;
 	dynamicRoots = [];
+	/** 只读根：用于仓库协议过新等只读降级的受保护知识根，读允许、写/删拒绝。 */
+	writeDenials = [];
 	constructor(roots) {
 		this.roots = roots;
 		this.roots = roots.map((r) => path.resolve(r));
@@ -7477,6 +7526,24 @@ var FileGuard = class {
 	isInside(target, base) {
 		const rel = path.relative(base, target);
 		return rel === "" || !rel.startsWith("..") && !path.isAbsolute(rel);
+	}
+	/**
+	* 将根内所有写入/删除操作置为拒绝（用于只读降级，如仓库协议版本过新）。
+	* 读取不受影响；错误码与修复建议由调用方提供，保证返回稳定的 DomainError。
+	*/
+	denyWritesUnder(root, error) {
+		if (!path.isAbsolute(root)) return;
+		const abs = path.resolve(root);
+		if (!this.writeDenials.some((item) => item.root === abs)) this.writeDenials.push({
+			root: abs,
+			error
+		});
+	}
+	/** 写操作入口统一校验：命中只读根立即抛错，不进入 mkdir/open/rename/rm。 */
+	assertWritable(target) {
+		if (this.writeDenials.length === 0) return;
+		const abs = path.resolve(target);
+		for (const denial of this.writeDenials) if (this.isInside(abs, denial.root)) throw denial.error();
 	}
 	/** 解析真实路径并确认位于某个允许根下、不是符号链接、是普通文件且不超限。 */
 	async resolveReadable(input, options) {
@@ -7574,6 +7641,7 @@ var FileGuard = class {
 	}
 	async ensureDir(dir) {
 		const abs = path.resolve(dir);
+		this.assertWritable(abs);
 		if (await this.assertSafePath(abs, "dir", true) === "exists") return;
 		await promises.mkdir(abs, { recursive: true });
 		await this.assertSafePath(abs, "dir", false);
@@ -7614,6 +7682,7 @@ var FileGuard = class {
 	/** 原子写：临时文件（独占创建）+ fsync + rename；失败清理临时文件。 */
 	async atomicWrite(file, content, options = {}) {
 		const abs = path.resolve(file);
+		this.assertWritable(abs);
 		const bytes = typeof content === "string" ? Buffer.byteLength(content, "utf8") : content.byteLength;
 		if (options.maxBytes !== void 0 && bytes > options.maxBytes) throw new DomainError("AW_WRITE_TOO_LARGE", `写入超过 ${options.maxBytes} 字节上限`, "拆分页面或片段");
 		const dir = path.dirname(abs);
@@ -7661,12 +7730,14 @@ var FileGuard = class {
 	/** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
 	async remove(file) {
 		const abs = path.resolve(file);
+		this.assertWritable(abs);
 		if (await this.assertSafePath(abs, "file", true) === "missing") return;
 		await promises.rm(abs, { force: true });
 	}
 	/** 递归删除受管目录（仅观测目录等内部清理）；拒绝符号链接目录。 */
 	async removeDir(dir) {
 		const abs = path.resolve(dir);
+		this.assertWritable(abs);
 		if (await this.assertSafePath(abs, "dir", true) === "missing") return;
 		await promises.rm(abs, {
 			recursive: true,
@@ -8015,7 +8086,7 @@ function buildSnapshotText(input) {
 const MESSAGE_SESSION_CAP = 512;
 const ACTIVE_SESSION_CAP = 64;
 const MEMORY_SAVE_TOOLS = /* @__PURE__ */ new Set(["awiki_memory_save", "wiki_save"]);
-function isRecord$3(value) {
+function isRecord$4(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function numVal(value) {
@@ -8035,16 +8106,16 @@ function sessionIdOf(session) {
 	} catch {}
 	try {
 		const header = obj.header;
-		if (isRecord$3(header) && typeof header.id === "string" && header.id.length > 0) return header.id;
+		if (isRecord$4(header) && typeof header.id === "string" && header.id.length > 0) return header.id;
 	} catch {}
 	return "";
 }
 function messageIdOf(message) {
-	return isRecord$3(message) && typeof message.id === "string" && message.id.length > 0 ? message.id : "";
+	return isRecord$4(message) && typeof message.id === "string" && message.id.length > 0 ? message.id : "";
 }
 function reasonKindOf(raw) {
 	if (typeof raw === "string") return raw;
-	if (isRecord$3(raw) && typeof raw.kind === "string") return raw.kind;
+	if (isRecord$4(raw) && typeof raw.kind === "string") return raw.kind;
 	return "";
 }
 var TurnCaptureTracker = class {
@@ -8082,7 +8153,7 @@ var TurnCaptureTracker = class {
 	observe(session, event) {
 		const type = strVal(event.type);
 		if (!type) return null;
-		const data = isRecord$3(event.data) ? event.data : {};
+		const data = isRecord$4(event.data) ? event.data : {};
 		const sid = sessionIdOf(session) || strVal(data.sessionId) || strVal(event.sessionId) || "unknown";
 		switch (type) {
 			case "turn/start": {
@@ -8106,7 +8177,7 @@ var TurnCaptureTracker = class {
 				return null;
 			}
 			case "user/message": {
-				const message = isRecord$3(data.message) && typeof data.message.role === "string" ? data.message : data;
+				const message = isRecord$4(data.message) && typeof data.message.role === "string" ? data.message : data;
 				const id = messageIdOf(message);
 				if (id) this.rememberMessage(id, session, sid);
 				const kind = sourceKindOf(message);
@@ -8117,7 +8188,7 @@ var TurnCaptureTracker = class {
 				return null;
 			}
 			case "assistant/message": {
-				const message = isRecord$3(data.message) ? data.message : isRecord$3(data) && data.role === "assistant" ? data : void 0;
+				const message = isRecord$4(data.message) ? data.message : isRecord$4(data) && data.role === "assistant" ? data : void 0;
 				if (!message) return null;
 				const text = extractText(message.content).trim();
 				if (!text) return null;
@@ -8392,8 +8463,8 @@ var SessionIntegration = class {
 	}
 	/** 归一化事件回调参数：真实宿主是 (session, event)，兼容旧合成载荷 (eventWithSession)。 */
 	extractEvent(payload, second) {
-		const first = isRecord$3(payload) ? payload : void 0;
-		const other = isRecord$3(second) ? second : void 0;
+		const first = isRecord$4(payload) ? payload : void 0;
+		const other = isRecord$4(second) ? second : void 0;
 		let event;
 		let session;
 		if (first && typeof first.type === "string") {
@@ -8402,10 +8473,10 @@ var SessionIntegration = class {
 		} else if (other && typeof other.type === "string") {
 			event = other;
 			session = first ?? other.session;
-		} else if (other && isRecord$3(other.event) && typeof other.event.type === "string") {
+		} else if (other && isRecord$4(other.event) && typeof other.event.type === "string") {
 			event = other.event;
 			session = first ?? other.session;
-		} else if (first && isRecord$3(first.event) && typeof first.event.type === "string") {
+		} else if (first && isRecord$4(first.event) && typeof first.event.type === "string") {
 			event = first.event;
 			session = other ?? first.session;
 		}
@@ -9620,6 +9691,7 @@ const KNOWN_ERROR_STATUS = {
 	llm_timeout: 504,
 	llm_failed: 502,
 	invalid_proposal_id: 400,
+	proposal_corrupt: 400,
 	proposal_not_found: 404,
 	invalid_pack_action: 400,
 	invalid_maintenance_action: 400,
@@ -11670,7 +11742,7 @@ function createSessionReviewService(deps) {
 		}
 		const nowDate = now();
 		const nowIso = nowDate.toISOString();
-		const expiresAt = new Date(nowDate.getTime() + config.governance.proposalRetentionDays * 864e5).toISOString();
+		const expiresAt = proposalExpiresAt(nowDate, config.governance.proposalRetentionDays);
 		const drafts = buildSessionReviewProposals({
 			candidates: built.candidates,
 			existingPages,
@@ -12653,6 +12725,149 @@ var ConsoleService = class {
 function createConsoleService(deps) {
 	return new ConsoleService(deps);
 }
+// src/shared/proposal-record.ts
+/**
+* 提案磁盘记录校验与白名单投影（L0 纯函数，供 awiki_proposal 与工作台展开共用）。
+* 职责：校验 ProposalRecord 字段/类型/边界与 kbId 一致性，仅返回白名单字段，拒绝原型污染附加键。
+* 边界：不访问存储/时钟/日志；不抛异常，以结果对象返回失败原因。
+* 质量属性：FR-58、FR-66、SEC-04、SEC-06、MNT-01。
+*/
+const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const KB_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+const SHA256_RE$1 = /^[a-f0-9]{64}$/;
+const KINDS = /* @__PURE__ */ new Set([
+	"chronicle",
+	"page",
+	"repair"
+]);
+const ORIGINS = /* @__PURE__ */ new Set([
+	"capture",
+	"memory_save",
+	"compile",
+	"lint",
+	"session_review"
+]);
+const STATUSES = /* @__PURE__ */ new Set([
+	"pending",
+	"committed",
+	"denied",
+	"expired"
+]);
+const OPERATIONS$1 = /* @__PURE__ */ new Set([
+	"create",
+	"update",
+	"append"
+]);
+function fail(detail) {
+	return {
+		ok: false,
+		detail
+	};
+}
+function isRecord$3(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function isBoundedString(value, min, max) {
+	return typeof value === "string" && value.length >= min && value.length <= max;
+}
+function isStringArray(value, maxItems = 200, maxLen = 1024) {
+	return Array.isArray(value) && value.length <= maxItems && value.every((item) => typeof item === "string" && item.length <= maxLen);
+}
+function parseOptionalKbId(obj) {
+	if (obj.kbId === void 0) return void 0;
+	if (typeof obj.kbId !== "string" || !KB_ID_RE.test(obj.kbId)) return fail("kbId 非法");
+	return obj.kbId;
+}
+function parseOptionalString(obj, key, max) {
+	const value = obj[key];
+	if (value === void 0) return void 0;
+	if (typeof value !== "string" || value.length > max) return fail(`${key} 非法`);
+	return value;
+}
+/** 校验并投影磁盘 JSON 为白名单 ProposalRecord；proposalId 必须与文件主名一致。 */
+function parseProposalRecord(raw, proposalId) {
+	if (!PROPOSAL_ID_RE.test(proposalId)) return fail("proposalId 非法");
+	if (!isRecord$3(raw) || raw.proposalId !== proposalId) return fail("proposalId 不一致");
+	if (typeof raw.status !== "string" || !STATUSES.has(raw.status)) return fail("status 非法");
+	if (typeof raw.kind !== "string" || !KINDS.has(raw.kind)) return fail("kind 非法");
+	if (typeof raw.origin !== "string" || !ORIGINS.has(raw.origin)) return fail("origin 非法");
+	if (typeof raw.targetPageId !== "string" || !PAGE_ID_RE$2.test(raw.targetPageId)) return fail("targetPageId 非法");
+	if (raw.baseSha256 !== null && (typeof raw.baseSha256 !== "string" || !SHA256_RE$1.test(raw.baseSha256))) return fail("baseSha256 非法");
+	if (!isStringArray(raw.sources)) return fail("sources 非法");
+	if (!isBoundedString(raw.summary, 0, 8e3)) return fail("summary 非法");
+	if (!isBoundedString(raw.originRef, 1, 512)) return fail("originRef 非法");
+	if (!isBoundedString(raw.createdAt, 1, 64)) return fail("createdAt 非法");
+	if (!isBoundedString(raw.expiresAt, 0, 64)) return fail("expiresAt 非法");
+	const recordKb = parseOptionalKbId(raw);
+	if (recordKb !== void 0 && typeof recordKb !== "string") return recordKb;
+	const recordKbId = recordKb;
+	if (!isRecord$3(raw.patch)) return fail("patch 非法");
+	const p = raw.patch;
+	if (typeof p.operation !== "string" || !OPERATIONS$1.has(p.operation)) return fail("patch.operation 非法");
+	if (!isPageType(p.type)) return fail("patch.type 非法");
+	if (!isBoundedString(p.title, 1, 500) || p.title.trim().length === 0) return fail("patch.title 非法");
+	if (!isBoundedString(p.summary, 0, 8e3)) return fail("patch.summary 非法");
+	if (!isBoundedString(p.body, 0, 262144)) return fail("patch.body 非法");
+	if (!isStringArray(p.aliases) || !isStringArray(p.tags) || !isStringArray(p.sources)) return fail("patch 数组字段非法");
+	const patchKb = parseOptionalKbId(p);
+	if (patchKb !== void 0 && typeof patchKb !== "string") return patchKb;
+	const patchKbId = patchKb;
+	if (recordKbId && patchKbId && recordKbId !== patchKbId) return fail("kbId 冲突（记录与 patch 不一致）");
+	const validFrom = parseOptionalString(p, "validFrom", 64);
+	if (validFrom !== void 0 && typeof validFrom !== "string") return validFrom;
+	const validUntil = parseOptionalString(p, "validUntil", 64);
+	if (validUntil !== void 0 && typeof validUntil !== "string") return validUntil;
+	const supersededBy = parseOptionalString(p, "supersededBy", 64);
+	if (supersededBy !== void 0 && typeof supersededBy !== "string") return supersededBy;
+	let appliesTo;
+	if (p.appliesTo !== void 0) {
+		const validated = validateAppliesTo(p.appliesTo);
+		if (!validated.ok) return fail("patch.appliesTo 非法");
+		appliesTo = validated.value;
+	}
+	const patch = {
+		operation: p.operation,
+		title: p.title,
+		type: p.type,
+		aliases: [...p.aliases],
+		tags: [...p.tags],
+		summary: p.summary,
+		body: p.body,
+		sources: [...p.sources],
+		...patchKbId !== void 0 ? { kbId: patchKbId } : {},
+		...appliesTo !== void 0 ? { appliesTo } : {},
+		...validFrom !== void 0 ? { validFrom } : {},
+		...validUntil !== void 0 ? { validUntil } : {},
+		...supersededBy !== void 0 ? { supersededBy } : {}
+	};
+	return {
+		ok: true,
+		record: {
+			proposalId,
+			kind: raw.kind,
+			targetPageId: raw.targetPageId,
+			baseSha256: raw.baseSha256,
+			patch,
+			sources: [...raw.sources],
+			summary: raw.summary,
+			origin: raw.origin,
+			originRef: raw.originRef,
+			status: raw.status,
+			createdAt: raw.createdAt,
+			expiresAt: raw.expiresAt,
+			...recordKbId !== void 0 ? { kbId: recordKbId } : {}
+		}
+	};
+}
+/** 提案归属知识库口径（与提交路径 patch.kbId 优先保持一致）。 */
+function proposalKbId(record) {
+	return record.patch.kbId ?? record.kbId ?? "general";
+}
+/** 过期判定：非法 expiresAt 一律视为已过期，与 awiki_proposal 重放口径一致。 */
+function isProposalExpired(record, nowMs) {
+	const expires = Date.parse(record.expiresAt);
+	return !Number.isFinite(expires) || expires <= nowMs;
+}
 const MAINTENANCE_ACTION_SET = /* @__PURE__ */ new Set([
 	"rebuild",
 	"commit",
@@ -12720,7 +12935,7 @@ function createOpsServices(deps) {
 		const nowMs = deps.now().getTime();
 		const expiresMs = Date.parse(rec.expiresAt);
 		const pending = rec.status === "pending";
-		const expired = rec.status === "expired" || pending && Number.isFinite(expiresMs) && expiresMs <= nowMs;
+		const expired = rec.status === "expired" || pending && isProposalExpired(rec, nowMs);
 		const daysRemaining = pending && Number.isFinite(expiresMs) ? Math.max(0, Math.ceil((expiresMs - nowMs) / 864e5)) : 0;
 		const body = clipChars(cleanKnowledgeText(rec.patch.body).text, BODY_PREVIEW_CHARS);
 		let targetPageExists = false;
@@ -12730,7 +12945,7 @@ function createOpsServices(deps) {
 			targetPageExists = false;
 		}
 		const patch = rec.patch;
-		const kbId = rec.kbId ?? patch.kbId;
+		const kbId = patch.kbId ?? rec.kbId;
 		return {
 			proposalId: rec.proposalId,
 			kind: rec.kind,
@@ -12830,9 +13045,11 @@ function createOpsServices(deps) {
 		async proposalDetail(proposalId) {
 			const id = proposalId.trim();
 			if (!PROPOSAL_ID_RE.test(id)) throw new UiOpError("invalid_proposal_id", "提案 ID 非法", "从提案列表选择条目后重试", 400);
-			const rec = await deps.proposals.get(id);
-			if (!rec) throw new UiOpError("proposal_not_found", "提案不存在或已过期清理", "刷新提案列表", 404);
-			return projectProposal(rec);
+			const stored = await deps.proposals.get(id);
+			if (!stored) throw new UiOpError("proposal_not_found", "提案不存在或已过期清理", "刷新提案列表", 404);
+			const parsed = parseProposalRecord(stored, id);
+			if (!parsed.ok) throw new UiOpError("proposal_corrupt", `提案记录损坏，无法展示（${parsed.detail}）`, "删除损坏提案文件或重新生成提案", 400);
+			return projectProposal(parsed.record);
 		},
 		packs: () => deps.storage.packsSnapshot(),
 		async managePack(body) {
@@ -12908,6 +13125,7 @@ const FAILURE_DETAILS = {
 	AW_STORAGE_SYNC_CONFLICT: "远端同步冲突，需人工处理",
 	AW_STORAGE_SYNC_NETWORK: "远端网络不可达",
 	AW_STORAGE_SYNC_AUTH: "远端认证失败",
+	AW_STORAGE_SCHEMA_TOO_NEW: "仓库协议版本过新，当前只读降级",
 	AW_PATH_DENIED: "存储路径校验未通过",
 	AW_DEGRADED: "存储维护操作降级失败"
 };
@@ -13061,9 +13279,11 @@ function createMaintenanceService(deps) {
 			switch (action) {
 				case "rebuild": {
 					const s = await deps.storage.rebuild();
+					const ok = s.failed === 0 && s.stale === 0;
 					return {
-						ok: true,
-						detail: `快照重建完成：恢复 ${s.restored}，移除 ${s.removed}，未变 ${s.unchanged}，失效 ${s.stale}，失败 ${s.failed}`
+						ok,
+						detail: `快照重建完成：恢复 ${s.restored}，移除 ${s.removed}，未变 ${s.unchanged}，失效 ${s.stale}，失败 ${s.failed}`,
+						...!ok ? { code: "AW_DEGRADED" } : {}
 					};
 				}
 				case "commit": {
@@ -15187,56 +15407,63 @@ function parseSnapshot(raw, docId) {
 }
 /**
 * 合并列出主布局 raw/<docId>.json 与 v0.3 旧布局 vault/raw/<docId>.json。
-* 同一 docId 以主布局优先；legacy 目录不可读时标记不可对账，避免误删孤儿。
+* 同一 docId 以主布局优先；任一目录不可读时标记不可对账，避免误删孤儿；
+* 即使主目录不可读仍尽力扫描旧布局，保证升级用户可重建快照。
 */
 async function listRawPointerFiles(guard, paths, warn) {
 	const primaryDir = path.resolve(paths.rawDir);
-	let primaryEntries;
+	const legacyDir = path.resolve(paths.vaultDir, "raw");
+	let reconcilable = true;
+	let primaryEntries = [];
 	try {
 		primaryEntries = await guard.listDir(primaryDir);
 	} catch {
-		return {
-			files: [],
-			reconcilable: false
-		};
+		reconcilable = false;
+		warn?.("anic-wiki: 主 raw 目录不可读，跳过孤儿对账");
 	}
-	const dirs = [{
-		dir: primaryDir,
-		entries: primaryEntries,
-		legacy: false
-	}];
-	let reconcilable = true;
-	const legacyDir = path.resolve(paths.vaultDir, "raw");
+	let legacyEntries = [];
 	if (legacyDir !== primaryDir) try {
-		dirs.push({
-			dir: legacyDir,
-			entries: await guard.listDir(legacyDir),
-			legacy: true
-		});
+		legacyEntries = await guard.listDir(legacyDir);
 	} catch {
 		reconcilable = false;
 		warn?.("anic-wiki: 旧版 vault/raw 目录不可读，跳过孤儿对账");
 	}
 	const byDoc = /* @__PURE__ */ new Map();
-	for (const { dir, entries, legacy } of dirs) for (const file of [...entries].sort()) {
-		if (!file.endsWith(".json")) continue;
-		const docId = file.slice(0, -5);
-		if (!/^[a-f0-9]{16}$/.test(docId)) continue;
-		if (!byDoc.has(docId)) byDoc.set(docId, {
-			docId,
-			file,
-			dir,
-			legacy
-		});
-	}
+	const collect = (dir, entries, legacy) => {
+		for (const file of [...entries].sort()) {
+			if (!file.endsWith(".json")) continue;
+			const docId = file.slice(0, -5);
+			if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+			if (!byDoc.has(docId)) byDoc.set(docId, {
+				docId,
+				file,
+				dir,
+				legacy
+			});
+		}
+	};
+	collect(primaryDir, primaryEntries, false);
+	collect(legacyDir, legacyEntries, true);
 	return {
-		files: [...byDoc.values()].sort((a, b) => a.docId.localeCompare(b.docId)),
+		files: [...byDoc.values()].sort((a, b) => a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0),
 		reconcilable
 	};
 }
+function rawPackId(raw) {
+	if (raw.sourceMeta && typeof raw.sourceMeta === "object" && !Array.isArray(raw.sourceMeta)) {
+		const packId = raw.sourceMeta.packId;
+		if (typeof packId === "string" && packId.trim()) return packId.trim();
+	}
+	if (typeof raw.sourcePath === "string" && raw.sourcePath.startsWith("pack:")) {
+		const rest = raw.sourcePath.slice(5);
+		const sep = rest.indexOf(":");
+		if (sep > 0) return rest.slice(0, sep);
+	}
+}
 /** 扫描 raw/*.json（含 v0.3 vault/raw 旧布局），校验 sources/<docId>.md 哈希并重建/更新索引，同时移除 no-longer-present 的孤儿文档（FR-60）。 */
 async function rebuildIndexFromSnapshots(deps) {
-	const { importer, index, guard, paths, warn } = deps;
+	const { importer, index, guard, paths, warn, isPackEnabled } = deps;
+	const excludedDocIds = /* @__PURE__ */ new Set();
 	const stats = {
 		scanned: 0,
 		restored: 0,
@@ -15260,7 +15487,15 @@ async function rebuildIndexFromSnapshots(deps) {
 			const raw = JSON.parse(rawText);
 			if (raw.docId !== void 0 && raw.docId !== docId) {
 				stats.stale += 1;
+				warn?.(`anic-wiki: raw 指针 docId 与文件名不一致 ${docId}`);
 				continue;
+			}
+			if (isPackEnabled && normalizeDocumentSourceType(raw.sourceType) === "pack") {
+				const packId = rawPackId(raw);
+				if (packId && !await isPackEnabled(packId)) {
+					excludedDocIds.add(docId);
+					continue;
+				}
 			}
 			const snapshot = parseSnapshot(raw.snapshot, docId);
 			if (!snapshot) continue;
@@ -15318,9 +15553,9 @@ async function rebuildIndexFromSnapshots(deps) {
 		}
 	}
 	const presentDocIds = new Set(rawFiles.map((entry) => entry.docId));
-	const orphans = [...existing.keys()].filter((docId) => !presentDocIds.has(docId));
+	const orphans = [...existing.keys()].filter((docId) => !presentDocIds.has(docId) || excludedDocIds.has(docId));
 	if (!reconcilable) {
-		if (orphans.length > 0) warn?.("anic-wiki: 旧版 raw 目录不可读，跳过孤儿对账");
+		if (orphans.length > 0) warn?.("anic-wiki: raw 目录不可读，跳过孤儿对账");
 		return stats;
 	}
 	for (const docId of orphans.sort()) {
@@ -15378,40 +15613,44 @@ async function probeSnapshots(deps) {
 	const issues = [];
 	let missing = 0;
 	let stale = 0;
-	let files;
-	try {
-		files = (await guard.listDir(paths.rawDir)).filter((name) => name.endsWith(".json")).sort().slice(0, STORAGE_HEALTH_MAX_SCAN);
-	} catch {
-		return {
-			issues,
-			missing,
-			stale
-		};
-	}
-	for (const file of files) {
-		const docId = file.slice(0, -5);
-		if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+	const files = (await listRawPointerFiles(guard, paths)).files.slice(0, STORAGE_HEALTH_MAX_SCAN);
+	const pushStale = (docId, title, detail) => {
+		stale += 1;
+		if (issues.length < MAX_ITEMS) issues.push({
+			docId,
+			title,
+			kind: "stale",
+			detail
+		});
+	};
+	for (const entry of files) {
+		const { docId, file, dir } = entry;
 		let raw;
 		try {
-			const rawText = await guard.readTextIfExists(path.join(paths.rawDir, file), { maxBytes: 524288 });
-			if (rawText === void 0) continue;
+			const rawText = await guard.readTextIfExists(path.join(dir, file), { maxBytes: 524288 });
+			if (rawText === void 0) {
+				pushStale(docId, `${docId}.md`, "raw 指针文件缺失，需重新导入来源修复");
+				continue;
+			}
 			const parsed = JSON.parse(rawText);
-			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+				pushStale(docId, `${docId}.md`, "raw 指针不是合法 JSON 对象，需重新导入来源修复");
+				continue;
+			}
 			raw = parsed;
 		} catch {
+			pushStale(docId, `${docId}.md`, "raw 指针无法读取或解析，需重新导入来源修复");
+			continue;
+		}
+		const title = typeof raw.sourceName === "string" && raw.sourceName.trim() ? clip(raw.sourceName.trim(), MAX_TITLE) : `${docId}.md`;
+		if (raw.docId !== void 0 && raw.docId !== docId) {
+			pushStale(docId, title, "raw 指针 docId 与文件名不一致，索引重建将跳过该文档");
 			continue;
 		}
 		if (raw.snapshot === void 0 || raw.snapshot === null) continue;
-		const title = typeof raw.sourceName === "string" && raw.sourceName.trim() ? clip(raw.sourceName.trim(), MAX_TITLE) : `${docId}.md`;
 		const snapshot = parseSnapshot(raw.snapshot, docId);
 		if (!snapshot) {
-			stale += 1;
-			if (issues.length < MAX_ITEMS) issues.push({
-				docId,
-				title,
-				kind: "stale",
-				detail: "快照元数据非法或路径不匹配，需重新导入来源修复"
-			});
+			pushStale(docId, title, "快照元数据非法或路径不匹配，需重新导入来源修复");
 			continue;
 		}
 		const snapPath = path.join(paths.sourcesDir, `${docId}.md`);
@@ -15431,15 +15670,7 @@ async function probeSnapshots(deps) {
 			continue;
 		}
 		const normalized = text.replace(/\r\n/g, "\n");
-		if (sha256Hex(normalized) !== snapshot.sha256 || utf8ByteLength(normalized) !== snapshot.bytes) {
-			stale += 1;
-			if (issues.length < MAX_ITEMS) issues.push({
-				docId,
-				title,
-				kind: "stale",
-				detail: "证据快照哈希/字节数与元数据不一致，需重新导入来源修复"
-			});
-		}
+		if (sha256Hex(normalized) !== snapshot.sha256 || utf8ByteLength(normalized) !== snapshot.bytes) pushStale(docId, title, "证据快照哈希/字节数与元数据不一致，需重新导入来源修复");
 	}
 	return {
 		issues,
@@ -15614,6 +15845,20 @@ function fallbackLocal(env, cwd, storage, keepDataRoot) {
 function defaultDshHome(env) {
 	return env.DSH_HOME && env.DSH_HOME.trim() !== "" ? path.resolve(env.DSH_HOME) : path.join(os.homedir(), ".dsh");
 }
+/** 把一次 git 同步结果映射为动态降级标志，并在降级/冲突/受阻时发出观测事件。 */
+function applySyncOutcome(result, setDynamic, emit, now) {
+	setDynamic("sync_conflict", result.code === "AW_STORAGE_SYNC_CONFLICT" || result.status === "conflict");
+	setDynamic("sync_auth", result.reason === "auth");
+	setDynamic("sync_network", result.code === "AW_STORAGE_SYNC_NETWORK");
+	setDynamic("storage_repo_conflict", result.code === "AW_STORAGE_REPO_CONFLICT");
+	if (result.status === "degraded" || result.status === "conflict" || result.status === "blocked") emit({
+		ts: now().toISOString(),
+		type: "degrade",
+		scope: "storage_sync",
+		reason: result.reason ?? result.status,
+		code: result.code ?? "AW_DEGRADED"
+	});
+}
 // src/host/pack-git.ts
 /**
 * git 知识包来源物化：把配置的公开 GitHub 仓库克隆到 derived/cache/packs/<id> 并复用本地缓存。
@@ -15693,7 +15938,7 @@ const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
 const ENTRY_PATH_RE = /^docs\/[a-z0-9][a-z0-9._/-]{0,120}\.md$/;
 const CATEGORY_RE = /^[a-z][a-z0-9-]{1,24}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/;
-const SHA256_RE$1 = /^[a-f0-9]{64}$/;
+const SHA256_RE = /^[a-f0-9]{64}$/;
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 function isObj(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -15717,7 +15962,7 @@ function parseEntry(raw) {
 	const siteDomain = clean(raw.siteDomain, 253);
 	const capturedAt = clean(raw.capturedAt, 40);
 	const kbId = normalizeKnowledgeBaseId(clean(raw.kbId, 64) ?? "general");
-	if (!entryPath || !safeEntryPath(entryPath) || !title || !category || !CATEGORY_RE.test(category) || !sourceUrl || !/^https:\/\//i.test(sourceUrl) || !siteDomain || !capturedAt || !DATE_RE.test(capturedAt) || !kbId || typeof raw.sha256 !== "string" || !SHA256_RE$1.test(raw.sha256) || typeof raw.bytes !== "number" || !Number.isInteger(raw.bytes) || raw.bytes <= 0 || raw.bytes > 1048576) return;
+	if (!entryPath || !safeEntryPath(entryPath) || !title || !category || !CATEGORY_RE.test(category) || !sourceUrl || !/^https:\/\//i.test(sourceUrl) || !siteDomain || !capturedAt || !DATE_RE.test(capturedAt) || !kbId || typeof raw.sha256 !== "string" || !SHA256_RE.test(raw.sha256) || typeof raw.bytes !== "number" || !Number.isInteger(raw.bytes) || raw.bytes <= 0 || raw.bytes > 1048576) return;
 	return {
 		path: entryPath,
 		title,
@@ -16498,7 +16743,40 @@ function createStoragePackManager(deps) {
 		importPacks,
 		snapshot,
 		manage,
-		lastPacks: () => lastPacks
+		lastPacks: () => lastPacks,
+		isPackEnabled: async (packId) => {
+			await ensureOverrides();
+			const cfg = deps.getPacks().find((pack) => pack.id === packId);
+			return cfg ? isEnabled(cfg) : false;
+		}
+	};
+}
+// src/host/storage-runtime-status.ts
+function buildStorageStatusSnapshot(input) {
+	const { mode, snapshotPolicy, packs, configuredPacks, live, gitStatus, cacheStats } = input;
+	const urlConfigured = Boolean(live.git.remote.url);
+	const remote = {
+		enabled: live.git.remote.enabled,
+		urlConfigured,
+		syncMode: live.git.remote.syncMode,
+		active: mode === "git" && Boolean(gitStatus?.initialized) && !gitStatus?.readOnly && live.git.remote.enabled && urlConfigured
+	};
+	return {
+		mode,
+		snapshotPolicy,
+		packs: packs.map((pack) => ({ ...pack })),
+		configuredPacks,
+		remote,
+		...gitStatus ? { git: {
+			initialized: gitStatus.initialized,
+			readOnly: gitStatus.readOnly,
+			branch: gitStatus.branch,
+			remoteEnabled: gitStatus.remoteEnabled,
+			syncMode: gitStatus.syncMode,
+			lastSync: gitStatus.lastSync
+		} } : {},
+		...cacheStats ? { vectorCache: cacheStats } : {},
+		...input.restartRequired.length > 0 ? { restartRequired: input.restartRequired } : {}
 	};
 }
 // src/host/storage-runtime.ts
@@ -16562,12 +16840,19 @@ async function createStorageRuntime(options) {
 			git = repo;
 		} catch (err) {
 			const domain = asDomainError(err);
-			degraded.push(domain.code === "AW_STORAGE_GIT_UNAVAILABLE" ? "git_unavailable" : domain.code);
-			warn(`anic-wiki: git 知识根不可用，回退本地目录：${domain.message}`);
-			config = fallbackLocal(env, cwd, config, true);
-			paths = resolvePaths(env, cwd, config);
-			for (const root of storageGuardRoots(paths)) guard.addRoot(root);
-			await prepareStorageDirs(paths, guard);
+			if (domain.code === "AW_STORAGE_SCHEMA_TOO_NEW" || repo.isReadOnly) {
+				git = repo;
+				degraded.push("AW_STORAGE_SCHEMA_TOO_NEW");
+				guard.denyWritesUnder(paths.knowledgeRoot, () => new DomainError("AW_STORAGE_SCHEMA_TOO_NEW", "仓库协议版本高于当前插件支持，已进入只读降级", "升级插件后再写入；当前仓库与数据保持原样"));
+				warn(`anic-wiki: 仓库协议版本过新，保持只读降级：${domain.message}`);
+			} else {
+				degraded.push(domain.code === "AW_STORAGE_GIT_UNAVAILABLE" ? "git_unavailable" : domain.code);
+				warn(`anic-wiki: git 知识根不可用，回退本地目录：${domain.message}`);
+				config = fallbackLocal(env, cwd, config, true);
+				paths = resolvePaths(env, cwd, config);
+				for (const root of storageGuardRoots(paths)) guard.addRoot(root);
+				await prepareStorageDirs(paths, guard);
+			}
 		}
 	}
 	let vectorCache;
@@ -16622,19 +16907,6 @@ async function createStorageRuntime(options) {
 		refreshLive();
 		return diffStorageRestartFields(requestedStorage, liveConfig);
 	};
-	const applySyncResult = (result) => {
-		setDynamic("sync_conflict", result.code === "AW_STORAGE_SYNC_CONFLICT" || result.status === "conflict");
-		setDynamic("sync_auth", result.reason === "auth");
-		setDynamic("sync_network", result.code === "AW_STORAGE_SYNC_NETWORK");
-		setDynamic("storage_repo_conflict", result.code === "AW_STORAGE_REPO_CONFLICT");
-		if (result.status === "degraded" || result.status === "conflict" || result.status === "blocked") emit({
-			ts: now().toISOString(),
-			type: "degrade",
-			scope: "storage_sync",
-			reason: result.reason ?? result.status,
-			code: result.code ?? "AW_DEGRADED"
-		});
-	};
 	const sync = async () => {
 		if (!git) return { status: "disabled" };
 		if (disposed) return {
@@ -16646,7 +16918,7 @@ async function createStorageRuntime(options) {
 		if (runningSync) return runningSync;
 		runningSync = (async () => {
 			const result = await git.sync();
-			applySyncResult(result);
+			applySyncOutcome(result, setDynamic, emit, now);
 			try {
 				await reconcileAfterSync(result, rebuild);
 			} catch (err) {
@@ -16668,7 +16940,8 @@ async function createStorageRuntime(options) {
 			index,
 			guard,
 			paths,
-			warn
+			warn,
+			isPackEnabled: (packId) => packManager.isPackEnabled(packId)
 		});
 		setDynamic("stale_source", stats.stale > 0);
 		setDynamic("snapshot_rebuild", stats.failed > 0);
@@ -16689,18 +16962,26 @@ async function createStorageRuntime(options) {
 				degraded.push("snapshot_rebuild");
 				warn(`anic-wiki: 快照重建检查失败：${asDomainError(err).message}`);
 			}
-			try {
-				await packManager.importPacks();
-			} catch (err) {
-				setDynamic("knowledge_pack", true);
-				warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
-			}
-			const live = refreshLive();
-			if (git && live.git.remote.enabled && live.git.remote.syncMode === "onStartup") sync().catch(() => void 0);
+			if (!git?.isReadOnly) {
+				try {
+					await packManager.importPacks();
+				} catch (err) {
+					setDynamic("knowledge_pack", true);
+					warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
+				}
+				const live = refreshLive();
+				if (git && live.git.remote.enabled && live.git.remote.syncMode === "onStartup") sync().catch(() => void 0);
+			} else refreshLive();
 		},
-		importPacks: () => packManager.importPacks(),
+		async importPacks() {
+			if (git?.isReadOnly) throw new DomainError("AW_STORAGE_SCHEMA_TOO_NEW", "仓库协议版本高于当前插件支持，只读降级期间不能导入知识包", "升级插件后再导入");
+			return packManager.importPacks();
+		},
 		packsSnapshot: () => packManager.snapshot(),
-		managePack: (action, packId) => packManager.manage(action, packId),
+		async managePack(action, packId) {
+			if (git?.isReadOnly) throw new DomainError("AW_STORAGE_SCHEMA_TOO_NEW", "仓库协议版本高于当前插件支持，只读降级期间不能启用/停用知识包", "升级插件后再修改知识包状态");
+			return packManager.manage(action, packId);
+		},
 		rebuild,
 		async commit(message) {
 			if (!git) throw new DomainError("AW_STORAGE_REPO_CONFLICT", "当前不是 git 存储模式", "启用 storage.mode=git 并重载插件后再提交");
@@ -16712,7 +16993,7 @@ async function createStorageRuntime(options) {
 		sync,
 		async onProposalCommitted(proposal) {
 			const live = refreshLive();
-			if (!git || live.git.commitStrategy !== "onApproval") return;
+			if (!git || git.isReadOnly || live.git.commitStrategy !== "onApproval") return;
 			try {
 				const result = await git.commitManaged(`anic-wiki: ${proposal.patch.operation} ${proposal.targetPageId}`);
 				setDynamic("git_commit", false);
@@ -16728,30 +17009,16 @@ async function createStorageRuntime(options) {
 			const live = refreshLive();
 			const gitStatus = git ? await git.status() : void 0;
 			const cacheStats = vectorCache ? await vectorCache.stats() : void 0;
-			const urlConfigured = Boolean(live.git.remote.url);
-			const remote = {
-				enabled: live.git.remote.enabled,
-				urlConfigured,
-				syncMode: live.git.remote.syncMode,
-				active: paths.mode === "git" && Boolean(gitStatus?.initialized) && !gitStatus?.readOnly && live.git.remote.enabled && urlConfigured
-			};
-			return {
+			return buildStorageStatusSnapshot({
 				mode: paths.mode === "git" && git ? "git" : "local",
 				snapshotPolicy,
-				packs: packManager.lastPacks().map((pack) => ({ ...pack })),
+				packs: packManager.lastPacks(),
 				configuredPacks: live.packs.length,
-				remote,
-				...gitStatus ? { git: {
-					initialized: gitStatus.initialized,
-					readOnly: gitStatus.readOnly,
-					branch: gitStatus.branch,
-					remoteEnabled: gitStatus.remoteEnabled,
-					syncMode: gitStatus.syncMode,
-					lastSync: gitStatus.lastSync
-				} } : {},
-				...cacheStats ? { vectorCache: cacheStats } : {},
-				...restartRequired.length > 0 ? { restartRequired } : {}
-			};
+				live,
+				...gitStatus ? { gitStatus } : {},
+				...cacheStats ? { cacheStats } : {},
+				restartRequired
+			});
 		},
 		backup() {
 			return createStorageBackup({
@@ -16817,7 +17084,10 @@ function createSnapshotImportHook(deps) {
 		if (info.sourceType !== "file" && realPath.length > 0 && realPath.length <= 1024 && !/^[A-Za-z]:[\\/]/.test(realPath) && !realPath.startsWith("/") && !realPath.startsWith("\\\\")) portablePath = realPath;
 		try {
 			await wiki.writeRawPointer(info.docId, buildRawPointer(info, snapshot, now().toISOString(), portablePath));
-		} catch {}
+		} catch (err) {
+			if (!degraded.includes("snapshot")) degraded.push("snapshot");
+			logger.warn?.(`anic-wiki: 原始指针写入失败（不阻断导入）：${err instanceof Error ? err.message : String(err)}`);
+		}
 	};
 }
 // src/host/session-workspace.ts
@@ -17758,7 +18028,7 @@ const MEMORY_SAVE_SCHEMA = objectSchema({
 		description: "目标知识库 ID（缺省使用 defaultWrite；旧编年史仅在同库时续写）"
 	}
 }, ["content"]);
-const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function createMemorySaveTool(rt) {
 	return makeTool("awiki_memory_save", "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（按知识库隔离，general 保持 daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。", MEMORY_SAVE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = asObject(raw);
@@ -17770,7 +18040,7 @@ function createMemorySaveTool(rt) {
 		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		const now = rt.now();
 		const nowIso = now.toISOString();
-		const expiresIso = new Date(now.getTime() + 6048e5).toISOString();
+		const expiresIso = proposalExpiresAt(now, rt.config?.governance?.proposalRetentionDays);
 		let targetPageId;
 		let existingRecord;
 		let patch;
@@ -17808,7 +18078,7 @@ function createMemorySaveTool(rt) {
 		} else {
 			const pageId = optStr(args, "pageId", 64);
 			if (!pageId) throw new DomainError("AW_BAD_REQUEST", "target=page 时必须提供 pageId", "提供已存在的 pageId 或改用 target=chronicle");
-			if (!PAGE_ID_RE$2.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageId}`, "使用 kebab-case 页面 ID");
+			if (!PAGE_ID_RE$1.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageId}`, "使用 kebab-case 页面 ID");
 			targetPageId = pageId;
 			existingRecord = await rt.wiki.getPage(pageId);
 			if (!existingRecord) throw new DomainError("AW_BAD_REQUEST", `页面不存在：${pageId}`, "先用 awiki_compile 创建页面，或改用 target=chronicle");
@@ -18004,7 +18274,7 @@ function toPublished(item, status, sha256) {
 * 失败模式：非法输入/校验失败 AW_BAD_REQUEST；文档或片段缺失 AW_NOT_FOUND；审批拒绝/待审 NOT_APPROVED。
 * 质量属性：FR-12、FR-15、UP-02、REL-06。
 */
-const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const COMPILE_SCHEMA = objectSchema({
 	docId: {
 		type: "string",
@@ -18167,7 +18437,7 @@ function createCompileTool(rt) {
 		const aliases = optStringList(args, "aliases", 20, 80);
 		const tags = optStringList(args, "tags", 20, 80);
 		const relatedPageIds = optStringList(args, "relatedPageIds", 5, 64);
-		if (relatedPageIds?.some((id) => !PAGE_ID_RE$1.test(id))) throw new DomainError("AW_BAD_REQUEST", "relatedPageIds 含非法页面 ID", "使用 kebab-case 页面 ID（≤64 字符）");
+		if (relatedPageIds?.some((id) => !PAGE_ID_RE.test(id))) throw new DomainError("AW_BAD_REQUEST", "relatedPageIds 含非法页面 ID", "使用 kebab-case 页面 ID（≤64 字符）");
 		const useLlm = optBool(args, "useLlm", false);
 		const kb = optToolKb(rt.config, optStr(args, "kb", 40)) ?? (workspaceBaseline ? "project" : void 0);
 		const appliesToCheck = args.appliesTo !== void 0 ? validateAppliesTo(args.appliesTo) : void 0;
@@ -18175,7 +18445,7 @@ function createCompileTool(rt) {
 		const validFrom = optStr(args, "validFrom", 40);
 		const validUntil = optStr(args, "validUntil", 40);
 		const supersededBy = optStr(args, "supersededBy", 64);
-		if (supersededBy !== void 0 && !PAGE_ID_RE$1.test(supersededBy)) throw new DomainError("AW_BAD_REQUEST", "supersededBy 非合法页面 ID", "使用同库页面的 kebab-case ID（≤64 字符）");
+		if (supersededBy !== void 0 && !PAGE_ID_RE.test(supersededBy)) throw new DomainError("AW_BAD_REQUEST", "supersededBy 非合法页面 ID", "使用同库页面的 kebab-case ID（≤64 字符）");
 		let degraded = false;
 		if (useLlm && !rt.config.compilation.llm.enabled) degraded = true;
 		const common = {
@@ -18435,7 +18705,7 @@ function createLintTool(rt) {
 					originRef: `lint:${target.pageId}:${sha256Hex(missing.join(",")).slice(0, 12)}`,
 					status: "pending",
 					createdAt: nowIso,
-					expiresAt: new Date(now.getTime() + 6048e5).toISOString()
+					expiresAt: proposalExpiresAt(now, rt.config?.governance?.proposalRetentionDays)
 				};
 				await rt.proposals.save(proposal);
 				const constraint = `补齐必需章节：${missing.join(", ")}`;
@@ -18539,7 +18809,8 @@ function createStorageTool(rt) {
 		if (action === "status") {
 			const status = await rt.storage.status();
 			const packs = status.packs.length ? `知识包 ${status.packs.length} 个（${status.packs.filter((p) => p.ok).length} 正常）` : "未配置知识包";
-			return okEnvelope(`存储模式 ${status.mode}；证据快照策略 ${status.snapshotPolicy}；${packs}${status.git ? `；git ${status.git.initialized ? status.git.readOnly ? "只读回退" : "已启用" : "未初始化"}；远端 ${status.git.remoteEnabled ? `已启用/${status.git.syncMode}` : "未启用"}` : ""}。`, status, status.packs.some((p) => !p.ok));
+			const gitText = status.git ? status.git.readOnly ? "git 只读降级" : status.git.initialized ? "git 已启用" : "git 未初始化" : "";
+			return okEnvelope(`存储模式 ${status.mode}；证据快照策略 ${status.snapshotPolicy}；${packs}${status.git ? `；${gitText}；远端 ${status.git.remoteEnabled ? `已启用/${status.git.syncMode}` : "未启用"}` : ""}。`, status, status.packs.some((p) => !p.ok));
 		}
 		if (action === "import-packs") {
 			const result = await rt.storage.importPacks();
@@ -18581,27 +18852,6 @@ function createStorageTool(rt) {
 * 质量属性：FR-66、SEC-04、SEC-06、REL-03、COMPAT-04。
 */
 const LIST_LIMIT = 20;
-const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const KB_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
-const SHA256_RE = /^[a-f0-9]{64}$/;
-const KINDS = /* @__PURE__ */ new Set([
-	"chronicle",
-	"page",
-	"repair"
-]);
-const ORIGINS = /* @__PURE__ */ new Set([
-	"capture",
-	"memory_save",
-	"compile",
-	"lint",
-	"session_review"
-]);
-const STATUSES = /* @__PURE__ */ new Set([
-	"pending",
-	"committed",
-	"denied",
-	"expired"
-]);
 const OPERATIONS = /* @__PURE__ */ new Set([
 	"create",
 	"update",
@@ -18610,101 +18860,14 @@ const OPERATIONS = /* @__PURE__ */ new Set([
 function isRecord(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function isBoundedString(value, min, max) {
-	return typeof value === "string" && value.length >= min && value.length <= max;
-}
-function isStringArray(value, maxItems = 200, maxLen = 1024) {
-	return Array.isArray(value) && value.length <= maxItems && value.every((item) => typeof item === "string" && item.length <= maxLen);
-}
-function corrupt() {
-	return new DomainError("AW_STORE_CORRUPT", "提案记录不完整或格式非法，已拒绝重放", "删除损坏提案文件或重新生成提案后再审批");
-}
-function optionalKbId(obj) {
-	if (obj.kbId === void 0) return void 0;
-	if (typeof obj.kbId !== "string" || !KB_ID_RE.test(obj.kbId)) throw corrupt();
-	return obj.kbId;
-}
-function optionalStringField(obj, key, max) {
-	const value = obj[key];
-	if (value === void 0) return void 0;
-	if (typeof value !== "string" || value.length > max) throw corrupt();
-	return value;
-}
-function kbIdOf(rec) {
-	return rec.kbId ?? rec.patch.kbId ?? "general";
-}
-/** 校验磁盘 ProposalRecord 的字段与类型，并投影为仅含白名单字段的干净记录。 */
-function parseStoredRecord(raw, proposalId) {
-	if (!isRecord(raw) || raw.proposalId !== proposalId) throw corrupt();
-	if (typeof raw.status !== "string" || !STATUSES.has(raw.status)) throw corrupt();
-	if (typeof raw.kind !== "string" || !KINDS.has(raw.kind)) throw corrupt();
-	if (typeof raw.origin !== "string" || !ORIGINS.has(raw.origin)) throw corrupt();
-	if (typeof raw.targetPageId !== "string" || !PAGE_ID_RE.test(raw.targetPageId)) throw corrupt();
-	if (raw.baseSha256 !== null && (typeof raw.baseSha256 !== "string" || !SHA256_RE.test(raw.baseSha256))) throw corrupt();
-	if (!isStringArray(raw.sources)) throw corrupt();
-	if (!isBoundedString(raw.summary, 0, 8e3)) throw corrupt();
-	if (!isBoundedString(raw.originRef, 1, 512)) throw corrupt();
-	if (!isBoundedString(raw.createdAt, 1, 64)) throw corrupt();
-	if (!isBoundedString(raw.expiresAt, 0, 64)) throw corrupt();
-	const recordKbId = optionalKbId(raw);
-	if (!isRecord(raw.patch)) throw corrupt();
-	const p = raw.patch;
-	if (typeof p.operation !== "string" || !OPERATIONS.has(p.operation)) throw corrupt();
-	if (!isPageType(p.type)) throw corrupt();
-	if (!isBoundedString(p.title, 1, 500) || p.title.trim().length === 0) throw corrupt();
-	if (!isBoundedString(p.summary, 0, 8e3)) throw corrupt();
-	if (!isBoundedString(p.body, 0, 262144)) throw corrupt();
-	if (!isStringArray(p.aliases) || !isStringArray(p.tags) || !isStringArray(p.sources)) throw corrupt();
-	const patchKbId = optionalKbId(p);
-	const validFrom = optionalStringField(p, "validFrom", 64);
-	const validUntil = optionalStringField(p, "validUntil", 64);
-	const supersededBy = optionalStringField(p, "supersededBy", 64);
-	let appliesTo;
-	if (p.appliesTo !== void 0) {
-		const validated = validateAppliesTo(p.appliesTo);
-		if (!validated.ok) throw corrupt();
-		appliesTo = validated.value;
-	}
-	const patch = {
-		operation: p.operation,
-		title: p.title,
-		type: p.type,
-		aliases: [...p.aliases],
-		tags: [...p.tags],
-		summary: p.summary,
-		body: p.body,
-		sources: [...p.sources],
-		...patchKbId !== void 0 ? { kbId: patchKbId } : {},
-		...appliesTo !== void 0 ? { appliesTo } : {},
-		...validFrom !== void 0 ? { validFrom } : {},
-		...validUntil !== void 0 ? { validUntil } : {},
-		...supersededBy !== void 0 ? { supersededBy } : {}
-	};
-	return {
-		proposalId,
-		kind: raw.kind,
-		targetPageId: raw.targetPageId,
-		baseSha256: raw.baseSha256,
-		patch,
-		sources: [...raw.sources],
-		summary: raw.summary,
-		origin: raw.origin,
-		originRef: raw.originRef,
-		status: raw.status,
-		createdAt: raw.createdAt,
-		expiresAt: raw.expiresAt,
-		...recordKbId !== void 0 ? { kbId: recordKbId } : {}
-	};
-}
-function isExpired(record, nowMs) {
-	const expires = Date.parse(record.expiresAt);
-	return !Number.isFinite(expires) || expires <= nowMs;
+function corrupt(detail) {
+	return new DomainError("AW_STORE_CORRUPT", `提案记录不完整或格式非法（${detail}），已拒绝重放`, "删除损坏提案文件或重新生成提案后再审批");
 }
 function resultData(record, status, committed) {
 	return {
 		proposalId: record.proposalId,
 		pageId: record.targetPageId,
-		kbId: kbIdOf(record),
+		kbId: proposalKbId(record),
 		status,
 		committed
 	};
@@ -18713,7 +18876,7 @@ function pendingItem(record, nowMs) {
 	const patch = isRecord(record.patch) ? record.patch : {};
 	const title = typeof patch.title === "string" ? sanitizeInlineText(patch.title, 120) : "";
 	const operation = typeof patch.operation === "string" && OPERATIONS.has(patch.operation) ? patch.operation : "";
-	const kbId = typeof record.kbId === "string" && record.kbId ? record.kbId : typeof patch.kbId === "string" && patch.kbId ? patch.kbId : void 0;
+	const kbId = typeof record.patch.kbId === "string" && record.patch.kbId ? record.patch.kbId : typeof record.kbId === "string" && record.kbId ? record.kbId : void 0;
 	return {
 		proposalId: record.proposalId,
 		targetPageId: typeof record.targetPageId === "string" ? record.targetPageId.slice(0, 64) : "",
@@ -18723,7 +18886,7 @@ function pendingItem(record, nowMs) {
 		origin: typeof record.origin === "string" ? record.origin.slice(0, 32) : "",
 		createdAt: typeof record.createdAt === "string" ? record.createdAt.slice(0, 64) : "",
 		expiresAt: typeof record.expiresAt === "string" ? record.expiresAt.slice(0, 64) : "",
-		expired: isExpired(record, nowMs)
+		expired: isProposalExpired(record, nowMs)
 	};
 }
 function createProposalTool(rt) {
@@ -18731,7 +18894,16 @@ function createProposalTool(rt) {
 		const proposalId = optStr(asObject(raw ?? {}), "proposalId", 80);
 		const nowMs = rt.now().getTime();
 		if (!proposalId) {
-			const pending = (await rt.proposals.listAll()).filter((p) => isRecord(p) && typeof p.proposalId === "string" && PROPOSAL_ID_RE.test(p.proposalId) && p.status === "pending");
+			const pending = [];
+			for (const stored of await rt.proposals.listAll()) {
+				if (!isRecord(stored) || typeof stored.proposalId !== "string" || !PROPOSAL_ID_RE.test(stored.proposalId)) continue;
+				const parsed = parseProposalRecord(stored, stored.proposalId);
+				if (!parsed.ok) {
+					rt.logger?.warn?.(`anic-wiki: 跳过损坏提案 ${stored.proposalId}：${parsed.detail}`);
+					continue;
+				}
+				if (parsed.record.status === "pending") pending.push(parsed.record);
+			}
 			const total = pending.length;
 			const items = pending.slice(0, LIST_LIMIT).map((p) => pendingItem(p, nowMs));
 			const truncated = total > LIST_LIMIT;
@@ -18744,13 +18916,15 @@ function createProposalTool(rt) {
 		if (!PROPOSAL_ID_RE.test(proposalId)) throw new DomainError("AW_BAD_REQUEST", `proposalId 非法：${proposalId}`, "省略 proposalId 列出待审提案后选择有效 ID");
 		const stored = await rt.proposals.get(proposalId);
 		if (stored === void 0) throw new DomainError("AW_NOT_FOUND", `提案不存在或已清理：${proposalId}`, "省略 proposalId 列出当前待审提案");
-		const rec = parseStoredRecord(stored, proposalId);
+		const parsed = parseProposalRecord(stored, proposalId);
+		if (!parsed.ok) throw corrupt(parsed.detail);
+		const rec = parsed.record;
 		if (rec.status === "committed") return okEnvelope(`提案 ${rec.proposalId} 已提交到 ${rec.targetPageId}，无需重复审批。`, {
 			...resultData(rec, "committed", true),
 			deduplicated: true
 		});
 		if (rec.status === "denied") return failEnvelope("NOT_APPROVED", `提案 ${rec.proposalId} 已被审批拒绝，不能重放。`, "修改内容后重新生成提案", resultData(rec, "denied", false));
-		if (rec.status === "expired" || isExpired(rec, nowMs)) {
+		if (rec.status === "expired" || isProposalExpired(rec, nowMs)) {
 			if (rec.status === "pending") try {
 				await rt.proposals.updateStatus(rec.proposalId, "expired");
 			} catch (err) {
@@ -18762,7 +18936,7 @@ function createProposalTool(rt) {
 		if (published.status === "committed") return okEnvelope(`已通过审批并提交提案 ${rec.proposalId}，写入 ${published.pageId}。`, {
 			proposalId: rec.proposalId,
 			pageId: published.pageId,
-			kbId: kbIdOf(rec),
+			kbId: proposalKbId(rec),
 			status: "committed",
 			...published.sha256 ? { sha256: published.sha256 } : {},
 			committed: true
@@ -19099,7 +19273,8 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			idFactory,
 			llm,
 			llmEnabled: () => cfg.compilation.llm.enabled,
-			defaultKbId: () => cfg.knowledgeBases.defaultWrite
+			defaultKbId: () => cfg.knowledgeBases.defaultWrite,
+			proposalTtlDays: () => cfg.governance.proposalRetentionDays
 		});
 		const governance = new GovernanceEngine(now, emit);
 		const approval = new ApprovalAdapter(ctx, logger);
@@ -19143,6 +19318,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			wiki,
 			now,
 			emit,
+			proposalTtlDays: () => cfg.governance.proposalRetentionDays,
 			onProposal: async (proposal) => {
 				try {
 					await publishProposal(proposal);

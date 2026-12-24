@@ -16,6 +16,7 @@ import { getService } from "./ctx-get";
 import path from "node:path";
 import { sha256Hex } from "../core/hash";
 import { truncateSafe } from "../core/sanitize";
+import { proposalExpiresAt } from "../shared/proposal-ttl";
 import {
   buildReviewCandidates,
   REVIEW_MAX_CANDIDATES,
@@ -275,9 +276,7 @@ export function createSessionReviewService(deps: SessionReviewServiceDeps): Sess
       }
       const nowDate = now();
       const nowIso = nowDate.toISOString();
-      const expiresAt = new Date(
-        nowDate.getTime() + config.governance.proposalRetentionDays * 86_400_000,
-      ).toISOString();
+      const expiresAt = proposalExpiresAt(nowDate, config.governance.proposalRetentionDays);
       const drafts = buildSessionReviewProposals({
         candidates: built.candidates,
         existingPages,

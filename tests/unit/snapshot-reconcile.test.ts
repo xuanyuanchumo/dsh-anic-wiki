@@ -167,6 +167,140 @@ describe("rebuildIndexFromSnapshots orphan removal", () => {
     expect(deletes2).toEqual([]);
   });
 
+  it("still scans legacy vault/raw when primary raw is unreadable and skips orphan deletion", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "awiki-snap-unreadable-"));
+    dirs.push(root);
+    await fs.writeFile(path.join(root, "raw"), "not-a-directory", "utf8");
+    await fs.mkdir(path.join(root, "vault", "raw"), { recursive: true });
+    await fs.mkdir(path.join(root, "vault", "sources"), { recursive: true });
+    const docId = "b".repeat(16);
+    const text = "旧布局正文\n";
+    const sha256 = sha256Hex(text);
+    await fs.writeFile(
+      path.join(root, "vault", "raw", `${docId}.json`),
+      JSON.stringify({
+        docId,
+        sourceName: "legacy.md",
+        sourceType: "file",
+        snapshot: { path: `sources/${docId}.md`, sha256, bytes: Buffer.byteLength(text) },
+      }),
+      "utf8",
+    );
+    await fs.writeFile(path.join(root, "vault", "sources", `${docId}.md`), text, "utf8");
+    const warns: string[] = [];
+    const deleted: string[] = [];
+    let restoredPlans = 0;
+    const stats = await rebuildIndexFromSnapshots({
+      importer: {
+        planSyntheticImport: async () => {
+          restoredPlans += 1;
+          return { kind: "create" };
+        },
+        executeImport: async () => ({ outcome: "imported" }),
+      } as never,
+      index: {
+        listDocuments: async () => [{ docId: "c".repeat(16), sha256: "d".repeat(64) }],
+        deleteDocument: async (id: string) => {
+          deleted.push(id);
+          return true;
+        },
+      } as never,
+      guard: new FileGuard([root]),
+      paths: {
+        rawDir: path.join(root, "raw"),
+        sourcesDir: path.join(root, "sources"),
+        vaultDir: path.join(root, "vault"),
+      } as RuntimePaths,
+      warn: (m) => warns.push(m),
+    });
+    expect(stats.scanned).toBe(1);
+    expect(stats.restored).toBe(1);
+    expect(stats.failed).toBe(0);
+    expect(restoredPlans).toBe(1);
+    expect(deleted).toEqual([]);
+    expect(warns.some((w) => w.includes("主 raw 目录不可读"))).toBe(true);
+    expect(warns.some((w) => w.includes("跳过孤儿对账"))).toBe(true);
+  });
+
+  it("warns when raw pointer docId differs from its filename", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "awiki-snap-mismatch-"));
+    dirs.push(root);
+    const rawDir = path.join(root, "raw");
+    await fs.mkdir(rawDir, { recursive: true });
+    const docId = "a".repeat(16);
+    await fs.writeFile(
+      path.join(rawDir, `${docId}.json`),
+      JSON.stringify({ docId: "f".repeat(16), sourceName: "a.md" }),
+      "utf8",
+    );
+    const warns: string[] = [];
+    const stats = await rebuildIndexFromSnapshots({
+      importer: {
+        planSyntheticImport: async () => ({ kind: "unchanged" }),
+        executeImport: async () => ({}),
+      } as never,
+      index: { listDocuments: async () => [] } as never,
+      guard: new FileGuard([root]),
+      paths: {
+        rawDir,
+        sourcesDir: path.join(root, "sources"),
+        vaultDir: path.join(root, "vault"),
+      } as RuntimePaths,
+      warn: (m) => warns.push(m),
+    });
+    expect(stats.stale).toBe(1);
+    expect(warns.some((w) => w.includes("raw 指针 docId 与文件名不一致"))).toBe(true);
+  });
+
+  it("does not restore or retain documents of disabled knowledge packs", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "awiki-snap-pack-"));
+    dirs.push(root);
+    const rawDir = path.join(root, "raw");
+    await fs.mkdir(rawDir, { recursive: true });
+    const docId = "b".repeat(16);
+    await fs.writeFile(
+      path.join(rawDir, `${docId}.json`),
+      JSON.stringify({
+        docId,
+        sourceName: "pack.md",
+        sourceType: "pack",
+        sourceMeta: { packId: "anic-wiki.starter" },
+        sourcePath: "pack:anic-wiki.starter:docs/a.md",
+      }),
+      "utf8",
+    );
+    const deleted: string[] = [];
+    let planned = 0;
+    const stats = await rebuildIndexFromSnapshots({
+      importer: {
+        planSyntheticImport: async () => {
+          planned += 1;
+          return { kind: "unchanged" };
+        },
+        executeImport: async () => ({}),
+      } as never,
+      index: {
+        listDocuments: async () => [{ docId, sha256: "0".repeat(64) }],
+        deleteDocument: async (id: string) => {
+          deleted.push(id);
+          return true;
+        },
+      } as never,
+      guard: new FileGuard([root]),
+      paths: {
+        rawDir,
+        sourcesDir: path.join(root, "sources"),
+        vaultDir: path.join(root, "vault"),
+      } as RuntimePaths,
+      isPackEnabled: async (packId) => packId !== "anic-wiki.starter",
+    });
+    expect(stats.scanned).toBe(1);
+    expect(stats.restored).toBe(0);
+    expect(stats.removed).toBe(1);
+    expect(planned).toBe(0);
+    expect(deleted).toEqual([docId]);
+  });
+
   it("counts only deleted=true as removed", async () => {
     const warns: string[] = [];
     const falseStats = (await setup({ deleteDocument: async () => false }, warns)).stats;

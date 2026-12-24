@@ -24,6 +24,7 @@ import {
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
 import { normalizeIsoTimestamp, validateAppliesTo } from "../shared/applicability";
+import { proposalExpiresAt } from "../shared/proposal-ttl";
 import type { ErrorBookStore } from "../stores/errorbook-store";
 import type { ProposalStore } from "../stores/proposal-store";
 import {
@@ -74,6 +75,8 @@ export interface CompilerDeps {
   llmEnabled?: boolean | (() => boolean);
   /** 新建页面的默认知识库（函数形式实时读取配置；非法/缺省按页面类型推断）。 */
   defaultKbId?: () => string;
+  /** 实时读取 governance.proposalRetentionDays；缺省回退 PROPOSAL_TTL_DAYS。 */
+  proposalTtlDays?: () => number;
 }
 
 export class CompilerEngine {
@@ -323,7 +326,7 @@ export class CompilerEngine {
       originRef: sha256Hex(`${pageId}:${created}`).slice(0, 16),
       status: "pending",
       createdAt: created,
-      expiresAt: new Date(now.getTime() + 7 * 86_400_000).toISOString(),
+      expiresAt: proposalExpiresAt(now, this.deps.proposalTtlDays?.()),
     };
     if (input.preview !== true) await this.deps.proposals.save(proposal);
     return {

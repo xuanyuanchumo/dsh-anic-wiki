@@ -47,6 +47,8 @@ export class FileGuard {
   private tmpCounter = 0;
   private readonly staticRoots: Set<string>;
   private dynamicRoots: string[] = [];
+  /** 只读根：用于仓库协议过新等只读降级的受保护知识根，读允许、写/删拒绝。 */
+  private readonly writeDenials: Array<{ root: string; error: () => DomainError }> = [];
 
   constructor(readonly roots: string[]) {
     this.roots = roots.map((r) => path.resolve(r));
@@ -89,6 +91,27 @@ export class FileGuard {
   isInside(target: string, base: string): boolean {
     const rel = path.relative(base, target);
     return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  }
+
+  /**
+   * 将根内所有写入/删除操作置为拒绝（用于只读降级，如仓库协议版本过新）。
+   * 读取不受影响；错误码与修复建议由调用方提供，保证返回稳定的 DomainError。
+   */
+  denyWritesUnder(root: string, error: () => DomainError): void {
+    if (!path.isAbsolute(root)) return;
+    const abs = path.resolve(root);
+    if (!this.writeDenials.some((item) => item.root === abs)) {
+      this.writeDenials.push({ root: abs, error });
+    }
+  }
+
+  /** 写操作入口统一校验：命中只读根立即抛错，不进入 mkdir/open/rename/rm。 */
+  private assertWritable(target: string): void {
+    if (this.writeDenials.length === 0) return;
+    const abs = path.resolve(target);
+    for (const denial of this.writeDenials) {
+      if (this.isInside(abs, denial.root)) throw denial.error();
+    }
   }
 
   /** 解析真实路径并确认位于某个允许根下、不是符号链接、是普通文件且不超限。 */
@@ -219,6 +242,7 @@ export class FileGuard {
 
   async ensureDir(dir: string): Promise<void> {
     const abs = path.resolve(dir);
+    this.assertWritable(abs);
     const state = await this.assertSafePath(abs, "dir", true);
     if (state === "exists") return;
     await fs.mkdir(abs, { recursive: true });
@@ -271,6 +295,7 @@ export class FileGuard {
     options: { maxBytes?: number } = {},
   ): Promise<void> {
     const abs = path.resolve(file);
+    this.assertWritable(abs);
     const bytes =
       typeof content === "string" ? Buffer.byteLength(content, "utf8") : content.byteLength;
     if (options.maxBytes !== undefined && bytes > options.maxBytes) {
@@ -339,6 +364,7 @@ export class FileGuard {
   /** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
   async remove(file: string): Promise<void> {
     const abs = path.resolve(file);
+    this.assertWritable(abs);
     const state = await this.assertSafePath(abs, "file", true);
     if (state === "missing") return;
     await fs.rm(abs, { force: true });
@@ -347,6 +373,7 @@ export class FileGuard {
   /** 递归删除受管目录（仅观测目录等内部清理）；拒绝符号链接目录。 */
   async removeDir(dir: string): Promise<void> {
     const abs = path.resolve(dir);
+    this.assertWritable(abs);
     const state = await this.assertSafePath(abs, "dir", true);
     if (state === "missing") return;
     await fs.rm(abs, { recursive: true, force: true });

@@ -6,160 +6,28 @@
  *   拒绝/过期/审批不可用 NOT_APPROVED；提交冲突 AW_WRITE_CONFLICT（保持 pending）。
  * 质量属性：FR-66、SEC-04、SEC-06、REL-03、COMPAT-04。
  */
-import { MAX_PAGE_BYTES } from "../contracts/constants";
 import { DomainError, failEnvelope, okEnvelope } from "../contracts/errors";
 import type { PagePatch, ProposalRecord } from "../contracts/ports";
 import { PROPOSAL_SCHEMA } from "../contracts/tools";
 import { sanitizeInlineText } from "../core/sanitize";
-import { validateAppliesTo, type AppliesTo } from "../shared/applicability";
 import { PROPOSAL_ID_RE } from "../shared/ops-dto";
-import { isPageType } from "../shared/page-types";
+import { isProposalExpired, parseProposalRecord, proposalKbId } from "../shared/proposal-record";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optStr } from "./validate";
 
 const LIST_LIMIT = 20;
-const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const KB_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
-const SHA256_RE = /^[a-f0-9]{64}$/;
-const KINDS = new Set<ProposalRecord["kind"]>(["chronicle", "page", "repair"]);
-const ORIGINS = new Set<ProposalRecord["origin"]>([
-  "capture",
-  "memory_save",
-  "compile",
-  "lint",
-  "session_review",
-]);
-const STATUSES = new Set<ProposalRecord["status"]>(["pending", "committed", "denied", "expired"]);
 const OPERATIONS = new Set<PagePatch["operation"]>(["create", "update", "append"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isBoundedString(value: unknown, min: number, max: number): value is string {
-  return typeof value === "string" && value.length >= min && value.length <= max;
-}
-
-function isStringArray(value: unknown, maxItems = 200, maxLen = 1024): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.length <= maxItems &&
-    value.every((item) => typeof item === "string" && item.length <= maxLen)
-  );
-}
-
-function corrupt(): DomainError {
+function corrupt(detail: string): DomainError {
   return new DomainError(
     "AW_STORE_CORRUPT",
-    "提案记录不完整或格式非法，已拒绝重放",
+    `提案记录不完整或格式非法（${detail}），已拒绝重放`,
     "删除损坏提案文件或重新生成提案后再审批",
   );
-}
-
-function optionalKbId(obj: Record<string, unknown>): string | undefined {
-  if (obj.kbId === undefined) return undefined;
-  if (typeof obj.kbId !== "string" || !KB_ID_RE.test(obj.kbId)) throw corrupt();
-  return obj.kbId;
-}
-
-function optionalStringField(
-  obj: Record<string, unknown>,
-  key: string,
-  max: number,
-): string | undefined {
-  const value = obj[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || value.length > max) throw corrupt();
-  return value;
-}
-
-function kbIdOf(rec: ProposalRecord): string {
-  return rec.kbId ?? rec.patch.kbId ?? "general";
-}
-
-/** 校验磁盘 ProposalRecord 的字段与类型，并投影为仅含白名单字段的干净记录。 */
-function parseStoredRecord(raw: unknown, proposalId: string): ProposalRecord {
-  if (!isRecord(raw) || raw.proposalId !== proposalId) throw corrupt();
-  if (typeof raw.status !== "string" || !STATUSES.has(raw.status as ProposalRecord["status"])) {
-    throw corrupt();
-  }
-  if (typeof raw.kind !== "string" || !KINDS.has(raw.kind as ProposalRecord["kind"])) {
-    throw corrupt();
-  }
-  if (typeof raw.origin !== "string" || !ORIGINS.has(raw.origin as ProposalRecord["origin"])) {
-    throw corrupt();
-  }
-  if (typeof raw.targetPageId !== "string" || !PAGE_ID_RE.test(raw.targetPageId)) throw corrupt();
-  if (
-    raw.baseSha256 !== null &&
-    (typeof raw.baseSha256 !== "string" || !SHA256_RE.test(raw.baseSha256))
-  ) {
-    throw corrupt();
-  }
-  if (!isStringArray(raw.sources)) throw corrupt();
-  if (!isBoundedString(raw.summary, 0, 8000)) throw corrupt();
-  if (!isBoundedString(raw.originRef, 1, 512)) throw corrupt();
-  if (!isBoundedString(raw.createdAt, 1, 64)) throw corrupt();
-  // expiresAt 语法非法不按损坏处理：由重放路径标记为 expired 并返回 NOT_APPROVED。
-  if (!isBoundedString(raw.expiresAt, 0, 64)) throw corrupt();
-  const recordKbId = optionalKbId(raw);
-  if (!isRecord(raw.patch)) throw corrupt();
-  const p = raw.patch;
-  if (typeof p.operation !== "string" || !OPERATIONS.has(p.operation as PagePatch["operation"])) {
-    throw corrupt();
-  }
-  if (!isPageType(p.type)) throw corrupt();
-  if (!isBoundedString(p.title, 1, 500) || p.title.trim().length === 0) throw corrupt();
-  if (!isBoundedString(p.summary, 0, 8000)) throw corrupt();
-  if (!isBoundedString(p.body, 0, MAX_PAGE_BYTES)) throw corrupt();
-  if (!isStringArray(p.aliases) || !isStringArray(p.tags) || !isStringArray(p.sources)) {
-    throw corrupt();
-  }
-  const patchKbId = optionalKbId(p);
-  const validFrom = optionalStringField(p, "validFrom", 64);
-  const validUntil = optionalStringField(p, "validUntil", 64);
-  const supersededBy = optionalStringField(p, "supersededBy", 64);
-  let appliesTo: AppliesTo | undefined;
-  if (p.appliesTo !== undefined) {
-    const validated = validateAppliesTo(p.appliesTo);
-    if (!validated.ok) throw corrupt();
-    appliesTo = validated.value;
-  }
-  const patch: PagePatch = {
-    operation: p.operation as PagePatch["operation"],
-    title: p.title,
-    type: p.type,
-    aliases: [...p.aliases],
-    tags: [...p.tags],
-    summary: p.summary,
-    body: p.body,
-    sources: [...p.sources],
-    ...(patchKbId !== undefined ? { kbId: patchKbId } : {}),
-    ...(appliesTo !== undefined ? { appliesTo } : {}),
-    ...(validFrom !== undefined ? { validFrom } : {}),
-    ...(validUntil !== undefined ? { validUntil } : {}),
-    ...(supersededBy !== undefined ? { supersededBy } : {}),
-  };
-  return {
-    proposalId,
-    kind: raw.kind as ProposalRecord["kind"],
-    targetPageId: raw.targetPageId,
-    baseSha256: raw.baseSha256 as string | null,
-    patch,
-    sources: [...raw.sources],
-    summary: raw.summary,
-    origin: raw.origin as ProposalRecord["origin"],
-    originRef: raw.originRef,
-    status: raw.status as ProposalRecord["status"],
-    createdAt: raw.createdAt,
-    expiresAt: raw.expiresAt,
-    ...(recordKbId !== undefined ? { kbId: recordKbId } : {}),
-  };
-}
-
-function isExpired(record: ProposalRecord, nowMs: number): boolean {
-  const expires = Date.parse(record.expiresAt);
-  return !Number.isFinite(expires) || expires <= nowMs;
 }
 
 function resultData(
@@ -170,7 +38,7 @@ function resultData(
   return {
     proposalId: record.proposalId,
     pageId: record.targetPageId,
-    kbId: kbIdOf(record),
+    kbId: proposalKbId(record),
     status,
     committed,
   };
@@ -184,10 +52,10 @@ function pendingItem(record: ProposalRecord, nowMs: number): Record<string, unkn
       ? (patch.operation as PagePatch["operation"])
       : "";
   const kbId =
-    typeof record.kbId === "string" && record.kbId
-      ? record.kbId
-      : typeof patch.kbId === "string" && patch.kbId
-        ? patch.kbId
+    typeof record.patch.kbId === "string" && record.patch.kbId
+      ? record.patch.kbId
+      : typeof record.kbId === "string" && record.kbId
+        ? record.kbId
         : undefined;
   return {
     proposalId: record.proposalId,
@@ -198,7 +66,7 @@ function pendingItem(record: ProposalRecord, nowMs: number): Record<string, unkn
     origin: typeof record.origin === "string" ? record.origin.slice(0, 32) : "",
     createdAt: typeof record.createdAt === "string" ? record.createdAt.slice(0, 64) : "",
     expiresAt: typeof record.expiresAt === "string" ? record.expiresAt.slice(0, 64) : "",
-    expired: isExpired(record, nowMs),
+    expired: isProposalExpired(record, nowMs),
   };
 }
 
@@ -213,13 +81,22 @@ export function createProposalTool(rt: ToolRuntime) {
         const proposalId = optStr(args, "proposalId", 80);
         const nowMs = rt.now().getTime();
         if (!proposalId) {
-          const pending = (await rt.proposals.listAll()).filter(
-            (p) =>
-              isRecord(p) &&
-              typeof p.proposalId === "string" &&
-              PROPOSAL_ID_RE.test(p.proposalId) &&
-              p.status === "pending",
-          );
+          const pending: ProposalRecord[] = [];
+          for (const stored of await rt.proposals.listAll()) {
+            if (
+              !isRecord(stored) ||
+              typeof stored.proposalId !== "string" ||
+              !PROPOSAL_ID_RE.test(stored.proposalId)
+            ) {
+              continue;
+            }
+            const parsed = parseProposalRecord(stored, stored.proposalId);
+            if (!parsed.ok) {
+              rt.logger?.warn?.(`anic-wiki: 跳过损坏提案 ${stored.proposalId}：${parsed.detail}`);
+              continue;
+            }
+            if (parsed.record.status === "pending") pending.push(parsed.record);
+          }
           const total = pending.length;
           const items = pending.slice(0, LIST_LIMIT).map((p) => pendingItem(p, nowMs));
           const truncated = total > LIST_LIMIT;
@@ -249,7 +126,9 @@ export function createProposalTool(rt: ToolRuntime) {
             "省略 proposalId 列出当前待审提案",
           );
         }
-        const rec = parseStoredRecord(stored, proposalId);
+        const parsed = parseProposalRecord(stored, proposalId);
+        if (!parsed.ok) throw corrupt(parsed.detail);
+        const rec = parsed.record;
         if (rec.status === "committed") {
           return okEnvelope(`提案 ${rec.proposalId} 已提交到 ${rec.targetPageId}，无需重复审批。`, {
             ...resultData(rec, "committed", true),
@@ -264,7 +143,7 @@ export function createProposalTool(rt: ToolRuntime) {
             resultData(rec, "denied", false),
           );
         }
-        if (rec.status === "expired" || isExpired(rec, nowMs)) {
+        if (rec.status === "expired" || isProposalExpired(rec, nowMs)) {
           if (rec.status === "pending") {
             try {
               await rt.proposals.updateStatus(rec.proposalId, "expired");
@@ -286,7 +165,7 @@ export function createProposalTool(rt: ToolRuntime) {
           return okEnvelope(`已通过审批并提交提案 ${rec.proposalId}，写入 ${published.pageId}。`, {
             proposalId: rec.proposalId,
             pageId: published.pageId,
-            kbId: kbIdOf(rec),
+            kbId: proposalKbId(rec),
             status: "committed",
             ...(published.sha256 ? { sha256: published.sha256 } : {}),
             committed: true,

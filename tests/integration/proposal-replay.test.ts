@@ -151,6 +151,29 @@ describe("awiki_proposal replay integration", () => {
       expired: false,
     });
 
+    // 列表只展示通过白名单校验的 pending 提案；损坏字段/ID 不一致文件被隔离。
+    const corruptListFile = path.join(runtime.proposals.dir, "p-corrupt-list01.json");
+    await fs.writeFile(
+      corruptListFile,
+      JSON.stringify({ proposalId: "p-corrupt-list01", status: "pending" }),
+      "utf8",
+    );
+    const mismatchListFile = path.join(runtime.proposals.dir, "p-mismatch-list01.json");
+    await fs.writeFile(
+      mismatchListFile,
+      JSON.stringify({ ...background, proposalId: "p-other-list01", status: "pending" }),
+      "utf8",
+    );
+    const listedClean = await call({});
+    expect(listedClean.data).toMatchObject({ total: 1, truncated: false });
+    expect(
+      (listedClean.data as { items: Array<Record<string, unknown>> }).items.map(
+        (item) => item.proposalId,
+      ),
+    ).toEqual([background.proposalId]);
+    await fs.rm(corruptListFile, { force: true });
+    await fs.rm(mismatchListFile, { force: true });
+
     // 无 exec.agent 时仍不能绕过真实宿主审批。
     const beforeCalls = approval.calls.length;
     const noAgent = await call({ proposalId: background.proposalId });

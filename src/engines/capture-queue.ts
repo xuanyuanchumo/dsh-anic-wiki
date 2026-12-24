@@ -12,8 +12,8 @@ import {
   CAPTURE_ASSISTANT_MAX,
   CAPTURE_TOTAL_BYTES,
   CAPTURE_USER_MAX,
-  PROPOSAL_TTL_DAYS,
 } from "../contracts/constants";
+import { proposalExpiresAt } from "../shared/proposal-ttl";
 import { sha256Hex, utf8ByteLength } from "../core/hash";
 import { truncateHeadTail } from "../core/sanitize";
 import { cleanSessionExperienceText } from "../core/knowledge-clean";
@@ -130,6 +130,7 @@ export function buildDailyProposal(
   now: Date,
   existingSha: string | null,
   targetPageId?: string,
+  ttlDays?: number,
 ): ProposalRecord {
   const date = localDateKey(now);
   const userLine =
@@ -171,7 +172,7 @@ export function buildDailyProposal(
     originRef: item.key,
     status: "pending",
     createdAt: created,
-    expiresAt: new Date(now.getTime() + PROPOSAL_TTL_DAYS * 86_400_000).toISOString(),
+    expiresAt: proposalExpiresAt(now, ttlDays),
   };
 }
 
@@ -182,6 +183,8 @@ export interface CaptureQueueDeps {
   now: () => Date;
   emit?: (event: ActivityEvent) => void;
   onProposal?: (proposal: ProposalRecord) => Promise<void>;
+  /** 实时读取 governance.proposalRetentionDays；缺省回退 PROPOSAL_TTL_DAYS。 */
+  proposalTtlDays?: () => number;
 }
 
 export class CaptureQueue {
@@ -284,7 +287,13 @@ export class CaptureQueue {
         legacy: legacyPage ?? null,
       });
       const existing = target.pageId === qualifiedId ? qualifiedPage : legacyPage;
-      const proposal = buildDailyProposal(item, now, existing?.sha256 ?? null, target.pageId);
+      const proposal = buildDailyProposal(
+        item,
+        now,
+        existing?.sha256 ?? null,
+        target.pageId,
+        this.deps.proposalTtlDays?.(),
+      );
       await this.deps.proposals.save(proposal);
       if (this.deps.onProposal) await this.deps.onProposal(proposal);
       await this.deps.queue.complete(item.key);

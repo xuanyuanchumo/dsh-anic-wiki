@@ -43,6 +43,8 @@ export interface StoragePackManager {
   snapshot(): Promise<PacksDto>;
   manage(action: PackAction, packId: string): Promise<PacksDto>;
   lastPacks(): PackStatus[];
+  /** 读取锁文件覆盖后的运行期启用状态；未配置的 packId 视为未启用。 */
+  isPackEnabled(packId: string): Promise<boolean>;
 }
 
 export function createStoragePackManager(deps: StoragePackManagerDeps): StoragePackManager {
@@ -177,5 +179,15 @@ export function createStoragePackManager(deps: StoragePackManagerDeps): StorageP
     return next;
   };
 
-  return { importPacks, snapshot, manage, lastPacks: () => lastPacks };
+  return {
+    importPacks,
+    snapshot,
+    manage,
+    lastPacks: () => lastPacks,
+    isPackEnabled: async (packId: string) => {
+      await ensureOverrides();
+      const cfg = deps.getPacks().find((pack) => pack.id === packId);
+      return cfg ? isEnabled(cfg) : false;
+    },
+  };
 }

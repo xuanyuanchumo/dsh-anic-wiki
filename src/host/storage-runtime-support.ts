@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import type { AnicWikiStorageConfig } from "../shared/storage-config";
 import { DEFAULT_STORAGE_CONFIG } from "../shared/storage-config";
+import type { GitSyncResult } from "../adapters/git-repo";
+import type { ActivityEvent } from "../contracts/events";
 
 export function fallbackLocal(
   env: NodeJS.ProcessEnv,
@@ -25,4 +27,29 @@ export function defaultDshHome(env: NodeJS.ProcessEnv): string {
   return env.DSH_HOME && env.DSH_HOME.trim() !== ""
     ? path.resolve(env.DSH_HOME)
     : path.join(os.homedir(), ".dsh");
+}
+
+/** 把一次 git 同步结果映射为动态降级标志，并在降级/冲突/受阻时发出观测事件。 */
+export function applySyncOutcome(
+  result: GitSyncResult,
+  setDynamic: (key: string, on: boolean) => void,
+  emit: (event: ActivityEvent) => void,
+  now: () => Date,
+): void {
+  setDynamic(
+    "sync_conflict",
+    result.code === "AW_STORAGE_SYNC_CONFLICT" || result.status === "conflict",
+  );
+  setDynamic("sync_auth", result.reason === "auth");
+  setDynamic("sync_network", result.code === "AW_STORAGE_SYNC_NETWORK");
+  setDynamic("storage_repo_conflict", result.code === "AW_STORAGE_REPO_CONFLICT");
+  if (result.status === "degraded" || result.status === "conflict" || result.status === "blocked") {
+    emit({
+      ts: now().toISOString(),
+      type: "degrade",
+      scope: "storage_sync",
+      reason: result.reason ?? result.status,
+      code: result.code ?? "AW_DEGRADED",
+    });
+  }
 }

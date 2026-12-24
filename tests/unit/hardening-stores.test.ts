@@ -315,6 +315,33 @@ describe("ProposalStore maintenance & quota", () => {
     await quota.save(proposal({ proposalId: "p-a", originRef: "a-updated" }));
     expect(await quota.pendingCount()).toBe(2);
   });
+
+  it("skips oversized or mismatched proposal files and expires invalid expiresAt", async () => {
+    const vault = await makeTemp();
+    const guard = new FileGuard([vault]);
+    const nowMs = Date.parse("2026-02-10T00:00:00.000Z");
+    const store = new ProposalStore(vault, guard, { now: () => nowMs });
+    await store.save(proposal({ proposalId: "p-good", expiresAt: "not-a-date" }));
+    await store.save(proposal({ proposalId: "p-good2" }));
+    await fs.mkdir(store.dir, { recursive: true });
+    await fs.writeFile(
+      path.join(store.dir, "p-mismatch.json"),
+      JSON.stringify({ proposalId: "../escape" }),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(store.dir, "p-huge.json"),
+      JSON.stringify({ proposalId: "p-huge", pad: "x".repeat(600 * 1024) }),
+      "utf8",
+    );
+    expect((await store.listAll()).map((p) => p.proposalId).sort()).toEqual(["p-good", "p-good2"]);
+    expect(await store.get("p-mismatch")).toBeUndefined();
+    expect(await store.get("p-huge")).toBeUndefined();
+    const res = await store.maintenance(nowMs);
+    expect(res.expired).toBe(1);
+    expect((await store.get("p-good"))?.status).toBe("expired");
+    expect((await store.get("p-good2"))?.status).toBe("pending");
+  });
 });
 
 describe("QueueStore terminal retention & active quota", () => {

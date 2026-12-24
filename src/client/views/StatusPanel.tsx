@@ -52,8 +52,8 @@ function remoteSummary(storage: NonNullable<StatusDto["storage"]>): string {
   if (!remote) {
     const git = storage.git;
     if (!git) return "未启用";
-    if (!git.initialized) return "未初始化";
     if (git.readOnly) return "只读降级";
+    if (!git.initialized) return "未初始化";
     const mode = SYNC_MODE_TEXT[git.syncMode] ?? git.syncMode;
     return `已启用（${mode}）`;
   }

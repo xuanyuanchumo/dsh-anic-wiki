@@ -14,6 +14,12 @@ import { num, str, type SqlDatabase } from "./sqlite-schema";
 /** LIKE 回退的 top-K 上限（防止极端 topK 放大内存）。 */
 const LIKE_TOP_K_LIMIT = 50;
 
+/** 归一化 top-K：非有限/非正数一律 0（返回空），正数向下取整并封顶。 */
+function normalizedTopK(raw: number, cap: number): number {
+  if (!Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.min(Math.floor(raw), cap));
+}
+
 /** 命中排序：分数降序 → docId 升序 → ordinal 升序（与全量排序语义一致）。 */
 export function compareHits(a: SearchHit, b: SearchHit): number {
   return (
@@ -25,6 +31,8 @@ export function compareHits(a: SearchHit, b: SearchHit): number {
 
 /** FTS5 MATCH 查询：BM25(heading 权重 3, content 权重 1)，固定候选上限 100。 */
 export function searchFts(db: SqlDatabase, terms: string[], query: SearchQuery): SearchHit[] {
+  const topK = normalizedTopK(query.topK, 100);
+  if (topK <= 0) return [];
   const match = terms.map(escapeFts5Phrase).join(" OR ");
   const clauses = ["chunks_fts MATCH ?"];
   const params: unknown[] = [match];
@@ -52,7 +60,7 @@ export function searchFts(db: SqlDatabase, terms: string[], query: SearchQuery):
        ORDER BY m DESC, c.id ASC LIMIT 100`,
     )
     .all(...params);
-  return rows.slice(0, query.topK).map((r) => {
+  return rows.slice(0, topK).map((r) => {
     const raw = Math.max(0, num(r.m));
     return {
       docId: str(r.doc_id),
@@ -73,6 +81,8 @@ export function searchFts(db: SqlDatabase, terms: string[], query: SearchQuery):
  * 采用流式扫描 + 有界 top-K：内存只保留 K 条，同时保持与全量排序一致的顺序。
  */
 export function searchLike(db: SqlDatabase, terms: string[], query: SearchQuery): SearchHit[] {
+  const keep = normalizedTopK(query.topK, LIKE_TOP_K_LIMIT);
+  if (keep <= 0) return [];
   const clauses = terms.map(
     () => "(c.heading_path LIKE ? ESCAPE '\\' OR c.content LIKE ? ESCAPE '\\')",
   );
@@ -101,7 +111,6 @@ export function searchLike(db: SqlDatabase, terms: string[], query: SearchQuery)
      WHERE 1=1 ${filters.map((f) => `AND ${f}`).join(" ")} AND (${clauses.join(" OR ")})`,
   );
   const lowered = terms.map((t) => t.toLowerCase());
-  const keep = Math.max(1, Math.min(query.topK, LIKE_TOP_K_LIMIT));
   const top: SearchHit[] = [];
   const consider = (row: Record<string, unknown>): void => {
     const heading = str(row.heading_path);

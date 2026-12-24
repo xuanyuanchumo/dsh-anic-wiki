@@ -35,6 +35,7 @@ export const KNOWN_ERROR_STATUS: Readonly<Record<string, number>> = {
   llm_timeout: 504,
   llm_failed: 502,
   invalid_proposal_id: 400,
+  proposal_corrupt: 400,
   proposal_not_found: 404,
   invalid_pack_action: 400,
   invalid_maintenance_action: 400,

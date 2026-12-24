@@ -55,8 +55,11 @@ export function createSnapshotImportHook(deps: {
         info.docId,
         buildRawPointer(info, snapshot, now().toISOString(), portablePath),
       );
-    } catch {
-      /* 原始指针写入失败不阻断导入 */
+    } catch (err) {
+      if (!degraded.includes("snapshot")) degraded.push("snapshot");
+      logger.warn?.(
+        `anic-wiki: 原始指针写入失败（不阻断导入）：${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   };
 }

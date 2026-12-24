@@ -29,6 +29,7 @@ const FAILURE_DETAILS: Readonly<Record<string, string>> = {
   AW_STORAGE_SYNC_CONFLICT: "远端同步冲突，需人工处理",
   AW_STORAGE_SYNC_NETWORK: "远端网络不可达",
   AW_STORAGE_SYNC_AUTH: "远端认证失败",
+  AW_STORAGE_SCHEMA_TOO_NEW: "仓库协议版本过新，当前只读降级",
   AW_PATH_DENIED: "存储路径校验未通过",
   AW_DEGRADED: "存储维护操作降级失败",
 };
@@ -229,9 +230,11 @@ export function createMaintenanceService(deps: MaintenanceServiceDeps): Maintena
       switch (action) {
         case "rebuild": {
           const s = await deps.storage.rebuild();
+          const ok = s.failed === 0 && s.stale === 0;
           return {
-            ok: true,
+            ok,
             detail: `快照重建完成：恢复 ${s.restored}，移除 ${s.removed}，未变 ${s.unchanged}，失效 ${s.stale}，失败 ${s.failed}`,
+            ...(!ok ? { code: "AW_DEGRADED" } : {}),
           };
         }
         case "commit": {

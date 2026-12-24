@@ -109,6 +109,26 @@ describe("CJK short-query golden fixture", () => {
     }
   });
 
+  it("returns no hits for non-positive or non-finite topK in both FTS and LIKE paths", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "anic-topk-"));
+    tmpDirs.push(dir);
+    const sqlite = new SqliteFts5Index(path.join(dir, "kb.sqlite"));
+    await sqlite.open();
+    await seed(sqlite);
+    try {
+      const shortQuery = fixture.queries[0]!;
+      for (const topK of [0, -1, -50, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(await sqlite.search({ query: shortQuery.query, topK })).toEqual([]);
+        expect(await sqlite.search({ query: "compile", topK })).toEqual([]);
+      }
+      const hit = await sqlite.search({ query: shortQuery.query, topK: 1 });
+      expect(hit).toHaveLength(1);
+      expect(`${hit[0]!.docId}#${hit[0]!.chunkId}`).toBe(shortQuery.expectedTop);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("memory index matches 1-character CJK queries after deletion/replace", async () => {
     const memory = new MemoryLexicalIndex();
     await memory.open();

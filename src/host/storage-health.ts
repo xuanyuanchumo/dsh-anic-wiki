@@ -12,7 +12,7 @@ import type { FileGuard } from "../stores/file-guard";
 import type { SnapshotPolicy, StorageMode } from "../shared/storage-config";
 import type { StorageHealthDto } from "../shared/storage-dto";
 import type { PackStatus } from "./pack-loader";
-import { parseSnapshot } from "./snapshot-store";
+import { listRawPointerFiles, parseSnapshot } from "./snapshot-store";
 import type { RuntimePaths } from "./storage-paths";
 
 const MAX_ITEMS = 20;
@@ -61,46 +61,45 @@ async function probeSnapshots(deps: { paths: RuntimePaths; guard: FileGuard }): 
   const issues: StorageHealthDto["snapshotIssues"] = [];
   let missing = 0;
   let stale = 0;
-  let files: string[];
-  try {
-    files = (await guard.listDir(paths.rawDir))
-      .filter((name) => name.endsWith(".json"))
-      .sort()
-      .slice(0, STORAGE_HEALTH_MAX_SCAN);
-  } catch {
-    return { issues, missing, stale };
-  }
-  for (const file of files) {
-    const docId = file.slice(0, -5);
-    if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+  const listing = await listRawPointerFiles(guard, paths);
+  const files = listing.files.slice(0, STORAGE_HEALTH_MAX_SCAN);
+  const pushStale = (docId: string, title: string, detail: string): void => {
+    stale += 1;
+    if (issues.length < MAX_ITEMS) issues.push({ docId, title, kind: "stale", detail });
+  };
+  for (const entry of files) {
+    const { docId, file, dir } = entry;
     let raw: Record<string, unknown>;
     try {
-      const rawText = await guard.readTextIfExists(path.join(paths.rawDir, file), {
+      const rawText = await guard.readTextIfExists(path.join(dir, file), {
         maxBytes: 512 * 1024,
       });
-      if (rawText === undefined) continue;
+      if (rawText === undefined) {
+        pushStale(docId, `${docId}.md`, "raw 指针文件缺失，需重新导入来源修复");
+        continue;
+      }
       const parsed = JSON.parse(rawText) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        pushStale(docId, `${docId}.md`, "raw 指针不是合法 JSON 对象，需重新导入来源修复");
+        continue;
+      }
       raw = parsed as Record<string, unknown>;
     } catch {
+      pushStale(docId, `${docId}.md`, "raw 指针无法读取或解析，需重新导入来源修复");
       continue;
     }
-    if (raw.snapshot === undefined || raw.snapshot === null) continue;
     const title =
       typeof raw.sourceName === "string" && raw.sourceName.trim()
         ? clip(raw.sourceName.trim(), MAX_TITLE)
         : `${docId}.md`;
+    if (raw.docId !== undefined && raw.docId !== docId) {
+      pushStale(docId, title, "raw 指针 docId 与文件名不一致，索引重建将跳过该文档");
+      continue;
+    }
+    if (raw.snapshot === undefined || raw.snapshot === null) continue;
     const snapshot = parseSnapshot(raw.snapshot, docId);
     if (!snapshot) {
-      stale += 1;
-      if (issues.length < MAX_ITEMS) {
-        issues.push({
-          docId,
-          title,
-          kind: "stale",
-          detail: "快照元数据非法或路径不匹配，需重新导入来源修复",
-        });
-      }
+      pushStale(docId, title, "快照元数据非法或路径不匹配，需重新导入来源修复");
       continue;
     }
     const snapPath = path.join(paths.sourcesDir, `${docId}.md`);
@@ -132,15 +131,7 @@ async function probeSnapshots(deps: { paths: RuntimePaths; guard: FileGuard }): 
       sha256Hex(normalized) !== snapshot.sha256 ||
       utf8ByteLength(normalized) !== snapshot.bytes
     ) {
-      stale += 1;
-      if (issues.length < MAX_ITEMS) {
-        issues.push({
-          docId,
-          title,
-          kind: "stale",
-          detail: "证据快照哈希/字节数与元数据不一致，需重新导入来源修复",
-        });
-      }
+      pushStale(docId, title, "证据快照哈希/字节数与元数据不一致，需重新导入来源修复");
     }
   }
   return { issues, missing, stale };

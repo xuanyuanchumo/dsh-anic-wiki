@@ -149,7 +149,6 @@ export async function createRuntime(
     emit = (event: ActivityEvent): void => {
       observability.emit(event);
     };
-
     const idFactory = options.idSeed ? deterministicIdFactory(options.idSeed) : makeIdFactory(now);
     const recall = new RecallEngine({ index, wiki, config: cfg, vectorLane, now, idFactory });
     const llm = createLlmAdapter(ctx, logger);
@@ -163,6 +162,7 @@ export async function createRuntime(
       llm,
       llmEnabled: () => cfg.compilation.llm.enabled,
       defaultKbId: () => cfg.knowledgeBases.defaultWrite,
+      proposalTtlDays: () => cfg.governance.proposalRetentionDays,
     });
     const governance = new GovernanceEngine(now, emit);
     const approval = new ApprovalAdapter(ctx, logger);
@@ -177,7 +177,6 @@ export async function createRuntime(
       onCommitted: (proposal) => storage.onProposalCommitted(proposal),
     });
     const webFetch = createWebFetcher(ctx, logger);
-
     const importer = new ImportService({
       index,
       guard,
@@ -199,6 +198,7 @@ export async function createRuntime(
       wiki,
       now,
       emit,
+      proposalTtlDays: () => cfg.governance.proposalRetentionDays,
       onProposal: async (proposal) => {
         try {
           await publishProposal(proposal);
