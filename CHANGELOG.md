@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 2026-12-25 第六轮全方面审计、结构边界拆分与规模门禁收紧（分支 `feature/ANIC-69-contract-single-source`）：
+  - **规模门禁收紧**：`scripts/check-size.mjs` 由 `src/**`/`scripts/**` ≤400 行、`tests/**` ≤600 行收紧为 **≤350 行 / ≤500 行**并同步脚本头注释；当前扫描 438 个源/脚本/测试文件全部通过（最大生产文件 `src/host/runtime.ts` 350 行、最大测试文件 `tests/unit/hardening-stores.test.ts` 487 行）。
+  - **Host 领域拆分**：`src/host/runtime.ts` 保留激活编排（350 行），运行期索引/UI 状态/工具与命令注册/宿主钩子接线迁至 `src/host/runtime-support.ts`；运维服务装配迁至 `src/host/ops-runtime.ts`；存储布局校验/回退/FileGuard 根/git 初始化与向量缓存挂载迁至 `src/host/storage-runtime-init.ts`；会话事件载荷抽取迁至 `src/host/session-events.ts`；知识库分页常量与 `paginateSlice` 迁至 `src/host/console-kb-paging.ts`；知识包源解析与 HTTP 辅助拆分 `src/host/pack-source.ts`、`src/host/web-http.ts`。
+  - **客户端 Hook/视图拆分**：新增 `src/client/use-kb-reader.ts` 并由 `use-kb-detail.ts` 组合（目录/分页 + 页面/文档读者、定位、跨库打开）；新增 `src/client/use-query-ops.ts` 并由 `use-workbench.ts` 组合（检索/召回/提案查询域 + `refreshAll`），导出面保持兼容；新增 `src/client/use-compile-ops.ts`、`views/compile-preview-form.ts`、`views/CompilePreviewResultView.tsx`、`views/HealthSections.tsx`、`register-slot.ts`、`api-types.ts`、`views/console-lists.module.css` 等职责模块，所有拆分均保持响应式 UI/可访问性与旧 Host fail-soft 语义。
+  - **共享/引擎拆分**：新增 `src/shared/compile-preview-validate.ts`（编译预览 DTO 与共享校验）、`src/shared/settings-dto.ts`、`settings-config-dto.ts`、`dto-primitives.ts`、`compile-preview-validate.ts`、`src/engines/session-review-types.ts`、`src/engines/web-html.ts`、`src/engines/import-extract.ts`、`src/engines/compiler-validation-types.ts`、`src/adapters/git-repo-manifest.ts`、`src/stores/file-guard-path.ts`、`src/tools/compile-schema.ts`。
+  - **回归补充**：新增 `tests/unit/web-errors.test.ts`（2 项：DomainError 大写码归一、稳定小写码与显式状态覆盖）及拆出/补充的 `tests/client/compile-preview-form.test.ts`、`ops-hooks.test.tsx`、`console-settings-hook.test.tsx`、`workbench-concurrency.test.tsx`、`ops-panels.test.tsx`、`tests/unit/git-repo.test.ts` 用例；拆分测试夹具 `tests/unit/console-service-harness.ts`、`kb-study-harness.ts`、`tests/client/knowledge-settings-fixtures.ts`、`ops-panels-fixtures.ts`、`tests/integration/runtime-helpers.ts` 并拆出 `engines-recall.test.ts`、`hardening-config.test.ts`、`workbench-view-options.test.tsx`。
+
+### Security
+
+- 2026-12-25 第六轮安全与契约边界加固（分支 `feature/ANIC-69-contract-single-source`）：
+  - **编译预览前后端同口径**：`compile-preview-form.ts` 与 Host `validateCompilePreviewRequest` 统一上限：`chunkIds` ≤12 且仅与 `docId` 同用、`tags`/`aliases` ≤20 且单项 ≤80、`relatedPageIds` ≤5 且 `^[a-z0-9][a-z0-9-_]{0,63}$`、`summary` ≤4000、`title` ≤80、未知键拒绝；`CompilePanel.tsx` 切换知识库时清空失效 `docId`/`chunkIds`，避免跨库/消失文档引用提交与状态错位。
+  - **路由错误码归一修复**：`host/web-errors.ts#errorCode` 将 `DomainError` 大写码归一为 `bad_request(400)`/`not_found(404)`/`forbidden(403)`，移除此前被小写正则过滤的死分支；修复编译器显式关联页不存在抛 `AW_BAD_REQUEST` 时经 HTTP 路由被误报 `503 unavailable` 的缺陷，未知内部码仍 fail-closed 为 `unavailable(503)`。
+  - **非空目录 fail-closed**：`GitRepository.init()` 对“非空且无 `.git` 目录”拒绝自动接管并保持用户文件原样；`fallbackLocal` 新增 `keepDerivedDir`，仅在 git 初始化失败且原布局合法时保留自定义 `derivedDir`，布局非法回退仍丢弃 `derivedDir`。
+
+### Fixed
+
+- 2026-12-25 第六轮业务闭环、竞态与测试健壮性修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **运维 Hook 并发**：`use-ops.ts#managePack/runMaintenance` 增加 ref 防重入；写操作开始时中止在途旧读并保持 loading，完成时取消旧读、写入结果并复位 loading，防止懒加载 effect 自动重发与慢读覆盖新快照；`changeCompileKb` 取消 `previewAbort` 并清空旧概览/预览状态。
+  - **设置与工作台竞态**：`use-console-settings.ts` 反馈历史改为设置就绪后再加载，保存回调仅在 `aliveRef.current` 时触发；`use-workbench.ts#changeSearchLimit` 与自定义知识库移除 effect 补上 `searchErr !== null` 重跑条件，失败后变更上限/移除自定义库可重试。
+  - **拆分等价性修复**：补回 `storage-runtime.ts` 的 `cwd` 解构、`git-repo.ts` 的 `fs` 导入与 `repoPathExists`、`console-kb.ts` 分页常量导入、`api.ts` 未用类型清理；修正拆出测试夹具的 `makeHarness`/`expectConsoleError` 导出与重复导入，全部导出面保持兼容。
+  - **Windows 高负载测试超时**：`vite.config.ts` 设置 `testTimeout=30_000`、`hookTimeout=30_000`（真实 git 子进程/FileGuard fsync 在覆盖率并发插桩下超过默认 5s 的环境假超时，真正挂起仍会在 30s 失败）；`pack-admin`/`hardening-stores`/`proposal-replay` 慢用例保留显式 20–30s 冗余。
+
+### Docs
+
+- 2026-12-25 第六轮文档集同步（`README.md`、`docs/01-需求`、`docs/01-研究`、`docs/02-总体设计`、`docs/03-详细设计`、`docs/04-开发`、`docs/05-测试`、`docs/06-发布`、`docs/07-决策`、`docs/README.md`）：
+  - 将现行规模约束从 400/600 行统一更新为 **生产/脚本 ≤350 行、测试 ≤500 行**（开发指南、质量属性研究、开发与发布工作流规范、参考对标、追溯矩阵、多知识库分型、存储形态研究、总体架构、数据与存储设计、核心算法与工具设计、宿主集成与契约设计、需求规格、验收用例、测试计划、发布清单、ADR-007/008/013 与 README；历史 CHANGELOG 记录保留当时事实）。
+  - 新增核心算法 §10.14、开发指南 §18、总体架构 §12 记录第六轮拆分边界、路由错误归一与门禁；新增测试计划 §21.5、宿主冒烟记录 §2.39、文档中心第六轮未发布迭代说明；保留已发布版本 0.11.0 与未发布 0.12.0 迭代状态区分，不触碰版本号与发布资产。
+- **验证基线（最终重跑）**：`pnpm exec vp check` **455 文件格式化通过、430 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **125 文件 596 项通过 + 2 跳过（598 项）**；覆盖率 All files Stmts **93.28%** / Branch **82.77%** / Funcs **97.23%** / Lines **96.08%**；`check-size` **438 文件**；`check-boundaries` **264 源文件 264 节点无环**；`check-docs` 35 manifest / 34 md；`check-trace` FR-01..FR-67；`dist/host.js` **733,361 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **256,702 B**（gzip **64,892 B**；raw 97.9% / gzip 99.0%，触发 >90% 余量预警不失败）；`measure-schemas` 12 工具最大 827 tokens（预算 1600）、system prompt 99/400；构建产物沙箱探针 **35/35**、隔离真实 DSH **0.3.0-rc.5** 探针 **20/20**，详见宿主冒烟记录 §2.39 与测试计划 §21.5。
+
+### Added
+
 - 2026-12-24 第五轮全面审计与闭环迭代（FR-67，分支 `feature/ANIC-69-contract-single-source`）：
   - **提案 TTL 单一口径**：新增 `src/shared/proposal-ttl.ts`（`normalizeProposalTtlDays` 缺省/非法回退 `PROPOSAL_TTL_DAYS=7`、夹取 1..365；`proposalExpiresAt` 统一计算过期时间）；`CompilerEngine`、`CaptureQueue` 增加 `proposalTtlDays?: () => number` 并由 `runtime.ts` 注入 `governance.proposalRetentionDays`，`awiki_memory_save`、`awiki_lint`、`session-review-service` 同步改用同一 helper，消除各路径硬编码 7 天导致的过期时间漂移。
   - **共享提案记录校验**：新增 `src/shared/proposal-record.ts`（`parseProposalRecord` 对枚举/长度/`MAX_PAGE_BYTES`/`appliesTo`/`proposalId` 匹配/`kbId` 冲突做白名单投影校验；`proposalKbId` 以 `patch.kbId ?? record.kbId ?? "general"` 为准；`isProposalExpired` 对非法时间或 `<= now` 判过期）；`awiki_proposal`、`ops-service#proposalDetail`、`projectProposal` 复用同一解析器与过期口径。

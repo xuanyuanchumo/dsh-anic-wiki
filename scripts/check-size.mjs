@@ -1,10 +1,10 @@
-/** 文件规模门禁：src/**、scripts/** ≤400 行；tests/** ≤600 行。 */
+/** 文件规模门禁：src/**、scripts/** ≤350 行；tests/** ≤500 行。 */
 import { fail, finish, ok, read, rel, walk } from "./lib.mjs";
 
 const rules = [
-  { dir: "src", max: 400 },
-  { dir: "scripts", max: 400 },
-  { dir: "tests", max: 600 },
+  { dir: "src", max: 350 },
+  { dir: "scripts", max: 350 },
+  { dir: "tests", max: 500 },
 ];
 let checked = 0;
 for (const { dir, max } of rules) {

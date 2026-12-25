@@ -85,6 +85,7 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
     if (
       tab === "settings" &&
       !settingsLoading &&
+      (settingsData !== null || settingsErr !== null) &&
       feedbackHistory === null &&
       !feedbackHistoryLoading &&
       !feedbackHistoryErr
@@ -94,6 +95,8 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
   }, [
     tab,
     settingsLoading,
+    settingsData,
+    settingsErr,
     feedbackHistory,
     feedbackHistoryLoading,
     feedbackHistoryErr,
@@ -131,8 +134,8 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
         if (aliveRef.current) {
           setSettingsData(next);
           setSettingsErr(null);
+          onConfigSaved();
         }
-        onConfigSaved();
         return { ok: true, value: undefined };
       } catch (err) {
         return { ok: false, err: toErrorInfo(err) };

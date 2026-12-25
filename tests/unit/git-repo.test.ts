@@ -105,6 +105,20 @@ describe("GitRepository", () => {
     });
   }, 90_000);
 
+  it("rejects adopting a non-empty plain directory even when autoInit=true", async () => {
+    const dir = await temp();
+    const root = path.join(dir, "knowledge");
+    await fs.mkdir(root, { recursive: true });
+    await fs.writeFile(path.join(root, "notes.md"), "user notes\n", "utf8");
+    const repo = makeRepo(root, remoteConfig());
+    await expect(repo.init()).rejects.toMatchObject({
+      code: "AW_STORAGE_REPO_CONFLICT",
+      message: expect.stringContaining("不能自动接管非空普通目录"),
+    });
+    expect(await fs.readFile(path.join(root, "notes.md"), "utf8")).toBe("user notes\n");
+    await expect(fs.lstat(path.join(root, ".git"))).rejects.toMatchObject({ code: "ENOENT" });
+  }, 90_000);
+
   it("pushes, fast-forwards, and aborts on rebase conflict without force push", async () => {
     if (process.env.ANIC_WIKI_SKIP_GIT_TESTS === "1") return;
     const dir = await temp();

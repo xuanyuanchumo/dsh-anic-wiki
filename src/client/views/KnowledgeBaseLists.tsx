@@ -5,6 +5,7 @@
  */
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
+import lists from "./console-lists.module.css";
 import chrome from "./chrome.module.css";
 import kbPanel from "./kb-panel.module.css";
 import type { KnowledgeBaseDetailDto, SlicePaginationDto } from "../../shared/dto";
@@ -82,37 +83,37 @@ export function KnowledgeBaseLists(props: KnowledgeBaseListsProps) {
           条页面/文档；可调整上方条数上限或在检索/提案页查看完整结果。
         </div>
       ) : null}
-      <div className={panel.twoCol}>
-        <section className={panel.subSection} aria-label="页面清单">
-          <div className={panel.subHead}>
-            <h4 className={panel.subTitle}>页面清单</h4>
+      <div className={lists.twoCol}>
+        <section className={lists.subSection} aria-label="页面清单">
+          <div className={lists.subHead}>
+            <h4 className={lists.subTitle}>页面清单</h4>
             <span className={styles.subtle}>
               显示 {active.pages.length} / {active.kb.pages}
             </span>
           </div>
           {active.pages.length === 0 ? (
-            <div className={panel.emptySmall}>
+            <div className={lists.emptySmall}>
               该知识库暂无 Wiki 页面。通过编译或提案审批后，页面会出现在这里。
             </div>
           ) : (
-            <ul className={panel.list}>
+            <ul className={lists.list}>
               {active.pages.map((page) => {
                 const viewing = selectedPageId === page.pageId;
                 return (
                   <li
                     key={page.pageId}
                     className={
-                      viewing ? `${panel.listItem} ${kbPanel.pageItemActive}` : panel.listItem
+                      viewing ? `${lists.listItem} ${kbPanel.pageItemActive}` : lists.listItem
                     }
                   >
-                    <div className={panel.listItemHead}>
-                      <span className={panel.listTitle}>{page.title}</span>
+                    <div className={lists.listItemHead}>
+                      <span className={lists.listTitle}>{page.title}</span>
                       <span className={panel.badgeMuted}>
                         {PAGE_TYPE_LABELS[page.type] ?? "其他"}
                       </span>
                     </div>
-                    {page.summary ? <p className={panel.listDesc}>{page.summary}</p> : null}
-                    <div className={panel.listMeta}>
+                    {page.summary ? <p className={lists.listDesc}>{page.summary}</p> : null}
+                    <div className={lists.listMeta}>
                       <span className={panel.codeChip}>{page.pageId}</span>
                       <span>{page.sources} 来源</span>
                       {page.updated ? <span>更新于 {formatLocalTime(page.updated)}</span> : null}
@@ -145,35 +146,35 @@ export function KnowledgeBaseLists(props: KnowledgeBaseListsProps) {
           />
         </section>
 
-        <section className={panel.subSection} aria-label="文档清单">
-          <div className={panel.subHead}>
-            <h4 className={panel.subTitle}>文档清单</h4>
+        <section className={lists.subSection} aria-label="文档清单">
+          <div className={lists.subHead}>
+            <h4 className={lists.subTitle}>文档清单</h4>
             <span className={styles.subtle}>
               显示 {active.documents.length} / {active.kb.documents}
             </span>
           </div>
           {active.documents.length === 0 ? (
-            <div className={panel.emptySmall}>
+            <div className={lists.emptySmall}>
               该知识库暂无证据文档。可通过 awiki_import 或宿主导入流程补充资料。
             </div>
           ) : (
-            <ul className={panel.list}>
+            <ul className={lists.list}>
               {active.documents.map((doc) => {
                 const viewing = selectedDocId === doc.docId;
                 return (
                   <li
                     key={doc.docId}
                     className={
-                      viewing ? `${panel.listItem} ${kbPanel.pageItemActive}` : panel.listItem
+                      viewing ? `${lists.listItem} ${kbPanel.pageItemActive}` : lists.listItem
                     }
                   >
-                    <div className={panel.listItemHead}>
-                      <span className={panel.listTitle}>{doc.sourceName}</span>
+                    <div className={lists.listItemHead}>
+                      <span className={lists.listTitle}>{doc.sourceName}</span>
                       <span className={panel.badgeMuted}>
                         {documentSourceTypeLabel(doc.sourceType)} · {doc.chunkCount} 片段
                       </span>
                     </div>
-                    <div className={panel.listMeta}>
+                    <div className={lists.listMeta}>
                       <span className={panel.codeChip}>{doc.docId}</span>
                       {doc.importedAt ? (
                         <span>导入于 {formatLocalTime(doc.importedAt)}</span>

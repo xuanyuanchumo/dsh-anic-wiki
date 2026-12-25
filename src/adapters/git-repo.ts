@@ -5,7 +5,7 @@
  * 失败模式：git 缺失/清单版本过新抛出可识别 DomainError；同步失败返回 degraded 结果并记录原因。
  * 质量属性：FR-44、FR-45、REL-05、SEC-02、SEC-03、COMPAT-02。
  */
-import { promises as fs } from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { DomainError } from "../contracts/errors";
 import {
@@ -13,28 +13,21 @@ import {
   STORAGE_REPO_KIND,
   PACK_SCHEMA_VERSION,
 } from "../contracts/constants";
-import { PLUGIN_VERSION } from "../version";
 import type { AnicWikiGitRemoteConfig, SnapshotPolicy } from "../shared/storage-config";
 import { canonicalJson, sha256Hex } from "../core/hash";
 import type { FileGuard } from "../stores/file-guard";
 import { runGit, gitAvailable, redactGitError, type GitRunResult } from "./git-cli";
+import { cleanMessage, cloneRemoteConfig, MANAGED_PATHS } from "./git-protocol";
 import {
-  cleanMessage,
-  cloneRemoteConfig,
-  GITATTRIBUTES,
-  GITIGNORE,
-  MANAGED_PATHS,
-} from "./git-protocol";
+  readRepoManifest,
+  repoPathExists,
+  writeRepoManifest,
+  writeRepoProtocolFiles,
+  type RepoManifest,
+} from "./git-repo-manifest";
 import { runGitSyncOnce, type GitSyncResult } from "./git-sync";
 export type { GitSyncResult } from "./git-sync";
-
-export interface RepoManifest {
-  schemaVersion: number;
-  repoKind: string;
-  createdBy: string;
-  snapshotPolicy: SnapshotPolicy;
-  packsLock: string;
-}
+export type { RepoManifest } from "./git-repo-manifest";
 
 export interface GitRepoOptions {
   root: string;
@@ -60,15 +53,6 @@ export interface GitRepoStatus {
   remoteEnabled: boolean;
   syncMode: AnicWikiGitRemoteConfig["syncMode"];
   lastSync: GitSyncResult | null;
-}
-
-async function exists(p: string): Promise<boolean> {
-  try {
-    await fs.lstat(p);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export class GitRepository {
@@ -102,74 +86,6 @@ export class GitRepository {
     return runGit(args, { cwd: this.root, timeoutMs });
   }
 
-  private async writeProtocolFiles(): Promise<void> {
-    await this.options.guard.atomicWrite(path.join(this.root, ".gitignore"), GITIGNORE, {
-      maxBytes: 4096,
-    });
-    await this.options.guard.atomicWrite(path.join(this.root, ".gitattributes"), GITATTRIBUTES, {
-      maxBytes: 4096,
-    });
-  }
-
-  private async writeManifest(): Promise<void> {
-    const manifest: RepoManifest = {
-      schemaVersion: AW_REPO_SCHEMA_VERSION,
-      repoKind: STORAGE_REPO_KIND,
-      createdBy: `dsh-anic-wiki@${PLUGIN_VERSION}`,
-      snapshotPolicy: this.options.snapshotPolicy,
-      packsLock: "packs.lock.json",
-    };
-    await this.options.guard.atomicWrite(
-      path.join(this.root, "anic-wiki-repo.json"),
-      `${canonicalJson(manifest)}\n`,
-      { maxBytes: 16 * 1024 },
-    );
-  }
-
-  private async readManifest(): Promise<RepoManifest | undefined> {
-    const text = await this.options.guard.readTextIfExists(
-      path.join(this.root, "anic-wiki-repo.json"),
-      { maxBytes: 16 * 1024 },
-    );
-    if (text === undefined) return undefined;
-    let raw: unknown;
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      throw new DomainError(
-        "AW_STORAGE_REPO_CONFLICT",
-        "仓库协议清单 anic-wiki-repo.json 不是合法 JSON",
-        "检查或从备份恢复仓库协议清单",
-      );
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new DomainError("AW_STORAGE_REPO_CONFLICT", "仓库协议清单格式非法", "检查协议清单");
-    }
-    const obj = raw as Record<string, unknown>;
-    if (typeof obj.schemaVersion !== "number" || !Number.isInteger(obj.schemaVersion)) {
-      throw new DomainError(
-        "AW_STORAGE_REPO_CONFLICT",
-        "仓库协议清单缺少 schemaVersion",
-        "检查协议清单",
-      );
-    }
-    if (obj.schemaVersion > AW_REPO_SCHEMA_VERSION) {
-      this.readOnly = true;
-      throw new DomainError(
-        "AW_STORAGE_SCHEMA_TOO_NEW",
-        `仓库协议版本 ${obj.schemaVersion} 高于当前支持的 ${AW_REPO_SCHEMA_VERSION}`,
-        "升级插件后再写入；当前以只读降级方式保留仓库",
-      );
-    }
-    return {
-      schemaVersion: obj.schemaVersion,
-      repoKind: typeof obj.repoKind === "string" ? obj.repoKind : STORAGE_REPO_KIND,
-      createdBy: typeof obj.createdBy === "string" ? obj.createdBy : "unknown",
-      snapshotPolicy: obj.snapshotPolicy === "pages_only" ? "pages_only" : "portable",
-      packsLock: typeof obj.packsLock === "string" ? obj.packsLock.slice(0, 80) : "packs.lock.json",
-    };
-  }
-
   async init(): Promise<void> {
     await this.options.guard.ensureDir(this.root);
     if (!(await gitAvailable(this.root))) {
@@ -179,7 +95,7 @@ export class GitRepository {
         "安装 git 后重载插件，或改用 storage.mode=local",
       );
     }
-    const gitDirExists = await exists(path.join(this.root, ".git"));
+    const gitDirExists = await repoPathExists(path.join(this.root, ".git"));
     if (!gitDirExists) {
       const entries = await fs.readdir(this.root);
       if (entries.length > 0 && !this.options.autoInit) {
@@ -192,8 +108,8 @@ export class GitRepository {
       if (entries.length > 0 && !entries.every((n) => n === ".gitkeep")) {
         throw new DomainError(
           "AW_STORAGE_REPO_CONFLICT",
-          "目标目录已有内容但无 git 仓库与协议清单，需显式采用现有目录",
-          "选择空目录或使用包含 anic-wiki-repo.json 的合法仓库",
+          "目标目录已有内容但无 git 仓库与协议清单，不能自动接管非空普通目录",
+          "改用空目录，或先自行 git init 并补齐 anic-wiki-repo.json 后再配置",
         );
       }
       const initRes = await this.git(["init", "-b", this.options.branch]);
@@ -213,9 +129,16 @@ export class GitRepository {
         "检查 storage.git.localDir 与 .git 目录",
       );
     }
-    const manifest = await this.readManifest();
+    let manifest: RepoManifest | undefined;
+    try {
+      manifest = await readRepoManifest(this.options.guard, this.root);
+    } catch (err) {
+      if (err instanceof DomainError && err.code === "AW_STORAGE_SCHEMA_TOO_NEW")
+        this.readOnly = true;
+      throw err;
+    }
     if (!manifest) {
-      if (!(await exists(path.join(this.root, ".git")))) {
+      if (!(await repoPathExists(path.join(this.root, ".git")))) {
         throw new DomainError(
           "AW_STORAGE_REPO_CONFLICT",
           "仓库缺少协议清单 anic-wiki-repo.json",
@@ -230,7 +153,7 @@ export class GitRepository {
         );
       }
       try {
-        await this.writeManifest();
+        await writeRepoManifest(this.options.guard, this.root, this.options.snapshotPolicy);
       } catch (err) {
         throw new DomainError(
           "AW_STORAGE_REPO_CONFLICT",
@@ -245,7 +168,7 @@ export class GitRepository {
         "确认该目录属于 anic-wiki 知识根",
       );
     }
-    await this.writeProtocolFiles();
+    await writeRepoProtocolFiles(this.options.guard, this.root);
     this.initialized = true;
   }
 
@@ -268,7 +191,7 @@ export class GitRepository {
 
   async commitManaged(message: string): Promise<GitCommitResult> {
     await this.ensureWritable();
-    if (await exists(path.join(this.root, ".git", "index.lock"))) {
+    if (await repoPathExists(path.join(this.root, ".git", "index.lock"))) {
       throw new DomainError(
         "AW_STORAGE_REPO_CONFLICT",
         "检测到 git index.lock 残留",
@@ -277,7 +200,7 @@ export class GitRepository {
     }
     const existingPaths: string[] = [];
     for (const rel of MANAGED_PATHS) {
-      if (await exists(path.join(this.root, rel))) existingPaths.push(rel);
+      if (await repoPathExists(path.join(this.root, rel))) existingPaths.push(rel);
     }
     if (existingPaths.length === 0) return { committed: false };
     const addRes = await this.git(["add", "--", ...existingPaths]);
@@ -331,7 +254,7 @@ export class GitRepository {
         ? { remoteUrlValidator: this.options.remoteUrlValidator }
         : {}),
       ensureWritable: () => this.ensureWritable(),
-      exists,
+      exists: (rel) => repoPathExists(path.join(this.root, rel)),
     });
   }
 
@@ -366,7 +289,7 @@ export class GitRepository {
   async status(): Promise<GitRepoStatus> {
     let branch: string | null = null;
     try {
-      if (await exists(path.join(this.root, ".git"))) {
+      if (await repoPathExists(path.join(this.root, ".git"))) {
         const res = await this.git(["symbolic-ref", "--short", "HEAD"], 5000);
         if (res.ok && res.stdout) branch = res.stdout;
       }

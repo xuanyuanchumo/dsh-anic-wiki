@@ -338,22 +338,3 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
       : {}),
   };
 }
-
-/** 运行期便利装配：从运行时对象提取知识库描述器/默认库/LLM 开关后委派 createOpsServices。 */
-export interface RuntimeOpsInput extends Omit<
-  OpsServiceDeps,
-  "knownKbIds" | "defaultKbId" | "llmEnabled"
-> {
-  kbDescriptors: () => Array<{ id: string }>;
-  cfg: { knowledgeBases: { defaultWrite: string }; compilation: { llm: { enabled: boolean } } };
-}
-
-export function createRuntimeOps(input: RuntimeOpsInput): OpsUiServices {
-  const { kbDescriptors, cfg, ...rest } = input;
-  return createOpsServices({
-    ...rest,
-    knownKbIds: () => kbDescriptors().map((kb) => kb.id),
-    defaultKbId: () => cfg.knowledgeBases.defaultWrite,
-    llmEnabled: () => cfg.compilation.llm.enabled,
-  });
-}

@@ -5,21 +5,19 @@
  * 失败模式：非法输入返回 { ok:false, reason }，不抛异常。
  * 质量属性：FR-28、FR-31、SEC-01/03、EXT-01、MNT-01。
  */
-import type { AnicWikiConfig } from "../contracts/config";
 import type {
   CaptureModeSetting,
   FeedbackRequestDto,
   ModelSwitchRequestDto,
   RecallRouteSetting,
-  SettingsConfigDto,
   SettingsPatchDto,
 } from "./dto";
-import { normalizeKnowledgeBaseId, type KnowledgeBaseDescriptor } from "./knowledge-bases";
 import { FEEDBACK_KIND_LIST } from "./guards-core";
 import { validateKnowledgeBasesPatch, type SettingsPatchContext } from "./settings-kb-patch";
-import { projectStorageSettings, validateStorageSettingsPatch } from "./settings-storage-patch";
+import { validateStorageSettingsPatch } from "./settings-storage-patch";
 import { isValidMaxSearchResults, isValidRefreshIntervalMs } from "./ui-api";
 
+export { buildSettingsConfigDto } from "./settings-config-dto";
 export type { SettingsPatchContext } from "./settings-kb-patch";
 
 /** 写路由要求的自定义请求头：跨站表单无法携带，配合同源校验抵御 CSRF。 */
@@ -40,75 +38,6 @@ function isObj(v: unknown): v is Record<string, unknown> {
 
 function ownKeysWithin(raw: Record<string, unknown>, allowed: readonly string[]): boolean {
   return Object.keys(raw).every((key) => allowed.includes(key));
-}
-
-/** 从生效配置与注册表构建设置页需要的安全投影（全部为可序列化原语）。 */
-export function buildSettingsConfigDto(
-  cfg: AnicWikiConfig,
-  descriptors: readonly KnowledgeBaseDescriptor[],
-): SettingsConfigDto {
-  const known = new Set(descriptors.map((kb) => kb.id));
-  const defaultWrite =
-    normalizeKnowledgeBaseId(cfg.knowledgeBases.defaultWrite) &&
-    known.has(normalizeKnowledgeBaseId(cfg.knowledgeBases.defaultWrite)!)
-      ? normalizeKnowledgeBaseId(cfg.knowledgeBases.defaultWrite)!
-      : "general";
-  const recallScope: string[] = [];
-  for (const rawId of cfg.knowledgeBases.recallScope ?? []) {
-    const id = normalizeKnowledgeBaseId(rawId);
-    if (id && known.has(id) && !recallScope.includes(id)) recallScope.push(id);
-  }
-  return {
-    knowledgeBases: {
-      defaultWrite,
-      recallScope,
-      items: descriptors.map((kb) => ({
-        id: kb.id,
-        kind: kb.kind,
-        label: kb.label,
-        description: kb.description,
-        builtin: kb.builtin,
-        captureMode: kb.captureMode,
-      })),
-    },
-    compilation: {
-      autoCaptureMode: cfg.compilation.autoCapture.mode,
-      llmEnabled: cfg.compilation.llm.enabled,
-    },
-    recall: {
-      enabled: cfg.recall.enabled,
-      route: cfg.recall.route,
-      deadlineMs: cfg.recall.deadlineMs,
-      maxTokens: cfg.recall.maxTokens,
-      evidenceMaxTokens: cfg.recall.evidenceMaxTokens,
-      wikiMaxTokens: cfg.recall.wikiMaxTokens,
-      topK: cfg.recall.topK,
-      wikiTopK: cfg.recall.wikiTopK,
-      snapshotMaxTokens: cfg.recall.snapshotMaxTokens,
-    },
-    governance: {
-      approvalRequired: cfg.governance.approvalRequired,
-      proposalRetentionDays: cfg.governance.proposalRetentionDays,
-      proposalMaxCount: cfg.governance.proposalMaxCount,
-    },
-    observability: {
-      enabled: cfg.observability.enabled,
-      retentionDays: cfg.observability.retentionDays,
-    },
-    audit: { sessionRecords: cfg.audit.sessionRecords },
-    ui: {
-      enabled: cfg.ui.enabled,
-      routePrefix: cfg.ui.routePrefix,
-      maxSearchResults: cfg.ui.maxSearchResults,
-      refreshIntervalMs: cfg.ui.refreshIntervalMs,
-    },
-    evidence: {
-      maxSourceBytes: cfg.evidence.maxSourceBytes,
-      vectorEnabled: cfg.evidence.vector.enabled,
-    },
-    compat: { legacyToolNames: cfg.compat.legacyToolNames },
-    storage: projectStorageSettings(cfg.storage),
-  };
 }
 
 function isIntInRange(value: unknown, min: number, max: number): value is number {

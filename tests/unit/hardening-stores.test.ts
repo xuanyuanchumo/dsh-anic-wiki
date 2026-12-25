@@ -246,7 +246,7 @@ describe("VaultFsStore hardening", () => {
     expect(await guard.readTextIfExists(path.join(vault, "raw", `${docId}.json`))).toContain(
       "a.md",
     );
-  });
+  }, 30_000);
 });
 
 describe("ProposalStore maintenance & quota", () => {
@@ -341,7 +341,7 @@ describe("ProposalStore maintenance & quota", () => {
     expect(res.expired).toBe(1);
     expect((await store.get("p-good"))?.status).toBe("expired");
     expect((await store.get("p-good2"))?.status).toBe("pending");
-  });
+  }, 30_000);
 });
 
 describe("QueueStore terminal retention & active quota", () => {

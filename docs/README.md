@@ -3,7 +3,7 @@ title: 文档中心
 doc_id: docs-index
 status: current
 version: 0.11.0
-updated: 2026-12-22
+updated: 2026-12-25
 owner: research
 source_of_truth:
   - docs/doc-manifest.json
@@ -14,7 +14,9 @@ derived_from: []
 
 > 本目录是 `dsh-anic-wiki` 研究卷与开发文档集的唯一入口。阅读顺序：**研究（为什么这么设计）→ 需求（做什么/验收标准）→ 总体设计 → 详细设计（含数学模型）→ 开发指南 → 测试计划 → 发布流程 → 决策记录**。
 >
-> **未发布迭代 v0.12.0 第五轮（分支 `feature/ANIC-69-contract-single-source`）**——完成 FR-67：git 仓库 schema 过新时保持 `mode="git"` 只读降级并拒绝知识根写入；v0.3 旧布局健康扫描统一合并 `vault/raw` 并识别损坏/`docId` 不一致指针；提案 TTL 读取 `governance.proposalRetentionDays` 单一口径；共享提案记录校验、`ProposalStore` 512 KiB 限读与 `proposal_corrupt` 400 映射；导入 raw 指针写失败标 `snapshot` 降级；SQLite 检索 `topK` 边界；维护 rebuild 失效/失败返回 `AW_DEGRADED`，停用知识包重建不复活并移除索引。验证基线：`verify` **18/18 全绿**、测试 **116 文件 585 项通过 + 2 跳过**、构建产物沙箱探针 **21/21**、隔离真实 DSH **0.3.0-rc.5** 探针 **15/15**；详见 SRS FR-67、[测试计划 §21.4](05-测试/01-测试计划与用例矩阵.md)、[宿主冒烟记录 §2.38](05-测试/宿主冒烟记录.md) 与 CHANGELOG `[未发布]`。文档集基线/包版本仍为已发布的 0.11.0，待发布流程统一升级版本与资产。
+> **未发布迭代 v0.12.0 第六轮（分支 `feature/ANIC-69-contract-single-source`）**——完成结构边界治理与规模门禁收紧：`scripts/check-size.mjs` 将 `src/**`/`scripts/**` 收紧至 **≤350 物理行**、`tests/**` 收紧至 **≤500 行**（438 文件通过）；沿领域/职责边界拆分 Host（`runtime-support`/`storage-runtime-init`/`session-events`/`console-kb-paging`/`ops-runtime` 等）、Client（`use-kb-reader`/`use-query-ops`/`use-compile-ops`/`compile-preview-form`/`CompilePreviewResultView`/`HealthSections`/`register-slot`/`api-types` 等）、共享 DTO（`compile-preview-validate`/`dto-primitives`/`settings-dto` 等）、引擎（`session-review-types`/`web-html`/`import-extract`）与测试夹具；修复编译预览前后端校验口径与跨库失效选择、运维 Hook 防重入/慢读覆盖、设置就绪与保存存活保护、搜索失败后重试、git 非空普通目录 fail-closed/`keepDerivedDir`、`web-errors` 大写 `DomainError` 误报 503（归一 `bad_request`/`not_found`/`forbidden`）等缺口；`vite.config.ts` 全局 `testTimeout/hookTimeout=30s` 消除 Windows 高负载假超时。验证基线：`verify` **18/18 全绿**、测试 **125 文件 596 项通过 + 2 跳过**、覆盖率 93.28/82.77/97.23/96.08、构建产物沙箱探针 **35/35**、隔离真实 DSH **0.3.0-rc.5** 探针 **20/20**；详见 [开发指南 §18](04-开发/01-开发指南.md)、[核心算法 §10.14](03-详细设计/02-核心算法与工具设计.md)、[测试计划 §21.5](05-测试/01-测试计划与用例矩阵.md)、[宿主冒烟记录 §2.39](05-测试/宿主冒烟记录.md) 与 CHANGELOG `[未发布]`。文档集基线/包版本仍为已发布的 0.11.0，待发布流程统一升级版本与资产。
+>
+> 上一轮未发布迭代 v0.12.0 第五轮（分支 `feature/ANIC-69-contract-single-source`）——完成 FR-67：git 仓库 schema 过新时保持 `mode="git"` 只读降级并拒绝知识根写入；v0.3 旧布局健康扫描统一合并 `vault/raw` 并识别损坏/`docId` 不一致指针；提案 TTL 读取 `governance.proposalRetentionDays` 单一口径；共享提案记录校验、`ProposalStore` 512 KiB 限读与 `proposal_corrupt` 400 映射；导入 raw 指针写失败标 `snapshot` 降级；SQLite 检索 `topK` 边界；维护 rebuild 失效/失败返回 `AW_DEGRADED`，停用知识包重建不复活并移除索引。验证基线：`verify` **18/18 全绿**、测试 **116 文件 585 项通过 + 2 跳过**、构建产物沙箱探针 **21/21**、隔离真实 DSH **0.3.0-rc.5** 探针 **15/15**；详见 SRS FR-67、[测试计划 §21.4](05-测试/01-测试计划与用例矩阵.md)、[宿主冒烟记录 §2.38](05-测试/宿主冒烟记录.md) 与 CHANGELOG `[未发布]`。文档集基线/包版本仍为已发布的 0.11.0，待发布流程统一升级版本与资产。
 >
 > **当前版本 0.11.0（文档集 0.11.0，工作台存储维护操作台与持久化维护审计闭环）**——新增 FR-61（ADR-013）：① 共享 `maintenance-dto.ts`（`rebuild/commit/sync/backup` 白名单、快照/运行 DTO 守卫与 `validateMaintenanceRequest` 未知键拒绝）；② 宿主 `maintenance-service.ts` 按存储状态探测 `commit/sync` 能力、Promise 链串行执行、能力不足返回 `maintenance_unsupported` 不调底层，成功/失败均生成受限中文摘要与稳定错误码（不泄露路径/URL/凭据/原始异常），数据根 `maintenance.audit.json` 审计（最多 100 条 / 64 KiB、返回最近 20 条倒序、损坏与写入失败降级不中断）；③ 新增 `GET/POST /api/anic-wiki/maintenance`（POST 复用同源+写头+JSON+16 KiB 守卫，非法动作 400、缺服务 503、操作失败 `ok:false` 并记审计）；④ 状态页拆出 `KnowledgeBasesSection.tsx` 并新增 `MaintenancePanel.tsx`，能力驱动重建/提交/同步/备份按钮、忙碌态、结果/降级/维护记录与旧 Host 404 降级说明，操作后静默刷新状态。`engines.dsh` 保持仅下界无上界、工具仍 11 个、客户端预算不变；详见 SRS FR-61、UC-31、ADR-013、[研究卷 08 §16](01-研究/08-知识库存储维护与外部仓库形态研究.md) 与 CHANGELOG `[0.11.0]`；验证与发布证据见 [宿主冒烟记录 §2.33](05-测试/宿主冒烟记录.md)。
 >

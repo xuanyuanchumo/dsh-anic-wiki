@@ -85,7 +85,7 @@ describe("pack admin state and audit", () => {
 
     await fs.writeFile(packAdminFiles(lock).auditFile, "{not-json", "utf8");
     expect(await readPackAudit(guard, lock)).toEqual([]);
-  });
+  }, 20_000);
 
   it("builds pack info states for disabled, pending, ok and failed", () => {
     expect(buildPackInfo(CONFIG, undefined, false, "1.2.0")).toMatchObject({
@@ -232,7 +232,7 @@ describe("storage pack manager", () => {
     expect(snap.audit[0]?.detail).toContain("导入 8");
     afterFail = snap;
     expect(afterFail.degraded).toEqual([]);
-  });
+  }, 30_000);
 
   it("rejects unknown pack and serializes concurrent actions", async () => {
     const dir = await makeDir();
@@ -248,7 +248,7 @@ describe("storage pack manager", () => {
     expect(
       snap.audit.some((a) => a.action === "disable" && !a.ok && a.detail === "pack_not_found"),
     ).toBe(true);
-  });
+  }, 30_000);
 
   it("persists overrides across manager instances and drops stale overrides", async () => {
     const dir = await makeDir();

@@ -9,38 +9,21 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { DomainError } from "../contracts/errors";
 import { MAX_PAGE_BYTES } from "../contracts/constants";
+import {
+  assertSafePathInRoots,
+  denied,
+  hasNtfsStreamName,
+  isInsidePath,
+  isWindowsReservedName,
+} from "./file-guard-path";
+
+export { SESSION_ROOT_MAX, isWindowsReservedName } from "./file-guard-path";
 
 const DEFAULT_READ_MAX_BYTES = 16 * 1024 * 1024;
-
-/** 会话动态只读根窗口上限（PATH-4）：超过后按最久未用淘汰，防止长生命周期累积跨会话读取权限。 */
-export const SESSION_ROOT_MAX = 8;
-
-/**
- * Windows 保留设备名（大小写无关，含带扩展名形式）。
- * 实测：写 `vault/con.md` 会"成功"但随后无法删除，导致备份/清理链路被永久阻塞，
- * 且设备别名可能静默丢弃写入内容。因此 pageId 与任何末段文件名都必须拒绝这些名字。
- */
-const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-
-/** 判定文件名是否为 Windows 保留设备名（仅 win32 生效，其他平台无此概念）。 */
-export function isWindowsReservedName(name: string): boolean {
-  if (process.platform !== "win32") return false;
-  return WINDOWS_RESERVED.test(name.trim());
-}
-
-/** NTFS 备用数据流（`file.txt:hidden`）在路径末段含冒号；盘符本身的 `X:` 不计入。 */
-function hasNtfsStreamName(absPath: string): boolean {
-  if (process.platform !== "win32") return false;
-  return absPath.slice(path.parse(absPath).root.length).includes(":");
-}
 
 export interface ReadableInfo {
   realPath: string;
   size: number;
-}
-
-function denied(message: string): DomainError {
-  return new DomainError("AW_PATH_DENIED", message, "改用允许目录内的普通文件");
 }
 
 export class FileGuard {
@@ -89,8 +72,7 @@ export class FileGuard {
   }
 
   isInside(target: string, base: string): boolean {
-    const rel = path.relative(base, target);
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+    return isInsidePath(target, base);
   }
 
   /**
@@ -168,85 +150,13 @@ export class FileGuard {
     return target;
   }
 
-  /** 逐段 lstat 校验根内路径：拒绝符号链接、非目录中间段与类型不符；缺失可按需放行。 */
-  private async assertSafePath(
-    target: string,
-    kind: "file" | "dir",
-    allowMissing: boolean,
-  ): Promise<"missing" | "exists"> {
-    const abs = path.resolve(target);
-    const root = this.roots.find((r) => this.isInside(abs, r));
-    if (!root) throw denied("路径超出允许目录");
-    const rel = path.relative(root, abs);
-    // NTFS 备用数据流（`file.txt:hidden`）会被 lstat/realpath 正常接受，
-    // 但 fs.readdir 不列出它 → 备份/迁移/lint 全部漏检（PATH-5）。
-    // 盘符位置的 `X:` 已由 path.relative 除去，故剩余的 `:` 一定是流名分隔符。
-    if (rel.includes(":")) throw denied("路径包含 NTFS 数据流名");
-    const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
-    if (segs.length === 0) {
-      if (kind === "file") throw denied("不是普通文件");
-      try {
-        const st = await fs.lstat(abs);
-        if (st.isSymbolicLink()) throw denied("拒绝符号链接");
-        if (!st.isDirectory()) throw denied("不是目录");
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-          if (allowMissing) return "missing";
-          throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
-        }
-        throw err;
-      }
-      let realRoot: string;
-      try {
-        realRoot = await fs.realpath(abs);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT" && allowMissing) return "missing";
-        throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
-      }
-      if (!this.roots.some((r) => this.isInside(realRoot, r))) throw denied("路径超出允许目录");
-      return "exists";
-    }
-    let cur = root;
-    for (let i = 0; i < segs.length; i += 1) {
-      cur = path.join(cur, segs[i]!);
-      let st: Awaited<ReturnType<typeof fs.lstat>>;
-      try {
-        st = await fs.lstat(cur);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-          if (allowMissing) return "missing";
-          throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
-        }
-        throw err;
-      }
-      if (st.isSymbolicLink()) throw denied("拒绝符号链接");
-      const last = i === segs.length - 1;
-      if (!last) {
-        if (!st.isDirectory()) throw denied("路径包含非目录组件");
-      } else if (kind === "file" && !st.isFile()) {
-        throw denied("不是普通文件");
-      } else if (kind === "dir" && !st.isDirectory()) {
-        throw denied("不是目录");
-      }
-    }
-    let real: string;
-    try {
-      real = await fs.realpath(abs);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT" && allowMissing) return "missing";
-      throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
-    }
-    if (!this.roots.some((r) => this.isInside(real, r))) throw denied("路径超出允许目录");
-    return "exists";
-  }
-
   async ensureDir(dir: string): Promise<void> {
     const abs = path.resolve(dir);
     this.assertWritable(abs);
-    const state = await this.assertSafePath(abs, "dir", true);
+    const state = await assertSafePathInRoots(this.roots, abs, "dir", true);
     if (state === "exists") return;
     await fs.mkdir(abs, { recursive: true });
-    await this.assertSafePath(abs, "dir", false);
+    await assertSafePathInRoots(this.roots, abs, "dir", false);
   }
 
   async readTextIfExists(
@@ -254,7 +164,7 @@ export class FileGuard {
     options: { maxBytes?: number } = {},
   ): Promise<string | undefined> {
     const abs = path.resolve(file);
-    const state = await this.assertSafePath(abs, "file", true);
+    const state = await assertSafePathInRoots(this.roots, abs, "file", true);
     if (state === "missing") return undefined;
     const maxBytes = options.maxBytes ?? DEFAULT_READ_MAX_BYTES;
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
@@ -307,7 +217,7 @@ export class FileGuard {
     }
     const dir = path.dirname(abs);
     await this.ensureDir(dir);
-    await this.assertSafePath(abs, "file", true);
+    await assertSafePathInRoots(this.roots, abs, "file", true);
     this.tmpCounter += 1;
     const tmp = `${abs}.tmp-${process.pid}-${this.tmpCounter}-${Math.random()
       .toString(36)
@@ -325,8 +235,8 @@ export class FileGuard {
       // 目录可能已被替换为 junction。rename 前对目标目录与目标文件各复检一次，
       // 把"校验→使用"窗口从三次异步 IO 缩到一次 rename。
       // 残余风险：单次 rename 仍非原子校验，已在 SEC 文档标注。
-      await this.assertSafePath(dir, "dir", false);
-      await this.assertSafePath(abs, "file", true);
+      await assertSafePathInRoots(this.roots, dir, "dir", false);
+      await assertSafePathInRoots(this.roots, abs, "file", true);
       await this.renameWithRetry(tmp, abs);
       try {
         const dirHandle = await fs.open(dir, "r");
@@ -365,7 +275,7 @@ export class FileGuard {
   async remove(file: string): Promise<void> {
     const abs = path.resolve(file);
     this.assertWritable(abs);
-    const state = await this.assertSafePath(abs, "file", true);
+    const state = await assertSafePathInRoots(this.roots, abs, "file", true);
     if (state === "missing") return;
     await fs.rm(abs, { force: true });
   }
@@ -374,14 +284,14 @@ export class FileGuard {
   async removeDir(dir: string): Promise<void> {
     const abs = path.resolve(dir);
     this.assertWritable(abs);
-    const state = await this.assertSafePath(abs, "dir", true);
+    const state = await assertSafePathInRoots(this.roots, abs, "dir", true);
     if (state === "missing") return;
     await fs.rm(abs, { recursive: true, force: true });
   }
 
   async listDir(dir: string): Promise<string[]> {
     const abs = path.resolve(dir);
-    const state = await this.assertSafePath(abs, "dir", true);
+    const state = await assertSafePathInRoots(this.roots, abs, "dir", true);
     if (state === "missing") return [];
     return fs.readdir(abs);
   }

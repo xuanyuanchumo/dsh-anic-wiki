@@ -26,7 +26,8 @@ import {
   strVal,
   withDeadline,
 } from "./session-text";
-import { TurnCaptureTracker, isRecord, sessionIdOf, type CapturedTurn } from "./session-capture";
+import { TurnCaptureTracker, sessionIdOf, type CapturedTurn } from "./session-capture";
+import { extractSessionEvent, type PreStepDecision, type PreStepPayload } from "./session-events";
 
 export interface SessionIntegrationDeps {
   version: string;
@@ -49,25 +50,8 @@ export interface SessionIntegrationDeps {
   ) => Promise<boolean>;
 }
 
-export interface PreStepPayload {
-  messages?: unknown[];
-  turn?: number;
-  step?: number;
-  sessionId?: string;
-  session?: { id?: string };
-  agent?: { session?: { id?: string } };
-  signal?: AbortSignal;
-  [k: string]: unknown;
-}
-
-export interface PreStepDecision {
-  kind: "reject" | "enter";
-  messages?: unknown[];
-  startsRequestSeries?: boolean;
-  [k: string]: unknown;
-}
-
-export type { PreStepDecision as SessionPreStepDecision };
+export type { PreStepDecision, PreStepPayload } from "./session-events";
+export type { PreStepDecision as SessionPreStepDecision } from "./session-events";
 export { extractLastUserText, isRecallInjectMessage, withDeadline, buildSnapshotText };
 
 export class SessionIntegration {
@@ -262,7 +246,7 @@ export class SessionIntegration {
       this.deps.logger.info?.(`anic-wiki: 首次收到 session/event，会话捕获已接线`);
     }
     try {
-      const parsed = this.extractEvent(payload, second);
+      const parsed = extractSessionEvent(payload, second);
       if (!parsed) return;
       const action = this.capture.observe(parsed.session, parsed.event);
       if (!action) return;
@@ -304,32 +288,6 @@ export class SessionIntegration {
         })
         .catch(() => undefined);
     });
-  }
-
-  /** 归一化事件回调参数：真实宿主是 (session, event)，兼容旧合成载荷 (eventWithSession)。 */
-  private extractEvent(
-    payload: unknown,
-    second: unknown,
-  ): { session: unknown; event: Record<string, unknown> } | null {
-    const first = isRecord(payload) ? payload : undefined;
-    const other = isRecord(second) ? second : undefined;
-    let event: Record<string, unknown> | undefined;
-    let session: unknown;
-    if (first && typeof first.type === "string") {
-      event = first;
-      session = other ?? first.session;
-    } else if (other && typeof other.type === "string") {
-      event = other;
-      session = first ?? other.session;
-    } else if (other && isRecord(other.event) && typeof other.event.type === "string") {
-      event = other.event;
-      session = first ?? other.session;
-    } else if (first && isRecord(first.event) && typeof first.event.type === "string") {
-      event = first.event;
-      session = other ?? first.session;
-    }
-    if (!event) return null;
-    return { session: session ?? event.session, event };
   }
 
   /** 串行执行：入队（原子写）后通知独立队列 worker；不在 session/event 回调内 drain。 */

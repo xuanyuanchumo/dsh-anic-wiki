@@ -2,34 +2,25 @@
  * 存储运行期控制器：布局/守卫初始化、本地 git、知识包导入、快照重建、向量缓存与同步状态。
  * 职责：将存储配置落地为可释放的运行期能力；对可选 git/远端/向量缓存故障 fail-soft 降级。
  * 边界：不改写 Vault 治理通道；不保存凭据；不删除用户数据；不阻塞激活期同步。
- * 失败模式：布局非法回退本地；git 不可用/版本过新回退本地并标 degraded；单包/同步失败仅记录状态。
+ * 失败模式：布局非法/目录不可用/git 不可用回退本地并标 degraded；仓库协议版本过新保持 git 只读降级
+ *           （不回退本地、不覆盖用户数据）；单包/同步失败仅记录状态。
  * 质量属性：FR-42..FR-46、REL-05、SEC-02、COMPAT-02、OBS-02。
  */
-import os from "node:os";
 import type { AnicWikiStorageConfig } from "../shared/storage-config";
 import type { ActivityEvent } from "../contracts/events";
 import type { ImportService } from "../engines/import-service";
 import type { LexicalIndex } from "../contracts/ports";
 import { DomainError, asDomainError, type ErrorCode } from "../contracts/errors";
-import { EmbeddingVectorLane } from "../adapters/embedding-lane";
-import { GitRepository } from "../adapters/git-repo";
 import type { GitSyncResult } from "../adapters/git-repo";
-import { SqliteVectorCache } from "../adapters/vector-cache-sqlite";
-import { FileGuard } from "../stores/file-guard";
 import type { HostLogger } from "./ctx-get";
 import { createStorageBackup } from "./storage-backup";
 import { migrateStorage } from "./storage-migrate";
 import { buildStorageHealth } from "./storage-health-runtime";
-import {
-  prepareStorageDirs,
-  resolvePaths,
-  storageGuardRoots,
-  validateStorageLayout,
-} from "./storage-paths";
 import { rebuildIndexFromSnapshots, type SnapshotRebuildStats } from "./snapshot-store";
 import { reconcileAfterSync } from "./sync-reconcile";
 import { diffStorageRestartFields, resolveLiveStorage } from "./storage-live-config";
-import { applySyncOutcome, defaultDshHome, fallbackLocal } from "./storage-runtime-support";
+import { applySyncOutcome } from "./storage-runtime-support";
+import { initializeStorage } from "./storage-runtime-init";
 import { createStoragePackManager } from "./storage-pack-manager";
 import { buildStorageStatusSnapshot } from "./storage-runtime-status";
 import type { StorageController } from "./storage-controller-types";
@@ -55,99 +46,19 @@ export interface StorageRuntimeOptions {
 export async function createStorageRuntime(
   options: StorageRuntimeOptions,
 ): Promise<StorageController> {
-  const { env, cwd, degraded, now, emit } = options;
+  const { cwd, degraded, now, emit } = options;
   const requestedStorage = options.storage;
   const warn = options.warn ?? ((message: string) => options.logger?.warn?.(message));
-  let config = options.storage;
-  let paths = resolvePaths(env, cwd, config);
-  const layoutIssues = validateStorageLayout(paths);
-  if (layoutIssues.length > 0) {
-    for (const issue of layoutIssues) degraded.push(issue);
-    warn("anic-wiki: 存储布局非法，已回退本地目录布局");
-    config = fallbackLocal(env, cwd, config, true);
-    paths = resolvePaths(env, cwd, config);
-  }
-  const legacyPaths = resolvePaths(env, cwd, undefined);
-  const guard = new FileGuard(
-    storageGuardRoots(paths, [legacyPaths.home, cwd, os.homedir(), defaultDshHome(env)]),
-  );
-  try {
-    await prepareStorageDirs(paths, guard);
-  } catch (err) {
-    warn(
-      `anic-wiki: 存储目录不可用，回退默认目录：${err instanceof Error ? err.message : String(err)}`,
-    );
-    degraded.push("storage");
-    config = {
-      mode: "local",
-      snapshotPolicy: config.snapshotPolicy,
-      git: config.git,
-      packs: config.packs,
-    };
-    paths = resolvePaths(env, cwd, config);
-    for (const root of storageGuardRoots(paths)) guard.addRoot(root);
-    await prepareStorageDirs(paths, guard);
-  }
-
-  let git: GitRepository | undefined;
-  if (paths.mode === "git") {
-    const repo = new GitRepository({
-      root: paths.knowledgeRoot,
-      guard,
-      branch: config.git.branch,
-      autoInit: config.git.autoInit,
-      snapshotPolicy: paths.snapshotPolicy,
-      remote: config.git.remote,
-      now,
-      ...(options.remoteUrlValidator ? { remoteUrlValidator: options.remoteUrlValidator } : {}),
-      warn,
-    });
-    try {
-      await repo.init();
-      git = repo;
-    } catch (err) {
-      const domain = asDomainError(err);
-      if (domain.code === "AW_STORAGE_SCHEMA_TOO_NEW" || repo.isReadOnly) {
-        // 仓库协议过新：保持 git 只读降级并保留原目录，不回退 local 另起知识根；
-        // 通过 FileGuard 写拒绝根阻止任何对用户高版本仓库的写入/删除，派生层仍可正常维护。
-        git = repo;
-        degraded.push("AW_STORAGE_SCHEMA_TOO_NEW");
-        guard.denyWritesUnder(
-          paths.knowledgeRoot,
-          () =>
-            new DomainError(
-              "AW_STORAGE_SCHEMA_TOO_NEW",
-              "仓库协议版本高于当前插件支持，已进入只读降级",
-              "升级插件后再写入；当前仓库与数据保持原样",
-            ),
-        );
-        warn(`anic-wiki: 仓库协议版本过新，保持只读降级：${domain.message}`);
-      } else {
-        degraded.push(
-          domain.code === "AW_STORAGE_GIT_UNAVAILABLE" ? "git_unavailable" : domain.code,
-        );
-        warn(`anic-wiki: git 知识根不可用，回退本地目录：${domain.message}`);
-        config = fallbackLocal(env, cwd, config, true);
-        paths = resolvePaths(env, cwd, config);
-        for (const root of storageGuardRoots(paths)) guard.addRoot(root);
-        await prepareStorageDirs(paths, guard);
-      }
-    }
-  }
-
-  let vectorCache: SqliteVectorCache | undefined;
-  if (options.vectorLane instanceof EmbeddingVectorLane) {
-    const cache = new SqliteVectorCache(paths.vectorCacheDb);
-    try {
-      await cache.open();
-      options.vectorLane.attachPersistence(cache);
-      vectorCache = cache;
-    } catch (err) {
-      degraded.push("vector_cache");
-      warn(`anic-wiki: 向量缓存不可用，仅使用内存缓存：${asDomainError(err).message}`);
-      cache.close();
-    }
-  }
+  const { config, paths, guard, git, vectorCache } = await initializeStorage({
+    env: options.env,
+    cwd: options.cwd,
+    storage: options.storage,
+    degraded,
+    now,
+    warn,
+    ...(options.vectorLane !== undefined ? { vectorLane: options.vectorLane } : {}),
+    ...(options.remoteUrlValidator ? { remoteUrlValidator: options.remoteUrlValidator } : {}),
+  });
 
   const dynamic = new Set<string>();
   let importer: ImportService | undefined;

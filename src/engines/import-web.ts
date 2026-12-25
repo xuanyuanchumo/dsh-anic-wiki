@@ -9,6 +9,9 @@ import type { DocumentSourceMeta } from "../contracts/ports";
 import type { WebFetcher } from "./import-types";
 import { assertImportActive } from "./import-signal";
 import { isBlockedWebHost, parseIPv4 } from "./net-guard";
+import { htmlToText } from "./web-html";
+
+export { htmlToText } from "./web-html";
 
 export const MAX_WEB_URL_LENGTH = 2048;
 
@@ -145,63 +148,6 @@ export function validateWebUrl(raw: string): ValidatedWebUrl {
     throw new DomainError("AW_BAD_REQUEST", "规范化后的 url 超过长度上限", "使用更短的网页地址");
   }
   return { requestedUrl: trimmed, url };
-}
-
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
-    const lower = body.toLowerCase();
-    if (lower === "nbsp") return " ";
-    if (lower === "amp") return "&";
-    if (lower === "lt") return "<";
-    if (lower === "gt") return ">";
-    if (lower === "quot") return '"';
-    if (lower === "apos") return "'";
-    if (lower.startsWith("#x")) {
-      const code = Number.parseInt(lower.slice(2), 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : "";
-    }
-    if (lower.startsWith("#")) {
-      const code = Number.parseInt(lower.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : "";
-    }
-    return whole;
-  });
-}
-
-/** 确定性 HTML→文本：取 <title>，去 script/style 等，块级标签转行，解常见实体，压缩空白。 */
-export function htmlToText(html: string): { title?: string; text: string } {
-  const rawTitle = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "";
-  const title =
-    decodeEntities(rawTitle.replace(/<[^>]*>/g, " "))
-      .replace(/\s+/g, " ")
-      .trim() || undefined;
-  let body = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script>|$)/gi, " ")
-    .replace(/<style\b[^>]*>[\s\S]*?(?:<\/style>|$)/gi, " ")
-    .replace(/<noscript\b[^>]*>[\s\S]*?(?:<\/noscript>|$)/gi, " ")
-    .replace(/<template\b[^>]*>[\s\S]*?(?:<\/template>|$)/gi, " ")
-    .replace(/<svg\b[^>]*>[\s\S]*?(?:<\/svg>|$)/gi, " ")
-    .replace(/<head\b[^>]*>[\s\S]*?(?:<\/head>|$)/gi, " ");
-  body = body
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(
-      /<\/(?:p|div|li|tr|h[1-6]|section|article|header|footer|blockquote|pre|table|ul|ol)>/gi,
-      "\n",
-    )
-    .replace(/<[^>]+>/g, " ");
-  body = decodeEntities(body)
-    .replace(/[ \t\f\v]+/g, " ")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return title ? { title, text: body } : { text: body };
 }
 
 export interface PreparedWebDocument {

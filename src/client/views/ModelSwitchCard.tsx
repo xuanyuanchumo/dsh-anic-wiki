@@ -14,6 +14,7 @@ import {
 import type { MutationOutcome } from "../workbench-utils";
 import chrome from "./chrome.module.css";
 import panel from "./console-panel.module.css";
+import lists from "./console-lists.module.css";
 import settingsPanel from "./settings-panel.module.css";
 import { Icon } from "./Icon";
 import { SETTINGS_REASON_TEXT, type InlineMessage } from "./settings-panel-shared";
@@ -166,7 +167,7 @@ export function ModelSwitchCard({
         </div>
       ) : null}
       {model.groups.length === 0 ? (
-        <div className={panel.emptySmall}>宿主未返回可用模型目录，无法从工作台切换默认模型。</div>
+        <div className={lists.emptySmall}>宿主未返回可用模型目录，无法从工作台切换默认模型。</div>
       ) : (
         <form className={settingsPanel.modelForm} onSubmit={(e) => void handleSwitchModel(e)}>
           <label className={settingsPanel.field}>

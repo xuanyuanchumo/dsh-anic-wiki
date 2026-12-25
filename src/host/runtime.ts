@@ -11,8 +11,6 @@ import { buildKnowledgeBaseDescriptors } from "../shared/knowledge-bases";
 import { QueueStore } from "../stores/queue-store";
 import { ProposalStore } from "../stores/proposal-store";
 import { ErrorBookStore } from "../stores/errorbook-store";
-import { SqliteFts5Index } from "../adapters/sqlite-fts5-index";
-import { MemoryLexicalIndex } from "../adapters/memory-lexical-index";
 import { VaultFsStore } from "../adapters/vault-fs-store";
 import { NoneVectorLane } from "../adapters/none-vector-lane";
 import { createSubprocessExtractor } from "../adapters/extract-subprocess";
@@ -21,13 +19,19 @@ import { ImportService } from "../engines/import-service";
 import { CaptureQueue } from "../engines/capture-queue";
 import { CompilerEngine } from "../engines/compiler";
 import { GovernanceEngine } from "../engines/governance";
-import { resolveLogger, safeOn, type HostLogger } from "./ctx-get";
+import { resolveLogger, type HostLogger } from "./ctx-get";
 import { probeHost } from "./host-probe";
 import { deterministicIdFactory, makeIdFactory } from "./host-adapter";
 import { ApprovalAdapter } from "./approval-adapter";
 import { SessionIntegration } from "./session-integration";
 import { mountRuntimeUiRoutes } from "./runtime-ui";
-import { mountSystemPromptContext } from "./prompt-context";
+import {
+  openEvidenceIndex,
+  registerRuntimeCommands,
+  registerRuntimeTools,
+  runtimeUiState,
+  wireRuntimeHooks,
+} from "./runtime-support";
 import { configureSettings } from "./settings-adapter";
 import { createJobsAdapter } from "./jobs-adapter";
 import { startQueueWorker } from "./queue-worker";
@@ -38,7 +42,7 @@ import { createProposalPublisher } from "./publisher";
 import { createSessionReviewService } from "./session-review-service";
 import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
-import { createRuntimeOps } from "./ops-service";
+import { createRuntimeOps } from "./ops-runtime";
 import { createMaintenanceService } from "./maintenance-service";
 import { createHealthLoader } from "./console-health";
 import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
@@ -51,10 +55,8 @@ import {
   type RuntimeCleanupParts,
 } from "./runtime-lifecycle";
 import { defaultSaveSessionRecord, hostVersion } from "./session-records";
-import { buildTools, registerTools } from "../tools";
 import { PLUGIN_VERSION } from "../version";
 import type { ToolRuntime } from "../tools/types";
-import { registerCommands } from "../commands";
 import type { RuntimeHandle, RuntimeOptions } from "./runtime-types";
 
 export type { RuntimeHandle, RuntimeOptions } from "./runtime-types";
@@ -101,19 +103,7 @@ export async function createRuntime(
     };
     const workspaceResolver = createWorkspaceResolver(guard, cwd);
     // 证据索引：优先 SQLite FTS5，失败回退内存并显式标记 degraded
-    let index: SqliteFts5Index | MemoryLexicalIndex;
-    try {
-      const sqlite = new SqliteFts5Index(paths.evidenceDb);
-      await sqlite.open();
-      index = sqlite;
-    } catch (err) {
-      degraded.push("sqlite");
-      logger.warn?.(
-        `anic-wiki: SQLite FTS5 不可用，回退内存索引：${err instanceof Error ? err.message : String(err)}`,
-      );
-      index = new MemoryLexicalIndex();
-      await index.open();
-    }
+    const index = await openEvidenceIndex(paths.evidenceDb, degraded, logger);
     cleanupParts.index = index;
     const wiki = new VaultFsStore(paths.vaultDir, guard, { rawDir: paths.rawDir });
     const queueStore = new QueueStore(paths.queueFile, guard);
@@ -219,15 +209,7 @@ export async function createRuntime(
       jobs,
     });
     cleanupParts.worker = worker;
-    const uiState = (): { enabled: boolean; reason: string } => {
-      const enabled = cfg.ui.enabled && probe.present.webServer;
-      const reason = !cfg.ui.enabled
-        ? "config:ui.enabled=false"
-        : !probe.present.webServer
-          ? "host:webServer missing"
-          : "";
-      return { enabled, reason };
-    };
+    const uiState = () => runtimeUiState(probe, cfg);
     const toolStats = { registered: 0, failed: 0 };
     // status 先于 session 创建；用 ref 承接，wiring 读取时再解引用。
     let sessionRef: SessionIntegration | undefined;
@@ -316,40 +298,9 @@ export async function createRuntime(
     const settingsResult = configureSettings(ctx, logger);
     if (settingsResult.configured) disposers.push(settingsResult.dispose);
     else if (probe.present.settings) degraded.push("settings");
-    disposers.push(
-      registerTools(
-        ctx,
-        buildTools(runtime),
-        cfg.compat.legacyToolNames,
-        logger,
-        (report) => {
-          if (report.ok) {
-            toolStats.registered += 1;
-          } else {
-            toolStats.failed += 1;
-            if (!degraded.includes("tools")) degraded.push("tools");
-          }
-        },
-        lifecycle,
-      ),
-    );
-    disposers.push(registerCommands(ctx, runtime, logger));
-    const preStepDispose = safeOn(
-      ctx,
-      "agent/pre-step",
-      (payload: unknown, next: () => Promise<any>) => session.handlePreStep(payload as never, next),
-      logger,
-    );
-    if (preStepDispose) disposers.push(preStepDispose);
-    const sessionEventDispose = safeOn(
-      ctx,
-      "session/event",
-      (payload: unknown, second?: unknown) => session.handleSessionEvent(payload, second),
-      logger,
-    );
-    if (sessionEventDispose) disposers.push(sessionEventDispose);
-    const promptDispose = mountSystemPromptContext(ctx, () => session.snapshotText(), logger);
-    if (promptDispose) disposers.push(promptDispose);
+    disposers.push(registerRuntimeTools(ctx, runtime, cfg, logger, lifecycle, toolStats, degraded));
+    disposers.push(registerRuntimeCommands(ctx, runtime, logger));
+    wireRuntimeHooks(ctx, session, logger, disposers);
     const ops = createRuntimeOps({
       index,
       wiki,

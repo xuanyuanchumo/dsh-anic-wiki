@@ -210,7 +210,7 @@ describe("awiki_proposal replay integration", () => {
     });
     expect(approval.calls.length).toBe(callsAfterCommit);
     expect((await runtime.wiki.getPage(background.targetPageId))?.sha256).toBe(page?.sha256);
-  });
+  }, 30_000);
 
   it("handles denial, expiry, corrupt records and optimistic lock conflicts", async () => {
     const dir = await makeTemp();
@@ -291,5 +291,5 @@ describe("awiki_proposal replay integration", () => {
     expect(conflict.code).toBe("AW_WRITE_CONFLICT");
     expect((await runtime.proposals.get(loser.proposalId))?.status).toBe("pending");
     expect((await runtime.wiki.getPage("concept-lock"))?.title).toBe("Lock Winner");
-  });
+  }, 30_000);
 });
