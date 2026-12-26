@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 2026-12-26 第七轮全方面审计与契约对齐（分支 `feature/ANIC-69-contract-single-source`）：
+  - **检索 top-K 归一化单一来源**：`src/core/bm25.ts` 新增 `SEARCH_TOP_K_LIMIT=100`、`LIKE_FALLBACK_TOP_K_LIMIT=50` 与 `normalizeSearchTopK(raw, cap)`（有限数向下取整并夹取到 `[0, cap]`，非有限一律 0）；`src/adapters/memory-lexical-index.ts` 与 `src/adapters/sqlite-search-paths.ts` 统一改用，修复内存索引对 `NaN`/`Infinity` 返回全部命中、且无上限封顶与 SQLite 路径的契约漂移（FTS5 封顶 100、LIKE 封顶 50）。
+  - **召回轨迹容量真正生效与 limit 防御**：`src/engines/recall.ts` 真正应用此前未生效的 `traceCapacity`（默认 20，夹取 1..100；LruCache 容量与 `recentOrder` 同步），`listTraces(limit)` 对 `≤0`/非有限 limit 返回 `[]`（避免 `slice(-0)` 返回全量轨迹）。
+
 - 2026-12-25 第六轮全方面审计、结构边界拆分与规模门禁收紧（分支 `feature/ANIC-69-contract-single-source`）：
   - **规模门禁收紧**：`scripts/check-size.mjs` 由 `src/**`/`scripts/**` ≤400 行、`tests/**` ≤600 行收紧为 **≤350 行 / ≤500 行**并同步脚本头注释；当前扫描 438 个源/脚本/测试文件全部通过（最大生产文件 `src/host/runtime.ts` 350 行、最大测试文件 `tests/unit/hardening-stores.test.ts` 487 行）。
   - **Host 领域拆分**：`src/host/runtime.ts` 保留激活编排（350 行），运行期索引/UI 状态/工具与命令注册/宿主钩子接线迁至 `src/host/runtime-support.ts`；运维服务装配迁至 `src/host/ops-runtime.ts`；存储布局校验/回退/FileGuard 根/git 初始化与向量缓存挂载迁至 `src/host/storage-runtime-init.ts`；会话事件载荷抽取迁至 `src/host/session-events.ts`；知识库分页常量与 `paginateSlice` 迁至 `src/host/console-kb-paging.ts`；知识包源解析与 HTTP 辅助拆分 `src/host/pack-source.ts`、`src/host/web-http.ts`。
@@ -18,12 +22,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- 2026-12-26 第七轮路由错误映射统一与输出裁剪加固（分支 `feature/ANIC-69-contract-single-source`）：
+  - **路由错误映射统一**：`src/host/web-routes.ts` 新增 `sendRouteError(res, err, headOnly)` 统一 GET/POST/反馈三类路由错误映射（400/404 白名单归一；403/409/5xx 仅在已知码与状态一致时透传；其余一律 503 `unavailable`），修复 GET 路由对 `forbidden`/`settings_conflict` 等已知业务错误一律落成 503 的漂移，同时不向客户端泄露内部错误码或异常细节。
+  - **页面文本裁剪按码点**：`src/host/console-page.ts` 的 `clipText`/`clipBody` 改为按 Unicode 码点迭代截断（`for...of` 不切分代理对、不产生 `Array.from` 中间分配），避免 emoji 等增补平面字符在 `/kb/page` 等只读响应中被截成孤立代理。
+
 - 2026-12-25 第六轮安全与契约边界加固（分支 `feature/ANIC-69-contract-single-source`）：
   - **编译预览前后端同口径**：`compile-preview-form.ts` 与 Host `validateCompilePreviewRequest` 统一上限：`chunkIds` ≤12 且仅与 `docId` 同用、`tags`/`aliases` ≤20 且单项 ≤80、`relatedPageIds` ≤5 且 `^[a-z0-9][a-z0-9-_]{0,63}$`、`summary` ≤4000、`title` ≤80、未知键拒绝；`CompilePanel.tsx` 切换知识库时清空失效 `docId`/`chunkIds`，避免跨库/消失文档引用提交与状态错位。
   - **路由错误码归一修复**：`host/web-errors.ts#errorCode` 将 `DomainError` 大写码归一为 `bad_request(400)`/`not_found(404)`/`forbidden(403)`，移除此前被小写正则过滤的死分支；修复编译器显式关联页不存在抛 `AW_BAD_REQUEST` 时经 HTTP 路由被误报 `503 unavailable` 的缺陷，未知内部码仍 fail-closed 为 `unavailable(503)`。
   - **非空目录 fail-closed**：`GitRepository.init()` 对“非空且无 `.git` 目录”拒绝自动接管并保持用户文件原样；`fallbackLocal` 新增 `keepDerivedDir`，仅在 git 初始化失败且原布局合法时保留自定义 `derivedDir`，布局非法回退仍丢弃 `derivedDir`。
 
 ### Fixed
+
+- 2026-12-26 第七轮算法复杂度与边界修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **健康冲突候选倒排桶**：`src/engines/health.ts` 冲突候选由 O(N²) 两两比较改为按规范化标题/别名的标签倒排桶（`topicLabels` + `labelBuckets`），复杂度收敛到 O(Σ标签 + 冲突对数)；规范化口径、排除 `supersededBy`、`version_variant`/`duplicate_topic` 判定、`(i, j)` 升序取前 10 对与原有输出完全等价。
+  - **证据→页面关联倒排**：`src/engines/wiki-search.ts` 由 命中×页面×来源 三重扫描改为按 sources 首个 `@` 前基础引用建 `pagesBySourceBase` 倒排，复杂度 O(来源总数 + 命中数)，证据关联结果与排序不变。
+  - **回归测试**：`tests/unit/health.test.ts` 新增冲突排序/限额用例（文件 6 项）、`tests/unit/short-query.test.ts` 新增内存索引非有限 topK 与 100/50 封顶 2 项（文件 7 项）、`tests/unit/engines-recall.test.ts` 新增 `listTraces(≤0)` 1 项、`tests/unit/web-console-routes.test.ts` 新增 GET 403 `forbidden`/409 `settings_conflict`/未知 503 归一 1 项（文件 9 项）、`tests/unit/kb-page-detail.test.ts` 新增 emoji 码点裁剪 1 项（文件 9 项）。
 
 - 2026-12-25 第六轮业务闭环、竞态与测试健壮性修复（分支 `feature/ANIC-69-contract-single-source`）：
   - **运维 Hook 并发**：`use-ops.ts#managePack/runMaintenance` 增加 ref 防重入；写操作开始时中止在途旧读并保持 loading，完成时取消旧读、写入结果并复位 loading，防止懒加载 effect 自动重发与慢读覆盖新快照；`changeCompileKb` 取消 `previewAbort` 并清空旧概览/预览状态。
@@ -32,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Windows 高负载测试超时**：`vite.config.ts` 设置 `testTimeout=30_000`、`hookTimeout=30_000`（真实 git 子进程/FileGuard fsync 在覆盖率并发插桩下超过默认 5s 的环境假超时，真正挂起仍会在 30s 失败）；`pack-admin`/`hardening-stores`/`proposal-replay` 慢用例保留显式 20–30s 冗余。
 
 ### Docs
+
+- 2026-12-26 第七轮文档集同步（`docs/01-需求`、`docs/01-研究`、`docs/02-总体设计`、`docs/03-详细设计`、`docs/04-开发`、`docs/05-测试`、`docs/README.md`）：
+  - 新增核心算法 §10.15、总体架构 §13、开发指南 §19、数学模型 §14（第七轮边界计数与不变量），并把核心算法 §10.1 健康巡检“按 `pageId` 排序两两比较”的描述更新为标签倒排桶等价口径；新增测试计划 §21.6、宿主冒烟记录 §2.40；更新需求规格改动记录、追溯矩阵 FR-67 追溯行与文档中心迭代说明；保留已发布 0.11.0 与未发布 0.12.0 迭代状态区分，不触碰版本号与发布资产。
+- **验证基线（最终重跑）**：`pnpm exec vp check` **455 文件格式化通过、430 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **125 文件 602 项通过 + 2 跳过（604 项）**；覆盖率 All files Stmts **93.39%** / Branch **82.87%** / Funcs **97.24%** / Lines **96.13%**；`check-size` **438 文件**；`check-boundaries` **264 源文件 264 节点无环**；`check-docs` 35 manifest / 34 md；`check-trace` FR-01..FR-67；`dist/host.js` **735,302 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **256,702 B**（与上一轮逐字节一致；gzip **64,892 B**；raw 97.9% / gzip 99.0%，触发 >90% 余量预警不失败）；`measure-schemas` 12 工具最大 827 tokens（预算 1600）、system prompt 99/400；构建产物沙箱探针 **47/47**、隔离真实 DSH **0.3.0-rc.5** 探针 **22/22**，详见宿主冒烟记录 §2.40 与测试计划 §21.6。
 
 - 2026-12-25 第六轮文档集同步（`README.md`、`docs/01-需求`、`docs/01-研究`、`docs/02-总体设计`、`docs/03-详细设计`、`docs/04-开发`、`docs/05-测试`、`docs/06-发布`、`docs/07-决策`、`docs/README.md`）：
   - 将现行规模约束从 400/600 行统一更新为 **生产/脚本 ≤350 行、测试 ≤500 行**（开发指南、质量属性研究、开发与发布工作流规范、参考对标、追溯矩阵、多知识库分型、存储形态研究、总体架构、数据与存储设计、核心算法与工具设计、宿主集成与契约设计、需求规格、验收用例、测试计划、发布清单、ADR-007/008/013 与 README；历史 CHANGELOG 记录保留当时事实）。
