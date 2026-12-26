@@ -70,9 +70,11 @@ export function useCompileOps({ api, aliveRef, tab }: UseCompileOpsOptions) {
       previewAbort.current = ac;
       setCompilePreviewLoading(true);
       setCompilePreviewErr(null);
+      // 新一轮预览在途/失败时不得继续展示旧成功结果；显式 input.kb 优先于当前选择。
+      setCompilePreview(null);
       try {
         const dto = await api.compilePreview(
-          { ...input, ...(compileKb ? { kb: compileKb } : {}) },
+          { ...input, ...(compileKb && !input.kb ? { kb: compileKb } : {}) },
           ac.signal,
         );
         if (!ac.signal.aborted && aliveRef.current) setCompilePreview(dto);

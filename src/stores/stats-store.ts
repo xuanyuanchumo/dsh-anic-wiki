@@ -141,9 +141,10 @@ export class StatsStore {
         bucket.counts[type] = (bucket.counts[type] ?? 0) + 1;
         if (type === "recall") {
           bucket.recallCount += 1;
-          if (typeof event.tokens === "number") bucket.tokensTotal += event.tokens;
-          if (typeof event.latencyMs === "number") bucket.latencyMsTotal += event.latencyMs;
-          if (typeof event.dropped === "number") bucket.droppedTotal += event.dropped;
+          // 只累计有限非负计数：NaN/Infinity/负数会永久污染内存与落盘桶，且无法被后续加载修复。
+          bucket.tokensTotal += finiteNonNeg(event.tokens);
+          bucket.latencyMsTotal += finiteNonNeg(event.latencyMs);
+          bucket.droppedTotal += finiteNonNeg(event.dropped);
         }
         if (type === "inject") bucket.injectCount += 1;
         if (type === "error") bucket.errorCount += 1;

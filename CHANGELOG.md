@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 2026-12-26 第八轮全方面审计与闭环迭代（FR-68..FR-70，分支 `feature/ANIC-70-round8-audit`）：
+  - **inject 遥测闭环（FR-68）**：`src/host/session-integration.ts#runPreStep` 仅在本次实际追加召回注入消息时发出一次 `inject` 事件（`ts/type/traceId/tokens/kind/ids/truncated`，无正文/路径/凭据）；未命中、空消息、已有注入消息、同 turn 去重、超时、卸载与观测关闭均不发。
+  - **需求与文档同步**：SRS 新增 FR-68..FR-70 并修正 §3.5 工具面总表为实际 12 个工具；新增验收 UC-33，同步核心算法 §10.16、数学模型 §15、宿主契约 §24、数据与存储设计 §22、质量属性研究 §4.3、开发指南 §20、测试计划 §21.7、宿主冒烟记录 §2.41、追溯矩阵 §11 与文档中心说明；保持已发布 0.11.0 与未发布 0.12.0 迭代区分，不触碰版本号与发布资产。
+
+### Security
+
+- 2026-12-26 第八轮观测存储与凭据脱敏加固（FR-68/FR-69）：`StatsStore.record` 仅累计有限非负 `tokens/latencyMs/dropped`，避免 `NaN`/`Infinity`/负数污染持久化日桶；`LocalJsonlSink` 按事件 `ts` 的本地日期键分桶、非法 `ts` 回退当前本地日期，与 `stats.json` 同口径且不让任意文本进入文件名；`core/redact.ts#redactSecrets` 补齐 `ghu_/ghs_/ghr_` 与 `git-cli` 口径一致；`console-model.field` 按码点截断并防御宿主 `currentSelection` 抛错。
+
+### Fixed
+
+- 2026-12-26 第八轮核心纯函数边界与客户端竞态修复（FR-69/FR-70）：
+  - **片段窗口 Unicode 与预算不变量**：`core/snippet.ts#makeSnippet` 以码点折叠映射反解原文 UTF-16 命中区间（修复 `İ` 展开导致偏移错位），句界推进不得越过命中词，`ceilBoundary`/`safeBoundary` 不拆代理对，非有限/非正 `maxChars` 返回空且输出恒 ≤预算。
+  - **非法入参 fail-closed**：`core/temporal.ts#temporalScore` 拒绝非有限/非正 `daysBack`；`core/budget.ts#arbitrateBudget` 归一非有限预算并改为线性扫描最小候选 token（15 万候选不再栈溢出）；`core/sanitize.ts#truncateSafe`/`truncateHeadTail` 归一 `NaN`/`Infinity`/小数且超预算省略标记按码点裁剪。
+  - **客户端写后读竞态**：`use-console-settings.ts` 以代际计数作废旧读并取消在途 GET（保存配置/切换模型/提交反馈不被旧快照覆盖）；`use-compile-ops.ts#runCompilePreview` 新请求清空旧预览、失败无残留，显式 `input.kb` 优先于 Hook 选择。
+  - **回归测试**：新增 `tests/integration/session-inject-telemetry.test.ts`（6 项）、`tests/unit/observability-r8.test.ts`（3 项）、`tests/unit/core-boundary-r8.test.ts`（9 项）、`tests/unit/console-model-r8.test.ts`（2 项）、`tests/client/console-settings-hook-r8.test.tsx`（3 项）、`tests/client/ops-hooks-r8.test.tsx`（2 项）。
+- **验证基线（最终重跑）**：`pnpm exec vp check` **461 文件格式化通过、436 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **129 文件 627 项通过 + 2 跳过（629 项）**；覆盖率 All files Stmts **93.52%** / Branch **83.72%** / Funcs **97.54%** / Lines **96.14%**；`check-size` **444 文件**；`check-trace` FR-01..FR-70；`dist/host.js` **739,604 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **256,919 B**（gzip **64,942 B**，raw 98.0% / gzip 99.1%，余量预警不失败）；构建产物沙箱探针 **56/56**、隔离真实 DSH **0.3.0-rc.5** 探针 **23/23**，详见宿主冒烟记录 §2.41 与测试计划 §21.7。
+
+### Added
+
 - 2026-12-26 第七轮全方面审计与契约对齐（分支 `feature/ANIC-69-contract-single-source`）：
   - **检索 top-K 归一化单一来源**：`src/core/bm25.ts` 新增 `SEARCH_TOP_K_LIMIT=100`、`LIKE_FALLBACK_TOP_K_LIMIT=50` 与 `normalizeSearchTopK(raw, cap)`（有限数向下取整并夹取到 `[0, cap]`，非有限一律 0）；`src/adapters/memory-lexical-index.ts` 与 `src/adapters/sqlite-search-paths.ts` 统一改用，修复内存索引对 `NaN`/`Infinity` 返回全部命中、且无上限封顶与 SQLite 路径的契约漂移（FTS5 封顶 100、LIKE 封顶 50）。
   - **召回轨迹容量真正生效与 limit 防御**：`src/engines/recall.ts` 真正应用此前未生效的 `traceCapacity`（默认 20，夹取 1..100；LruCache 容量与 `recentOrder` 同步），`listTraces(limit)` 对 `≤0`/非有限 limit 返回 `[]`（避免 `slice(-0)` 返回全量轨迹）。

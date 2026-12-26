@@ -8,7 +8,7 @@
 import { sha256Hex } from "./hash";
 
 const SECRET_RULES: Array<[RegExp, string]> = [
-  [/\b(?:sk|pk|ghp|gho|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}\b/g, "[secret]"],
+  [/\b(?:sk|pk|ghp|gho|ghu|ghs|ghr|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}\b/g, "[secret]"],
   [/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[secret]"],
   [/\bAKIA[0-9A-Z]{16}\b/g, "[secret]"],
   [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[token]"],

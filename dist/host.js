@@ -2090,24 +2090,40 @@ function hasControlChars$2(text) {
 }
 /** 按 UTF-16 安全截断（不拆代理对），可选追加省略号。 */
 function truncateSafe(text, maxChars, ellipsis = "…") {
-	if (maxChars <= 0) return "";
-	if (text.length <= maxChars) return text;
-	let cut = Math.max(0, maxChars - ellipsis.length);
+	if (typeof maxChars !== "number" || Number.isNaN(maxChars) || maxChars <= 0) return "";
+	if (maxChars === Number.POSITIVE_INFINITY) return text;
+	const limit = Math.floor(maxChars);
+	if (limit <= 0) return "";
+	if (text.length <= limit) return text;
+	const mark = typeof ellipsis === "string" ? ellipsis : "";
+	if (mark.length >= limit) {
+		let out = "";
+		for (const ch of mark) {
+			if (out.length + ch.length > limit) break;
+			out += ch;
+		}
+		return out;
+	}
+	let cut = Math.max(0, limit - mark.length);
 	if (cut > 0 && cut < text.length) {
 		const prev = text.charCodeAt(cut - 1);
 		const next = text.charCodeAt(cut);
 		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) cut -= 1;
 	}
-	return text.slice(0, cut) + ellipsis;
+	return text.slice(0, cut) + mark;
 }
 /** 截断首尾各 50%（数学模型 §8.1），总长恰为 limit（含 …）。 */
 function truncateHeadTail(text, limit) {
-	if (text.length <= limit) return text;
-	if (limit <= 4) return truncateSafe(text, limit, "");
+	if (typeof limit !== "number" || Number.isNaN(limit) || limit <= 0) return "";
+	if (limit === Number.POSITIVE_INFINITY) return text;
+	const cap = Math.floor(limit);
+	if (cap <= 0) return "";
+	if (text.length <= cap) return text;
+	if (cap <= 4) return truncateSafe(text, cap, "");
 	const chars = Array.from(text);
-	if (chars.length <= limit) return text;
-	const headLen = Math.ceil((limit - 1) / 2);
-	const tailLen = Math.floor((limit - 1) / 2);
+	if (chars.length <= cap) return text;
+	const headLen = Math.ceil((cap - 1) / 2);
+	const tailLen = Math.floor((cap - 1) / 2);
 	return `${chars.slice(0, headLen).join("")}…${chars.slice(chars.length - tailLen).join("")}`;
 }
 const cache = /* @__PURE__ */ new Map();
@@ -3383,7 +3399,7 @@ function shouldUseFts5(codePointLen) {
 */
 function temporalScore(updatedIso, nowMs, daysBack = 7) {
 	const updated = Date.parse(updatedIso);
-	if (!Number.isFinite(updated) || !Number.isFinite(nowMs) || daysBack <= 0) return 0;
+	if (!Number.isFinite(updated) || !Number.isFinite(nowMs) || !Number.isFinite(daysBack) || daysBack <= 0) return 0;
 	const delta = Math.max(0, nowMs - updated) / (daysBack * 864e5);
 	if (delta > 1) return 0;
 	return Math.round(Math.pow(2, -delta) * 1e6) / 1e6;
@@ -3459,6 +3475,9 @@ function tokenOf(c) {
 	if (typeof c.tokens === "number" && Number.isFinite(c.tokens)) return Math.max(0, Math.ceil(c.tokens));
 	return estimateTokens(c.text ?? "");
 }
+function finiteFloor(value) {
+	return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
 function sortCandidates(list) {
 	return [...list].sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
@@ -3479,17 +3498,19 @@ function arbitrateBudget(input) {
 	};
 	if (input.route === "none") return empty;
 	if (input.evidence.length === 0 && input.wiki.length === 0) return empty;
-	const hardMax = Math.max(0, Math.floor(budget.max));
+	const hardMax = finiteFloor(budget.max);
 	const effTotal = Math.floor(hardMax * .95);
-	const effEvidence = Math.floor(Math.floor(budget.evidenceMax) * .95);
-	const effWiki = Math.floor(Math.floor(budget.wikiMax) * .95);
+	const effEvidence = Math.floor(finiteFloor(budget.evidenceMax) * .95);
+	const effWiki = Math.floor(finiteFloor(budget.wikiMax) * .95);
 	const allowEvidence = input.route === "evidence" || input.route === "both";
 	const allowWiki = input.route === "wiki" || input.route === "both";
 	const evidenceSorted = allowEvidence ? sortCandidates(input.evidence) : [];
 	const wikiSorted = allowWiki ? sortCandidates(input.wiki) : [];
 	if (evidenceSorted.length === 0 && wikiSorted.length === 0) return empty;
-	const allCandidates = [...evidenceSorted.map((c) => tokenOf(c)), ...wikiSorted.map((c) => tokenOf(c))];
-	if (effTotal <= 0 || allCandidates.length > 0 && Math.min(...allCandidates) > effTotal) return {
+	let minCandidateTokens = Number.POSITIVE_INFINITY;
+	for (const c of evidenceSorted) minCandidateTokens = Math.min(minCandidateTokens, tokenOf(c));
+	for (const c of wikiSorted) minCandidateTokens = Math.min(minCandidateTokens, tokenOf(c));
+	if (effTotal <= 0 || minCandidateTokens > effTotal) return {
 		...empty,
 		droppedPlanes: "both",
 		reason: "budget:too_small"
@@ -3692,45 +3713,124 @@ var HeuristicRouter = class {
 * 质量属性：UP-01、PERF-03、SEC-03。
 */
 function safeBoundary(text, pos) {
-	if (pos > 0 && pos < text.length) {
-		const prev = text.charCodeAt(pos - 1);
-		const next = text.charCodeAt(pos);
-		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) return pos - 1;
+	const clamped = Math.max(0, Math.min(text.length, pos));
+	if (clamped > 0 && clamped < text.length) {
+		const prev = text.charCodeAt(clamped - 1);
+		const next = text.charCodeAt(clamped);
+		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) return clamped - 1;
 	}
-	return pos;
+	return clamped;
+}
+/** 向后对齐到码点边界（用于起点）：落在代理对中间时前进到下一个码元。 */
+function ceilBoundary(text, pos) {
+	const clamped = Math.max(0, Math.min(text.length, pos));
+	if (clamped > 0 && clamped < text.length) {
+		const prev = text.charCodeAt(clamped - 1);
+		const next = text.charCodeAt(clamped);
+		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) return clamped + 1;
+	}
+	return clamped;
+}
+/**
+* 小写折叠并记录每个折叠码元对应的原始 UTF-16 起始下标。
+* 某些字符（如 U+0130 `İ`）小写后会展开为多个码元，直接对 `toLowerCase()` 结果取下标
+* 会把片段偏移错位到原文错误位置。
+*/
+function foldWithMap(text) {
+	let lower = "";
+	const origin = [];
+	for (let i = 0; i < text.length;) {
+		const width = (text.codePointAt(i) ?? 0) > 65535 ? 2 : 1;
+		const folded = text.slice(i, i + width).toLowerCase();
+		lower += folded;
+		for (let k = 0; k < folded.length; k += 1) origin.push(i);
+		i += width;
+	}
+	return {
+		lower,
+		origin
+	};
+}
+function charWidthAt(text, index) {
+	return (text.codePointAt(index) ?? 0) > 65535 ? 2 : 1;
+}
+function findEarliestHit(content, terms) {
+	if (!Array.isArray(terms) || terms.length === 0) return void 0;
+	const usable = terms.filter((t) => typeof t === "string" && t.length > 0);
+	if (usable.length === 0) return void 0;
+	const { lower, origin } = foldWithMap(content);
+	let best;
+	for (const term of usable) {
+		const needle = term.toLowerCase();
+		if (!needle) continue;
+		const idx = lower.indexOf(needle);
+		if (idx < 0) continue;
+		const start = origin[idx];
+		const last = origin[idx + needle.length - 1];
+		if (start === void 0 || last === void 0) continue;
+		const end = last + charWidthAt(content, last);
+		if (!best || start < best.start) best = {
+			start,
+			end
+		};
+	}
+	return best;
 }
 function makeSnippet(content, terms, maxChars = 400) {
-	if (content.length === 0) return {
+	const empty = {
 		text: "",
 		relStart: 0,
 		relEnd: 0
 	};
-	if (content.length <= maxChars) return {
+	if (typeof content !== "string" || content.length === 0) return empty;
+	if (typeof maxChars !== "number" || !Number.isFinite(maxChars)) return empty;
+	const limit = Math.floor(maxChars);
+	if (limit <= 0) return empty;
+	if (content.length <= limit) return {
 		text: content,
 		relStart: 0,
 		relEnd: content.length
 	};
-	const lower = content.toLowerCase();
-	let firstHit = -1;
-	for (const t of terms) {
-		if (!t) continue;
-		const idx = lower.indexOf(t);
-		if (idx !== -1 && (firstHit === -1 || idx < firstHit)) firstHit = idx;
+	if (limit < 3) return {
+		text: "…",
+		relStart: 0,
+		relEnd: 0
+	};
+	const hit = findEarliestHit(content, terms);
+	const budget = limit - 2;
+	const hitLength = hit ? hit.end - hit.start : 0;
+	let start;
+	let end;
+	if (hit && hitLength <= budget) {
+		let desired = Math.max(0, hit.start - Math.floor((budget - hitLength) / 2));
+		if (desired + budget > content.length) desired = Math.max(0, content.length - budget);
+		start = ceilBoundary(content, desired);
+		if (start > hit.start) start = hit.start;
+		end = safeBoundary(content, Math.min(content.length, start + budget));
+		if (end < hit.end) {
+			end = hit.end;
+			start = Math.max(0, Math.min(hit.start, end - budget));
+			start = ceilBoundary(content, start);
+			end = safeBoundary(content, Math.min(content.length, start + budget));
+		}
+	} else {
+		start = 0;
+		end = safeBoundary(content, Math.min(content.length, budget));
 	}
-	const center = firstHit === -1 ? 0 : firstHit;
-	const budget = maxChars - 2;
-	let start = Math.max(0, center - Math.floor(budget / 3));
-	start = safeBoundary(content, start);
 	if (start > 0 && start < content.length) {
 		const slice = content.slice(start, start + 40);
 		const sentence = /[。！？.!?\n]/.exec(slice);
-		if (sentence && sentence.index >= 0 && sentence.index < 24) start = safeBoundary(content, start + sentence.index + 1);
-	}
-	let end = Math.min(content.length, start + budget);
-	end = safeBoundary(content, end);
-	if (end <= start) {
-		start = 0;
-		end = safeBoundary(content, budget);
+		if (sentence && sentence.index >= 0 && sentence.index < 24) {
+			const next = ceilBoundary(content, start + sentence.index + 1);
+			if ((!hit || next <= hit.start) && next < end) {
+				start = next;
+				end = safeBoundary(content, Math.min(content.length, start + budget));
+				if (hit && end < hit.end) {
+					start = hit.start;
+					end = safeBoundary(content, Math.min(content.length, start + budget));
+				}
+			}
+		}
 	}
 	const prefix = start > 0 ? "…" : "";
 	const suffix = end < content.length ? "…" : "";
@@ -4704,7 +4804,7 @@ function splitDocument(source, options = {}) {
 * 质量属性：SEC-03、OBS-03、OBS-05。
 */
 const SECRET_RULES = [
-	[/\b(?:sk|pk|ghp|gho|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}\b/g, "[secret]"],
+	[/\b(?:sk|pk|ghp|gho|ghu|ghs|ghr|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}\b/g, "[secret]"],
 	[/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[secret]"],
 	[/\bAKIA[0-9A-Z]{16}\b/g, "[secret]"],
 	[/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[token]"],
@@ -7869,6 +7969,15 @@ var SessionIntegration = class {
 					text: result.messageText
 				}]
 			};
+			this.deps.emit({
+				ts: this.deps.now().toISOString(),
+				type: "inject",
+				traceId: trace.traceId,
+				tokens: plan.tokens.total,
+				kind: plan.items.some((item) => item.plane === "evidence") ? "evidence" : "wiki",
+				ids: plan.items.map((item) => item.id),
+				truncated: plan.droppedIds.length > 0 || plan.droppedPlanes !== null
+			});
 			return {
 				...decision,
 				messages: [...decision.messages, inject]
@@ -13448,6 +13557,11 @@ function createWebFetcher(ctx, logger) {
 * 失败模式：IO 失败静默降级（calls swallowed），flush 可等待队列。
 * 质量属性：OBS-01/02/03/04/05/06、SEC-03。
 */
+/** 事件所属本地日期桶：非法 ts 回退当前本地日期，绝不让任意文本进入文件名。 */
+function eventLocalDay(ts) {
+	const date = typeof ts === "string" ? new Date(ts) : /* @__PURE__ */ new Date(NaN);
+	return localDateKey(Number.isFinite(date.getTime()) ? date : /* @__PURE__ */ new Date());
+}
 var LocalJsonlSink = class {
 	dir;
 	guard;
@@ -13468,7 +13582,7 @@ var LocalJsonlSink = class {
 			});
 			if (Buffer.byteLength(line, "utf8") > 1024) line = truncateSafe(line, OBS_EVENT_MAX_BYTES, "");
 		}
-		const day = String(event.ts).slice(0, 10);
+		const day = eventLocalDay(event.ts);
 		const file = path.join(this.dir, `events-${day}.jsonl`);
 		this.chain = this.chain.then(() => this.appendWithCap(file, line)).catch(() => void 0);
 	}
@@ -13608,9 +13722,9 @@ var StatsStore = class {
 			bucket.counts[type] = (bucket.counts[type] ?? 0) + 1;
 			if (type === "recall") {
 				bucket.recallCount += 1;
-				if (typeof event.tokens === "number") bucket.tokensTotal += event.tokens;
-				if (typeof event.latencyMs === "number") bucket.latencyMsTotal += event.latencyMs;
-				if (typeof event.dropped === "number") bucket.droppedTotal += event.dropped;
+				bucket.tokensTotal += finiteNonNeg(event.tokens);
+				bucket.latencyMsTotal += finiteNonNeg(event.latencyMs);
+				bucket.droppedTotal += finiteNonNeg(event.dropped);
 			}
 			if (type === "inject") bucket.injectCount += 1;
 			if (type === "error") bucket.errorCount += 1;
@@ -14265,12 +14379,14 @@ const MAX_NAME_CHARS = 200;
 function field(value, max = MAX_NAME_CHARS) {
 	if (typeof value !== "string") return void 0;
 	let out = "";
+	let count = 0;
 	for (const ch of value) {
 		const code = ch.codePointAt(0) ?? 0;
 		out += code < 32 && code !== 9 && code !== 10 && code !== 13 || code === 127 ? " " : ch;
-		if (out.length >= max * 2) break;
+		count += 1;
+		if (count >= max * 2) break;
 	}
-	const text = out.trim().slice(0, max);
+	const text = Array.from(out.trim()).slice(0, max).join("");
 	return text ? text : void 0;
 }
 function sameSelection(a, b) {
@@ -14358,7 +14474,13 @@ function parseCatalog(rawCatalog) {
 /** 读取宿主默认模型与可用模型目录；能力缺失/目录为空时诚实降级。 */
 async function readModelSettings(ctx) {
 	const defaultModel = getService(ctx, "agentDefaultModel");
-	const current = sanitizeSelection(defaultModel?.currentSelection?.());
+	let rawCurrent;
+	try {
+		rawCurrent = defaultModel?.currentSelection?.();
+	} catch {
+		rawCurrent = void 0;
+	}
+	const current = sanitizeSelection(rawCurrent);
 	const canSwitch = Boolean(defaultModel && typeof defaultModel.saveSelection === "function");
 	const controller = getService(ctx, "modelController");
 	let rawCatalog;

@@ -19,14 +19,17 @@ const MAX_NAME_CHARS = 200;
 function field(value: unknown, max = MAX_NAME_CHARS): string | undefined {
   if (typeof value !== "string") return undefined;
   let out = "";
+  let count = 0;
   for (const ch of value) {
     const code = ch.codePointAt(0) ?? 0;
     const isControl =
       (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
     out += isControl ? " " : ch;
-    if (out.length >= max * 2) break;
+    count += 1;
+    if (count >= max * 2) break;
   }
-  const text = out.trim().slice(0, max);
+  // 按 Unicode 码点截断，绝不把代理对切成孤立半码元；先裁后剪以保留既有前导空白语义。
+  const text = Array.from(out.trim()).slice(0, max).join("");
   return text ? text : undefined;
 }
 
@@ -116,7 +119,13 @@ function parseCatalog(rawCatalog: unknown): {
 /** 读取宿主默认模型与可用模型目录；能力缺失/目录为空时诚实降级。 */
 export async function readModelSettings(ctx: unknown): Promise<ModelSettingsDto> {
   const defaultModel = getService(ctx, "agentDefaultModel");
-  const current = sanitizeSelection(defaultModel?.currentSelection?.());
+  let rawCurrent: unknown;
+  try {
+    rawCurrent = defaultModel?.currentSelection?.();
+  } catch {
+    rawCurrent = undefined;
+  }
+  const current = sanitizeSelection(rawCurrent);
   const canSwitch = Boolean(defaultModel && typeof defaultModel.saveSelection === "function");
   const controller = getService(ctx, "modelController");
   let rawCatalog: unknown;

@@ -9,7 +9,13 @@ import { TEMPORAL_DAYS } from "../contracts/constants";
 
 export function temporalScore(updatedIso: string, nowMs: number, daysBack = TEMPORAL_DAYS): number {
   const updated = Date.parse(updatedIso);
-  if (!Number.isFinite(updated) || !Number.isFinite(nowMs) || daysBack <= 0) return 0;
+  if (
+    !Number.isFinite(updated) ||
+    !Number.isFinite(nowMs) ||
+    !Number.isFinite(daysBack) ||
+    daysBack <= 0
+  )
+    return 0;
   const delta = Math.max(0, nowMs - updated) / (daysBack * 86_400_000);
   if (delta > 1) return 0;
   return Math.round(Math.pow(2, -delta) * 1e6) / 1e6;
