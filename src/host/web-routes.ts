@@ -73,6 +73,28 @@ export type UiHandler = (
   res: ServerResponse,
   peer?: unknown,
 ) => Promise<void>;
+
+/**
+ * 路由统一错误映射（GET/POST/反馈共用）：400/404 归一为白名单码；
+ * 403/409/5xx 仅在已知码与状态一致时透传；其余一律收敛为 503 unavailable（不泄露内部码/细节）。
+ */
+function sendRouteError(res: ServerResponse, err: unknown, headOnly: boolean): void {
+  const status = mapErrorStatus(err);
+  const code = errorCode(err);
+  const known = KNOWN_ERROR_STATUS[code];
+  if (status === 400 || status === 404) {
+    const outCode =
+      known === 404 ? code : known === 400 ? code : status === 404 ? "not_found" : "bad_request";
+    sendJson(res, status, { error: outCode }, headOnly);
+    return;
+  }
+  if (known !== undefined && known === status) {
+    sendJson(res, status, { error: code }, headOnly);
+    return;
+  }
+  sendJson(res, 503, { error: "unavailable" }, headOnly);
+}
+
 const POST_ROUTES = new Set([
   "/config",
   "/model",
@@ -141,8 +163,7 @@ export function createUiHandler(
       try {
         sendJson(res, 200, await services.listFeedback(limit), headOnly);
       } catch (err) {
-        const status = mapErrorStatus(err);
-        sendJson(res, status, { error: status === 503 ? "unavailable" : errorCode(err) }, headOnly);
+        sendRouteError(res, err, headOnly);
       }
       return;
     }
@@ -206,7 +227,7 @@ export function createUiHandler(
         sendJson(res, 200, await services.feedback(body.value));
         return;
       } catch (err) {
-        sendJson(res, mapErrorStatus(err), { error: errorCode(err) });
+        sendRouteError(res, err, false);
         return;
       }
     }
@@ -293,27 +314,7 @@ export function createUiHandler(
       }
       sendJson(res, 404, { error: "not_found" }, headOnly);
     } catch (err) {
-      const status = mapErrorStatus(err);
-      if (status === 400 || status === 404) {
-        const code = errorCode(err);
-        const known = KNOWN_ERROR_STATUS[code];
-        const outCode =
-          known === 404
-            ? code
-            : known === 400
-              ? code
-              : status === 404
-                ? "not_found"
-                : "bad_request";
-        sendJson(res, status, { error: outCode }, headOnly);
-        return;
-      }
-      const code = errorCode(err);
-      if (KNOWN_ERROR_STATUS[code] === status && status >= 500) {
-        sendJson(res, status, { error: code }, headOnly);
-        return;
-      }
-      sendJson(res, 503, { error: "unavailable" }, headOnly);
+      sendRouteError(res, err, headOnly);
     }
   };
 }
