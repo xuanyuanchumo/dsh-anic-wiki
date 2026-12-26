@@ -3977,6 +3977,11 @@ function normalizeScore(x) {
 	if (!Number.isFinite(x) || x <= 0) return 0;
 	return Math.round(x / (1 + x) * 1e6) / 1e6;
 }
+/** 词法检索 top-K 归一：非数字/非有限/非正数一律 0（返回空），正数向下取整并封顶。 */
+function normalizeSearchTopK(raw, cap) {
+	if (typeof raw !== "number" || !Number.isFinite(raw)) return 0;
+	return Math.max(0, Math.min(Math.floor(raw), cap));
+}
 /** LIKE 回退：sum(3h+b)/|terms|。 */
 function likeScore(headingLower, contentLower, terms) {
 	if (terms.length === 0) return 0;
@@ -4191,7 +4196,18 @@ function searchWikiPages(options) {
 		if (score > 0) temporal.set(p.pageId, score);
 	}
 	const evPage = /* @__PURE__ */ new Map();
-	for (const hit of options.evidenceMeta ?? []) for (const p of activePages) if (p.sources.some((src) => src === hit.id || src.startsWith(`${hit.id}@`))) evPage.set(p.pageId, Math.max(evPage.get(p.pageId) ?? 0, hit.score));
+	const evidenceHits = options.evidenceMeta ?? [];
+	if (evidenceHits.length > 0) {
+		const pagesBySourceBase = /* @__PURE__ */ new Map();
+		for (const p of activePages) for (const src of p.sources) {
+			const at = src.indexOf("@");
+			const base = at >= 0 ? src.slice(0, at) : src;
+			const pages = pagesBySourceBase.get(base);
+			if (pages) pages.push(p.pageId);
+			else pagesBySourceBase.set(base, [p.pageId]);
+		}
+		for (const hit of evidenceHits) for (const pageId of pagesBySourceBase.get(hit.id) ?? []) evPage.set(pageId, Math.max(evPage.get(pageId) ?? 0, hit.score));
+	}
 	const fusedAll = rrfFuse([
 		{
 			name: "keyword",
@@ -4313,15 +4329,21 @@ function renderRecallMessage(plan, linesById, traceId) {
 		"</anic-wiki-recall>"
 	].join("\n");
 }
+const DEFAULT_TRACE_CAPACITY = 20;
+const MAX_TRACE_CAPACITY = 100;
 var RecallEngine = class {
 	deps;
-	traces = new LruCache(20, 3e5);
+	traces;
 	recentOrder = [];
+	traceCapacity;
 	router;
 	seq = 0;
 	constructor(deps) {
 		this.deps = deps;
 		this.router = deps.router ?? new HeuristicRouter("auto");
+		const rawCapacity = deps.traceCapacity;
+		this.traceCapacity = typeof rawCapacity === "number" && Number.isFinite(rawCapacity) ? Math.max(1, Math.min(Math.floor(rawCapacity), MAX_TRACE_CAPACITY)) : DEFAULT_TRACE_CAPACITY;
+		this.traces = new LruCache(this.traceCapacity, 3e5);
 	}
 	getRouter() {
 		return this.router;
@@ -4334,7 +4356,9 @@ var RecallEngine = class {
 		return this.traces.get(traceId) ?? null;
 	}
 	listTraces(limit = 5) {
-		return this.recentOrder.slice(-limit).reverse().map((id) => this.traces.get(id)).filter((t) => t !== void 0).map(({ candidates: _c, budget: _b, ...item }) => item);
+		const cap = typeof limit === "number" && Number.isFinite(limit) ? Math.floor(limit) : 0;
+		if (cap <= 0) return [];
+		return this.recentOrder.slice(-cap).reverse().map((id) => this.traces.get(id)).filter((t) => t !== void 0).map(({ candidates: _c, budget: _b, ...item }) => item);
 	}
 	nextTraceId() {
 		const now = this.deps.now?.() ?? /* @__PURE__ */ new Date();
@@ -4451,7 +4475,7 @@ var RecallEngine = class {
 		};
 		this.traces.set(traceId, trace);
 		this.recentOrder.push(traceId);
-		while (this.recentOrder.length > 20) this.recentOrder.shift();
+		while (this.recentOrder.length > this.traceCapacity) this.recentOrder.shift();
 		this.router.recordOutcome({
 			evidenceHit: plan.items.some((i) => i.plane === "evidence"),
 			wikiHit: plan.items.some((i) => i.plane === "wiki")
@@ -9189,6 +9213,24 @@ function mapErrorStatus(err) {
 	return 503;
 }
 // src/host/web-routes.ts
+/**
+* 路由统一错误映射（GET/POST/反馈共用）：400/404 归一为白名单码；
+* 403/409/5xx 仅在已知码与状态一致时透传；其余一律收敛为 503 unavailable（不泄露内部码/细节）。
+*/
+function sendRouteError(res, err, headOnly) {
+	const status = mapErrorStatus(err);
+	const code = errorCode(err);
+	const known = KNOWN_ERROR_STATUS[code];
+	if (status === 400 || status === 404) {
+		sendJson(res, status, { error: known === 404 ? code : known === 400 ? code : status === 404 ? "not_found" : "bad_request" }, headOnly);
+		return;
+	}
+	if (known !== void 0 && known === status) {
+		sendJson(res, status, { error: code }, headOnly);
+		return;
+	}
+	sendJson(res, 503, { error: "unavailable" }, headOnly);
+}
 const POST_ROUTES = /* @__PURE__ */ new Set([
 	"/config",
 	"/model",
@@ -9252,8 +9294,7 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 			try {
 				sendJson(res, 200, await services.listFeedback(limit), headOnly);
 			} catch (err) {
-				const status = mapErrorStatus(err);
-				sendJson(res, status, { error: status === 503 ? "unavailable" : errorCode(err) }, headOnly);
+				sendRouteError(res, err, headOnly);
 			}
 			return;
 		}
@@ -9315,7 +9356,7 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 				sendJson(res, 200, await services.feedback(body.value));
 				return;
 			} catch (err) {
-				sendJson(res, mapErrorStatus(err), { error: errorCode(err) });
+				sendRouteError(res, err, false);
 				return;
 			}
 		}
@@ -9406,19 +9447,7 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 			}
 			sendJson(res, 404, { error: "not_found" }, headOnly);
 		} catch (err) {
-			const status = mapErrorStatus(err);
-			if (status === 400 || status === 404) {
-				const code = errorCode(err);
-				const known = KNOWN_ERROR_STATUS[code];
-				sendJson(res, status, { error: known === 404 ? code : known === 400 ? code : status === 404 ? "not_found" : "bad_request" }, headOnly);
-				return;
-			}
-			const code = errorCode(err);
-			if (KNOWN_ERROR_STATUS[code] === status && status >= 500) {
-				sendJson(res, status, { error: code }, headOnly);
-				return;
-			}
-			sendJson(res, 503, { error: "unavailable" }, headOnly);
+			sendRouteError(res, err, headOnly);
 		}
 	};
 }
@@ -9576,20 +9605,14 @@ function str(v) {
 	return "";
 }
 // src/adapters/sqlite-search-paths.ts
-/** LIKE 回退的 top-K 上限（防止极端 topK 放大内存）。 */
-const LIKE_TOP_K_LIMIT = 50;
-/** 归一化 top-K：非有限/非正数一律 0（返回空），正数向下取整并封顶。 */
-function normalizedTopK(raw, cap) {
-	if (!Number.isFinite(raw)) return 0;
-	return Math.max(0, Math.min(Math.floor(raw), cap));
-}
+/** 归一化 top-K：非有限/非正数一律 0（返回空），正数向下取整并封顶（与内存索引同源）。 */
 /** 命中排序：分数降序 → docId 升序 → ordinal 升序（与全量排序语义一致）。 */
 function compareHits(a, b) {
 	return b.rawScore - a.rawScore || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0) || a.ordinal - b.ordinal;
 }
 /** FTS5 MATCH 查询：BM25(heading 权重 3, content 权重 1)，固定候选上限 100。 */
 function searchFts(db, terms, query) {
-	const topK = normalizedTopK(query.topK, 100);
+	const topK = normalizeSearchTopK(query.topK, 100);
 	if (topK <= 0) return [];
 	const match = terms.map(escapeFts5Phrase).join(" OR ");
 	const clauses = ["chunks_fts MATCH ?"];
@@ -9633,7 +9656,7 @@ function searchFts(db, terms, query) {
 * 采用流式扫描 + 有界 top-K：内存只保留 K 条，同时保持与全量排序一致的顺序。
 */
 function searchLike(db, terms, query) {
-	const keep = normalizedTopK(query.topK, LIKE_TOP_K_LIMIT);
+	const keep = normalizeSearchTopK(query.topK, 50);
 	if (keep <= 0) return [];
 	const clauses = terms.map(() => "(c.heading_path LIKE ? ESCAPE '\\' OR c.content LIKE ? ESCAPE '\\')");
 	const filters = [];
@@ -10024,7 +10047,7 @@ var MemoryLexicalIndex = class {
 		}
 		const n = this.chunks.size;
 		const avgLen = this.totalChunkLength / Math.max(1, n);
-		const topK = Math.max(0, Math.floor(query.topK));
+		const topK = normalizeSearchTopK(query.topK, 100);
 		if (topK === 0) return [];
 		const top = [];
 		const betterThanWorst = (raw, docId, ordinal) => {
@@ -10094,7 +10117,7 @@ var MemoryLexicalIndex = class {
 	}
 	/** LIKE 回退路径（短查询或倒排主路径 0 结果）：与 SQLite 回退同公式、同排序。 */
 	searchLikeFallback(terms, query) {
-		const topK = Math.max(0, Math.floor(query.topK));
+		const topK = normalizeSearchTopK(query.topK, 50);
 		if (topK === 0) return [];
 		const lowered = terms.map((t) => t.toLowerCase());
 		const hits = [];
@@ -11310,39 +11333,53 @@ function describeApplies(page) {
 	].filter(Boolean);
 	return parts.length > 0 ? parts.join(", ") : "未声明";
 }
-function isTopicConflict(a, b) {
-	const keysA = /* @__PURE__ */ new Set();
-	const titleA = normalizeTopicLabel(a.title);
-	if (titleA) keysA.add(titleA);
-	for (const alias of a.aliases) {
+/** 单页的规范化主题标签（标题 + 别名，去重、去空）；冲突候选与倒排桶共用同一口径。 */
+function topicLabels(page) {
+	const keys = /* @__PURE__ */ new Set();
+	const title = normalizeTopicLabel(page.title);
+	if (title) keys.add(title);
+	for (const alias of page.aliases) {
 		const n = normalizeTopicLabel(alias);
-		if (n) keysA.add(n);
+		if (n) keys.add(n);
 	}
-	if (keysA.size === 0) return false;
-	const candidatesB = [b.title, ...b.aliases];
-	for (const raw of candidatesB) {
-		const n = normalizeTopicLabel(raw);
-		if (n && keysA.has(n)) return true;
-	}
-	return false;
+	return Array.from(keys);
 }
-/** 确定性巡检：同库页面按 pageId 排序后成对比较；限额避免大库输出膨胀。 */
+/**
+* 确定性巡检：仅同库共享规范化标题/别名的页面构成冲突候选。
+* 复杂度：标签倒排桶把两两比较从 O(N²) 收敛到 O(Σ标签 + 冲突对数)，输出顺序仍为 (i, j) 升序取前 10 对。
+*/
 function buildHealthReport(pages, nowIso, baseline) {
 	const nowMs = Date.parse(nowIso);
 	const validNowMs = Number.isFinite(nowMs);
 	const sorted = [...pages].sort((x, y) => `${pageKnowledgeBaseId(x)}\u0000${x.pageId}`.localeCompare(`${pageKnowledgeBaseId(y)}\u0000${y.pageId}`));
+	const labelsByIndex = [];
+	const labelBuckets = /* @__PURE__ */ new Map();
+	for (let i = 0; i < sorted.length; i += 1) {
+		const page = sorted[i];
+		const labels = page.supersededBy ? [] : topicLabels(page);
+		labelsByIndex.push(labels);
+		const kbId = pageKnowledgeBaseId(page);
+		for (const label of labels) {
+			const key = `${kbId}\u0000${label}`;
+			const bucket = labelBuckets.get(key);
+			if (bucket) bucket.push(i);
+			else labelBuckets.set(key, [i]);
+		}
+	}
 	const conflictCandidates = [];
-	let pairCount = 0;
 	for (let i = 0; i < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; i += 1) {
+		const labels = labelsByIndex[i];
+		if (labels.length === 0) continue;
 		const a = sorted[i];
-		if (a.supersededBy) continue;
 		const kbA = pageKnowledgeBaseId(a);
-		for (let j = i + 1; j < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; j += 1) {
+		const partnerIndexes = /* @__PURE__ */ new Set();
+		for (const label of labels) for (const j of labelBuckets.get(`${kbA}\u0000${label}`) ?? []) if (j > i) partnerIndexes.add(j);
+		if (partnerIndexes.size === 0) continue;
+		const orderedPartners = Array.from(partnerIndexes).sort((x, y) => x - y);
+		for (const j of orderedPartners) {
+			if (conflictCandidates.length >= MAX_CONFLICT_PAIRS) break;
 			const b = sorted[j];
-			if (b.supersededBy) continue;
-			if (pageKnowledgeBaseId(b) !== kbA) continue;
 			if (a.pageId === b.pageId) continue;
-			if (!isTopicConflict(a, b)) continue;
 			const hasA = Boolean(a.appliesTo && Object.keys(a.appliesTo).length > 0);
 			const hasB = Boolean(b.appliesTo && Object.keys(b.appliesTo).length > 0);
 			const varies = hasA && hasB && appliesSignature(a) !== appliesSignature(b);
@@ -11355,8 +11392,6 @@ function buildHealthReport(pages, nowIso, baseline) {
 				kind,
 				detail
 			});
-			pairCount += 1;
-			if (pairCount >= MAX_CONFLICT_PAIRS) break;
 		}
 	}
 	const missingApplicability = [];
@@ -14427,36 +14462,42 @@ const MAX_META_ITEM_CHARS = 200;
 const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 /** 页面类型集合：派生于 shared/page-types 的唯一清单，禁止本地复制。 */
 const PAGE_TYPES = PAGE_TYPE_SET;
+/** 裁剪单行文本：控制字符替换为空格，按 Unicode 码点上限截断（不切分代理对）。 */
 function clipText(value, max) {
 	if (typeof value !== "string") return "";
+	const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
+	if (limit === 0) return "";
 	let out = "";
+	let count = 0;
 	for (const ch of value) {
+		if (count >= limit) break;
 		const code = ch.codePointAt(0) ?? 0;
 		out += code < 32 && code !== 9 && code !== 10 && code !== 13 || code === 127 ? " " : ch;
-		if (out.length >= max * 2) break;
+		count += 1;
 	}
-	return out.trim().slice(0, max);
+	return out.trim();
 }
 function asPageType(value) {
 	return typeof value === "string" && PAGE_TYPES.has(value) ? value : "other";
 }
-/** 裁剪页面正文：保留换行/制表符，其他控制字符替换为空格；按 Unicode 码点截断。 */
+/** 裁剪页面正文：保留换行/制表符，其他控制字符替换为空格；按 Unicode 码点上限截断（不切分代理对）。 */
 function clipBody(value, max) {
 	if (typeof value !== "string") return {
 		text: "",
 		truncated: false
 	};
-	const chars = Array.from(value);
+	const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
 	let out = "";
+	let count = 0;
 	let truncated = false;
-	for (let i = 0; i < chars.length; i += 1) {
-		if (out.length >= max) {
-			truncated = i < chars.length;
+	for (const ch of value) {
+		if (count >= limit) {
+			truncated = true;
 			break;
 		}
-		const ch = chars[i];
 		const code = ch.codePointAt(0) ?? 0;
 		out += code < 32 && code !== 9 && code !== 10 && code !== 13 || code === 127 ? " " : ch;
+		count += 1;
 	}
 	return {
 		text: out.replace(/\r\n?/g, "\n"),
