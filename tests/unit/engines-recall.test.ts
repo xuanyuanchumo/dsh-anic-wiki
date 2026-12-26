@@ -167,4 +167,19 @@ describe("intent router & recall engine", () => {
     expect(rendered).toContain("</anic-wiki-recall>");
     index.close();
   });
+
+  it("honors traceCapacity and treats non-positive listTraces limits as empty", async () => {
+    const index = new MemoryLexicalIndex();
+    await index.open();
+    const wiki = new MemoryWikiStore();
+    const cfg = normalizeConfig({ recall: { route: "both" } }).cfg;
+    const engine = new RecallEngine({ index, wiki, config: cfg, now, traceCapacity: 3 });
+    for (let i = 0; i < 5; i += 1) await engine.recall({ query: `知识库 ${i}` });
+    expect(engine.listTraces(50)).toHaveLength(3);
+    expect(engine.listTraces(0)).toEqual([]);
+    expect(engine.listTraces(-2)).toEqual([]);
+    expect(engine.listTraces(Number.NaN)).toEqual([]);
+    expect(engine.listTraces(1)).toHaveLength(1);
+    index.close();
+  });
 });

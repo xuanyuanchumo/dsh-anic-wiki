@@ -6,19 +6,18 @@
  * 质量属性：UP-02、PERF-03、PERF-06。
  */
 import type { SearchHit, SearchQuery } from "../contracts/ports";
-import { likeScore, normalizeScore } from "../core/bm25";
+import {
+  likeScore,
+  LIKE_FALLBACK_TOP_K_LIMIT,
+  normalizeScore,
+  normalizeSearchTopK,
+  SEARCH_TOP_K_LIMIT,
+} from "../core/bm25";
 import { escapeFts5Phrase, escapeLike } from "../core/tokenize";
 import { normalizeDocumentSourceType } from "../shared/document-source";
 import { num, str, type SqlDatabase } from "./sqlite-schema";
 
-/** LIKE 回退的 top-K 上限（防止极端 topK 放大内存）。 */
-const LIKE_TOP_K_LIMIT = 50;
-
-/** 归一化 top-K：非有限/非正数一律 0（返回空），正数向下取整并封顶。 */
-function normalizedTopK(raw: number, cap: number): number {
-  if (!Number.isFinite(raw)) return 0;
-  return Math.max(0, Math.min(Math.floor(raw), cap));
-}
+/** 归一化 top-K：非有限/非正数一律 0（返回空），正数向下取整并封顶（与内存索引同源）。 */
 
 /** 命中排序：分数降序 → docId 升序 → ordinal 升序（与全量排序语义一致）。 */
 export function compareHits(a: SearchHit, b: SearchHit): number {
@@ -31,7 +30,7 @@ export function compareHits(a: SearchHit, b: SearchHit): number {
 
 /** FTS5 MATCH 查询：BM25(heading 权重 3, content 权重 1)，固定候选上限 100。 */
 export function searchFts(db: SqlDatabase, terms: string[], query: SearchQuery): SearchHit[] {
-  const topK = normalizedTopK(query.topK, 100);
+  const topK = normalizeSearchTopK(query.topK, SEARCH_TOP_K_LIMIT);
   if (topK <= 0) return [];
   const match = terms.map(escapeFts5Phrase).join(" OR ");
   const clauses = ["chunks_fts MATCH ?"];
@@ -81,7 +80,7 @@ export function searchFts(db: SqlDatabase, terms: string[], query: SearchQuery):
  * 采用流式扫描 + 有界 top-K：内存只保留 K 条，同时保持与全量排序一致的顺序。
  */
 export function searchLike(db: SqlDatabase, terms: string[], query: SearchQuery): SearchHit[] {
-  const keep = normalizedTopK(query.topK, LIKE_TOP_K_LIMIT);
+  const keep = normalizeSearchTopK(query.topK, LIKE_FALLBACK_TOP_K_LIMIT);
   if (keep <= 0) return [];
   const clauses = terms.map(
     () => "(c.heading_path LIKE ? ESCAPE '\\' OR c.content LIKE ? ESCAPE '\\')",

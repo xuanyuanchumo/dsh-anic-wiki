@@ -85,6 +85,35 @@ describe("buildHealthReport", () => {
     expect(report.conflictCandidates.every((c) => c.detail.includes("人工"))).toBe(true);
   });
 
+  it("keeps (i, j) ordering and the 10-pair cap when topics overlap across labels", () => {
+    const pages: PageRecord[] = [
+      page({ pageId: "a-1", kbId: "general", title: "Topic A", aliases: ["Shared Alias"] }),
+      page({ pageId: "a-2", kbId: "general", title: "Other", aliases: ["topic a"] }),
+      page({ pageId: "b-1", kbId: "general", title: "Topic B", aliases: ["shared alias"] }),
+      page({ pageId: "b-2", kbId: "general", title: "topic b" }),
+      page({ pageId: "c-1", kbId: "general", title: "Topic C" }),
+      page({ pageId: "c-2", kbId: "general", title: "topic c" }),
+      page({ pageId: "x-1", kbId: "general", title: "Extra", aliases: ["shared alias"] }),
+    ];
+    const report = buildHealthReport(pages, NOW);
+    expect(report.conflictCandidates.map((c) => c.pageIds)).toEqual([
+      ["a-1", "a-2"],
+      ["a-1", "b-1"],
+      ["a-1", "x-1"],
+      ["b-1", "b-2"],
+      ["b-1", "x-1"],
+      ["c-1", "c-2"],
+    ]);
+
+    const crowded: PageRecord[] = Array.from({ length: 30 }, (_, i) =>
+      page({ pageId: `dup-${String(i).padStart(2, "0")}`, kbId: "general", title: "Same" }),
+    );
+    const capped = buildHealthReport(crowded, NOW);
+    expect(capped.conflictCandidates).toHaveLength(10);
+    expect(capped.conflictCandidates[0]?.pageIds).toEqual(["dup-00", "dup-01"]);
+    expect(capped.conflictCandidates[9]?.pageIds).toEqual(["dup-00", "dup-10"]);
+  });
+
   it("ignores superseded pages and caps candidate lists", () => {
     const pages: PageRecord[] = [
       page({ pageId: "old", kbId: "general", title: "Same", supersededBy: "new" }),

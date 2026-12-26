@@ -129,6 +129,57 @@ describe("CJK short-query golden fixture", () => {
     }
   });
 
+  it("returns no hits for non-positive or non-finite topK in the memory index too", async () => {
+    const memory = new MemoryLexicalIndex();
+    await memory.open();
+    await seed(memory);
+    try {
+      const shortQuery = fixture.queries[0]!;
+      for (const topK of [0, -1, -50, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(await memory.search({ query: shortQuery.query, topK })).toEqual([]);
+        expect(await memory.search({ query: "compile", topK })).toEqual([]);
+      }
+      const hit = await memory.search({ query: shortQuery.query, topK: 1 });
+      expect(hit).toHaveLength(1);
+      expect(`${hit[0]!.docId}#${hit[0]!.chunkId}`).toBe(shortQuery.expectedTop);
+    } finally {
+      memory.close();
+    }
+  });
+
+  it("caps memory index topK at 100 (inverted path) and 50 (LIKE fallback) like SQLite", async () => {
+    const memory = new MemoryLexicalIndex();
+    await memory.open();
+    const chunks = Array.from({ length: 130 }, (_, ordinal) => {
+      const content = `alpha 锁 记录 ${ordinal}`;
+      return {
+        ordinal,
+        headingPath: "# alpha",
+        content,
+        contentHash: sha256Hex(content),
+        start: ordinal * 32,
+        end: ordinal * 32 + content.length,
+      };
+    });
+    await memory.replaceDocument(
+      {
+        docId: "cap-doc",
+        sourcePath: "fixtures/queries/cap.md",
+        sourceName: "cap.md",
+        sha256: sha256Hex("cap-doc"),
+        byteSize: 130 * 32,
+        chunks,
+      },
+      "2026-12-18T00:00:00.000Z",
+    );
+    try {
+      expect(await memory.search({ query: "alpha", topK: 1000 })).toHaveLength(100);
+      expect(await memory.search({ query: "锁", topK: 1000 })).toHaveLength(50);
+    } finally {
+      memory.close();
+    }
+  });
+
   it("memory index matches 1-character CJK queries after deletion/replace", async () => {
     const memory = new MemoryLexicalIndex();
     await memory.open();

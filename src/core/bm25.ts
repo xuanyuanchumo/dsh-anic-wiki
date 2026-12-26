@@ -26,6 +26,16 @@ export function normalizeScore(x: number): number {
   return Math.round((x / (1 + x)) * 1e6) / 1e6;
 }
 
+/** 词法检索 top-K 上限：倒排/FTS 主路径 100、LIKE 回退 50（SQLite 与内存索引同契约）。 */
+export const SEARCH_TOP_K_LIMIT = 100;
+export const LIKE_FALLBACK_TOP_K_LIMIT = 50;
+
+/** 词法检索 top-K 归一：非数字/非有限/非正数一律 0（返回空），正数向下取整并封顶。 */
+export function normalizeSearchTopK(raw: number, cap: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.min(Math.floor(raw), cap));
+}
+
 /** LIKE 回退：sum(3h+b)/|terms|。 */
 export function likeScore(headingLower: string, contentLower: string, terms: string[]): number {
   if (terms.length === 0) return 0;
