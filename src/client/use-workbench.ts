@@ -74,6 +74,16 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
   const { cancelSettings } = consoleState;
   const { cancelQueries } = queryOps;
 
+  // 提案列表刷新后若当前打开的详情提案已不在（未截断的）列表中，说明它已被审批/清理：
+  // 关闭陈旧详情面板，避免继续展示已不存在提案的正文与状态。
+  useEffect(() => {
+    const list = queryOps.proposals;
+    const selected = opsState.proposalDetailId;
+    if (!list || !selected || list.truncated) return;
+    if (list.items.some((item) => item.proposalId === selected)) return;
+    opsState.closeProposalDetail();
+  }, [queryOps.proposals, opsState.proposalDetailId, opsState.closeProposalDetail]);
+
   // 挂载/卸载生命周期：卸载时中止全部在途请求并将控制器归零，避免在卸载后更新状态
   useEffect(() => {
     aliveRef.current = true;

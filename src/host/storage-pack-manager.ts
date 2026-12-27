@@ -66,7 +66,7 @@ export function createStoragePackManager(deps: StoragePackManagerDeps): StorageP
   const isEnabled = (pack: AnicWikiPackConfig): boolean =>
     packOverrides.get(pack.id) ?? pack.enabled;
 
-  const importPacks = async (): Promise<PackImportSummary> => {
+  const importPacksNow = async (): Promise<PackImportSummary> => {
     const importer = deps.getImporter();
     if (!importer) throw new DomainError("AW_DEGRADED", "导入服务尚未初始化", "稍后重试");
     await ensureOverrides();
@@ -89,6 +89,18 @@ export function createStoragePackManager(deps: StoragePackManagerDeps): StorageP
     setDynamic("knowledge_pack", summary.failed > 0);
     return summary;
   };
+
+  /**
+   * 受控写统一串行队列：独立 import-packs（工具/启动路径）与 enable/disable/reimport
+   * 共用同一把锁，避免并发导入与启停交错导致索引撤销/重建互相踩踏。
+   */
+  const enqueue = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = chain.then(run, run);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+
+  const importPacks = (): Promise<PackImportSummary> => enqueue(importPacksNow);
 
   const snapshot = async (): Promise<PacksDto> => {
     await ensureOverrides();
@@ -159,7 +171,7 @@ export function createStoragePackManager(deps: StoragePackManagerDeps): StorageP
             ts,
           );
         }
-        await importPacks();
+        await importPacksNow();
         const st = lastPacks.find((pack) => pack.id === packId);
         detail = `导入 ${st?.imported ?? 0}，替换 ${st?.replaced ?? 0}，未变 ${st?.unchanged ?? 0}，失败 ${st?.failed ?? 0}`;
       }
@@ -174,9 +186,7 @@ export function createStoragePackManager(deps: StoragePackManagerDeps): StorageP
 
   const manage = (action: PackAction, packId: string): Promise<PacksDto> => {
     const run = (): Promise<PacksDto> => manageNow(action, packId);
-    const next = chain.then(run, run);
-    chain = next.catch(() => undefined);
-    return next;
+    return enqueue(run);
   };
 
   return {

@@ -18958,7 +18958,7 @@ function createStoragePackManager(deps) {
 		overridesLoaded = true;
 	};
 	const isEnabled = (pack) => packOverrides.get(pack.id) ?? pack.enabled;
-	const importPacks = async () => {
+	const importPacksNow = async () => {
 		const importer = deps.getImporter();
 		if (!importer) throw new DomainError("AW_DEGRADED", "导入服务尚未初始化", "稍后重试");
 		await ensureOverrides();
@@ -18991,6 +18991,16 @@ function createStoragePackManager(deps) {
 		setDynamic("knowledge_pack", summary.failed > 0);
 		return summary;
 	};
+	/**
+	* 受控写统一串行队列：独立 import-packs（工具/启动路径）与 enable/disable/reimport
+	* 共用同一把锁，避免并发导入与启停交错导致索引撤销/重建互相踩踏。
+	*/
+	const enqueue = (run) => {
+		const next = chain.then(run, run);
+		chain = next.catch(() => void 0);
+		return next;
+	};
+	const importPacks = () => enqueue(importPacksNow);
 	const snapshot = async () => {
 		await ensureOverrides();
 		const lockVersions = await readPackLockVersions(guard, packsLockFile);
@@ -19029,7 +19039,7 @@ function createStoragePackManager(deps) {
 			} else {
 				if (action === "reimport" && !isEnabled(cfg)) throw new UiOpError("pack_disabled", "知识包已停用，无法重新导入", "先启用该知识包", 400);
 				if (action === "enable") packOverrides = await savePackOverride(guard, packsLockFile, deps.getPacks(), packId, true, ts);
-				await importPacks();
+				await importPacksNow();
 				const st = lastPacks.find((pack) => pack.id === packId);
 				detail = `导入 ${st?.imported ?? 0}，替换 ${st?.replaced ?? 0}，未变 ${st?.unchanged ?? 0}，失败 ${st?.failed ?? 0}`;
 			}
@@ -19055,9 +19065,7 @@ function createStoragePackManager(deps) {
 	};
 	const manage = (action, packId) => {
 		const run = () => manageNow(action, packId);
-		const next = chain.then(run, run);
-		chain = next.catch(() => void 0);
-		return next;
+		return enqueue(run);
 	};
 	return {
 		importPacks,

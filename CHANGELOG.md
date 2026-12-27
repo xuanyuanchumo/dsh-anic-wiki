@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
+### Fixed
+
+- 2026-12-27 第九轮前后端业务与界面导航复查（FR-71，分支 `feature/ANIC-70-round8-audit`）：
+  - **知识包受控写串行化**：`src/host/storage-pack-manager.ts` 此前仅 `manage(enable/disable/reimport)` 经 `chain` 串行，独立 `importPacks()`（工具 `awiki_storage import-packs` 与启动导入路径）直接执行，可与 `disable` 的索引撤销交错，把已停用包的文档重新写回索引；现抽出统一 `enqueue(run)`，所有知识包写事务共用同一把进程内链式锁，`manage` 内部导入复用队列节点（`importPacksNow`）避免自锁。
+  - **陈旧提案详情清理**：工作台提案列表刷新后，若已打开的详情提案因审批/过期清理而不再出现在（未截断的）结果中，详情面板仍继续展示其正文与状态；`src/client/use-workbench.ts` 现按「列表未截断且选中提案不在结果中」关闭详情面板，列表截断时保持不误关。
+  - **回归测试**：新增 `tests/unit/pack-serialization-r9.test.ts`（2 项，知识包写事务互斥）、`tests/client/proposal-detail-stale-r9.test.tsx`（1 项，陈旧提案详情清理）。
+  - **文档集漂移清理**（本轮研究附带）：入口能力矩阵「六页签」→八页签并补健康/编译页能力、`EVIDENCE_SCHEMA_VERSION`/`user_version` 2→3（补 `source_type`/`source_meta`）、质量属性研究「工具总数 ≤10」→≤12、核心算法与开发指南的页签口径、宿主契约新增 §25、数据与存储设计新增 §18.5.1、数学模型新增 §16、追溯矩阵新增 §12、验收新增 UC-34。
+  - **验证基线**：`pnpm exec vp check` **463 文件格式化通过、438 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **131 文件 630 项通过 + 2 跳过（632 项）**；覆盖率 All files Stmts **93.52%** / Branch **83.72%** / Funcs **97.54%** / Lines **96.14%**；`check-trace` FR-01..FR-71；`check-size` **446 文件**；`dist/host.js` **739,929 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **257,117 B**（gzip **65,003 B**，raw 98.1% / gzip 99.2%，余量预警不失败）；构建产物沙箱探针 **56/56**、隔离真实 DSH **0.3.0-rc.5** 探针 **23/23**，详见宿主冒烟记录 §2.42 与测试计划 §21.8。
+
 ### Added
 
 - 2026-12-26 第八轮全方面审计与闭环迭代（FR-68..FR-70，分支 `feature/ANIC-70-round8-audit`）：
