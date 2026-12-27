@@ -131,6 +131,27 @@ describe("ConsoleService knowledge base page detail", () => {
     expect(isKnowledgeBasePageDetailDto(dto)).toBe(true);
   });
 
+  it("clips by Unicode code points without splitting surrogate pairs", async () => {
+    const { service } = makeService({
+      page: {
+        ...PAGE,
+        title: "😀".repeat(210),
+        summary: "😀".repeat(310),
+        body: "😀".repeat(20_005),
+      },
+    });
+    const dto = await service.getKnowledgeBasePageDetail("general", "budget-page");
+    expect(Array.from(dto.title)).toHaveLength(200);
+    expect(Array.from(dto.summary)).toHaveLength(300);
+    expect(dto.bodyTruncated).toBe(true);
+    expect(Array.from(dto.body)).toHaveLength(20_000);
+    for (const field of [dto.title, dto.summary, dto.body]) {
+      expect(/[\uD800-\uDFFF]/.test(field.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""))).toBe(
+        false,
+      );
+    }
+  });
+
   it("projects applicability and lifecycle metadata read-only with whitelist clipping", async () => {
     const governed = {
       ...PAGE,

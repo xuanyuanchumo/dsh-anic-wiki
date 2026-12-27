@@ -5,11 +5,7 @@
  * 失败模式：N/A。
  * 质量属性：FR-28、MNT-01。
  */
-import type {
-  KnowledgeBaseCustomConfig,
-  KnowledgeBaseKind,
-  KnowledgeBaseSummaryDto,
-} from "./knowledge-bases";
+import type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
 import type { AppliesTo, QueryContext } from "./applicability";
 import type { SlicePaginationDto } from "./kb-dto";
 import type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
@@ -94,7 +90,7 @@ export interface ProposalDto {
   degraded: string[];
 }
 
-import type { StorageSettingsDto, StorageSettingsPatchDto, StorageStatusDto } from "./storage-dto";
+import type { StorageStatusDto } from "./storage-dto";
 export type {
   StorageHealthDto,
   StorageSettingsDto,
@@ -108,6 +104,11 @@ export interface StatusDto {
     version: string;
     caps: { available: number; total: number; missing: string[] };
     degraded: string[];
+    /**
+     * 仅声明、无法内省证实的事件能力（preStep/sessionEvent）。
+     * 宿主 ctx.on 对任意事件名都注册成功，故这两项只能靠运行期派发证明。旧 Host 可缺省。
+     */
+    assumed?: string[];
   };
   evidence: {
     backend: "sqlite-fts5" | "memory" | "unavailable";
@@ -143,6 +144,17 @@ export interface StatusDto {
   };
   /** 存储模式/知识包/git/向量缓存摘要；旧 Host 可缺省。 */
   storage?: StorageStatusDto;
+  /**
+   * 事件接线实况（ANIC-69）：证明 agent/pre-step 与 session/event 是否真的被宿主派发。
+   * 未接线时召回/捕获静默失效且 caps 仍可能全绿，故单独暴露。旧 Host 可缺省。
+   */
+  wiring?: {
+    recallWired: boolean;
+    captureWired: boolean;
+    preStepSeen: number;
+    firstPreStepAt: string | null;
+    firstSessionEventAt: string | null;
+  };
 }
 
 export type { PageTypeDto } from "./page-types";
@@ -204,155 +216,26 @@ export interface KnowledgeBasePageDetailDto {
   supersededBy?: string;
 }
 
-export type RecallRouteSetting = "auto" | "evidence" | "wiki" | "both";
-export type CaptureModeSetting = "off" | "proposal";
-
-export interface SettingsConfigDto {
-  knowledgeBases: {
-    defaultWrite: string;
-    recallScope: string[];
-    items: Array<{
-      id: string;
-      kind: KnowledgeBaseKind;
-      label: string;
-      /** 旧 Host 可缺省；新 Host 始终返回用途说明。 */
-      description?: string;
-      builtin: boolean;
-      captureMode: CaptureModeSetting;
-    }>;
-  };
-  compilation: {
-    autoCaptureMode: CaptureModeSetting;
-    llmEnabled: boolean;
-  };
-  recall: {
-    enabled: boolean;
-    route: RecallRouteSetting;
-    deadlineMs: number;
-    maxTokens: number;
-    evidenceMaxTokens: number;
-    wikiMaxTokens: number;
-    topK: number;
-    wikiTopK: number;
-    snapshotMaxTokens: number;
-  };
-  governance: {
-    approvalRequired: boolean;
-    proposalRetentionDays: number;
-    proposalMaxCount: number;
-  };
-  observability: { enabled: boolean; retentionDays: number };
-  audit: { sessionRecords: boolean };
-  ui: {
-    enabled: boolean;
-    routePrefix: string;
-    maxSearchResults: number;
-    refreshIntervalMs: number;
-  };
-  evidence: { maxSourceBytes: number; vectorEnabled: boolean };
-  compat: { legacyToolNames: boolean };
-  /** 存储/Git 配置投影；旧 Host 可缺省（客户端据此隐藏存储分组）。 */
-  storage?: StorageSettingsDto;
-}
-
-export interface ModelReasoningEffortDto {
-  id: string;
-  name: string;
-}
-
-export interface ModelOptionDto {
-  id: string;
-  name: string;
-  description?: string;
-  reasoningEfforts: ModelReasoningEffortDto[];
-  defaultReasoningEffort?: string;
-}
-
-export interface ModelGroupDto {
-  id: string;
-  name: string;
-  models: ModelOptionDto[];
-}
-
-export interface ModelFailureDto {
-  id: string;
-  name: string;
-  message: string;
-}
-
-export interface ModelCurrentDto {
-  provider: string;
-  model: string;
-  reasoningEffort?: string;
-}
-
-export interface ModelSettingsDto {
-  /** 宿主 agentDefaultModel.saveSelection 可写入时为 true。 */
-  canSwitch: boolean;
-  reason: string;
-  current: ModelCurrentDto | null;
-  groups: ModelGroupDto[];
-  failures: ModelFailureDto[];
-}
-
-export interface SettingsDto {
-  /** 宿主 settings 服务可写入当前插件命名空间时为 true。 */
-  editable: boolean;
-  settingsReason: string;
-  revision?: number;
-  degraded: string[];
-  config: SettingsConfigDto;
-  model: ModelSettingsDto;
-  /** 已保存但需重载插件后生效的结构性配置字段路径（如 storage.mode）；旧 Host 可缺省。 */
-  restartRequired?: string[];
-}
-
-export interface SettingsPatchDto {
-  knowledgeBases?: {
-    defaultWrite?: string;
-    recallScope?: string[];
-    /** 完整自定义知识库列表；提供时整表替换（最多 16 项）。 */
-    custom?: KnowledgeBaseCustomConfig[];
-  };
-  compilation?: { autoCapture?: { mode?: CaptureModeSetting }; llm?: { enabled?: boolean } };
-  recall?: { enabled?: boolean; route?: RecallRouteSetting; topK?: number; wikiTopK?: number };
-  governance?: { proposalRetentionDays?: number; proposalMaxCount?: number };
-  observability?: { enabled?: boolean; retentionDays?: number };
-  audit?: { sessionRecords?: boolean };
-  ui?: { maxSearchResults?: number; refreshIntervalMs?: number };
-  storage?: StorageSettingsPatchDto;
-}
-
-export interface FeedbackRequestDto {
-  kind: "wrong" | "missing" | "stale" | "misjudged";
-  targetId: string;
-  note?: string;
-}
-
-export interface FeedbackRecordDto {
-  kind: "wrong" | "missing" | "stale" | "misjudged";
-  targetId: string;
-  noteHash: string;
-  createdAt: string;
-}
-
-export interface FeedbackResultDto extends FeedbackRecordDto {
-  recorded: true;
-}
-
-export interface FeedbackListDto {
-  items: FeedbackRecordDto[];
-}
-
-export interface ModelSwitchRequestDto {
-  provider: string;
-  model: string;
-  reasoningEffort?: string;
-}
-
-export interface ModelSwitchResultDto {
-  current: ModelCurrentDto;
-}
+// 设置/模型/反馈 DTO 已迁至 shared/settings-dto（控制本文件规模）；此处再导出保持既有导入不变。
+export type {
+  CaptureModeSetting,
+  FeedbackListDto,
+  FeedbackRecordDto,
+  FeedbackRequestDto,
+  FeedbackResultDto,
+  ModelCurrentDto,
+  ModelFailureDto,
+  ModelGroupDto,
+  ModelOptionDto,
+  ModelReasoningEffortDto,
+  ModelSettingsDto,
+  ModelSwitchRequestDto,
+  ModelSwitchResultDto,
+  RecallRouteSetting,
+  SettingsConfigDto,
+  SettingsDto,
+  SettingsPatchDto,
+} from "./settings-dto";
 
 export type {
   HealthBaselineDriftDto,
@@ -365,36 +248,11 @@ export type {
   HealthStaleReasonDto,
 } from "./health-dto";
 
-export const UI_ROUTES = {
-  status: "/status",
-  search: "/search",
-  recall: "/recall",
-  proposals: "/proposals",
-  kb: "/kb",
-  kbPage: "/kb/page",
-  kbDocument: "/kb/document",
-  kbStudy: "/kb/study",
-  health: "/health",
-  settings: "/settings",
-  config: "/config",
-  model: "/model",
-  feedback: "/feedback",
-} as const;
-
-export type UiReadRoute =
-  | "status"
-  | "search"
-  | "recall"
-  | "proposals"
-  | "kb"
-  | "health"
-  | "settings";
-export type UiWriteRoute = "config" | "model" | "feedback" | "kbStudy";
-export type UiRoute = keyof typeof UI_ROUTES;
-
-export interface UiApiErrorDto {
-  ok: false;
-  code: string;
-  text: string;
-  fix: string;
-}
+// UI 路由表与错误信封已迁至 shared/ui-routes（控制本文件规模）；此处再导出保持既有导入不变。
+export {
+  UI_ROUTES,
+  type UiApiErrorDto,
+  type UiReadRoute,
+  type UiRoute,
+  type UiWriteRoute,
+} from "./ui-routes";

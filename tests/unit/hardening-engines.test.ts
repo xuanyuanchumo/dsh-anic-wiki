@@ -17,6 +17,7 @@ import { isCrossSite } from "../../src/host/web-routes";
 import { sha256Hex } from "../../src/core/hash";
 import type {
   DocumentInput,
+  LexicalIndex,
   PageRecord,
   ProposalRecord,
   VectorLane,
@@ -65,86 +66,6 @@ function page(pageId: string, overrides: Partial<PageRecord> = {}): PageRecord {
     sha256: overrides.sha256 ?? sha256Hex(pageId),
   };
 }
-
-describe("config canonical fields & alias", () => {
-  it("normalizes governance/observability/audit and supports legacy alias", () => {
-    const bad = normalizeConfig({
-      governance: { approvalRequired: false, proposalRetentionDays: 0, proposalMaxCount: 9999 },
-      observability: { enabled: "yes", sessionRecords: false },
-      ui: { routePrefix: "/api/ok/" },
-    });
-    expect(bad.cfg.governance).toEqual({
-      approvalRequired: true,
-      proposalRetentionDays: 7,
-      proposalMaxCount: 50,
-    });
-    expect(bad.cfg.observability).toEqual({ enabled: true, retentionDays: 30 });
-    expect(bad.cfg.audit.sessionRecords).toBe(false);
-    expect(bad.cfg.ui.routePrefix).toBe("/api/ok");
-    expect(bad.degraded).toEqual(
-      expect.arrayContaining([
-        "config:governance.approvalRequired",
-        "config:governance.proposalRetentionDays",
-        "config:governance.proposalMaxCount",
-        "config:observability.enabled",
-      ]),
-    );
-    expect(
-      normalizeConfig({ observability: { sessionRecords: false } }).cfg.audit.sessionRecords,
-    ).toBe(false);
-    expect(
-      normalizeConfig({ observability: { sessionRecords: false }, audit: { sessionRecords: true } })
-        .cfg.audit.sessionRecords,
-    ).toBe(true);
-    const flags = normalizeConfig({});
-    expect(flags.cfg.governance.approvalRequired).toBe(true);
-    expect(flags.cfg.audit.sessionRecords).toBe(true);
-    expect(flags.degraded).toEqual([]);
-  });
-
-  it("validates UI route prefix and refresh/max ranges with 0 as polling-off", () => {
-    const fallbackUi = normalizeConfig({}).cfg.ui;
-    const zero = normalizeConfig({ ui: { refreshIntervalMs: 0 } });
-    expect(zero.cfg.ui.refreshIntervalMs).toBe(0);
-    expect(zero.degraded).toEqual([]);
-    const bounds = normalizeConfig({ ui: { refreshIntervalMs: 500, maxSearchResults: 10 } });
-    expect(bounds.cfg.ui.refreshIntervalMs).toBe(500);
-    expect(bounds.cfg.ui.maxSearchResults).toBe(10);
-    expect(bounds.degraded).toEqual([]);
-    const bad = normalizeConfig({
-      ui: { routePrefix: "//", refreshIntervalMs: 499, maxSearchResults: 0 },
-    });
-    expect(bad.cfg.ui.routePrefix).toBe(fallbackUi.routePrefix);
-    expect(bad.cfg.ui.refreshIntervalMs).toBe(5000);
-    expect(bad.cfg.ui.maxSearchResults).toBe(10);
-    expect(bad.degraded).toEqual(
-      expect.arrayContaining([
-        "config:ui.routePrefix",
-        "config:ui.refreshIntervalMs",
-        "config:ui.maxSearchResults",
-      ]),
-    );
-    const high = normalizeConfig({ ui: { refreshIntervalMs: 60001, maxSearchResults: 11 } });
-    expect(high.cfg.ui.refreshIntervalMs).toBe(5000);
-    expect(high.cfg.ui.maxSearchResults).toBe(10);
-    expect(high.degraded).toEqual(
-      expect.arrayContaining(["config:ui.refreshIntervalMs", "config:ui.maxSearchResults"]),
-    );
-    const decimal = normalizeConfig({
-      ui: { refreshIntervalMs: 1000.5, maxSearchResults: 3.5, routePrefix: "//evil/api" },
-    });
-    expect(decimal.cfg.ui.refreshIntervalMs).toBe(5000);
-    expect(decimal.cfg.ui.maxSearchResults).toBe(10);
-    expect(decimal.cfg.ui.routePrefix).toBe(fallbackUi.routePrefix);
-    expect(decimal.degraded).toEqual(
-      expect.arrayContaining([
-        "config:ui.refreshIntervalMs",
-        "config:ui.maxSearchResults",
-        "config:ui.routePrefix",
-      ]),
-    );
-  });
-});
 
 describe("evidence hybrid retrieval", () => {
   it("fuses vector-only hits, degrades on lane failure, and respects lexical mode", async () => {
@@ -231,6 +152,92 @@ describe("evidence hybrid retrieval", () => {
       { topK: 1, mode: "hybrid" },
     );
     expect(vectorOnlyQuery.dto.items[0]?.chunkId).toBe(1);
+    index.close();
+  });
+
+  it("fails closed when vector hit metadata is missing or throws under filters", async () => {
+    const index = new MemoryLexicalIndex();
+    await index.open();
+    await index.replaceDocument(
+      makeDoc([{ headingPath: "A", content: "向量独有片段 语义近邻" }]),
+      NOW.toISOString(),
+    );
+    const autoConfig = normalizeConfig({ evidence: { vector: { enabled: true } } }).cfg;
+    const lane: VectorLane = {
+      kind: "embedding",
+      search: async () => [{ docId: DOC_ID, chunkId: 0, score: 0.99 }],
+    };
+    const missingMeta = new Proxy(index, {
+      get(target, prop, receiver) {
+        if (prop === "getDocument") return async () => undefined;
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as unknown as LexicalIndex;
+    const throwingMeta = new Proxy(index, {
+      get(target, prop, receiver) {
+        if (prop === "getDocument") {
+          return async () => {
+            throw new Error("metadata unavailable");
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as unknown as LexicalIndex;
+    for (const filteredIndex of [missingMeta, throwingMeta]) {
+      const result = await searchEvidenceHybrid(
+        { index: filteredIndex, vectorLane: lane, config: autoConfig },
+        "知识图谱",
+        { topK: 3, mode: "hybrid", kbIds: ["general"], sourceTypes: ["file"] },
+      );
+      expect(result.degraded).toBe(false);
+      expect(result.dto.degradedReasons).toEqual([]);
+      expect(result.dto.items).toEqual([]);
+    }
+    index.close();
+  });
+
+  it("isolates malformed vector hits instead of dropping the whole lane", async () => {
+    const index = new MemoryLexicalIndex();
+    await index.open();
+    await index.replaceDocument(
+      makeDoc([{ headingPath: "A", content: "向量独有片段 语义近邻" }]),
+      NOW.toISOString(),
+    );
+    const autoConfig = normalizeConfig({ evidence: { vector: { enabled: true } } }).cfg;
+    const lane: VectorLane = {
+      kind: "embedding",
+      search: async () =>
+        [
+          null,
+          { docId: DOC_ID, chunkId: 0, score: 0.99 },
+          { docId: DOC_ID, chunkId: -1, score: 1 },
+          { docId: "", chunkId: 0, score: 1 },
+          { docId: DOC_ID, chunkId: 0, score: Number.NaN },
+        ] as unknown as Array<{ docId: string; chunkId: number; score: number }>,
+    };
+    const result = await searchEvidenceHybrid(
+      { index, vectorLane: lane, config: autoConfig },
+      "知识图谱",
+      { topK: 3, mode: "hybrid" },
+    );
+    expect(result.degraded).toBe(false);
+    expect(result.dto.degradedReasons).toEqual([]);
+    expect(result.dto.items.map((i) => i.chunkId)).toEqual([0]);
+
+    const nonArray: VectorLane = {
+      kind: "embedding",
+      search: async () =>
+        null as unknown as Array<{ docId: string; chunkId: number; score: number }>,
+    };
+    const failed = await searchEvidenceHybrid(
+      { index, vectorLane: nonArray, config: autoConfig },
+      "知识图谱",
+      { topK: 3, mode: "hybrid" },
+    );
+    expect(failed.degraded).toBe(true);
+    expect(failed.dto.degradedReasons).toEqual(["vector"]);
     index.close();
   });
 

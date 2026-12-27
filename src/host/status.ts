@@ -36,6 +36,8 @@ export interface StatusDeps {
   knowledgeBases?: () => readonly KnowledgeBaseDescriptor[];
   /** 存储运行期状态（v0.4）；旧调用方可缺省。 */
   storage?: () => Promise<StorageStatusDto>;
+  /** 事件接线实况（ANIC-69）；旧调用方/旧测试可缺省。 */
+  wiring?: () => StatusDto["wiring"];
 }
 
 export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto> {
@@ -84,12 +86,25 @@ export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto>
     const lastRecall = recall.listTraces(1)[0] ?? null;
     const deg = Array.from(new Set(degraded()));
     const ui = deps.ui();
+    let wiring: StatusDto["wiring"];
+    try {
+      wiring = deps.wiring?.();
+    } catch {
+      wiring = undefined;
+    }
     return {
       version: PLUGIN_VERSION,
       host: {
         version: deps.hostVersion(),
-        caps: { available: probe.available, total: probe.total, missing: [...probe.missing] },
+        caps: {
+          available: probe.available,
+          total: probe.total,
+          missing: [...probe.missing],
+        },
         degraded: [...deg],
+        assumed: Object.entries(probe.assumed)
+          .filter(([, on]) => on)
+          .map(([name]) => name),
       },
       evidence: {
         backend: index.kind === "sqlite-fts5" ? "sqlite-fts5" : "memory",
@@ -112,6 +127,7 @@ export function createStatusProvider(deps: StatusDeps): () => Promise<StatusDto>
       knowledgeBases,
       knowledgeBaseConfig: { defaultWrite, recallScope },
       ...(storage ? { storage } : {}),
+      ...(wiring ? { wiring } : {}),
     };
   };
 }

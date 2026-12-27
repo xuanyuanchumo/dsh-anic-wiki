@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FileGuard } from "../../src/stores/file-guard";
+import { FileGuard, SESSION_ROOT_MAX } from "../../src/stores/file-guard";
 import { createWorkspaceResolver, extractSessionCwd } from "../../src/host/session-workspace";
 
 const tempDirs: string[] = [];
@@ -112,5 +112,58 @@ describe("createWorkspaceResolver", () => {
 
     guard.addRoot(rootB);
     await expect(guard.readTextIfExists(secret)).resolves.toBe("secret-body");
+  });
+
+  it("bounds dynamic session roots to a recent-use window (PATH-4)", async () => {
+    const base = await makeTemp("anic-cwd-");
+    const fallback = path.join(base, "default");
+    await fs.mkdir(fallback, { recursive: true });
+    const guard = new FileGuard([fallback]);
+    const resolver = createWorkspaceResolver(guard, fallback);
+    const dirs: string[] = [];
+    for (let i = 0; i < SESSION_ROOT_MAX + 2; i += 1) {
+      const dir = path.join(base, `s${i}`);
+      await fs.mkdir(dir, { recursive: true });
+      dirs.push(await fs.realpath(dir));
+    }
+    for (const dir of dirs) {
+      await resolver.resolve({ agent: { session: { header: { cwd: dir } } } });
+    }
+    // 最早的 2 个动态根被淘汰，最近使用的与静态回退根保留
+    expect(guard.roots).not.toContain(dirs[0]);
+    expect(guard.roots).not.toContain(dirs[1]);
+    expect(guard.roots).toContain(dirs[2]);
+    expect(guard.roots).toContain(dirs[dirs.length - 1]);
+    expect(resolver.currentDir()).toBe(dirs[dirs.length - 1]);
+    expect(guard.roots.length).toBeLessThanOrEqual(SESSION_ROOT_MAX + 1);
+
+    // 回到旧会话时重新授予，并淘汰当前最久未使用的动态根
+    await resolver.resolve({ agent: { session: { header: { cwd: dirs[0] } } } });
+    expect(guard.roots).toContain(dirs[0]);
+    expect(guard.roots).not.toContain(dirs[2]);
+    expect(guard.roots).toContain(dirs[dirs.length - 1]);
+    expect(resolver.currentDir()).toBe(dirs[0]);
+
+    // 永久授权（不传 dynamicLimit）不参与动态窗口淘汰，并会把动态根转正
+    guard.addRoot(dirs[0]!);
+    for (const dir of dirs) {
+      await resolver.resolve({ agent: { session: { header: { cwd: dir } } } });
+    }
+    expect(guard.roots).toContain(dirs[0]);
+  });
+
+  it("rejects NTFS alternate data stream paths on the read path (PATH-5)", async () => {
+    const base = await makeTemp("anic-read-");
+    const guard = new FileGuard([base]);
+    const normal = path.join(base, "note.md");
+    await fs.writeFile(normal, "ok", "utf8");
+    if (process.platform === "win32") {
+      await expect(
+        guard.resolveReadable(`${normal}:hidden`, { maxBytes: 1024 }),
+      ).rejects.toMatchObject({ code: "AW_PATH_DENIED" });
+    }
+    await expect(guard.resolveReadable(normal, { maxBytes: 1024 })).resolves.toMatchObject({
+      size: 2,
+    });
   });
 });

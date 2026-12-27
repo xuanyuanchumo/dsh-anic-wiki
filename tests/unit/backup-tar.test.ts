@@ -41,4 +41,42 @@ describe("buildTarGz", () => {
       "路径过长",
     );
   });
+
+  /**
+   * TAR-1 回归：USTAR 的 name(100)/prefix(155) 上限是**字节**，旧实现按 UTF-16 码元判断，
+   * 中文页面名会在"码元没超"时被字节截断且不抛错（实测 90 个「知」→ 只解出 33 字符），
+   * 导致归档条目名与 manifest 不一致、按清单恢复时找不到文件。
+   */
+  it("round-trips CJK paths byte-exactly instead of silently truncating", () => {
+    const readName = (tar: Buffer, offset = 0): string => {
+      const raw = tar.subarray(offset, offset + 100);
+      const end = raw.indexOf(0);
+      return raw.subarray(0, end < 0 ? 100 : end).toString("utf8");
+    };
+    const readPrefix = (tar: Buffer, offset = 0): string => {
+      const raw = tar.subarray(offset + 345, offset + 345 + 155);
+      const end = raw.indexOf(0);
+      return raw.subarray(0, end < 0 ? 155 : end).toString("utf8");
+    };
+
+    // 1) CJK 路径在 100 字节内：必须原样进入 name 字段
+    const shortCjk = `files/${"知".repeat(20)}.md`; // 20*3 + 7 = 67 字节
+    expect(Buffer.byteLength(shortCjk, "utf8")).toBeLessThanOrEqual(100);
+    const tar1 = zlib.gunzipSync(buildTarGz([{ path: shortCjk, data: Buffer.from("x") }], 0));
+    expect(readName(tar1)).toBe(shortCjk);
+    expect(readPrefix(tar1)).toBe("");
+
+    // 2) 码元 ≤100 但字节 >100 的 CJK 路径：旧实现会静默截断，现在必须抛错而非产出损坏归档
+    const cjkOverBytes = `${"知".repeat(40)}.md`; // 40 码元 ≤100，但 123 字节 >100
+    expect(Array.from(cjkOverBytes).length).toBeLessThanOrEqual(100);
+    expect(Buffer.byteLength(cjkOverBytes, "utf8")).toBeGreaterThan(100);
+    expect(() => buildTarGz([{ path: cjkOverBytes, data: Buffer.from("x") }])).toThrow("过长");
+
+    // 3) 需要在 / 处拆成 prefix+name 的 CJK 路径：两段都要按字节校验且拼接后一致
+    const dir = `${"目".repeat(30)}`; // 90 字节
+    const base = `${"录".repeat(20)}.md`; // 63 字节
+    const longCjk = `${dir}/${base}`;
+    const tar3 = zlib.gunzipSync(buildTarGz([{ path: longCjk, data: Buffer.from("x") }], 0));
+    expect(`${readPrefix(tar3)}/${readName(tar3)}`).toBe(longCjk);
+  });
 });

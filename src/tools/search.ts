@@ -8,7 +8,11 @@
 import { SEARCH_SCHEMA } from "../contracts/tools";
 import { DomainError, okEnvelope } from "../contracts/errors";
 import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
-import { isDocumentSourceType, describeDocumentSource } from "../shared/document-source";
+import {
+  DOCUMENT_SOURCE_TYPES,
+  describeDocumentSource,
+  isDocumentSourceType,
+} from "../shared/document-source";
 import type { DocumentSourceType } from "../contracts/ports";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optInt, optStr, reqStr } from "./validate";
@@ -38,7 +42,7 @@ export function createSearchTool(rt: ToolRuntime) {
         if (sourceTypeRaw !== undefined && !isDocumentSourceType(sourceTypeRaw)) {
           throw new DomainError(
             "AW_BAD_REQUEST",
-            "sourceType 只能为 file/web/workspace_scan/session_review",
+            `sourceType 只能为 ${DOCUMENT_SOURCE_TYPES.join("/")}`,
             "改用合法来源类型或省略该参数",
           );
         }

@@ -5,6 +5,7 @@
  */
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
+import lists from "./console-lists.module.css";
 import chrome from "./chrome.module.css";
 import kbPanel from "./kb-panel.module.css";
 import kbReader from "./kb-reader.module.css";
@@ -90,10 +91,10 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
       <div className={kbPanel.pageDetailHead}>
         <div className={kbPanel.pageDetailTitleBlock}>
           <span className={kbPanel.readerEyebrow}>学习与审阅 · 页面</span>
-          <h4 className={panel.subTitle}>页面内容（只读）</h4>
+          <h4 className={lists.subTitle}>页面内容（只读）</h4>
           {detail ? (
             <div className={kbPanel.pageDetailMeta}>
-              <span className={panel.listTitle}>{detail.title}</span>
+              <span className={lists.listTitle}>{detail.title}</span>
               <span className={panel.badgeMuted}>{PAGE_TYPE_LABELS[detail.type] ?? "其他"}</span>
               <span className={panel.codeChip}>{detail.pageId}</span>
               {detail.updated ? (

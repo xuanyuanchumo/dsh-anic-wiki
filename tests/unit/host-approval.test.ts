@@ -27,7 +27,10 @@ describe("approval adapter", () => {
     expect(normalizeApproval("allowed_once")).toBe("approved");
     expect(normalizeApproval("rejected")).toBe("denied");
     expect(normalizeApproval("denied")).toBe("denied");
-    expect(normalizeApproval("cancelled")).toBe("unavailable");
+    // 宿主闭合词表含 'cancelled'：用户主动取消属"本次写入未通过"，
+    // 若归为 unavailable 会被误报成"审批服务不可用"并让提案永久 pending。
+    expect(normalizeApproval("cancelled")).toBe("denied");
+    expect(normalizeApproval("canceled")).toBe("denied");
     expect(normalizeApproval("unavailable")).toBe("unavailable");
     expect(normalizeApproval({ outcome: "allowed-once" })).toBe("approved");
     expect(normalizeApproval({ status: "approved" })).toBe("approved");

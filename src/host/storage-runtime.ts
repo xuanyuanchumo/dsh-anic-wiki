@@ -2,35 +2,27 @@
  * 存储运行期控制器：布局/守卫初始化、本地 git、知识包导入、快照重建、向量缓存与同步状态。
  * 职责：将存储配置落地为可释放的运行期能力；对可选 git/远端/向量缓存故障 fail-soft 降级。
  * 边界：不改写 Vault 治理通道；不保存凭据；不删除用户数据；不阻塞激活期同步。
- * 失败模式：布局非法回退本地；git 不可用/版本过新回退本地并标 degraded；单包/同步失败仅记录状态。
+ * 失败模式：布局非法/目录不可用/git 不可用回退本地并标 degraded；仓库协议版本过新保持 git 只读降级
+ *           （不回退本地、不覆盖用户数据）；单包/同步失败仅记录状态。
  * 质量属性：FR-42..FR-46、REL-05、SEC-02、COMPAT-02、OBS-02。
  */
-import os from "node:os";
 import type { AnicWikiStorageConfig } from "../shared/storage-config";
 import type { ActivityEvent } from "../contracts/events";
 import type { ImportService } from "../engines/import-service";
 import type { LexicalIndex } from "../contracts/ports";
 import { DomainError, asDomainError, type ErrorCode } from "../contracts/errors";
-import { EmbeddingVectorLane } from "../adapters/embedding-lane";
-import { GitRepository } from "../adapters/git-repo";
 import type { GitSyncResult } from "../adapters/git-repo";
-import { SqliteVectorCache } from "../adapters/vector-cache-sqlite";
-import { FileGuard } from "../stores/file-guard";
 import type { HostLogger } from "./ctx-get";
 import { createStorageBackup } from "./storage-backup";
 import { migrateStorage } from "./storage-migrate";
 import { buildStorageHealth } from "./storage-health-runtime";
-import {
-  prepareStorageDirs,
-  resolvePaths,
-  storageGuardRoots,
-  validateStorageLayout,
-} from "./storage-paths";
 import { rebuildIndexFromSnapshots, type SnapshotRebuildStats } from "./snapshot-store";
 import { reconcileAfterSync } from "./sync-reconcile";
 import { diffStorageRestartFields, resolveLiveStorage } from "./storage-live-config";
-import { defaultDshHome, fallbackLocal } from "./storage-runtime-support";
+import { applySyncOutcome } from "./storage-runtime-support";
+import { initializeStorage } from "./storage-runtime-init";
 import { createStoragePackManager } from "./storage-pack-manager";
+import { buildStorageStatusSnapshot } from "./storage-runtime-status";
 import type { StorageController } from "./storage-controller-types";
 
 export type { StorageController, StorageRuntimeStatus } from "./storage-controller-types";
@@ -54,80 +46,19 @@ export interface StorageRuntimeOptions {
 export async function createStorageRuntime(
   options: StorageRuntimeOptions,
 ): Promise<StorageController> {
-  const { env, cwd, degraded, now, emit } = options;
+  const { cwd, degraded, now, emit } = options;
   const requestedStorage = options.storage;
   const warn = options.warn ?? ((message: string) => options.logger?.warn?.(message));
-  let config = options.storage;
-  let paths = resolvePaths(env, cwd, config);
-  const layoutIssues = validateStorageLayout(paths);
-  if (layoutIssues.length > 0) {
-    for (const issue of layoutIssues) degraded.push(issue);
-    warn("anic-wiki: 存储布局非法，已回退本地目录布局");
-    config = fallbackLocal(env, cwd, config, true);
-    paths = resolvePaths(env, cwd, config);
-  }
-  const legacyPaths = resolvePaths(env, cwd, undefined);
-  const guard = new FileGuard(
-    storageGuardRoots(paths, [legacyPaths.home, cwd, os.homedir(), defaultDshHome(env)]),
-  );
-  try {
-    await prepareStorageDirs(paths, guard);
-  } catch (err) {
-    warn(
-      `anic-wiki: 存储目录不可用，回退默认目录：${err instanceof Error ? err.message : String(err)}`,
-    );
-    degraded.push("storage");
-    config = {
-      mode: "local",
-      snapshotPolicy: config.snapshotPolicy,
-      git: config.git,
-      packs: config.packs,
-    };
-    paths = resolvePaths(env, cwd, config);
-    for (const root of storageGuardRoots(paths)) guard.addRoot(root);
-    await prepareStorageDirs(paths, guard);
-  }
-
-  let git: GitRepository | undefined;
-  if (paths.mode === "git") {
-    const repo = new GitRepository({
-      root: paths.knowledgeRoot,
-      guard,
-      branch: config.git.branch,
-      autoInit: config.git.autoInit,
-      snapshotPolicy: paths.snapshotPolicy,
-      remote: config.git.remote,
-      now,
-      ...(options.remoteUrlValidator ? { remoteUrlValidator: options.remoteUrlValidator } : {}),
-      warn,
-    });
-    try {
-      await repo.init();
-      git = repo;
-    } catch (err) {
-      const domain = asDomainError(err);
-      degraded.push(domain.code === "AW_STORAGE_GIT_UNAVAILABLE" ? "git_unavailable" : domain.code);
-      warn(`anic-wiki: git 知识根不可用，回退本地目录：${domain.message}`);
-      config = fallbackLocal(env, cwd, config, true);
-      paths = resolvePaths(env, cwd, config);
-      for (const root of storageGuardRoots(paths)) guard.addRoot(root);
-      await prepareStorageDirs(paths, guard);
-    }
-  }
-
-  let vectorCache: SqliteVectorCache | undefined;
-  if (options.vectorLane instanceof EmbeddingVectorLane) {
-    const cache = new SqliteVectorCache(paths.vectorCacheDb);
-    try {
-      await cache.open();
-      options.vectorLane.attachPersistence(cache);
-      vectorCache = cache;
-    } catch (err) {
-      degraded.push("vector_cache");
-      warn(`anic-wiki: 向量缓存不可用，仅使用内存缓存：${asDomainError(err).message}`);
-      cache.close();
-    }
-  }
+  const { config, paths, guard, git, vectorCache } = await initializeStorage({
+    env: options.env,
+    cwd: options.cwd,
+    storage: options.storage,
+    degraded,
+    now,
+    warn,
+    ...(options.vectorLane !== undefined ? { vectorLane: options.vectorLane } : {}),
+    ...(options.remoteUrlValidator ? { remoteUrlValidator: options.remoteUrlValidator } : {}),
+  });
 
   const dynamic = new Set<string>();
   let importer: ImportService | undefined;
@@ -170,29 +101,6 @@ export async function createStorageRuntime(
     return diffStorageRestartFields(requestedStorage, liveConfig);
   };
 
-  const applySyncResult = (result: GitSyncResult): void => {
-    setDynamic(
-      "sync_conflict",
-      result.code === "AW_STORAGE_SYNC_CONFLICT" || result.status === "conflict",
-    );
-    setDynamic("sync_auth", result.reason === "auth");
-    setDynamic("sync_network", result.code === "AW_STORAGE_SYNC_NETWORK");
-    setDynamic("storage_repo_conflict", result.code === "AW_STORAGE_REPO_CONFLICT");
-    if (
-      result.status === "degraded" ||
-      result.status === "conflict" ||
-      result.status === "blocked"
-    ) {
-      emit({
-        ts: now().toISOString(),
-        type: "degrade",
-        scope: "storage_sync",
-        reason: result.reason ?? result.status,
-        code: result.code ?? "AW_DEGRADED",
-      });
-    }
-  };
-
   const sync = async (): Promise<GitSyncResult> => {
     if (!git) return { status: "disabled" };
     if (disposed) return { status: "degraded", reason: "disposed", code: "AW_DEGRADED" };
@@ -200,7 +108,7 @@ export async function createStorageRuntime(
     if (runningSync) return runningSync;
     runningSync = (async (): Promise<GitSyncResult> => {
       const result = await git.sync();
-      applySyncResult(result);
+      applySyncOutcome(result, setDynamic, emit, now);
       // 远端拉取可能新增、更新或删除 raw/sources，必须对账刷新证据索引（FR-60）。
       try {
         await reconcileAfterSync(result, rebuild);
@@ -221,7 +129,14 @@ export async function createStorageRuntime(
     if (!importer || !index) {
       throw new DomainError("AW_DEGRADED", "导入服务/索引尚未初始化", "稍后重试");
     }
-    const stats = await rebuildIndexFromSnapshots({ importer, index, guard, paths, warn });
+    const stats = await rebuildIndexFromSnapshots({
+      importer,
+      index,
+      guard,
+      paths,
+      warn,
+      isPackEnabled: (packId) => packManager.isPackEnabled(packId),
+    });
     setDynamic("stale_source", stats.stale > 0);
     setDynamic("snapshot_rebuild", stats.failed > 0);
     return stats;
@@ -246,20 +161,42 @@ export async function createStorageRuntime(
         degraded.push("snapshot_rebuild");
         warn(`anic-wiki: 快照重建检查失败：${asDomainError(err).message}`);
       }
-      try {
-        await packManager.importPacks();
-      } catch (err) {
-        setDynamic("knowledge_pack", true);
-        warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
-      }
-      const live = refreshLive();
-      if (git && live.git.remote.enabled && live.git.remote.syncMode === "onStartup") {
-        void sync().catch(() => undefined);
+      if (!git?.isReadOnly) {
+        try {
+          await packManager.importPacks();
+        } catch (err) {
+          setDynamic("knowledge_pack", true);
+          warn(`anic-wiki: 知识包导入失败：${asDomainError(err).message}`);
+        }
+        const live = refreshLive();
+        if (git && live.git.remote.enabled && live.git.remote.syncMode === "onStartup") {
+          void sync().catch(() => undefined);
+        }
+      } else {
+        refreshLive();
       }
     },
-    importPacks: () => packManager.importPacks(),
+    async importPacks() {
+      if (git?.isReadOnly) {
+        throw new DomainError(
+          "AW_STORAGE_SCHEMA_TOO_NEW",
+          "仓库协议版本高于当前插件支持，只读降级期间不能导入知识包",
+          "升级插件后再导入",
+        );
+      }
+      return packManager.importPacks();
+    },
     packsSnapshot: () => packManager.snapshot(),
-    managePack: (action, packId) => packManager.manage(action, packId),
+    async managePack(action, packId) {
+      if (git?.isReadOnly) {
+        throw new DomainError(
+          "AW_STORAGE_SCHEMA_TOO_NEW",
+          "仓库协议版本高于当前插件支持，只读降级期间不能启用/停用知识包",
+          "升级插件后再修改知识包状态",
+        );
+      }
+      return packManager.manage(action, packId);
+    },
     rebuild,
     async commit(message?: string) {
       if (!git) {
@@ -283,7 +220,7 @@ export async function createStorageRuntime(
     sync,
     async onProposalCommitted(proposal) {
       const live = refreshLive();
-      if (!git || live.git.commitStrategy !== "onApproval") return;
+      if (!git || git.isReadOnly || live.git.commitStrategy !== "onApproval") return;
       try {
         const result = await git.commitManaged(
           `anic-wiki: ${proposal.patch.operation} ${proposal.targetPageId}`,
@@ -309,39 +246,16 @@ export async function createStorageRuntime(
       const live = refreshLive();
       const gitStatus = git ? await git.status() : undefined;
       const cacheStats = vectorCache ? await vectorCache.stats() : undefined;
-      const urlConfigured = Boolean(live.git.remote.url);
-      const remote = {
-        enabled: live.git.remote.enabled,
-        urlConfigured,
-        syncMode: live.git.remote.syncMode,
-        active:
-          paths.mode === "git" &&
-          Boolean(gitStatus?.initialized) &&
-          !gitStatus?.readOnly &&
-          live.git.remote.enabled &&
-          urlConfigured,
-      };
-      return {
+      return buildStorageStatusSnapshot({
         mode: paths.mode === "git" && git ? "git" : "local",
         snapshotPolicy,
-        packs: packManager.lastPacks().map((pack) => ({ ...pack })),
+        packs: packManager.lastPacks(),
         configuredPacks: live.packs.length,
-        remote,
-        ...(gitStatus
-          ? {
-              git: {
-                initialized: gitStatus.initialized,
-                readOnly: gitStatus.readOnly,
-                branch: gitStatus.branch,
-                remoteEnabled: gitStatus.remoteEnabled,
-                syncMode: gitStatus.syncMode,
-                lastSync: gitStatus.lastSync,
-              },
-            }
-          : {}),
-        ...(cacheStats ? { vectorCache: cacheStats } : {}),
-        ...(restartRequired.length > 0 ? { restartRequired } : {}),
-      };
+        live,
+        ...(gitStatus ? { gitStatus } : {}),
+        ...(cacheStats ? { cacheStats } : {}),
+        restartRequired,
+      });
     },
     backup() {
       return createStorageBackup({

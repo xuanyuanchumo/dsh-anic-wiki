@@ -45,6 +45,12 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
       );
     if (detail === "invalid_proposal_id")
       return new UiApiError("AW_BAD_REQUEST", "提案 ID 无效", "从提案列表重新选择条目");
+    if (detail === "proposal_corrupt")
+      return new UiApiError(
+        "AW_STORE_CORRUPT",
+        "提案记录损坏，无法展示",
+        "删除损坏提案文件或重新生成提案",
+      );
     if (detail === "pack_disabled")
       return new UiApiError("AW_BAD_REQUEST", "知识包当前已停用", "先启用知识包再重新导入");
     if (detail === "invalid_pack_action" || detail === "invalid_body")

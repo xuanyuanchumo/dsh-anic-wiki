@@ -7,7 +7,7 @@
  */
 import { objectSchema } from "../contracts/tools";
 import { DomainError, failEnvelope, okEnvelope } from "../contracts/errors";
-import { PROPOSAL_TTL_DAYS } from "../contracts/constants";
+import { proposalExpiresAt } from "../shared/proposal-ttl";
 import { sha256Hex } from "../core/hash";
 import { cleanKnowledgeText } from "../core/knowledge-clean";
 import { redact } from "../core/redact";
@@ -78,7 +78,7 @@ export function createMemorySaveTool(rt: ToolRuntime) {
         const kb = optToolKb(rt.config, optStr(args, "kb", 40));
         const now = rt.now();
         const nowIso = now.toISOString();
-        const expiresIso = new Date(now.getTime() + PROPOSAL_TTL_DAYS * 86_400_000).toISOString();
+        const expiresIso = proposalExpiresAt(now, rt.config?.governance?.proposalRetentionDays);
 
         let targetPageId: string;
         let existingRecord: Awaited<ReturnType<typeof rt.wiki.getPage>>;

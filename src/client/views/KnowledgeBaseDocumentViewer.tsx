@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
+import lists from "./console-lists.module.css";
 import chrome from "./chrome.module.css";
 import kbPanel from "./kb-panel.module.css";
 import kbReader from "./kb-reader.module.css";
@@ -87,10 +88,10 @@ export function KnowledgeBaseDocumentViewer(props: KnowledgeBaseDocumentViewerPr
       <div className={kbPanel.pageDetailHead}>
         <div className={kbPanel.pageDetailTitleBlock}>
           <span className={kbPanel.readerEyebrow}>学习与审阅 · 文档</span>
-          <h4 className={panel.subTitle}>文档内容（只读）</h4>
+          <h4 className={lists.subTitle}>文档内容（只读）</h4>
           {detail ? (
             <div className={kbPanel.pageDetailMeta}>
-              <span className={panel.listTitle}>{detail.title}</span>
+              <span className={lists.listTitle}>{detail.title}</span>
               <span className={panel.badgeMuted}>{documentSourceTypeLabel(detail.sourceType)}</span>
               <span className={panel.codeChip}>{detail.docId}</span>
               {detail.importedAt ? (

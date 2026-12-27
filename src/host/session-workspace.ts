@@ -7,7 +7,7 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { FileGuard } from "../stores/file-guard";
+import { SESSION_ROOT_MAX, type FileGuard } from "../stores/file-guard";
 
 export interface WorkspaceRootResolution {
   dir: string;
@@ -64,7 +64,8 @@ export function createWorkspaceResolver(guard: FileGuard, fallbackDir: string): 
           const real = await fs.realpath(candidate);
           const stat = await fs.stat(real);
           if (stat.isDirectory()) {
-            guard.addRoot(real);
+            // 动态只读根按最近使用窗口回收（PATH-4），不再永久累积跨会话目录。
+            guard.addRoot(real, { dynamicLimit: SESSION_ROOT_MAX });
             lastSessionDir = real;
             return { dir: real, source: "session" };
           }

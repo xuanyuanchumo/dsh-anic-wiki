@@ -9,6 +9,15 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { DomainError } from "../contracts/errors";
 import { MAX_PAGE_BYTES } from "../contracts/constants";
+import {
+  assertSafePathInRoots,
+  denied,
+  hasNtfsStreamName,
+  isInsidePath,
+  isWindowsReservedName,
+} from "./file-guard-path";
+
+export { SESSION_ROOT_MAX, isWindowsReservedName } from "./file-guard-path";
 
 const DEFAULT_READ_MAX_BYTES = 16 * 1024 * 1024;
 
@@ -17,27 +26,74 @@ export interface ReadableInfo {
   size: number;
 }
 
-function denied(message: string): DomainError {
-  return new DomainError("AW_PATH_DENIED", message, "改用允许目录内的普通文件");
-}
-
 export class FileGuard {
   private tmpCounter = 0;
+  private readonly staticRoots: Set<string>;
+  private dynamicRoots: string[] = [];
+  /** 只读根：用于仓库协议过新等只读降级的受保护知识根，读允许、写/删拒绝。 */
+  private readonly writeDenials: Array<{ root: string; error: () => DomainError }> = [];
 
   constructor(readonly roots: string[]) {
     this.roots = roots.map((r) => path.resolve(r));
+    this.staticRoots = new Set(this.roots);
   }
 
-  /** 追加只读允许根（仅由宿主会话 cwd 的真实目录经 resolver 调用；单调扩展、去重）。 */
-  addRoot(root: string): void {
+  /**
+   * 追加只读允许根（去重）。
+   * 默认永久授权（数据根迁移、知识包根等宿主显式配置）；会话工作区传 `dynamicLimit`：
+   * 维护最近使用窗口，超过上限时淘汰最久未用的动态根（PATH-4），避免长生命周期进程
+   * 随会话切换不断累积读取权限；回到旧会话时 resolver 会重新授予该根。
+   */
+  addRoot(root: string, options: { dynamicLimit?: number } = {}): void {
     if (!path.isAbsolute(root)) return;
     const abs = path.resolve(root);
+    if (this.staticRoots.has(abs)) return;
+    const limit = options.dynamicLimit;
+    if (limit === undefined) {
+      const dynamicIdx = this.dynamicRoots.indexOf(abs);
+      if (dynamicIdx >= 0) this.dynamicRoots.splice(dynamicIdx, 1);
+      if (!this.roots.includes(abs)) this.roots.push(abs);
+      // 转正为永久根：后续会话窗口淘汰与再次动态授予都不会移除它。
+      this.staticRoots.add(abs);
+      return;
+    }
     if (!this.roots.includes(abs)) this.roots.push(abs);
+    const idx = this.dynamicRoots.indexOf(abs);
+    if (idx >= 0) this.dynamicRoots.splice(idx, 1);
+    this.dynamicRoots.push(abs);
+    const cap = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1;
+    while (this.dynamicRoots.length > cap) {
+      const oldest = this.dynamicRoots.shift();
+      if (oldest === undefined) break;
+      if (this.staticRoots.has(oldest)) continue;
+      const i = this.roots.indexOf(oldest);
+      if (i >= 0) this.roots.splice(i, 1);
+    }
   }
 
   isInside(target: string, base: string): boolean {
-    const rel = path.relative(base, target);
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+    return isInsidePath(target, base);
+  }
+
+  /**
+   * 将根内所有写入/删除操作置为拒绝（用于只读降级，如仓库协议版本过新）。
+   * 读取不受影响；错误码与修复建议由调用方提供，保证返回稳定的 DomainError。
+   */
+  denyWritesUnder(root: string, error: () => DomainError): void {
+    if (!path.isAbsolute(root)) return;
+    const abs = path.resolve(root);
+    if (!this.writeDenials.some((item) => item.root === abs)) {
+      this.writeDenials.push({ root: abs, error });
+    }
+  }
+
+  /** 写操作入口统一校验：命中只读根立即抛错，不进入 mkdir/open/rename/rm。 */
+  private assertWritable(target: string): void {
+    if (this.writeDenials.length === 0) return;
+    const abs = path.resolve(target);
+    for (const denial of this.writeDenials) {
+      if (this.isInside(abs, denial.root)) throw denial.error();
+    }
   }
 
   /** 解析真实路径并确认位于某个允许根下、不是符号链接、是普通文件且不超限。 */
@@ -46,6 +102,9 @@ export class FileGuard {
     options: { maxBytes: number; base?: string },
   ): Promise<ReadableInfo> {
     const candidate = path.resolve(options.base ?? process.cwd(), input);
+    // 读取路径同样拒绝 NTFS 备用数据流（PATH-5）：否则 `file.md:secret` 可读取
+    // readdir 不可见的隐藏流并绕过备份/lint 一致性检查。
+    if (hasNtfsStreamName(candidate)) throw denied("路径包含 NTFS 数据流名");
     let lst: Awaited<ReturnType<typeof fs.lstat>>;
     try {
       lst = await fs.lstat(candidate);
@@ -79,6 +138,11 @@ export class FileGuard {
     if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(pageId)) {
       throw denied("页面 ID 非法");
     }
+    // Windows 设备名（con/prn/aux/nul/com1-9/lpt1-9）会写到设备而非文件，
+    // 产生不可删除的残留并阻塞备份/清理链路，必须在入口拒绝（PATH-3）。
+    if (isWindowsReservedName(`${pageId}.md`)) {
+      throw denied("页面 ID 命中操作系统保留设备名");
+    }
     const target = path.resolve(vaultDir, `${pageId}.md`);
     if (!this.isInside(target, path.resolve(vaultDir))) {
       throw denied("页面路径越界");
@@ -86,80 +150,13 @@ export class FileGuard {
     return target;
   }
 
-  /** 逐段 lstat 校验根内路径：拒绝符号链接、非目录中间段与类型不符；缺失可按需放行。 */
-  private async assertSafePath(
-    target: string,
-    kind: "file" | "dir",
-    allowMissing: boolean,
-  ): Promise<"missing" | "exists"> {
-    const abs = path.resolve(target);
-    const root = this.roots.find((r) => this.isInside(abs, r));
-    if (!root) throw denied("路径超出允许目录");
-    const rel = path.relative(root, abs);
-    const segs = rel === "" ? [] : rel.split(path.sep).filter(Boolean);
-    if (segs.length === 0) {
-      if (kind === "file") throw denied("不是普通文件");
-      try {
-        const st = await fs.lstat(abs);
-        if (st.isSymbolicLink()) throw denied("拒绝符号链接");
-        if (!st.isDirectory()) throw denied("不是目录");
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-          if (allowMissing) return "missing";
-          throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
-        }
-        throw err;
-      }
-      let realRoot: string;
-      try {
-        realRoot = await fs.realpath(abs);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT" && allowMissing) return "missing";
-        throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
-      }
-      if (!this.roots.some((r) => this.isInside(realRoot, r))) throw denied("路径超出允许目录");
-      return "exists";
-    }
-    let cur = root;
-    for (let i = 0; i < segs.length; i += 1) {
-      cur = path.join(cur, segs[i]!);
-      let st: Awaited<ReturnType<typeof fs.lstat>>;
-      try {
-        st = await fs.lstat(cur);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-          if (allowMissing) return "missing";
-          throw new DomainError("AW_NOT_FOUND", "文件或目录不存在", "检查路径后重试");
-        }
-        throw err;
-      }
-      if (st.isSymbolicLink()) throw denied("拒绝符号链接");
-      const last = i === segs.length - 1;
-      if (!last) {
-        if (!st.isDirectory()) throw denied("路径包含非目录组件");
-      } else if (kind === "file" && !st.isFile()) {
-        throw denied("不是普通文件");
-      } else if (kind === "dir" && !st.isDirectory()) {
-        throw denied("不是目录");
-      }
-    }
-    let real: string;
-    try {
-      real = await fs.realpath(abs);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT" && allowMissing) return "missing";
-      throw new DomainError("AW_NOT_FOUND", "路径不存在或不可读", "检查路径后重试");
-    }
-    if (!this.roots.some((r) => this.isInside(real, r))) throw denied("路径超出允许目录");
-    return "exists";
-  }
-
   async ensureDir(dir: string): Promise<void> {
     const abs = path.resolve(dir);
-    const state = await this.assertSafePath(abs, "dir", true);
+    this.assertWritable(abs);
+    const state = await assertSafePathInRoots(this.roots, abs, "dir", true);
     if (state === "exists") return;
     await fs.mkdir(abs, { recursive: true });
-    await this.assertSafePath(abs, "dir", false);
+    await assertSafePathInRoots(this.roots, abs, "dir", false);
   }
 
   async readTextIfExists(
@@ -167,7 +164,7 @@ export class FileGuard {
     options: { maxBytes?: number } = {},
   ): Promise<string | undefined> {
     const abs = path.resolve(file);
-    const state = await this.assertSafePath(abs, "file", true);
+    const state = await assertSafePathInRoots(this.roots, abs, "file", true);
     if (state === "missing") return undefined;
     const maxBytes = options.maxBytes ?? DEFAULT_READ_MAX_BYTES;
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
@@ -184,10 +181,18 @@ export class FileGuard {
       const st = await handle.stat();
       if (!st.isFile()) throw denied("不是普通文件");
       if (st.size > maxBytes) throw denied(`文件超过 ${maxBytes} 字节安全读取上限`);
-      const text = await handle.readFile({ encoding: "utf8" });
-      // 防御并发追加使打开时的大小检查失效
-      if (Buffer.byteLength(text, "utf8") > maxBytes) throw denied("文件超过安全读取上限");
-      return text;
+      // 分块读取并在累计超限时立即中止：防止 stat/read 之间并发增长导致整文件读入内存。
+      const chunks: Buffer[] = [];
+      const buf = Buffer.allocUnsafe(Math.min(64 * 1024, Math.max(1, maxBytes + 1)));
+      let total = 0;
+      while (true) {
+        const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        if (total > maxBytes) throw denied(`文件超过 ${maxBytes} 字节安全读取上限`);
+        chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+      }
+      return Buffer.concat(chunks, total).toString("utf8");
     } finally {
       await handle.close().catch(() => undefined);
     }
@@ -200,6 +205,7 @@ export class FileGuard {
     options: { maxBytes?: number } = {},
   ): Promise<void> {
     const abs = path.resolve(file);
+    this.assertWritable(abs);
     const bytes =
       typeof content === "string" ? Buffer.byteLength(content, "utf8") : content.byteLength;
     if (options.maxBytes !== undefined && bytes > options.maxBytes) {
@@ -211,18 +217,26 @@ export class FileGuard {
     }
     const dir = path.dirname(abs);
     await this.ensureDir(dir);
-    await this.assertSafePath(abs, "file", true);
+    await assertSafePathInRoots(this.roots, abs, "file", true);
     this.tmpCounter += 1;
     const tmp = `${abs}.tmp-${process.pid}-${this.tmpCounter}-${Math.random()
       .toString(36)
       .slice(2, 8)}`;
     let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+    let tmpCreated = false;
     try {
       handle = await fs.open(tmp, "wx", 0o600);
+      tmpCreated = true;
       await handle.writeFile(content);
       await handle.sync();
       await handle.close();
       handle = undefined;
+      // TOCTOU 收窄（PATH-2）：Windows 上 O_NOFOLLOW 恒为 undefined，且 rename 前
+      // 目录可能已被替换为 junction。rename 前对目标目录与目标文件各复检一次，
+      // 把"校验→使用"窗口从三次异步 IO 缩到一次 rename。
+      // 残余风险：单次 rename 仍非原子校验，已在 SEC 文档标注。
+      await assertSafePathInRoots(this.roots, dir, "dir", false);
+      await assertSafePathInRoots(this.roots, abs, "file", true);
       await this.renameWithRetry(tmp, abs);
       try {
         const dirHandle = await fs.open(dir, "r");
@@ -233,7 +247,8 @@ export class FileGuard {
       }
     } catch (err) {
       if (handle) await handle.close().catch(() => undefined);
-      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      // 仅清理本实例通过 wx 独占创建成功的临时文件；open 因 EEXIST 失败时不得误删他人文件。
+      if (tmpCreated) await fs.rm(tmp, { force: true }).catch(() => undefined);
       throw err;
     }
   }
@@ -259,7 +274,8 @@ export class FileGuard {
   /** 删除文件；不存在时静默返回；拒绝符号链接与非普通文件。 */
   async remove(file: string): Promise<void> {
     const abs = path.resolve(file);
-    const state = await this.assertSafePath(abs, "file", true);
+    this.assertWritable(abs);
+    const state = await assertSafePathInRoots(this.roots, abs, "file", true);
     if (state === "missing") return;
     await fs.rm(abs, { force: true });
   }
@@ -267,14 +283,15 @@ export class FileGuard {
   /** 递归删除受管目录（仅观测目录等内部清理）；拒绝符号链接目录。 */
   async removeDir(dir: string): Promise<void> {
     const abs = path.resolve(dir);
-    const state = await this.assertSafePath(abs, "dir", true);
+    this.assertWritable(abs);
+    const state = await assertSafePathInRoots(this.roots, abs, "dir", true);
     if (state === "missing") return;
     await fs.rm(abs, { recursive: true, force: true });
   }
 
   async listDir(dir: string): Promise<string[]> {
     const abs = path.resolve(dir);
-    const state = await this.assertSafePath(abs, "dir", true);
+    const state = await assertSafePathInRoots(this.roots, abs, "dir", true);
     if (state === "missing") return [];
     return fs.readdir(abs);
   }

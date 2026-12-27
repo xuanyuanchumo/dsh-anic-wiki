@@ -176,6 +176,26 @@ describe("web console routes: reads", () => {
     expect(feedback.status).toBe(503);
     expect(await feedback.json()).toEqual({ error: "feedback_unavailable" });
   });
+
+  it("passes through whitelisted 403/409 codes on reads and hides unexpected failures", async () => {
+    const services = baseServices({
+      health: vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "forbidden" }))
+        .mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "settings_conflict" }))
+        .mockRejectedValueOnce(new Error("boom")),
+    });
+    const base = await start(services);
+    const forbidden = await fetch(`${base}/api/anic-wiki/health`);
+    expect(forbidden.status).toBe(403);
+    expect(await forbidden.json()).toEqual({ error: "forbidden" });
+    const conflict = await fetch(`${base}/api/anic-wiki/health`);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: "settings_conflict" });
+    const boom = await fetch(`${base}/api/anic-wiki/health`);
+    expect(boom.status).toBe(503);
+    expect(await boom.json()).toEqual({ error: "unavailable" });
+  });
 });
 
 describe("web console routes: write guards", () => {

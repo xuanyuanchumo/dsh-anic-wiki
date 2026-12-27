@@ -11,7 +11,7 @@ import { sha256Hex } from "../core/hash";
 import { lintVault } from "../engines/lint";
 import type { WorkspaceBaselineProbe } from "../engines/health";
 import { probeWorkspaceBaseline } from "../host/workspace-baseline-probe";
-import { PROPOSAL_TTL_DAYS } from "../contracts/constants";
+import { proposalExpiresAt } from "../shared/proposal-ttl";
 import type { ProposalRecord } from "../contracts/ports";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optStr } from "./validate";
@@ -96,7 +96,7 @@ export function createLintTool(rt: ToolRuntime) {
               originRef: `lint:${target.pageId}:${sha256Hex(missing.join(",")).slice(0, 12)}`,
               status: "pending",
               createdAt: nowIso,
-              expiresAt: new Date(now.getTime() + PROPOSAL_TTL_DAYS * 86_400_000).toISOString(),
+              expiresAt: proposalExpiresAt(now, rt.config?.governance?.proposalRetentionDays),
             };
             await rt.proposals.save(proposal);
             const constraint = `补齐必需章节：${missing.join(", ")}`;

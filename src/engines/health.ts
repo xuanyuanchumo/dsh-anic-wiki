@@ -153,24 +153,22 @@ function describeApplies(page: PageRecord): string {
   return parts.length > 0 ? parts.join(", ") : "未声明";
 }
 
-function isTopicConflict(a: PageRecord, b: PageRecord): boolean {
-  const keysA = new Set<string>();
-  const titleA = normalizeTopicLabel(a.title);
-  if (titleA) keysA.add(titleA);
-  for (const alias of a.aliases) {
+/** 单页的规范化主题标签（标题 + 别名，去重、去空）；冲突候选与倒排桶共用同一口径。 */
+function topicLabels(page: PageRecord): string[] {
+  const keys = new Set<string>();
+  const title = normalizeTopicLabel(page.title);
+  if (title) keys.add(title);
+  for (const alias of page.aliases) {
     const n = normalizeTopicLabel(alias);
-    if (n) keysA.add(n);
+    if (n) keys.add(n);
   }
-  if (keysA.size === 0) return false;
-  const candidatesB = [b.title, ...b.aliases];
-  for (const raw of candidatesB) {
-    const n = normalizeTopicLabel(raw);
-    if (n && keysA.has(n)) return true;
-  }
-  return false;
+  return Array.from(keys);
 }
 
-/** 确定性巡检：同库页面按 pageId 排序后成对比较；限额避免大库输出膨胀。 */
+/**
+ * 确定性巡检：仅同库共享规范化标题/别名的页面构成冲突候选。
+ * 复杂度：标签倒排桶把两两比较从 O(N²) 收敛到 O(Σ标签 + 冲突对数)，输出顺序仍为 (i, j) 升序取前 10 对。
+ */
 export function buildHealthReport(
   pages: readonly PageRecord[],
   nowIso: string,
@@ -184,22 +182,39 @@ export function buildHealthReport(
     ),
   );
 
+  const labelsByIndex: string[][] = [];
+  const labelBuckets = new Map<string, number[]>();
+  for (let i = 0; i < sorted.length; i += 1) {
+    const page = sorted[i]!;
+    const labels = page.supersededBy ? [] : topicLabels(page);
+    labelsByIndex.push(labels);
+    const kbId = pageKnowledgeBaseId(page);
+    for (const label of labels) {
+      const key = `${kbId}\u0000${label}`;
+      const bucket = labelBuckets.get(key);
+      if (bucket) bucket.push(i);
+      else labelBuckets.set(key, [i]);
+    }
+  }
+
   const conflictCandidates: HealthConflictCandidate[] = [];
-  let pairCount = 0;
   for (let i = 0; i < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS; i += 1) {
+    const labels = labelsByIndex[i]!;
+    if (labels.length === 0) continue;
     const a = sorted[i]!;
-    if (a.supersededBy) continue;
     const kbA = pageKnowledgeBaseId(a);
-    for (
-      let j = i + 1;
-      j < sorted.length && conflictCandidates.length < MAX_CONFLICT_PAIRS;
-      j += 1
-    ) {
+    const partnerIndexes = new Set<number>();
+    for (const label of labels) {
+      for (const j of labelBuckets.get(`${kbA}\u0000${label}`) ?? []) {
+        if (j > i) partnerIndexes.add(j);
+      }
+    }
+    if (partnerIndexes.size === 0) continue;
+    const orderedPartners = Array.from(partnerIndexes).sort((x, y) => x - y);
+    for (const j of orderedPartners) {
+      if (conflictCandidates.length >= MAX_CONFLICT_PAIRS) break;
       const b = sorted[j]!;
-      if (b.supersededBy) continue;
-      if (pageKnowledgeBaseId(b) !== kbA) continue;
       if (a.pageId === b.pageId) continue;
-      if (!isTopicConflict(a, b)) continue;
       const hasA = Boolean(a.appliesTo && Object.keys(a.appliesTo).length > 0);
       const hasB = Boolean(b.appliesTo && Object.keys(b.appliesTo).length > 0);
       const varies = hasA && hasB && appliesSignature(a) !== appliesSignature(b);
@@ -214,8 +229,6 @@ export function buildHealthReport(
         kind,
         detail,
       });
-      pairCount += 1;
-      if (pairCount >= MAX_CONFLICT_PAIRS) break;
     }
   }
 

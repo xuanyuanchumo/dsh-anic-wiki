@@ -5,6 +5,8 @@
  * 失败模式：N/A。
  * 质量属性：COMPAT-04、MNT-02、FR-27。
  */
+import { DOCUMENT_SOURCE_LABELS, DOCUMENT_SOURCE_TYPES } from "../shared/document-source";
+
 export const TOOL_NAMES = [
   "awiki_search",
   "awiki_read",
@@ -17,6 +19,7 @@ export const TOOL_NAMES = [
   "awiki_lint",
   "awiki_feedback",
   "awiki_storage",
+  "awiki_proposal",
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -48,9 +51,8 @@ export const SEARCH_SCHEMA = objectSchema(
     kb: { type: "string", description: "限定知识库 ID（general/experience/project 或自定义）" },
     sourceType: {
       type: "string",
-      enum: ["file", "web", "workspace_scan", "session_review", "pack"],
-      description:
-        "限定来源类型：file 本地文件、web 网页、workspace_scan 工作区基线、session_review 会话复盘、pack 知识包",
+      enum: [...DOCUMENT_SOURCE_TYPES],
+      description: `限定来源类型：${DOCUMENT_SOURCE_TYPES.map((t) => `${t} ${DOCUMENT_SOURCE_LABELS[t]}`).join("、")}`,
     },
   },
   ["query"],
@@ -97,3 +99,10 @@ export const STORAGE_SCHEMA = objectSchema(
   },
   ["action"],
 );
+
+export const PROPOSAL_SCHEMA = objectSchema({
+  proposalId: {
+    type: "string",
+    description: "待审提案 ID；省略时列出当前待审提案（最多 20 条）",
+  },
+});

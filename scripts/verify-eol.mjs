@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fail, finish, ok, rel, root } from "./lib.mjs";
 
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "coverage", ".release"]);
+// .audit 为审计中间产物（一次性脚本与报告，不入库），不参与门禁；
+// 与 .prettierignore 和 vite.config.ts 的 lint.ignorePatterns 保持一致。
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "coverage", ".release", ".audit"]);
 const TEXT_EXT = new Set([
   ".ts",
   ".tsx",

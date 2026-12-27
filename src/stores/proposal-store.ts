@@ -23,6 +23,14 @@ export interface ProposalMaintenanceResult {
   removed: number;
 }
 
+/** 单条提案 JSON 读取字节上限：正常提案远小于该值，防止损坏/恶意大文件拖垮列表与维护。 */
+export const PROPOSAL_READ_MAX_BYTES = 512 * 1024;
+const PROPOSAL_FILE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,79}$/i;
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function positiveInt(raw: number, fallback: number, min = 1, max = 365): number {
   return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.floor(raw))) : fallback;
 }
@@ -78,7 +86,7 @@ export class ProposalStore {
   }
 
   private fileOf(proposalId: string): string {
-    if (!/^[a-z0-9][a-z0-9-_]{0,79}$/i.test(proposalId)) {
+    if (!PROPOSAL_FILE_ID_RE.test(proposalId)) {
       throw new DomainError("AW_PATH_DENIED", "非法提案 ID", "使用字母数字与连字符的 proposalId");
     }
     return path.join(this.dir, `${proposalId}.json`);
@@ -88,11 +96,22 @@ export class ProposalStore {
     const files = (await this.guard.listDir(this.dir)).filter((f) => f.endsWith(".json"));
     const out: ProposalRecord[] = [];
     for (const file of files) {
-      const text = await this.guard.readTextIfExists(path.join(this.dir, file));
+      const fileId = file.slice(0, -5);
+      if (!PROPOSAL_FILE_ID_RE.test(fileId)) continue;
+      let text: string | undefined;
+      try {
+        text = await this.guard.readTextIfExists(path.join(this.dir, file), {
+          maxBytes: PROPOSAL_READ_MAX_BYTES,
+        });
+      } catch {
+        continue;
+      }
       if (!text) continue;
       try {
-        const parsed = JSON.parse(text) as ProposalRecord;
-        if (parsed && typeof parsed.proposalId === "string") out.push(parsed);
+        const parsed = JSON.parse(text) as unknown;
+        if (isRecordObject(parsed) && parsed.proposalId === fileId) {
+          out.push(parsed as unknown as ProposalRecord);
+        }
       } catch {
         // 损坏提案跳过；由 lint 报告
       }
@@ -129,10 +148,20 @@ export class ProposalStore {
   }
 
   async get(proposalId: string): Promise<ProposalRecord | undefined> {
-    const text = await this.guard.readTextIfExists(this.fileOf(proposalId));
+    const file = this.fileOf(proposalId);
+    let text: string | undefined;
+    try {
+      text = await this.guard.readTextIfExists(file, { maxBytes: PROPOSAL_READ_MAX_BYTES });
+    } catch {
+      return undefined;
+    }
     if (text === undefined) return undefined;
     try {
-      return JSON.parse(text) as ProposalRecord;
+      const parsed = JSON.parse(text) as unknown;
+      if (isRecordObject(parsed) && parsed.proposalId === proposalId) {
+        return parsed as unknown as ProposalRecord;
+      }
+      return undefined;
     } catch {
       return undefined;
     }
@@ -207,7 +236,8 @@ export class ProposalStore {
     let expired = 0;
     const current: ProposalRecord[] = [];
     for (const p of all) {
-      if (p.status === "pending" && Date.parse(p.expiresAt) <= nowMs) {
+      const expiresMs = Date.parse(p.expiresAt);
+      if (p.status === "pending" && (!Number.isFinite(expiresMs) || expiresMs <= nowMs)) {
         const updated: ProposalRecord = { ...p, status: "expired" };
         await this.guard.atomicWrite(
           this.fileOf(p.proposalId),

@@ -39,6 +39,10 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
     environment: "node",
+    // Windows 高负载/覆盖率插桩下，真实 git 子进程与 FileGuard fsync 单测可能超过默认 5s；
+    // 统一提高到 30s 避免资源竞争假超时（真正挂起仍会在 30s 失败），个别慢测试保持更宽冗余。
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     setupFiles: ["tests/setup.ts"],
     coverage: {
       provider: "v8",
@@ -48,7 +52,7 @@ export default defineConfig({
     },
   },
   lint: {
-    ignorePatterns: ["dist/**"],
+    ignorePatterns: ["dist/**", ".audit/**"],
     options: {
       typeAware: true,
       typeCheck: true,

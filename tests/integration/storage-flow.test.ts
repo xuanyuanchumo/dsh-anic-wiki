@@ -13,10 +13,11 @@ const tempDirs: string[] = [];
 const handles: RuntimeHandle[] = [];
 const STARTER = path.join(process.cwd(), "packs", "starter");
 
-async function setup(rawConfig: Record<string, unknown>) {
+async function setup(rawConfig: Record<string, unknown>, prepare?: (dir: string) => Promise<void>) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "anic-wiki-storage-"));
   tempDirs.push(dir);
   await fs.cp(STARTER, path.join(dir, "packs", "starter"), { recursive: true });
+  if (prepare) await prepare(dir);
   const tools = new Map<string, ToolDefinition>();
   const services: Record<string, unknown> = {
     tools: {
@@ -176,5 +177,83 @@ describe("storage flow", () => {
     await handle.dispose();
     const gitFiles = await fs.readdir(path.join(knowledge, "derived")).catch(() => []);
     expect(gitFiles).toEqual([]);
+  }, 30_000);
+
+  it("keeps git mode read-only on newer repo schema and blocks all knowledge writes", async () => {
+    const manifest = { schemaVersion: 99, repoKind: "anic-wiki-knowledge" };
+    const { dir, handle, exec } = await setup(
+      {
+        storage: {
+          mode: "git",
+          git: { localDir: "knowledge", branch: "main", commitStrategy: "manual" },
+          packs: packConfig(),
+        },
+      },
+      async (root) => {
+        const knowledge = path.join(root, "knowledge");
+        await fs.mkdir(knowledge, { recursive: true });
+        const init = await runGit(["init", "-b", "main"], { cwd: knowledge });
+        expect(init.ok).toBe(true);
+        await fs.writeFile(
+          path.join(knowledge, "anic-wiki-repo.json"),
+          JSON.stringify(manifest),
+          "utf8",
+        );
+      },
+    );
+    const knowledge = path.join(dir, "knowledge");
+    const status = await handle.runtime.storage.status();
+    expect(status.mode).toBe("git");
+    expect(status.git).toMatchObject({ initialized: false, readOnly: true });
+    expect(status.remote?.active).toBe(false);
+    expect(handle.runtime.storage.paths.mode).toBe("git");
+
+    const toolStatus = await exec("awiki_storage", { action: "status" });
+    expect(toolStatus.ok).toBe(true);
+    expect(toolStatus.text).toContain("git 只读降级");
+
+    const importPacks = await exec("awiki_storage", { action: "import-packs" });
+    expect(importPacks.ok).toBe(false);
+    expect(importPacks.code).toBe("AW_STORAGE_SCHEMA_TOO_NEW");
+    const rebuild = await exec("awiki_storage", { action: "rebuild" });
+    expect(rebuild.ok).toBe(true);
+    expect((rebuild.data as { scanned: number }).scanned).toBe(0);
+    const commit = await exec("awiki_storage", { action: "commit" });
+    expect(commit.ok).toBe(false);
+    expect(commit.code).toBe("AW_STORAGE_SCHEMA_TOO_NEW");
+
+    await expect(
+      handle.runtime.storage.guard.atomicWrite(path.join(knowledge, "vault", "x.md"), "# x\n"),
+    ).rejects.toMatchObject({ code: "AW_STORAGE_SCHEMA_TOO_NEW" });
+    await expect(
+      handle.runtime.storage.guard.remove(path.join(knowledge, "anic-wiki-repo.json")),
+    ).rejects.toMatchObject({ code: "AW_STORAGE_SCHEMA_TOO_NEW" });
+    expect(
+      JSON.parse(await fs.readFile(path.join(knowledge, "anic-wiki-repo.json"), "utf8")),
+    ).toEqual(manifest);
+    // 派生层不在知识根内，只读降级期间仍可维护。
+    await handle.runtime.storage.guard.atomicWrite(
+      path.join(dir, "home", "derived", "probe.txt"),
+      "ok",
+    );
+    expect(await fs.readFile(path.join(dir, "home", "derived", "probe.txt"), "utf8")).toBe("ok");
+  }, 30_000);
+
+  it("does not resurrect disabled pack documents during snapshot rebuild", async () => {
+    const { handle, exec } = await setup({ storage: { packs: packConfig() } });
+    const docCount = async (): Promise<number> => {
+      const status = await exec("awiki_status", {});
+      return (status.data as { evidence: { documents: number } }).evidence.documents;
+    };
+    expect(await docCount()).toBe(8);
+    await handle.runtime.storage.managePack("disable", "anic-wiki.starter");
+    expect(await docCount()).toBe(0);
+    const rebuilt = await handle.runtime.storage.rebuild();
+    expect(rebuilt.scanned).toBe(8);
+    expect(rebuilt.restored).toBe(0);
+    expect(rebuilt.removed).toBe(0);
+    expect(await docCount()).toBe(0);
+    await handle.runtime.storage.managePack("enable", "anic-wiki.starter");
+    expect(await docCount()).toBe(8);
   }, 30_000);
 });

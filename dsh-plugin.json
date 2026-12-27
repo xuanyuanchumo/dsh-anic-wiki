@@ -43,8 +43,8 @@
     ],
     "x-prompt-sections": [
       {
-        "name": "anic-wiki:snapshot",
-        "order": 100,
+        "name": "anic-wiki-kb-digest",
+        "order": 95,
         "summary": "注入 ≤300 token 的慢快照（能力/降级/最近召回摘要）；可在设置中关闭召回后不发布。"
       }
     ],
@@ -65,7 +65,8 @@
           "compile",
           "lint",
           "feedback",
-          "storage"
+          "storage",
+          "proposal"
         ],
         "shellPermission": "不直接联网；读取受 FileGuard 约束；存储维护经系统 git 子进程执行固定参数、禁交互与 hooks，仅操作用户配置的本地/私有仓库；写入仅经审批后的 Vault 原子提交与允许的存储/数据目录。"
       }
@@ -88,7 +89,8 @@
           "awiki_compile",
           "awiki_lint",
           "awiki_feedback",
-          "awiki_storage"
+          "awiki_storage",
+          "awiki_proposal"
         ],
         "notes": "单包单组件；能力缺失逐面降级不抛错；清单描述可能的能力与权限，不真正注册工具。"
       }

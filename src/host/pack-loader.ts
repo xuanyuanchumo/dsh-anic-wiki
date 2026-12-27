@@ -5,30 +5,20 @@
  * 失败模式：单包/单篇失败仅记录并计入 failed，不阻断其他包；返回可观测状态由 runtime 标 degraded。
  * 质量属性：FR-42、REL-05、SEC-02、SEC-03、OBS-02。
  */
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import type { AnicWikiPackConfig } from "../shared/storage-config";
-import type { ImportService } from "../engines/import-service";
-import type { FileGuard } from "../stores/file-guard";
-import { DomainError, asDomainError } from "../contracts/errors";
-import {
-  AW_REPO_SCHEMA_VERSION,
-  PACK_ENTRY_MAX_BYTES,
-  PACK_MAX_BYTES,
-  PACK_SCHEMA_VERSION,
-} from "../contracts/constants";
+import { asDomainError } from "../contracts/errors";
+import { AW_REPO_SCHEMA_VERSION, PACK_SCHEMA_VERSION } from "../contracts/constants";
 import { canonicalJson, sha256Hex } from "../core/hash";
 import {
   packEntryDocId,
   packEntrySourceMeta,
   packEntrySourcePath,
-  parseKnowledgePackManifest,
-  verifyPackEntryText,
   type KnowledgePackManifest,
   type LoadedKnowledgePack,
 } from "../knowledge/pack-manifest";
-import { assertNoSymlinkAncestors } from "./storage-paths";
-import { readPackTarGz } from "./pack-tar";
+import { loadConfiguredPack, type PackLoaderDeps } from "./pack-source";
+
+export type { PackLoaderDeps } from "./pack-source";
 
 export interface PackStatus {
   id: string;
@@ -49,162 +39,6 @@ export interface PackImportSummary {
   replaced: number;
   unchanged: number;
   failed: number;
-}
-
-export interface PackLoaderDeps {
-  importer: Pick<ImportService, "planSyntheticImport" | "executeImport">;
-  guard: FileGuard;
-  cwd: string;
-  packsLockFile: string;
-  now: () => Date;
-  warn?: (message: string) => void;
-  /** 可选 git 知识包物化回调：返回本地目录；缺省时 git 来源降级为 unsupported_source。 */
-  materializeGitPack?: (pack: AnicWikiPackConfig) => Promise<string>;
-}
-
-function packError(reason: string, message = "知识包校验失败"): DomainError {
-  return new DomainError("AW_PACK_INVALID", message, `检查 pack.json 与条目完整性（${reason}）`);
-}
-
-function normalizeTarGzText(text: string): string {
-  return text.replace(/\r\n/g, "\n").replace(/\uFEFF/g, "");
-}
-
-function loadPackFromFiles(files: Map<string, string>, expectedId: string): LoadedKnowledgePack {
-  const manifestText = files.get("pack.json");
-  if (manifestText === undefined) throw packError("missing_manifest", "知识包缺少 pack.json");
-  let manifestRaw: unknown;
-  try {
-    manifestRaw = JSON.parse(manifestText);
-  } catch {
-    throw packError("manifest_json");
-  }
-  const parsed = parseKnowledgePackManifest(manifestRaw);
-  if (!parsed.ok) throw packError(parsed.reason);
-  if (parsed.value.id !== expectedId) throw packError("id_mismatch", "知识包 ID 与配置不一致");
-  const entries = [];
-  for (const entry of parsed.value.entries) {
-    const raw = files.get(entry.path);
-    if (raw === undefined) throw packError("missing_entry", `知识包缺少条目 ${entry.path}`);
-    const verified = verifyPackEntryText(entry, normalizeTarGzText(raw));
-    if (!verified.ok) throw packError(verified.reason, `知识包条目校验失败：${entry.path}`);
-    entries.push({ entry, text: verified.value.text });
-  }
-  return { manifest: parsed.value, entries };
-}
-
-async function resolvePackDir(
-  ref: string,
-  deps: Pick<PackLoaderDeps, "guard" | "cwd">,
-): Promise<string> {
-  const dir = path.resolve(deps.cwd, ref);
-  await assertNoSymlinkAncestors(dir);
-  let stat: Awaited<ReturnType<typeof fs.stat>>;
-  try {
-    stat = await fs.stat(dir);
-  } catch {
-    throw new DomainError("AW_NOT_FOUND", "知识包本地目录不存在", "检查 storage.packs[].ref");
-  }
-  if (!stat.isDirectory()) throw packError("not_directory", "知识包 ref 不是目录");
-  if (!deps.guard.roots.some((root) => deps.guard.isInside(dir, root))) {
-    throw new DomainError(
-      "AW_PACK_SOURCE_DENIED",
-      "知识包本地目录不在授权根内",
-      "将知识包放在 DSH_HOME、工作区或数据根内，或使用 git/release 来源",
-    );
-  }
-  return dir;
-}
-
-async function loadPackFromDir(
-  dir: string,
-  guard: FileGuard,
-  expectedId: string,
-): Promise<LoadedKnowledgePack> {
-  const manifestPath = path.join(dir, "pack.json");
-  const manifestText = await guard.readTextIfExists(manifestPath, { maxBytes: 512 * 1024 });
-  if (manifestText === undefined) throw packError("missing_manifest", "知识包缺少 pack.json");
-  let manifestRaw: unknown;
-  try {
-    manifestRaw = JSON.parse(manifestText);
-  } catch {
-    throw packError("manifest_json");
-  }
-  const parsed = parseKnowledgePackManifest(manifestRaw);
-  if (!parsed.ok) throw packError(parsed.reason);
-  if (parsed.value.id !== expectedId) throw packError("id_mismatch", "知识包 ID 与配置不一致");
-  const entries = [];
-  for (const entry of parsed.value.entries) {
-    const entryPath = path.resolve(dir, entry.path);
-    if (!guard.isInside(entryPath, dir)) throw packError("entry_outside");
-    const resolved = await guard.resolveReadable(entryPath, { maxBytes: PACK_ENTRY_MAX_BYTES });
-    const text = await fs.readFile(resolved.realPath, "utf8");
-    const verified = verifyPackEntryText(entry, normalizeTarGzText(text));
-    if (!verified.ok) throw packError(verified.reason, `知识包条目校验失败：${entry.path}`);
-    entries.push({ entry, text: verified.value.text });
-  }
-  return { manifest: parsed.value, entries };
-}
-
-async function loadPackFromTarGz(
-  ref: string,
-  deps: Pick<PackLoaderDeps, "guard" | "cwd">,
-  expectedId: string,
-): Promise<LoadedKnowledgePack> {
-  const file = path.resolve(deps.cwd, ref);
-  await assertNoSymlinkAncestors(file);
-  const parent = path.dirname(file);
-  if (!deps.guard.roots.some((root) => deps.guard.isInside(file, root))) {
-    deps.guard.addRoot(parent);
-  }
-  let resolved: Awaited<ReturnType<FileGuard["resolveReadable"]>>;
-  try {
-    resolved = await deps.guard.resolveReadable(file, { maxBytes: PACK_MAX_BYTES });
-  } catch (err) {
-    throw asDomainError(err);
-  }
-  const gz = await fs.readFile(resolved.realPath);
-  return loadPackFromFiles(readPackTarGz(gz), expectedId);
-}
-
-async function verifyManifestId(
-  materializedDir: string,
-  guard: FileGuard,
-  expectedId: string,
-): Promise<string> {
-  const manifestText = await guard.readTextIfExists(path.join(materializedDir, "pack.json"), {
-    maxBytes: 512 * 1024,
-  });
-  if (manifestText === undefined) throw packError("missing_manifest", "知识包缺少 pack.json");
-  let raw: unknown;
-  try {
-    raw = JSON.parse(manifestText);
-  } catch {
-    throw packError("manifest_json");
-  }
-  const parsed = parseKnowledgePackManifest(raw);
-  if (!parsed.ok) throw packError(parsed.reason);
-  if (parsed.value.id !== expectedId) throw packError("id_mismatch", "知识包 ID 与配置不一致");
-  return materializedDir;
-}
-
-async function loadConfiguredPack(
-  pack: AnicWikiPackConfig,
-  deps: PackLoaderDeps,
-): Promise<LoadedKnowledgePack> {
-  if (pack.source === "local-dir") {
-    const dir = await resolvePackDir(pack.ref, deps);
-    return loadPackFromDir(dir, deps.guard, pack.id);
-  }
-  if (pack.source === "release-asset") {
-    return loadPackFromTarGz(pack.ref, deps, pack.id);
-  }
-  if (!deps.materializeGitPack) throw packError("unsupported_source", "git 知识包来源当前不可用");
-  const dir = await deps.materializeGitPack(pack);
-  await assertNoSymlinkAncestors(dir);
-  if (!deps.guard.roots.some((root) => deps.guard.isInside(dir, root))) deps.guard.addRoot(dir);
-  await verifyManifestId(dir, deps.guard, pack.id);
-  return loadPackFromDir(dir, deps.guard, pack.id);
 }
 
 interface PackLockEntry {

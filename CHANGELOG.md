@@ -9,6 +9,159 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 2026-12-26 第七轮全方面审计与契约对齐（分支 `feature/ANIC-69-contract-single-source`）：
+  - **检索 top-K 归一化单一来源**：`src/core/bm25.ts` 新增 `SEARCH_TOP_K_LIMIT=100`、`LIKE_FALLBACK_TOP_K_LIMIT=50` 与 `normalizeSearchTopK(raw, cap)`（有限数向下取整并夹取到 `[0, cap]`，非有限一律 0）；`src/adapters/memory-lexical-index.ts` 与 `src/adapters/sqlite-search-paths.ts` 统一改用，修复内存索引对 `NaN`/`Infinity` 返回全部命中、且无上限封顶与 SQLite 路径的契约漂移（FTS5 封顶 100、LIKE 封顶 50）。
+  - **召回轨迹容量真正生效与 limit 防御**：`src/engines/recall.ts` 真正应用此前未生效的 `traceCapacity`（默认 20，夹取 1..100；LruCache 容量与 `recentOrder` 同步），`listTraces(limit)` 对 `≤0`/非有限 limit 返回 `[]`（避免 `slice(-0)` 返回全量轨迹）。
+
+- 2026-12-25 第六轮全方面审计、结构边界拆分与规模门禁收紧（分支 `feature/ANIC-69-contract-single-source`）：
+  - **规模门禁收紧**：`scripts/check-size.mjs` 由 `src/**`/`scripts/**` ≤400 行、`tests/**` ≤600 行收紧为 **≤350 行 / ≤500 行**并同步脚本头注释；当前扫描 438 个源/脚本/测试文件全部通过（最大生产文件 `src/host/runtime.ts` 350 行、最大测试文件 `tests/unit/hardening-stores.test.ts` 487 行）。
+  - **Host 领域拆分**：`src/host/runtime.ts` 保留激活编排（350 行），运行期索引/UI 状态/工具与命令注册/宿主钩子接线迁至 `src/host/runtime-support.ts`；运维服务装配迁至 `src/host/ops-runtime.ts`；存储布局校验/回退/FileGuard 根/git 初始化与向量缓存挂载迁至 `src/host/storage-runtime-init.ts`；会话事件载荷抽取迁至 `src/host/session-events.ts`；知识库分页常量与 `paginateSlice` 迁至 `src/host/console-kb-paging.ts`；知识包源解析与 HTTP 辅助拆分 `src/host/pack-source.ts`、`src/host/web-http.ts`。
+  - **客户端 Hook/视图拆分**：新增 `src/client/use-kb-reader.ts` 并由 `use-kb-detail.ts` 组合（目录/分页 + 页面/文档读者、定位、跨库打开）；新增 `src/client/use-query-ops.ts` 并由 `use-workbench.ts` 组合（检索/召回/提案查询域 + `refreshAll`），导出面保持兼容；新增 `src/client/use-compile-ops.ts`、`views/compile-preview-form.ts`、`views/CompilePreviewResultView.tsx`、`views/HealthSections.tsx`、`register-slot.ts`、`api-types.ts`、`views/console-lists.module.css` 等职责模块，所有拆分均保持响应式 UI/可访问性与旧 Host fail-soft 语义。
+  - **共享/引擎拆分**：新增 `src/shared/compile-preview-validate.ts`（编译预览 DTO 与共享校验）、`src/shared/settings-dto.ts`、`settings-config-dto.ts`、`dto-primitives.ts`、`compile-preview-validate.ts`、`src/engines/session-review-types.ts`、`src/engines/web-html.ts`、`src/engines/import-extract.ts`、`src/engines/compiler-validation-types.ts`、`src/adapters/git-repo-manifest.ts`、`src/stores/file-guard-path.ts`、`src/tools/compile-schema.ts`。
+  - **回归补充**：新增 `tests/unit/web-errors.test.ts`（2 项：DomainError 大写码归一、稳定小写码与显式状态覆盖）及拆出/补充的 `tests/client/compile-preview-form.test.ts`、`ops-hooks.test.tsx`、`console-settings-hook.test.tsx`、`workbench-concurrency.test.tsx`、`ops-panels.test.tsx`、`tests/unit/git-repo.test.ts` 用例；拆分测试夹具 `tests/unit/console-service-harness.ts`、`kb-study-harness.ts`、`tests/client/knowledge-settings-fixtures.ts`、`ops-panels-fixtures.ts`、`tests/integration/runtime-helpers.ts` 并拆出 `engines-recall.test.ts`、`hardening-config.test.ts`、`workbench-view-options.test.tsx`。
+
+### Security
+
+- 2026-12-26 第七轮路由错误映射统一与输出裁剪加固（分支 `feature/ANIC-69-contract-single-source`）：
+  - **路由错误映射统一**：`src/host/web-routes.ts` 新增 `sendRouteError(res, err, headOnly)` 统一 GET/POST/反馈三类路由错误映射（400/404 白名单归一；403/409/5xx 仅在已知码与状态一致时透传；其余一律 503 `unavailable`），修复 GET 路由对 `forbidden`/`settings_conflict` 等已知业务错误一律落成 503 的漂移，同时不向客户端泄露内部错误码或异常细节。
+  - **页面文本裁剪按码点**：`src/host/console-page.ts` 的 `clipText`/`clipBody` 改为按 Unicode 码点迭代截断（`for...of` 不切分代理对、不产生 `Array.from` 中间分配），避免 emoji 等增补平面字符在 `/kb/page` 等只读响应中被截成孤立代理。
+
+- 2026-12-25 第六轮安全与契约边界加固（分支 `feature/ANIC-69-contract-single-source`）：
+  - **编译预览前后端同口径**：`compile-preview-form.ts` 与 Host `validateCompilePreviewRequest` 统一上限：`chunkIds` ≤12 且仅与 `docId` 同用、`tags`/`aliases` ≤20 且单项 ≤80、`relatedPageIds` ≤5 且 `^[a-z0-9][a-z0-9-_]{0,63}$`、`summary` ≤4000、`title` ≤80、未知键拒绝；`CompilePanel.tsx` 切换知识库时清空失效 `docId`/`chunkIds`，避免跨库/消失文档引用提交与状态错位。
+  - **路由错误码归一修复**：`host/web-errors.ts#errorCode` 将 `DomainError` 大写码归一为 `bad_request(400)`/`not_found(404)`/`forbidden(403)`，移除此前被小写正则过滤的死分支；修复编译器显式关联页不存在抛 `AW_BAD_REQUEST` 时经 HTTP 路由被误报 `503 unavailable` 的缺陷，未知内部码仍 fail-closed 为 `unavailable(503)`。
+  - **非空目录 fail-closed**：`GitRepository.init()` 对“非空且无 `.git` 目录”拒绝自动接管并保持用户文件原样；`fallbackLocal` 新增 `keepDerivedDir`，仅在 git 初始化失败且原布局合法时保留自定义 `derivedDir`，布局非法回退仍丢弃 `derivedDir`。
+
+### Fixed
+
+- 2026-12-26 第七轮算法复杂度与边界修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **健康冲突候选倒排桶**：`src/engines/health.ts` 冲突候选由 O(N²) 两两比较改为按规范化标题/别名的标签倒排桶（`topicLabels` + `labelBuckets`），复杂度收敛到 O(Σ标签 + 冲突对数)；规范化口径、排除 `supersededBy`、`version_variant`/`duplicate_topic` 判定、`(i, j)` 升序取前 10 对与原有输出完全等价。
+  - **证据→页面关联倒排**：`src/engines/wiki-search.ts` 由 命中×页面×来源 三重扫描改为按 sources 首个 `@` 前基础引用建 `pagesBySourceBase` 倒排，复杂度 O(来源总数 + 命中数)，证据关联结果与排序不变。
+  - **回归测试**：`tests/unit/health.test.ts` 新增冲突排序/限额用例（文件 6 项）、`tests/unit/short-query.test.ts` 新增内存索引非有限 topK 与 100/50 封顶 2 项（文件 7 项）、`tests/unit/engines-recall.test.ts` 新增 `listTraces(≤0)` 1 项、`tests/unit/web-console-routes.test.ts` 新增 GET 403 `forbidden`/409 `settings_conflict`/未知 503 归一 1 项（文件 9 项）、`tests/unit/kb-page-detail.test.ts` 新增 emoji 码点裁剪 1 项（文件 9 项）。
+
+- 2026-12-25 第六轮业务闭环、竞态与测试健壮性修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **运维 Hook 并发**：`use-ops.ts#managePack/runMaintenance` 增加 ref 防重入；写操作开始时中止在途旧读并保持 loading，完成时取消旧读、写入结果并复位 loading，防止懒加载 effect 自动重发与慢读覆盖新快照；`changeCompileKb` 取消 `previewAbort` 并清空旧概览/预览状态。
+  - **设置与工作台竞态**：`use-console-settings.ts` 反馈历史改为设置就绪后再加载，保存回调仅在 `aliveRef.current` 时触发；`use-workbench.ts#changeSearchLimit` 与自定义知识库移除 effect 补上 `searchErr !== null` 重跑条件，失败后变更上限/移除自定义库可重试。
+  - **拆分等价性修复**：补回 `storage-runtime.ts` 的 `cwd` 解构、`git-repo.ts` 的 `fs` 导入与 `repoPathExists`、`console-kb.ts` 分页常量导入、`api.ts` 未用类型清理；修正拆出测试夹具的 `makeHarness`/`expectConsoleError` 导出与重复导入，全部导出面保持兼容。
+  - **Windows 高负载测试超时**：`vite.config.ts` 设置 `testTimeout=30_000`、`hookTimeout=30_000`（真实 git 子进程/FileGuard fsync 在覆盖率并发插桩下超过默认 5s 的环境假超时，真正挂起仍会在 30s 失败）；`pack-admin`/`hardening-stores`/`proposal-replay` 慢用例保留显式 20–30s 冗余。
+
+### Docs
+
+- 2026-12-26 第七轮文档集同步（`docs/01-需求`、`docs/01-研究`、`docs/02-总体设计`、`docs/03-详细设计`、`docs/04-开发`、`docs/05-测试`、`docs/README.md`）：
+  - 新增核心算法 §10.15、总体架构 §13、开发指南 §19、数学模型 §14（第七轮边界计数与不变量），并把核心算法 §10.1 健康巡检“按 `pageId` 排序两两比较”的描述更新为标签倒排桶等价口径；新增测试计划 §21.6、宿主冒烟记录 §2.40；更新需求规格改动记录、追溯矩阵 FR-67 追溯行与文档中心迭代说明；保留已发布 0.11.0 与未发布 0.12.0 迭代状态区分，不触碰版本号与发布资产。
+- **验证基线（最终重跑）**：`pnpm exec vp check` **455 文件格式化通过、430 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **125 文件 602 项通过 + 2 跳过（604 项）**；覆盖率 All files Stmts **93.39%** / Branch **82.87%** / Funcs **97.24%** / Lines **96.13%**；`check-size` **438 文件**；`check-boundaries` **264 源文件 264 节点无环**；`check-docs` 35 manifest / 34 md；`check-trace` FR-01..FR-67；`dist/host.js` **735,302 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **256,702 B**（与上一轮逐字节一致；gzip **64,892 B**；raw 97.9% / gzip 99.0%，触发 >90% 余量预警不失败）；`measure-schemas` 12 工具最大 827 tokens（预算 1600）、system prompt 99/400；构建产物沙箱探针 **47/47**、隔离真实 DSH **0.3.0-rc.5** 探针 **22/22**，详见宿主冒烟记录 §2.40 与测试计划 §21.6。
+
+- 2026-12-25 第六轮文档集同步（`README.md`、`docs/01-需求`、`docs/01-研究`、`docs/02-总体设计`、`docs/03-详细设计`、`docs/04-开发`、`docs/05-测试`、`docs/06-发布`、`docs/07-决策`、`docs/README.md`）：
+  - 将现行规模约束从 400/600 行统一更新为 **生产/脚本 ≤350 行、测试 ≤500 行**（开发指南、质量属性研究、开发与发布工作流规范、参考对标、追溯矩阵、多知识库分型、存储形态研究、总体架构、数据与存储设计、核心算法与工具设计、宿主集成与契约设计、需求规格、验收用例、测试计划、发布清单、ADR-007/008/013 与 README；历史 CHANGELOG 记录保留当时事实）。
+  - 新增核心算法 §10.14、开发指南 §18、总体架构 §12 记录第六轮拆分边界、路由错误归一与门禁；新增测试计划 §21.5、宿主冒烟记录 §2.39、文档中心第六轮未发布迭代说明；保留已发布版本 0.11.0 与未发布 0.12.0 迭代状态区分，不触碰版本号与发布资产。
+- **验证基线（最终重跑）**：`pnpm exec vp check` **455 文件格式化通过、430 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **125 文件 596 项通过 + 2 跳过（598 项）**；覆盖率 All files Stmts **93.28%** / Branch **82.77%** / Funcs **97.23%** / Lines **96.08%**；`check-size` **438 文件**；`check-boundaries` **264 源文件 264 节点无环**；`check-docs` 35 manifest / 34 md；`check-trace` FR-01..FR-67；`dist/host.js` **733,361 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **256,702 B**（gzip **64,892 B**；raw 97.9% / gzip 99.0%，触发 >90% 余量预警不失败）；`measure-schemas` 12 工具最大 827 tokens（预算 1600）、system prompt 99/400；构建产物沙箱探针 **35/35**、隔离真实 DSH **0.3.0-rc.5** 探针 **20/20**，详见宿主冒烟记录 §2.39 与测试计划 §21.5。
+
+### Added
+
+- 2026-12-24 第五轮全面审计与闭环迭代（FR-67，分支 `feature/ANIC-69-contract-single-source`）：
+  - **提案 TTL 单一口径**：新增 `src/shared/proposal-ttl.ts`（`normalizeProposalTtlDays` 缺省/非法回退 `PROPOSAL_TTL_DAYS=7`、夹取 1..365；`proposalExpiresAt` 统一计算过期时间）；`CompilerEngine`、`CaptureQueue` 增加 `proposalTtlDays?: () => number` 并由 `runtime.ts` 注入 `governance.proposalRetentionDays`，`awiki_memory_save`、`awiki_lint`、`session-review-service` 同步改用同一 helper，消除各路径硬编码 7 天导致的过期时间漂移。
+  - **共享提案记录校验**：新增 `src/shared/proposal-record.ts`（`parseProposalRecord` 对枚举/长度/`MAX_PAGE_BYTES`/`appliesTo`/`proposalId` 匹配/`kbId` 冲突做白名单投影校验；`proposalKbId` 以 `patch.kbId ?? record.kbId ?? "general"` 为准；`isProposalExpired` 对非法时间或 `<= now` 判过期）；`awiki_proposal`、`ops-service#proposalDetail`、`projectProposal` 复用同一解析器与过期口径。
+  - **v0.3 旧布局原始指针与状态投影**：`snapshot-store.ts` 导出 `RawPointerFile` 与 `listRawPointerFiles`，合并扫描主 raw 与 `vault/raw`（主布局优先，主目录不可读时告警继续旧布局并置 `reconcilable=false`）；抽出 `src/host/storage-runtime-status.ts#buildStorageStatusSnapshot` 与 `storage-runtime-support.ts#applySyncOutcome`，保持 `storage-runtime.ts` 职责与行数边界清晰。
+
+### Security
+
+- 2026-12-24 第五轮安全与健壮性加固（分支 `feature/ANIC-69-contract-single-source`）：
+  - **git schema 过新只读降级而非回退本地**：`storage-runtime` 在 `GitRepository.init()` 抛 `AW_STORAGE_SCHEMA_TOO_NEW` 或 `repo.isReadOnly` 时保持 `mode="git"`、`git.readOnly=true`，通过 `FileGuard.denyWritesUnder(knowledgeRoot, () => DomainError("AW_STORAGE_SCHEMA_TOO_NEW", ...))` 拒绝知识根全部写入/删除（派生层 `home/derived` 仍可写）；启动跳过知识包导入/同步；`importPacks`/`managePack`/`commit`/`onProposalCommitted` 在只读期间拒绝或跳过，状态文本与旧 Host UI 优先显示「git 只读降级」。
+  - **ProposalStore 限读与身份一致性**：导出 `PROPOSAL_READ_MAX_BYTES=512*1024` 与文件名 ID 正则；`fileOf` 校验 ID；列表/读取跳过非法文件名、超限、读取失败、非对象及 `proposalId !== fileId` 的记录；维护清理对非法 `expiresAt` 按过期处理；损坏记录不再拖垮整个提案面板或工具列表。
+  - **损坏提案工作台错误映射**：`ops-service#proposalDetail` 对损坏或 `kbId` 冲突记录抛 `UiOpError("proposal_corrupt", ..., 400)`；`src/host/web-errors.ts` 显式登记 `proposal_corrupt: 400`（避免宿主路由把未知 detail 归一成 `bad_request`）；`src/client/api-errors.ts` 将 `proposal_corrupt` 映射 `AW_STORE_CORRUPT`；`awiki_proposal` 列表仅展示校验通过的 pending 并跳过/告警损坏项。
+  - **导入降级与检索边界**：`import-hook.ts#writeRawPointer` 失败捕获后记 `degraded.push("snapshot")` 与 warn，保留不阻断导入语义；`sqlite-search-paths.ts#normalizedTopK` 对非有限/非正 `topK` 返回 `[]`，FTS cap 100、LIKE cap 50，防止异常参数穿透到 SQL 限流层。
+  - **停用知识包重建不复活**：`StoragePackManager#isPackEnabled` 读取覆盖后启用状态；`rebuildIndexFromSnapshots` 按 `sourceMeta.packId` 或 `sourcePath="pack:<packId>:..."` 识别 `sourceType="pack"` 文档，跳过停用/未配置包文档并加入 `excludedDocIds` 供孤儿对账从索引移除；维护 `rebuild` 在 `failed>0 || stale>0` 时返回 `ok:false` 与 `code:"AW_DEGRADED"`，与审计和 UI 结果口径一致。
+
+### Fixed
+
+- 2026-12-24 第五轮业务闭环与文档漂移修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **v0.3 旧布局健康检查与损坏指针**：`storage-health.ts#probeSnapshots` 复用 `listRawPointerFiles`；raw 读取失败/JSON 解析失败/非对象/`docId` 与文件名不一致/快照元数据非法/哈希或字节不一致统一计 `stale` 并写入 `snapshotIssues`，受 `STORAGE_HEALTH_MAX_SCAN` 截断；`rebuildIndexFromSnapshots` 对 `docId` 不一致增加 warn。
+  - **停用知识包与维护重建**：解决停用知识包在快照重建/孤儿对账中被重新导入复活的问题；`maintenance-service` 与底层 `awiki_storage rebuild` 对失效/失败计数口径一致。
+  - **结构治理与文档漂移**：`storage-runtime.ts` 拆出状态投影/同步结果应用后通过 400 行门禁；修正总览/验收/架构/测试矩阵「七页签」为实际八页签、FR-25 测试计数、FR-46 向量缓存按 `updated_at` 淘汰口径；追溯矩阵新增 FR-67，`check-trace` 覆盖 FR-01..FR-67。
+  - **验证基线**：`vp check` 415 文件格式化通过、391 文件 0 告警/0 lint/0 类型错误；`verify` **18/18 全绿**；测试 **116 文件 585 项通过 + 2 跳过（118 文件 587 项）**；覆盖率 93.32/82.77/97.50/96.04；构建产物沙箱探针 **21/21**、隔离真实 DSH **0.3.0-rc.5** 探针 **15/15**，详见宿主冒烟记录 §2.38 与测试计划 §21.4。
+
+### Docs
+
+- 2026-12-24 第五轮文档集同步（`docs/01-需求`、`docs/02-总体设计`、`docs/03-详细设计`、`docs/05-测试`、`docs/01-研究/04-追溯矩阵与路线图.md`、`docs/README.md`）：补充 FR-67、数据与存储设计 §21、宿主契约 §23、核心算法 §10.13、数学模型 §13、测试计划 §21.4、宿主冒烟记录 §2.38；保留已发布版本 0.11.0 与未发布 0.12.0 迭代状态区分，不触碰版本号与发布资产。
+
+### Added
+
+- 2026-12-24 后台待审提案检索与重放入口（FR-66，分支 `feature/ANIC-69-contract-single-source`）：
+  - 新增第 12 个工具 `awiki_proposal`（`src/tools/proposal.ts`）。省略 `proposalId` 时列出最多 20 条 `status="pending"` 提案（标题经 `sanitizeInlineText` 截断，不修改数据）；提供 `proposalId` 时先做 `PROPOSAL_ID_RE` 与存储记录字段白名单/身份校验，损坏记录报 `AW_STORE_CORRUPT`，已提交返回 `deduplicated:true`，拒绝/过期/无 `exec.agent` 的审批请求保持或标记 `expired` 并返回 `NOT_APPROVED`，正常经 `publishProposal` 走审批与乐观锁提交（冲突 `AW_WRITE_CONFLICT` 且保持 pending，不绕过审批）。
+  - 同步 `TOOL_NAMES`/`PROPOSAL_SCHEMA`、`src/tools/index.ts`、`dsh-plugin.json`、`scripts/validate-manifest.mjs`（12 工具）、`scripts/smoke.mjs`、`skills/anic-wiki.md`（正文 235 token ≤250）与 10 余处工具计数夹具测试；新增 `tests/integration/proposal-replay.test.ts` 覆盖批准/拒绝/过期/幂等/损坏/冲突全链路。
+
+### Security
+
+- 2026-12-24 第四轮全面审计安全与健壮性修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **向量过滤 fail-open 与畸形命中拖垮 lane**：`src/engines/evidence-search.ts#buildVectorFilter` 在文档元数据读取缺失/异常时不再回退 `general/file`，改为排除（fail-closed）；`searchEvidenceHybrid` 逐项校验 `docId` 非空字符串、`chunkId` 非负整数、`score` 有限数，畸形项仅忽略，仅向量 lane 返回非数组才降级。
+  - **向量缓存字节上限单次不收敛**：`src/adapters/vector-cache-sqlite.ts#trim` 改为 SQL 窗口函数一次删除最旧行，同时满足 `maxEntries` 与 `maxBytes`（此前按条数删完可能仍超字节上限，或反复触发删除）；保留 10% 批量摊销。
+  - **FileGuard 读取上限与临时文件误删**：`src/stores/file-guard.ts#readTextIfExists` 改为 64 KiB 分块累计读取，超 `maxBytes` 立即抛 `AW_PATH_DENIED`，避免先整文件读入内存；`atomicWrite` 新增 `tmpCreated` 标记，仅在 `open(tmp,"wx")` 成功后清理临时文件，避免清理路径误删已有文件。
+  - **知识包目录内真实路径越界**：`src/host/pack-loader.ts#loadPackFromDir` 在 `guard.resolveReadable` 后校验 `resolved.realPath` 仍在包目录真实路径内，防止包内中间段符号链接借全局可读根读取同根其他文件；越界判 `AW_PACK_INVALID`，新增 `pack-loader.test.ts` 回归。
+
+### Fixed
+
+- 2026-12-24 图扩散数学模型错误与 v0.3 旧布局兼容（分支 `feature/ANIC-69-contract-single-source`）：
+  - **图扩散衰减指数错误（P0）**：`src/core/graph.ts#graphDiffusion` 原累计 `factor *= alpha`，两跳实际传播为 `α³`，与数学模型 §6.2 的 `α^d` 不符。现每跳改为 `share = layer.get(src) * alpha / targets.length`，两跳精确值回归为 `{a:0.529412,b:0.333333,c:0.111111}`。
+  - **v0.3 旧布局 `vault/raw` + `vault/sources` 兼容**：`src/host/snapshot-store.ts` 合并扫描 `paths.rawDir` 与 `vault/raw`（同 docId 主布局优先），两处 16 位 hex 文件名均纳入 `presentDocIds` 保护免于孤儿删除；旧 raw 缺快照时给专用 stale 警告，legacy 目录列表异常时 `reconcilable=false` 并告警跳过孤儿对账；`src/host/storage-assets.ts#kindFor` 把 `vault/raw/*.json` 归为 raw，备份受管资产分类完整。
+  - **文档契约口径修正**：宿主集成契约将审批 `cancelled`/`canceled` 统一映射为 `denied`（用户主动取消不再被误报为服务不可用）；schema 预算口径由“总 schema ≤1600 token”修正为“单工具 schema ≤1600 token”（最大 827，`awiki_proposal` 107）；新增 FR-66 与追溯矩阵、数据与存储设计 §20、数学模型 §6.2 实现注记、宿主契约 §21/§22。
+  - 全量门禁 `verify` **18/18 全绿**，测试 **112 文件 565 项通过 + 2 跳过**，覆盖率 93.32/82.77/97.50/96.04；构建产物沙箱探针 15/15、隔离真实 DSH **0.3.0-rc.5** 探针 15/15，详见宿主冒烟记录 §2.37。
+
+### Security
+
+- 2026-12-24 第三轮全方面审计修复（分支 `feature/ANIC-69-contract-single-source`）：
+  - **会话只读根跨会话累积（PATH-4）**：`FileGuard.addRoot` 原为单调追加，长生命周期宿主进程里每个会话工作区都会永久获得读权限，多会话运行后读权限集合只增不减。现区分静态根（永久保留）与动态根（默认最近使用窗口 `SESSION_ROOT_MAX = 8`，超出淘汰最久未用项；静态根可转正动态根），`session-workspace` 以 `{ dynamicLimit: SESSION_ROOT_MAX }` 授予动态根；启动配置根与知识库/包根等静态根不受窗口影响。
+  - **读路径 NTFS 备用数据流绕过（PATH-5）**：写路径已拒绝 `file.md:hidden`，但 `resolveReadable`（`awiki_read`、`awiki_import` 等读路径）未检查，Windows 上可读取 `readdir` 不可见的 ADS 内容绕过备份与 lint。现新增 `hasNtfsStreamName` 并在 `resolveReadable` 中按平台拒绝。
+  - **git 物化目录越界扩权**：`pack-loader` 加载 git 物化知识包时原隐式 `deps.guard.addRoot(物化目录)`，等于第三方包可把任意目录变成全局可读根。现要求物化目录必须已位于既有授权根内，否则抛 `AW_PACK_SOURCE_DENIED`；同步改用 `path.resolve` 归一化候选根。
+  - **SSRF 网段表化与 IPv6 补全**：`net-guard` 的 IPv4 特殊段改为 18 段区间表 `SPECIAL_IPV4_RANGES`，补全 AS112（192.31.196.0/24、192.52.193.0/24、192.175.48.0/24）与 `240.0.0.0/4` 保留广播；IPv6 修复 IPv4-translated（`::ffff:0:0:0/96`）遗漏、NAT64 `64:ff9b:1::/48` 仅覆盖 `/64` 的实现错误、`0000::/8` 其余保留段未拒绝，并补 `5f00::/16`（SRv6）、`2001:4:112::/48`、`2620:4f:8000::/48`。
+  - **重定向同源判定含端口**：`import-web` 重定向边界由比较 `hostname + protocol` 改为比较 `URL.origin`，补齐跨端口跳转拒绝（此前 `https://a.example:8443` → `https://a.example:9443` 会被放行）。
+  - **旧运行时超时信号丢失**：`web-adapter` 在缺少 `AbortSignal.any` 的旧 Node 运行时回退分支原会丢弃超时信号；现手工桥接 caller abort + 超时，并在 `finally` 清理 timer 与 listener，避免资源泄漏。
+
+- 2026-12-23 SSRF 纵深防御闭环（分支 `feature/ANIC-69-contract-single-source`）：
+  - **DNS 解析结果校验（P0）**：此前 `isBlockedWebHost` 对非 IP 字面量直接放行，`localtest.me`、`127.0.0.1.nip.io` 等公网可解析到回环的域名可直达宿主本地管理端口。新增 `assertHostResolvesPublic`，抓取前对所有 A/AAAA 结果套用与字面量相同的受限判定，任一结果受限即整体拒绝；解析失败按 fail-closed 拒绝（"无法证明安全"不等于"安全"）。
+  - **重定向逐跳语义（P0）**：此前只在抓取完成后校验最终 URL，`302 → 169.254.169.254` 这类跳转的请求**已经发出**，事后拒绝只是掩盖既成事实。现改为：最终地址重新做 URL + DNS 双重校验，且**跨主机/跨协议降级的跳转一律拒绝**（宿主一次性跟随的 provider 无法逐跳校验，故对跳转本身 fail-closed）。
+  - **响应体体积上限（P1）**：`web.fetch` 适配器新增 16 MiB 字符上限（`WEB_TOO_LARGE`），并在 `htmlToText` **之前**按 `maxSourceBytes` 预检——此前是完整下载 + 8 次全文正则替换之后才比对，压缩炸弹/超大页面可致宿主 OOM。
+  - **知识包读权限放大（P1）**：`pack-loader` 不再把"包含 ref 的父目录"加入可读根（原实现允许 `ref=C:\Windows\System32\drivers\etc\x.tar.gz` 把该目录升级为全局可读根）；越界直接 `AW_PACK_SOURCE_DENIED`。
+  - **Windows 设备名（P2）**：`resolvePagePath` 拒绝 `con/prn/aux/nul/com1-9/lpt1-9`——实测这些名字可写入但随后无法删除，会永久阻塞备份/清理链路。
+  - **NTFS 数据流（P2）**：`assertSafePath` 拒绝路径中的 `:`（盘符位置已被 `path.relative` 消除，剩余 `:` 必为流名），避免写入 `readdir` 不可见的数据绕过备份与 lint。
+  - **写路径 TOCTOU 收窄（P2）**：`atomicWrite` 在 `rename` 前对目标目录与文件各复检一次，把窗口从三次异步 IO 缩到一次 `rename`；残余风险（Windows `O_NOFOLLOW` 恒为 `undefined`）已在文档标注。
+  - 新增 `src/engines/net-guard.ts`（IP 段判定的纯函数模块）与 `tests/unit/web-import.test.ts` 的 6 项 SSRF 用例（解析到内网/部分结果受限/解析失败/跨主机跳转/跨协议降级/同主机正常）。
+  - 真机探针 `tests/unit/ssrf-live.test.ts` 为 **opt-in**（`ANIC_WIKI_SSRF_LIVE=1` 启用，常规门禁整组 `skip`）：它依赖公网 DNS，进常规门禁会因离线 CI / DNS 波动造成偶发失败。实测证据（`localtest.me` / `127.0.0.1.nip.io` 均 block、`example.com` allow）记入宿主冒烟记录 §2.34。
+
+- 2026-12-23 git 子进程环境与进程树加固（PROC-1/PROC-2，ANIC-69 审计 A 组遗留项）：
+  - **`GIT_CONFIG_*` 可注入任意命令（P1）**：`runGit` 原用 `{ ...process.env, ...四个键 }`，未清理 `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`。设 `core.fsmonitor=<可执行>` 即可让**每次** git 调用执行注入命令——fsmonitor 不是 hook，`-c core.hooksPath=` 拦不住；`GIT_SSH_COMMAND`/`SSH_ASKPASS` 同理。现改为**白名单构造环境**（只透传 PATH/HOME/SystemRoot/TEMP/APPDATA/LANG 与代理变量），并显式置空 `GIT_SSH_COMMAND`/`SSH_ASKPASS`/`GIT_EXTERNAL_DIFF`；固定配置追加 `core.fsmonitor=false`、`protocol.ext.allow=never`、`core.pager=cat`、`credential.helper=`。`protocol.file.allow` 保持默认（本地 git 模式的远端可能就是本机路径，且 `file://` 不执行外部程序）。
+  - **超时只杀直接子进程（P1）**：`execFile` 的 `timeout` 在 Windows 上不回收孙进程，`git fetch/push` 派生的 `git-remote-*` 会残留持有连接/句柄，配合同步重试（最多 10 次）可累积成泄漏。新增 `src/adapters/kill-tree.ts`：POSIX 走 `process.kill(-pid)`（`detached` 成组），Windows 走 `taskkill /T /F /PID`，失败退回单 PID，进程已退出视为 `already-gone` 而非报错。`runGit` 改为自管计时器统一走该清理。
+
+### Fixed
+
+- 2026-12-24 接线可观测性 UI 闭环与 git 子进程结算守卫（分支 `feature/ANIC-69-contract-single-source`）：
+  - **接线状态只存在于 DTO，模型与用户均不可见（FR-65）**：`StatusDto.wiring` 与 `host.assumed` 此前只有数据没有展示，召回/捕获静默失效时用户与模型都看不到。`awiki_status` 文本新增「含声明性假设 …」「事件接线 召回已接线(N次)/待验证、捕获已接线/待验证」；`StatusPanel` 新增「事件接线」卡片（`data-wiring-status="pending|wired"`）与声明性假设提示；旧 Host 缺 `wiring`/`assumed` 字段时静默省略，保持向后兼容。
+  - **git 子进程迟到输出**：`runGit` 改为 `spawn` 后新增 `settled` 守卫，进程结算后的迟到 stdout/stderr 不再参与缓冲与错误拼接，避免取消/超时后竞态污染结果。
+  - 新增/扩展测试：`tests/unit/pack-loader.test.ts`（2 项）、`tests/unit/git-cli-run.test.ts`（3 项）、`tests/unit/status-wiring.test.ts`（2 项）、`tests/client/status-wiring.test.tsx`（2 项）、`tests/unit/session-workspace.test.ts`（扩至 7 项）、`tests/unit/web-import.test.ts`（扩至 16 项）。全量测试 **111 文件 557 项通过 + 2 跳过**，`verify` 18/18；真实 DSH **0.3.0-rc.5** 隔离探针 **24/24**，证据见宿主冒烟记录 §2.36。
+
+- 2026-12-23 备份归档两处数据正确性缺陷（TAR-1/BAK-1，ANIC-69 审计 A 组遗留项）：
+  - **中文长路径被静默截断（TAR-1）**：USTAR 的 `name`(100)/`prefix`(155) 上限是**字节**，而 `splitName` 按 UTF-16 码元判断，`writeText` 又按字节截断。实测 90 个「知」（90 码元 ≤100、但 270 字节）→ 只写入 99 字节、解出 33 字符，**且不抛错**：归档条目名与 `manifest.json` 记录的路径不一致，按清单恢复时找不到文件。现判限与拆分统一按 `Buffer.byteLength`，超限**抛错而非截断**（宁可失败也不产出损坏归档）；新增 CJK round-trip 用例覆盖三种形态（≤100 字节、码元≤100 但字节>100、需拆 prefix+name）。
+  - **同秒并发备份静默覆盖（BAK-1）**：原实现"先 `lstat` 探名、再 `atomicWrite`"，而 `atomicWrite` 末尾是 `rename`（会替换目标）。同一秒内两次备份拿到同一候选名时，第二次静默覆盖第一次——`BackupResult.sha256` 与磁盘内容不再对应，用户以为留了两份实际只有一份。现改为 `fs.open(candidate, "wx")` 独占抢名（O_EXCL），冲突换下一个候选名；写入失败只清理自己刚抢占的残文件。**真机验证**：连续三次备份（含同秒两次）在磁盘产出 `...150639Z.tar.gz` 与 `...150639Z-2.tar.gz` 两个不同文件。
+  - 两处均做了**变异测试**确认用例有效：把 `"wx"` 改回 `"w"` 后，新增用例立即失败（3 次备份只剩 1 个文件，且第二份覆盖第一份）。
+
+- 2026-12-23 契约单一真相源与门禁漂移修正（分支 `feature/ANIC-69-contract-single-source`）：
+  - **工具 schema 枚举漂移（正确性）**：`awiki_search` 的 `sourceType` 枚举缺 `offline`（内置离线知识种子的真实类型），错误文案又缺 `offline` 与 `pack` —— 模型可见契约与真实能力不一致，直接影响工具调用正确率。现 `SEARCH_SCHEMA` 的枚举与描述均从 `DOCUMENT_SOURCE_TYPES`/`DOCUMENT_SOURCE_LABELS` 派生，错误文案同源。
+  - **体积预算三套口径**：`constants.ts` 声明 200 KiB/50 KiB 但零引用（死常量），`check-build.mjs` 实际用 256 KiB/64 KiB，产物已达 96.5%/97.4%。现预算以 `constants.ts` 为单一真相源，`check-build.mjs` 通过新增的 `scripts/constants.mjs`（无 eval 的表达式求值器）解析；新增 `CLIENT_BUNDLE_WARN_RATIO=0.9` 余量预警，把"预算快被吃光"变成显式信号。
+  - **`PAGE_TYPES` 四份副本 / `FEEDBACK_KINDS` 两份**：合并到 `src/shared/page-types.ts`（唯一真相源）与 `shared/guards-core.ts`，其余模块改为派生/再导出。新增页面类型此前必须改 4 处，漏一处即"写进去能存但读回被判非法"。
+  - **`PLUGIN_NAME` 同名异值陷阱**：`contracts/constants.ts` 的 `PLUGIN_NAME="anic-wiki"` 与 `version.ts` 的 `PLUGIN_NAME="dsh-anic-wiki"` 同名不同义，极易误 import；前者改名为 `LOG_SCOPE`。
+  - **死常量接通**：`awiki_read` 的 2400/1200 硬编码改为 `MAX_READ_CHARS`/`DEFAULT_READ_CHARS`；`measure-schemas.mjs` 的 1600 改为读取 `TOOL_SCHEMA_BUDGET_TOKENS`；`config.ts` 的 topK 默认值改用 `DEFAULT_RECALL_TOP_K`/`DEFAULT_WIKI_TOP_K`。
+  - **`intent-score` 之外的一处实现缺陷（自测暴露）**：LIKE 回退改为流式扫描 + 有界 top-K 后，原先"少于 K 条时不排序"导致同分项顺序不稳定（`short-query` 黄金夹具测试捕获）；改为结束时统一按 `(-score, docId, ordinal)` 排序，保证与全量排序一致。
+
+### Changed
+
+- 2026-12-23 宿主兼容性诚实化（分支 `feature/ANIC-69-contract-single-source`，基于宿主 asar 实证）：
+  - **能力探测不再过度声称**：`preStep`/`sessionEvent` 从"已证实能力"移入 `assumed`（宿主 Cordis 的 `ctx.on` 对任意事件名都注册成功，运行期不校验，无法内省证明），不再计入 `caps` 分子。新增接线打点（首次派发时间戳）与 `StatusDto.wiring`（`recallWired`/`captureWired`/`preStepSeen`），把"注册成功但一条不触发"的静默失效变成可见状态。
+  - **探测对齐实际用法**：`settings` 现在要求 `configure` **且** `describe`（此前只有 `configure`，导致"能打开设置页但保存必失败"迟迟不降级）；新增 `settingsWrite`（`update`）与 `modelSelection`（`agentDefaultModel`）两项此前完全未探测的能力。能力总数由 12 项调整为 14 项。
+  - **三个 fail-loud 注册点改为幂等**：`settings.configure` 在宿主对同一 fiber 重复调用会抛错，此前被吞成"热重载后设置页降级"的假告警；现按 ctx 记忆存活注册并复用，`dispose` 后允许重新注册。`systemPrompt.context` 的注册名/序号抽为 `PROMPT_CONTEXT_NAME`/`PROMPT_CONTEXT_ORDER` 常量（`dsh-plugin.json` 同源修正，此前代码 `anic-wiki-kb-digest`@95、清单 `anic-wiki:snapshot`@100 不一致）。`webServer.register` 挂载前无条件先 `unmount`（宿主对重复 `(kind,path)` 抛错，旧实现会 catch 成 noop 导致整个 UI API 静默 404）。
+  - **审批词表与指纹**：`cancelled` 由 `unavailable` 改为 `denied`（用户主动取消被误报成"服务不可用"会让提案永久 pending）；DSH 实现指纹从依赖宿主 **private** 方法 `effectivePolicy` 改为公开的 `setPolicy` + `request` 组合。
+  - **`llm.stream` 不再传未声明的 `purpose`**：`purpose` 是宿主 `LlmRequestPurposeMap` 的声明合并键（默认空 map），此前硬编码 `"anic-wiki-compile"` 属越界契约；现仅在调用方显式给出时透传（学习辅助的 `anic-wiki-study` 保持原样）。
+  - `engines.dsh` **保持仅下界无上界**（未采纳"加 `<0.4.0` 上界"的建议——那与"不限制宿主版本上界"的要求冲突）；跨版本兼容靠上述诚实探测 + 显式降级，而非版本闸门。
+
+- 2026-12-23 结构治理：按单文件 ≤400 行门禁拆出 `src/engines/net-guard.ts`（IP 判定）、`src/adapters/sqlite-search-paths.ts`（FTS/LIKE 两条检索路径）、`src/shared/ui-routes.ts`（UI 路由表与错误信封）；`.audit/` 加入 `.prettierignore` 与 lint `ignorePatterns`（审计中间产物不参与格式/类型门禁）。
+
 - 2026-12-23 工作台用户体验（UX）闭环：页签切换的焦点与滚动策略（`docs/ANIC-68-ux-tab-focus-scroll`）：
   - 焦点管理：点击页签与程序化跳转（状态页「在检索中筛选」、编译页跳提案、知识库页「调整知识库配置」）会把焦点移入对应 `role="tabpanel"`（全部 8 个面板补 `tabIndex={-1}`），避免键盘/读屏用户被留在已切换走的页签上；方向键/Home/End 导航按 WAI-ARIA APG 可选模式保持焦点在页签条内部。
   - 视图播报：新增隐藏的 `aria-live="polite"` 区域播报「已切换到「X」视图」，首次挂载不播报；**不使用 `role="status"`**，避免与页面既有状态区产生重复 status 角色（回归测试暴露该冲突后改为纯 `aria-live`）。

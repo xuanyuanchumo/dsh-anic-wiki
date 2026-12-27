@@ -121,10 +121,23 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
     }
   }
   const evPage = new Map<string, number>();
-  for (const hit of options.evidenceMeta ?? []) {
+  const evidenceHits = options.evidenceMeta ?? [];
+  if (evidenceHits.length > 0) {
+    // 来源引用形如 `docId#chunkId` 或 `docId#chunkId@sha256`；按首个 `@` 前的基础引用建倒排，
+    // 把 命中数 × 页面数 × 来源数 的三重扫描收敛为 O(来源总数 + 命中数)。
+    const pagesBySourceBase = new Map<string, string[]>();
     for (const p of activePages) {
-      if (p.sources.some((src) => src === hit.id || src.startsWith(`${hit.id}@`))) {
-        evPage.set(p.pageId, Math.max(evPage.get(p.pageId) ?? 0, hit.score));
+      for (const src of p.sources) {
+        const at = src.indexOf("@");
+        const base = at >= 0 ? src.slice(0, at) : src;
+        const pages = pagesBySourceBase.get(base);
+        if (pages) pages.push(p.pageId);
+        else pagesBySourceBase.set(base, [p.pageId]);
+      }
+    }
+    for (const hit of evidenceHits) {
+      for (const pageId of pagesBySourceBase.get(hit.id) ?? []) {
+        evPage.set(pageId, Math.max(evPage.get(pageId) ?? 0, hit.score));
       }
     }
   }

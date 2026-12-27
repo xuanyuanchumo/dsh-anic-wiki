@@ -26,7 +26,8 @@ import {
   strVal,
   withDeadline,
 } from "./session-text";
-import { TurnCaptureTracker, isRecord, sessionIdOf, type CapturedTurn } from "./session-capture";
+import { TurnCaptureTracker, sessionIdOf, type CapturedTurn } from "./session-capture";
+import { extractSessionEvent, type PreStepDecision, type PreStepPayload } from "./session-events";
 
 export interface SessionIntegrationDeps {
   version: string;
@@ -49,25 +50,8 @@ export interface SessionIntegrationDeps {
   ) => Promise<boolean>;
 }
 
-export interface PreStepPayload {
-  messages?: unknown[];
-  turn?: number;
-  step?: number;
-  sessionId?: string;
-  session?: { id?: string };
-  agent?: { session?: { id?: string } };
-  signal?: AbortSignal;
-  [k: string]: unknown;
-}
-
-export interface PreStepDecision {
-  kind: "reject" | "enter";
-  messages?: unknown[];
-  startsRequestSeries?: boolean;
-  [k: string]: unknown;
-}
-
-export type { PreStepDecision as SessionPreStepDecision };
+export type { PreStepDecision, PreStepPayload } from "./session-events";
+export type { PreStepDecision as SessionPreStepDecision } from "./session-events";
 export { extractLastUserText, isRecallInjectMessage, withDeadline, buildSnapshotText };
 
 export class SessionIntegration {
@@ -78,8 +62,30 @@ export class SessionIntegration {
   private pendingRecords = new Set<Promise<unknown>>();
   private pendingSteps = new Set<Promise<unknown>>();
   private disposed = false;
+  /** 接线打点（ANIC-69）：宿主对未声明事件名也注册成功，只能靠首次派发证明真的接线。 */
+  private firstPreStepAt: string | null = null;
+  private firstSessionEventAt: string | null = null;
+  /** 首轮 pre-step 已到达但最终未注入任何内容的次数（用于区分"接线了但无命中"与"没接线"）。 */
+  private preStepSeen = 0;
 
   constructor(private readonly deps: SessionIntegrationDeps) {}
+
+  /** 接线状态：recallWired 由首次 agent/pre-step 派发证明；captureWired 由首次 session/event 证明。 */
+  wiringStatus(): {
+    recallWired: boolean;
+    captureWired: boolean;
+    preStepSeen: number;
+    firstPreStepAt: string | null;
+    firstSessionEventAt: string | null;
+  } {
+    return {
+      recallWired: this.firstPreStepAt !== null,
+      captureWired: this.firstSessionEventAt !== null,
+      preStepSeen: this.preStepSeen,
+      firstPreStepAt: this.firstPreStepAt,
+      firstSessionEventAt: this.firstSessionEventAt,
+    };
+  }
 
   private trackRecord(promise: Promise<unknown>): void {
     this.pendingRecords.add(promise);
@@ -151,6 +157,13 @@ export class SessionIntegration {
     payload: PreStepPayload,
     next: () => Promise<PreStepDecision>,
   ): Promise<PreStepDecision> {
+    // 打点必须在 next() 之前：只要宿主派发了 pre-step，就证明接线成功，
+    // 与后续是否命中/是否注入无关（否则"无命中"会被误判为"未接线"）。
+    if (this.firstPreStepAt === null) {
+      this.firstPreStepAt = this.deps.now().toISOString();
+      this.deps.logger.info?.(`anic-wiki: 首次收到 agent/pre-step，逐轮召回已接线`);
+    }
+    this.preStepSeen += 1;
     const decision = await next();
     if (this.disposed) return decision;
     try {
@@ -227,8 +240,13 @@ export class SessionIntegration {
   /** session/event 回调：兼容真实 (session, event) 与旧测试合成载荷；只折叠状态，turn/end 入队。 */
   handleSessionEvent(payload: unknown, second?: unknown): void {
     if (this.disposed) return;
+    // 接线打点：首次收到 session/event 才能证明宿主真的派发（ctx.on 对任意名都注册成功）。
+    if (this.firstSessionEventAt === null) {
+      this.firstSessionEventAt = this.deps.now().toISOString();
+      this.deps.logger.info?.(`anic-wiki: 首次收到 session/event，会话捕获已接线`);
+    }
     try {
-      const parsed = this.extractEvent(payload, second);
+      const parsed = extractSessionEvent(payload, second);
       if (!parsed) return;
       const action = this.capture.observe(parsed.session, parsed.event);
       if (!action) return;
@@ -270,32 +288,6 @@ export class SessionIntegration {
         })
         .catch(() => undefined);
     });
-  }
-
-  /** 归一化事件回调参数：真实宿主是 (session, event)，兼容旧合成载荷 (eventWithSession)。 */
-  private extractEvent(
-    payload: unknown,
-    second: unknown,
-  ): { session: unknown; event: Record<string, unknown> } | null {
-    const first = isRecord(payload) ? payload : undefined;
-    const other = isRecord(second) ? second : undefined;
-    let event: Record<string, unknown> | undefined;
-    let session: unknown;
-    if (first && typeof first.type === "string") {
-      event = first;
-      session = other ?? first.session;
-    } else if (other && typeof other.type === "string") {
-      event = other;
-      session = first ?? other.session;
-    } else if (other && isRecord(other.event) && typeof other.event.type === "string") {
-      event = other.event;
-      session = first ?? other.session;
-    } else if (first && isRecord(first.event) && typeof first.event.type === "string") {
-      event = first.event;
-      session = other ?? first.session;
-    }
-    if (!event) return null;
-    return { session: session ?? event.session, event };
   }
 
   /** 串行执行：入队（原子写）后通知独立队列 worker；不在 session/event 回调内 drain。 */

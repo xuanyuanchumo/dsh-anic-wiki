@@ -7,14 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiApi } from "./api";
-import type {
-  CompileOverviewDto,
-  CompilePreviewDto,
-  CompilePreviewRequestDto,
-  PackActionRequestDto,
-  PacksDto,
-  ProposalDetailDto,
-} from "../shared/ops-dto";
+import type { PackActionRequestDto, PacksDto, ProposalDetailDto } from "../shared/ops-dto";
 import type { ErrorInfo } from "./views/ErrorBox";
 import type { WorkbenchTabId } from "./views/WorkbenchChrome";
 import type {
@@ -23,6 +16,7 @@ import type {
   MaintenanceRunDto,
 } from "../shared/maintenance-dto";
 import { cancelController, isAbort, toErrorInfo } from "./workbench-utils";
+import { useCompileOps } from "./use-compile-ops";
 
 export interface UseOpsOptions {
   api: UiApi;
@@ -42,6 +36,7 @@ export function useOps(opts: UseOpsOptions) {
   const [packsErr, setPacksErr] = useState<ErrorInfo | null>(null);
   const [packsLoading, setPacksLoading] = useState(false);
   const [packBusy, setPackBusy] = useState<string | null>(null);
+  const packBusyRef = useRef(false);
   const packsAbort = useRef<AbortController | null>(null);
 
   const loadPacks = useCallback(async () => {
@@ -67,17 +62,28 @@ export function useOps(opts: UseOpsOptions) {
 
   const managePack = useCallback(
     async (input: PackActionRequestDto) => {
+      if (packBusyRef.current) return;
+      packBusyRef.current = true;
       const key = `${input.action}:${input.packId}`;
+      // 写操作优先：中止可能在途的旧读取；完成前保持 loading 避免懒加载 effect 立刻重触发新读。
+      cancelController(packsAbort);
       setPackBusy(key);
       try {
         const next = await api.managePack(input);
         if (aliveRef.current) {
+          cancelController(packsAbort);
           setPacks(next);
           setPacksErr(null);
+          setPacksLoading(false);
         }
       } catch (err) {
-        if (aliveRef.current) setPacksErr(toErrorInfo(err));
+        if (aliveRef.current) {
+          cancelController(packsAbort);
+          setPacksErr(toErrorInfo(err));
+          setPacksLoading(false);
+        }
       } finally {
+        packBusyRef.current = false;
         if (aliveRef.current) setPackBusy(null);
       }
     },
@@ -88,6 +94,7 @@ export function useOps(opts: UseOpsOptions) {
   const [maintenanceErr, setMaintenanceErr] = useState<ErrorInfo | null>(null);
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [maintenanceBusy, setMaintenanceBusy] = useState<MaintenanceAction | null>(null);
+  const maintenanceBusyRef = useRef(false);
   const [maintenanceResult, setMaintenanceResult] = useState<MaintenanceRunDto | null>(null);
   const maintenanceAbort = useRef<AbortController | null>(null);
 
@@ -114,24 +121,32 @@ export function useOps(opts: UseOpsOptions) {
 
   const runMaintenance = useCallback(
     async (action: MaintenanceAction) => {
-      if (maintenanceBusy !== null) return;
+      if (maintenanceBusyRef.current) return;
+      maintenanceBusyRef.current = true;
+      // 同一 tick 防重入由 ref 保证；中止在途读取，防止慢读晚到覆盖写后的最新维护快照。
+      cancelController(maintenanceAbort);
       setMaintenanceBusy(action);
       setMaintenanceErr(null);
       setMaintenanceResult(null);
       try {
         const dto = await api.runMaintenance(action);
         if (!aliveRef.current) return;
+        cancelController(maintenanceAbort);
         setMaintenanceResult(dto);
         setMaintenance(dto.maintenance);
+        setMaintenanceLoading(false);
         onStorageChanged?.();
       } catch (err) {
         if (!aliveRef.current) return;
+        cancelController(maintenanceAbort);
         setMaintenanceErr(toErrorInfo(err));
+        setMaintenanceLoading(false);
       } finally {
+        maintenanceBusyRef.current = false;
         if (aliveRef.current) setMaintenanceBusy(null);
       }
     },
-    [api, aliveRef, maintenanceBusy, loadMaintenance, onStorageChanged],
+    [api, aliveRef, onStorageChanged],
   );
 
   useEffect(() => {
@@ -201,97 +216,13 @@ export function useOps(opts: UseOpsOptions) {
     setProposalDetailLoading(false);
   }, []);
 
-  const [compileOverview, setCompileOverview] = useState<CompileOverviewDto | null>(null);
-  const [compileErr, setCompileErr] = useState<ErrorInfo | null>(null);
-  const [compileLoading, setCompileLoading] = useState(false);
-  const [compileKb, setCompileKb] = useState("");
-  const compileAbort = useRef<AbortController | null>(null);
-
-  const loadCompileOverview = useCallback(
-    async (kb?: string) => {
-      cancelController(compileAbort);
-      const ac = new AbortController();
-      compileAbort.current = ac;
-      setCompileLoading(true);
-      try {
-        const dto = await api.compileOverview(kb || undefined, ac.signal);
-        if (ac.signal.aborted || !aliveRef.current) return;
-        setCompileOverview(dto);
-        setCompileErr(null);
-      } catch (err) {
-        if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
-        setCompileErr(toErrorInfo(err));
-      } finally {
-        if (compileAbort.current === ac) {
-          compileAbort.current = null;
-          if (aliveRef.current) setCompileLoading(false);
-        }
-      }
-    },
-    [api, aliveRef],
-  );
-
-  useEffect(() => {
-    if (tab === "compile" && compileOverview === null && !compileLoading && !compileErr) {
-      void loadCompileOverview(compileKb || undefined);
-    }
-  }, [tab, compileOverview, compileLoading, compileErr, compileKb, loadCompileOverview]);
-
-  const [compilePreview, setCompilePreview] = useState<CompilePreviewDto | null>(null);
-  const [compilePreviewErr, setCompilePreviewErr] = useState<ErrorInfo | null>(null);
-  const [compilePreviewLoading, setCompilePreviewLoading] = useState(false);
-  const previewAbort = useRef<AbortController | null>(null);
-
-  const runCompilePreview = useCallback(
-    async (input: CompilePreviewRequestDto) => {
-      cancelController(previewAbort);
-      const ac = new AbortController();
-      previewAbort.current = ac;
-      setCompilePreviewLoading(true);
-      setCompilePreviewErr(null);
-      try {
-        const dto = await api.compilePreview(
-          { ...input, ...(compileKb ? { kb: compileKb } : {}) },
-          ac.signal,
-        );
-        if (!ac.signal.aborted && aliveRef.current) setCompilePreview(dto);
-      } catch (err) {
-        if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
-        setCompilePreviewErr(toErrorInfo(err));
-      } finally {
-        if (previewAbort.current === ac) {
-          previewAbort.current = null;
-          if (aliveRef.current) setCompilePreviewLoading(false);
-        }
-      }
-    },
-    [api, aliveRef, compileKb],
-  );
-
-  const changeCompileKb = useCallback(
-    (kb: string) => {
-      setCompileKb(kb);
-      setCompilePreview(null);
-      setCompilePreviewErr(null);
-      void loadCompileOverview(kb || undefined);
-    },
-    [loadCompileOverview],
-  );
-
-  const clearCompilePreview = useCallback(() => {
-    cancelController(previewAbort);
-    setCompilePreview(null);
-    setCompilePreviewErr(null);
-    setCompilePreviewLoading(false);
-  }, []);
+  const compileOps = useCompileOps({ api, aliveRef, tab });
 
   // 卸载时中止全部在途运维请求，避免在卸载后 setState
   useEffect(
     () => () => {
       cancelController(packsAbort);
       cancelController(detailAbort);
-      cancelController(compileAbort);
-      cancelController(previewAbort);
       cancelController(maintenanceAbort);
     },
     [],
@@ -318,16 +249,6 @@ export function useOps(opts: UseOpsOptions) {
     openProposalDetail,
     retryProposalDetail,
     closeProposalDetail,
-    compileOverview,
-    compileErr,
-    compileLoading,
-    compileKb,
-    loadCompileOverview,
-    changeCompileKb,
-    compilePreview,
-    compilePreviewErr,
-    compilePreviewLoading,
-    runCompilePreview,
-    clearCompilePreview,
+    ...compileOps,
   };
 }

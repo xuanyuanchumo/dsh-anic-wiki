@@ -55,14 +55,13 @@ export function graphDiffusion(
       add(id, v);
     }
   }
-  let factor = 1;
   for (let d = 1; d <= depth; d += 1) {
-    factor *= alpha;
     const next = new Map<string, number>();
     for (const src of Array.from(layer.keys()).sort()) {
       const targets = adjacency.get(src);
       if (!targets || targets.length === 0) continue;
-      const share = ((layer.get(src) ?? 0) * factor) / targets.length;
+      // (Tᵀ)^d 每跳只新增一次 α；不能对已含 α^(d-1) 的层再乘 α^d。
+      const share = ((layer.get(src) ?? 0) * alpha) / targets.length;
       for (const t of [...targets].sort()) next.set(t, (next.get(t) ?? 0) + share);
     }
     for (const [id, v] of next) add(id, v);

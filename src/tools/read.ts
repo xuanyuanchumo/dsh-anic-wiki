@@ -6,6 +6,7 @@
  * 质量属性：FR-10、REL-05、SEC-06。
  */
 import { READ_SCHEMA } from "../contracts/tools";
+import { DEFAULT_READ_CHARS, MAX_READ_CHARS } from "../contracts/constants";
 import { DomainError, okEnvelope } from "../contracts/errors";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optInt, reqStr } from "./validate";
@@ -13,7 +14,7 @@ import { asObject, guarded, optInt, reqStr } from "./validate";
 export function createReadTool(rt: ToolRuntime) {
   return makeTool(
     "awiki_read",
-    "读取已导入文档的片段正文；可指定 chunkId 在块内偏移读取，默认 1200 字符（上限 2400）。",
+    `读取已导入文档的片段正文；可指定 chunkId 在块内偏移读取，默认 ${DEFAULT_READ_CHARS} 字符（上限 ${MAX_READ_CHARS}）。`,
     READ_SCHEMA,
     (raw) =>
       guarded(async () => {
@@ -21,7 +22,8 @@ export function createReadTool(rt: ToolRuntime) {
         const docId = reqStr(args, "docId", 1, 128);
         const chunkId = optInt(args, "chunkId", 0, 1_000_000, undefined);
         const offset = optInt(args, "offset", 0, 10_000_000, 0) ?? 0;
-        const length = optInt(args, "length", 1, 2400, 1200) ?? 1200;
+        const length =
+          optInt(args, "length", 1, MAX_READ_CHARS, DEFAULT_READ_CHARS) ?? DEFAULT_READ_CHARS;
         const doc = await rt.index.getDocument(docId);
         if (!doc)
           throw new DomainError(

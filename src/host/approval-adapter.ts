@@ -47,7 +47,17 @@ export function normalizeApproval(raw: unknown): ApprovalOutcome {
       v === "yes"
     )
       return "approved";
-    if (v === "denied" || v === "deny" || v === "reject" || v === "rejected" || v === "no")
+    if (
+      v === "denied" ||
+      v === "deny" ||
+      v === "reject" ||
+      v === "rejected" ||
+      v === "no" ||
+      // 宿主闭合词表含 'cancelled'：用户主动取消属"拒绝本次写入"，
+      // 归 unavailable 会把主动取消误报成"审批服务不可用"，提案永久 pending。ANIC-69 修正。
+      v === "cancelled" ||
+      v === "canceled"
+    )
       return "denied";
     return "unavailable";
   }
@@ -86,8 +96,10 @@ export class ApprovalAdapter implements ApprovalPort {
     const svc = this.service();
     if (!svc) return "unavailable";
     const fn = svc.request ?? svc.ask ?? svc.approve;
-    const isDshService =
-      typeof svc.setPolicy === "function" || typeof svc.effectivePolicy === "function";
+    // DSH ApprovalService 指纹：只用**公开**方法判定。
+    // 旧实现依赖 private effectivePolicy（运行时属性存在才成立），宿主改名即静默退化为裸 req 载荷，
+    // 导致真实 Agent 上拿不到 agent → 恒 unavailable。改用公开 setPolicy + request 组合。
+    const isDshService = typeof svc.setPolicy === "function" && typeof svc.request === "function";
     let payload: unknown = req;
     if (isDshService) {
       // 真实 DSH ApprovalService.request(req) 需要活的 agent 与会话内打开的 turn；

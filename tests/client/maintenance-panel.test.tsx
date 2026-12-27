@@ -193,7 +193,7 @@ describe("StatusPanel maintenance integration", () => {
     version: "0.11.0",
     degraded: [],
     host: { version: "0.3.0", degraded: [], caps: { available: 14, total: 14, missing: [] } },
-    tools: { registered: 11, failed: 0, names: [] },
+    tools: { registered: 12, failed: 0, names: [] },
     ui: { enabled: true },
     evidence: { backend: "sqlite-fts5", documents: 0 },
     observability: { enabled: false, retentionDays: 30 },

@@ -13,12 +13,14 @@ import { sha256Hex } from "../../src/core/hash";
 describe("host settings adapter", () => {
   it("registers the automatic settings page with DSH presentation policy", () => {
     let seen: unknown[] | undefined;
+    let calls = 0;
     const dispose = () => undefined;
     const ctx = {
       get: (name: string) =>
         name === "settings"
           ? {
               configure: (...args: unknown[]) => {
+                calls += 1;
                 seen = args;
                 return dispose;
               },
@@ -27,8 +29,21 @@ describe("host settings adapter", () => {
     };
     const res = configureSettings(ctx);
     expect(res.configured).toBe(true);
-    expect(res.dispose).toBe(dispose);
+    // dispose 被包装以跟踪 disposed 状态（重载时可重新 configure），故断言行为而非同一性。
+    expect(typeof res.dispose).toBe("function");
     expect(seen).toEqual([{ auto: true }]);
+    expect(calls).toBe(1);
+    // 同一 ctx 存活注册期间复用，不重复调用宿主（宿主对重复 configure 是 fail-loud）。
+    const again = configureSettings(ctx);
+    expect(again.configured).toBe(true);
+    expect(again.reused).toBe(true);
+    expect(calls).toBe(1);
+    // dispose 后允许重新 configure（模拟真实卸载再加载）。
+    res.dispose();
+    const third = configureSettings(ctx);
+    expect(third.configured).toBe(true);
+    expect(third.reused).toBeUndefined();
+    expect(calls).toBe(2);
     expect(configureSettings({ get: () => undefined }).configured).toBe(false);
     const failing = configureSettings({
       get: () => ({

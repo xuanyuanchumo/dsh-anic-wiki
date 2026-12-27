@@ -72,7 +72,14 @@ export function createStorageTool(rt: ToolRuntime) {
           const packs = status.packs.length
             ? `知识包 ${status.packs.length} 个（${status.packs.filter((p) => p.ok).length} 正常）`
             : "未配置知识包";
-          const text = `存储模式 ${status.mode}；证据快照策略 ${status.snapshotPolicy}；${packs}${status.git ? `；git ${status.git.initialized ? (status.git.readOnly ? "只读回退" : "已启用") : "未初始化"}；远端 ${status.git.remoteEnabled ? `已启用/${status.git.syncMode}` : "未启用"}` : ""}。`;
+          const gitText = status.git
+            ? status.git.readOnly
+              ? "git 只读降级"
+              : status.git.initialized
+                ? "git 已启用"
+                : "git 未初始化"
+            : "";
+          const text = `存储模式 ${status.mode}；证据快照策略 ${status.snapshotPolicy}；${packs}${status.git ? `；${gitText}；远端 ${status.git.remoteEnabled ? `已启用/${status.git.syncMode}` : "未启用"}` : ""}。`;
           return okEnvelope(
             text,
             status,

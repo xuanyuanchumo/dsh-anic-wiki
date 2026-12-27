@@ -233,6 +233,33 @@ describe("Workbench concurrency and lifecycle", () => {
     await screen.findByText("没有匹配的证据片段。");
   });
 
+  it("retries a failed search when the result limit changes", async () => {
+    const searchUrls: string[] = [];
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return Promise.resolve(response(statusDto));
+      if (url.includes("/search")) {
+        searchUrls.push(url);
+        if (searchUrls.length === 1)
+          return Promise.resolve(response({ error: "AW_INTERNAL" }, 500));
+        return Promise.resolve(response({ items: [], truncated: false, degradedReasons: [] }));
+      }
+      return Promise.resolve(response({ items: [], truncated: false, degraded: [] }));
+    });
+    render(<Workbench refreshIntervalMs={0} maxSearchResults={10} fetcher={fetcher} />);
+    await screen.findByText("sqlite-fts5 · 1 文档 / 2 片段");
+    fireEvent.click(screen.getByRole("tab", { name: "检索" }));
+    fireEvent.change(screen.getByLabelText("检索证据"), { target: { value: "Alpha" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    await waitFor(() => expect(searchUrls).toHaveLength(1));
+    expect(searchUrls[0]).toContain("limit=5");
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText("结果上限"), { target: { value: "3" } });
+    await waitFor(() => expect(searchUrls).toHaveLength(2));
+    expect(searchUrls[1]).toContain("limit=3");
+    await screen.findByText("没有匹配的证据片段。");
+  });
+
   it("aborts in-flight requests on unmount and ignores late settlements", async () => {
     const searches: PendingCall[] = [];
     const fetcher = vi.fn((url: string, init?: RequestInit) => {

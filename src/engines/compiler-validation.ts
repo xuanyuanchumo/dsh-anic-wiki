@@ -11,130 +11,30 @@ import { sha256Hex } from "../core/hash";
 import { extractWikilinks } from "../core/graph";
 import { serializeFrontmatter } from "../core/frontmatter";
 import { hasControlChars } from "../core/sanitize";
-import { errorIdOf } from "../stores/errorbook-store";
+import { PAGE_TYPES as PAGE_TYPES_SOURCE } from "../shared/page-types";
 import {
   inferLegacyKnowledgeBaseId,
   KB_ID_PATTERN,
   normalizeKnowledgeBaseId,
 } from "../shared/knowledge-bases";
 import {
-  normalizeIsoTimestamp,
-  validateAppliesTo,
-  type ApplicabilityFields,
-} from "../shared/applicability";
+  PAGE_ID_RE,
+  issue,
+  toApplicabilityFields,
+  validateApplicabilityFields,
+  type PageDraftInput,
+  type ValidateOptions,
+  type ValidationIssue,
+} from "./compiler-validation-types";
 
-export const PAGE_TYPES = [
-  "entity",
-  "concept",
-  "comparison",
-  "project",
-  "query",
-  "daily",
-  "other",
-] as const;
+export { makeValidationIssue } from "./compiler-validation-types";
+export type { PageDraftInput, ValidateOptions, ValidationIssue } from "./compiler-validation-types";
+
+export const PAGE_TYPES = PAGE_TYPES_SOURCE;
 const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 /** 会话复盘来源引用：只含会话 ID 的 16 位哈希，不暴露原始会话 ID，也不依赖证据索引。 */
 const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
 const WIKILINK_REF_RE = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
-const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-
-export interface ValidationIssue {
-  errorType:
-    | "incomplete_page"
-    | "dangling_link"
-    | "malformed_ref"
-    | "unseen_overwrite"
-    | "index_inconsistent"
-    | "stale_source";
-  pageId: string;
-  detail: string;
-  errorId: string;
-}
-
-export interface PageDraftInput {
-  pageId: string;
-  title: string;
-  type: PageRecord["type"];
-  aliases?: string[];
-  tags?: string[];
-  summary?: string;
-  body: string;
-  sources: string[];
-  kbId?: string;
-  appliesTo?: PageRecord["appliesTo"];
-  validFrom?: string;
-  validUntil?: string;
-  supersededBy?: string;
-}
-
-export interface ValidateOptions {
-  allPageIds?: string[];
-  indexContent?: string;
-  currentSha256?: string | null;
-  baseSha256?: string | null;
-  /** 更新目标页面已有来源；提案 sources 必须全部覆盖，否则报 unseen_overwrite。 */
-  existingSources?: string[];
-  checkSource?: (
-    docId: string,
-    chunkId: number,
-    expectedHash?: string,
-  ) => Promise<boolean> | boolean;
-}
-
-function issue(
-  errorType: ValidationIssue["errorType"],
-  pageId: string,
-  detail: string,
-): ValidationIssue {
-  return { errorType, pageId, detail, errorId: errorIdOf(errorType, pageId, detail) };
-}
-
-export { issue as makeValidationIssue };
-
-function validateApplicabilityFields(
-  fields: ApplicabilityFields,
-  pageId: string,
-  knownIds?: Set<string>,
-): ValidationIssue[] {
-  const issues: ValidationIssue[] = [];
-  if (fields.appliesTo !== undefined) {
-    const check = validateAppliesTo(fields.appliesTo);
-    if (!check.ok) {
-      issues.push(
-        issue(
-          "malformed_ref",
-          pageId,
-          check.errors[0] ?? "appliesTo 非法（需 language/versionRange/environment）",
-        ),
-      );
-    }
-  }
-  let fromMs: number | undefined;
-  let untilMs: number | undefined;
-  if (fields.validFrom !== undefined) {
-    const norm = normalizeIsoTimestamp(fields.validFrom);
-    if (!norm) issues.push(issue("malformed_ref", pageId, "validFrom 非 ISO 日期/时间"));
-    else fromMs = Date.parse(norm);
-  }
-  if (fields.validUntil !== undefined) {
-    const norm = normalizeIsoTimestamp(fields.validUntil);
-    if (!norm) issues.push(issue("malformed_ref", pageId, "validUntil 非 ISO 日期/时间"));
-    else untilMs = Date.parse(norm);
-  }
-  if (fromMs !== undefined && untilMs !== undefined && fromMs >= untilMs) {
-    issues.push(issue("malformed_ref", pageId, "validFrom 必须早于 validUntil"));
-  }
-  if (fields.supersededBy !== undefined) {
-    if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE.test(fields.supersededBy)) {
-      issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
-    } else if (fields.supersededBy === pageId) {
-      issues.push(issue("malformed_ref", pageId, "supersededBy 不能指向自身"));
-    } else if (knownIds && !knownIds.has(fields.supersededBy)) {
-      issues.push(issue("dangling_link", pageId, `supersededBy 目标不存在 ${fields.supersededBy}`));
-    }
-  }
-  return issues;
-}
 
 const CONTENT_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -220,21 +120,6 @@ export function validatePageFrontmatter(input: PageFrontmatterInput): Validation
     ),
   );
   return issues;
-}
-
-function toApplicabilityFields(src: {
-  appliesTo?: unknown;
-  validFrom?: unknown;
-  validUntil?: unknown;
-  supersededBy?: unknown;
-}): ApplicabilityFields {
-  const out: ApplicabilityFields = {};
-  if (src.appliesTo !== undefined)
-    out.appliesTo = src.appliesTo as NonNullable<PageRecord["appliesTo"]>;
-  if (src.validFrom !== undefined) out.validFrom = src.validFrom as string;
-  if (src.validUntil !== undefined) out.validUntil = src.validUntil as string;
-  if (src.supersededBy !== undefined) out.supersededBy = src.supersededBy as string;
-  return out;
 }
 
 /** 生成页面 Markdown（供校验与提交一致性）。 */

@@ -11,19 +11,13 @@ import type {
   StoredChunk,
   StoredDocument,
 } from "../contracts/ports";
-import { likeScore, normalizeScore } from "../core/bm25";
 import { canonicalJson, sha256Hex } from "../core/hash";
-import {
-  escapeFts5Phrase,
-  escapeLike,
-  normalizeQuery,
-  queryTerms,
-  shouldUseFts5,
-} from "../core/tokenize";
+import { normalizeQuery, queryTerms, shouldUseFts5 } from "../core/tokenize";
 import { documentKnowledgeBaseId } from "../shared/knowledge-bases";
 import { normalizeDocumentSourceType, sanitizeSourceMeta } from "../shared/document-source";
 import type { DocumentSourceMeta } from "../contracts/ports";
 import { EVIDENCE_SCHEMA_SQL as SCHEMA, num, str, type SqlDatabase } from "./sqlite-schema";
+import { searchFts, searchLike } from "./sqlite-search-paths";
 
 /** 当前 evidence 库结构版本：2 起 documents 增加 kb_id；3 起增加 source_type/source_meta（旧库 open() 时幂等 ALTER）。 */
 export const EVIDENCE_SCHEMA_VERSION = 3;
@@ -234,114 +228,13 @@ export class SqliteFts5Index implements LexicalIndex {
     if (query.sourceTypes !== undefined && query.sourceTypes.length === 0) return [];
     if (shouldUseFts5(nq.codePointLen)) {
       try {
-        const hits = this.searchFts(db, terms, query);
+        const hits = searchFts(db, terms, query);
         if (hits.length > 0) return hits;
       } catch {
         // FTS5 MATCH 语法/扩展异常：回退 LIKE，不向调用方抛出
       }
     }
-    return this.searchLike(db, terms, query);
-  }
-
-  private searchFts(db: SqlDatabase, terms: string[], query: SearchQuery): SearchHit[] {
-    const match = terms.map(escapeFts5Phrase).join(" OR ");
-    const clauses = ["chunks_fts MATCH ?"];
-    const params: unknown[] = [match];
-    if (query.docId) {
-      clauses.push("c.doc_id = ?");
-      params.push(query.docId);
-    }
-    if (query.kbIds !== undefined) {
-      clauses.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
-      params.push(...query.kbIds);
-    }
-    if (query.sourceTypes !== undefined) {
-      clauses.push(`d.source_type IN (${query.sourceTypes.map(() => "?").join(", ")})`);
-      params.push(...query.sourceTypes.map((t) => normalizeDocumentSourceType(t)));
-    }
-    const rows = db
-      .prepare(
-        `SELECT c.id AS row_id, c.doc_id AS doc_id, c.ordinal AS ordinal, c.heading_path AS heading_path,
-                c.content AS content, c.start_offset AS start_offset, c.end_offset AS end_offset,
-                -bm25(chunks_fts, 3.0, 1.0) AS m
-         FROM chunks_fts
-         JOIN chunks c ON c.id = chunks_fts.rowid
-         JOIN documents d ON d.doc_id = c.doc_id
-         WHERE ${clauses.join(" AND ")}
-         ORDER BY m DESC, c.id ASC LIMIT 100`,
-      )
-      .all(...params);
-    return rows.slice(0, query.topK).map((r) => {
-      const raw = Math.max(0, num(r.m));
-      return {
-        docId: str(r.doc_id),
-        chunkId: num(r.ordinal),
-        ordinal: num(r.ordinal),
-        headingPath: str(r.heading_path),
-        content: str(r.content),
-        start: num(r.start_offset),
-        end: num(r.end_offset),
-        score: normalizeScore(raw),
-        rawScore: Math.round(raw * 1e6) / 1e6,
-      };
-    });
-  }
-
-  private searchLike(db: SqlDatabase, terms: string[], query: SearchQuery): SearchHit[] {
-    const clauses = terms.map(
-      () => "(c.heading_path LIKE ? ESCAPE '\\' OR c.content LIKE ? ESCAPE '\\')",
-    );
-    const filters: string[] = [];
-    const params: unknown[] = [];
-    if (query.docId) {
-      filters.push("c.doc_id = ?");
-      params.push(query.docId);
-    }
-    if (query.kbIds !== undefined) {
-      filters.push(`d.kb_id IN (${query.kbIds.map(() => "?").join(", ")})`);
-      params.push(...query.kbIds);
-    }
-    if (query.sourceTypes !== undefined) {
-      filters.push(`d.source_type IN (${query.sourceTypes.map(() => "?").join(", ")})`);
-      params.push(...query.sourceTypes.map((t) => normalizeDocumentSourceType(t)));
-    }
-    for (const t of terms) {
-      const pattern = `%${escapeLike(t)}%`;
-      params.push(pattern, pattern);
-    }
-    const rows = db
-      .prepare(
-        `SELECT c.doc_id AS doc_id, c.ordinal AS ordinal, c.heading_path AS heading_path,
-                c.content AS content, c.start_offset AS start_offset, c.end_offset AS end_offset
-         FROM chunks c JOIN documents d ON d.doc_id = c.doc_id
-         WHERE 1=1 ${filters.map((f) => `AND ${f}`).join(" ")} AND (${clauses.join(" OR ")})`,
-      )
-      .all(...params);
-    const lowered = terms.map((t) => t.toLowerCase());
-    const hits: SearchHit[] = rows.map((r) => {
-      const heading = str(r.heading_path);
-      const content = str(r.content);
-      const raw = likeScore(heading.toLowerCase(), content.toLowerCase(), lowered);
-      return {
-        docId: str(r.doc_id),
-        chunkId: num(r.ordinal),
-        ordinal: num(r.ordinal),
-        headingPath: heading,
-        content,
-        start: num(r.start_offset),
-        end: num(r.end_offset),
-        score: normalizeScore(raw),
-        rawScore: Math.round(raw * 1e6) / 1e6,
-      };
-    });
-    return hits
-      .sort(
-        (a, b) =>
-          b.rawScore - a.rawScore ||
-          (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0) ||
-          a.ordinal - b.ordinal,
-      )
-      .slice(0, query.topK);
+    return searchLike(db, terms, query);
   }
 
   async documentCount(): Promise<number> {

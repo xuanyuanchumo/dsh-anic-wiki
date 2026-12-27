@@ -127,15 +127,85 @@ export function parseSnapshot(raw: unknown, docId: string): SnapshotMeta | undef
   return { path: obj.path, sha256: obj.sha256, bytes: obj.bytes };
 }
 
-/** 扫描 raw/*.json，校验 sources/<docId>.md 哈希并重建/更新索引，同时移除 no-longer-present 的孤儿文档（FR-60）。 */
+export interface RawPointerFile {
+  docId: string;
+  file: string;
+  dir: string;
+  legacy: boolean;
+}
+
+/**
+ * 合并列出主布局 raw/<docId>.json 与 v0.3 旧布局 vault/raw/<docId>.json。
+ * 同一 docId 以主布局优先；任一目录不可读时标记不可对账，避免误删孤儿；
+ * 即使主目录不可读仍尽力扫描旧布局，保证升级用户可重建快照。
+ */
+export async function listRawPointerFiles(
+  guard: FileGuard,
+  paths: RuntimePaths,
+  warn?: (message: string) => void,
+): Promise<{ files: RawPointerFile[]; reconcilable: boolean }> {
+  const primaryDir = path.resolve(paths.rawDir);
+  const legacyDir = path.resolve(paths.vaultDir, "raw");
+  let reconcilable = true;
+  let primaryEntries: string[] = [];
+  try {
+    primaryEntries = await guard.listDir(primaryDir);
+  } catch {
+    reconcilable = false;
+    warn?.("anic-wiki: 主 raw 目录不可读，跳过孤儿对账");
+  }
+  let legacyEntries: string[] = [];
+  if (legacyDir !== primaryDir) {
+    try {
+      legacyEntries = await guard.listDir(legacyDir);
+    } catch {
+      // 旧布局是兼容读取来源；异常时保留索引文档，不执行孤儿删除。
+      reconcilable = false;
+      warn?.("anic-wiki: 旧版 vault/raw 目录不可读，跳过孤儿对账");
+    }
+  }
+  const byDoc = new Map<string, RawPointerFile>();
+  const collect = (dir: string, entries: string[], legacy: boolean): void => {
+    for (const file of [...entries].sort()) {
+      if (!file.endsWith(".json")) continue;
+      const docId = file.slice(0, -5);
+      if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+      if (!byDoc.has(docId)) byDoc.set(docId, { docId, file, dir, legacy });
+    }
+  };
+  collect(primaryDir, primaryEntries, false);
+  collect(legacyDir, legacyEntries, true);
+  return {
+    files: [...byDoc.values()].sort((a, b) => (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0)),
+    reconcilable,
+  };
+}
+
+function rawPackId(raw: RawRecord): string | undefined {
+  if (raw.sourceMeta && typeof raw.sourceMeta === "object" && !Array.isArray(raw.sourceMeta)) {
+    const packId = (raw.sourceMeta as Record<string, unknown>).packId;
+    if (typeof packId === "string" && packId.trim()) return packId.trim();
+  }
+  if (typeof raw.sourcePath === "string" && raw.sourcePath.startsWith("pack:")) {
+    const rest = raw.sourcePath.slice(5);
+    const sep = rest.indexOf(":");
+    if (sep > 0) return rest.slice(0, sep);
+  }
+  return undefined;
+}
+
+/** 扫描 raw/*.json（含 v0.3 vault/raw 旧布局），校验 sources/<docId>.md 哈希并重建/更新索引，同时移除 no-longer-present 的孤儿文档（FR-60）。 */
 export async function rebuildIndexFromSnapshots(deps: {
   importer: Pick<ImportService, "planSyntheticImport" | "executeImport">;
   index: Pick<LexicalIndex, "listDocuments"> & Pick<Partial<LexicalIndex>, "deleteDocument">;
   guard: FileGuard;
   paths: RuntimePaths;
   warn?: (message: string) => void;
+  /** 知识包启用状态查询：已停用/未配置的知识包快照不复活，并从索引对账移除。 */
+  isPackEnabled?: (packId: string) => Promise<boolean> | boolean;
 }): Promise<SnapshotRebuildStats> {
-  const { importer, index, guard, paths, warn } = deps;
+  const { importer, index, guard, paths, warn, isPackEnabled } = deps;
+  const excludedDocIds = new Set<string>();
   const stats: SnapshotRebuildStats = {
     scanned: 0,
     restored: 0,
@@ -144,32 +214,34 @@ export async function rebuildIndexFromSnapshots(deps: {
     stale: 0,
     removed: 0,
   };
-  let entries: string[];
-  try {
-    entries = await guard.listDir(paths.rawDir);
-  } catch {
-    return stats;
-  }
+  const { files: rawFiles, reconcilable } = await listRawPointerFiles(guard, paths, warn);
+  if (!reconcilable && rawFiles.length === 0) return stats;
   const existing = new Map<string, { sha256: string }>();
   try {
     for (const doc of await index.listDocuments()) existing.set(doc.docId, { sha256: doc.sha256 });
   } catch {
     /* 索引不可用时仍尝试重建 */
   }
-  for (const file of entries.sort()) {
-    if (!file.endsWith(".json")) continue;
-    const docId = file.slice(0, -5);
-    if (!/^[a-f0-9]{16}$/.test(docId)) continue;
+  for (const entry of rawFiles) {
+    const { docId, file, dir, legacy } = entry;
     stats.scanned += 1;
     try {
-      const rawText = await guard.readTextIfExists(path.join(paths.rawDir, file), {
+      const rawText = await guard.readTextIfExists(path.join(dir, file), {
         maxBytes: 512 * 1024,
       });
       if (rawText === undefined) continue;
       const raw = JSON.parse(rawText) as RawRecord;
       if (raw.docId !== undefined && raw.docId !== docId) {
         stats.stale += 1;
+        warn?.(`anic-wiki: raw 指针 docId 与文件名不一致 ${docId}`);
         continue;
+      }
+      if (isPackEnabled && normalizeDocumentSourceType(raw.sourceType) === "pack") {
+        const packId = rawPackId(raw);
+        if (packId && !(await isPackEnabled(packId))) {
+          excludedDocIds.add(docId);
+          continue;
+        }
       }
       const snapshot = parseSnapshot(raw.snapshot, docId);
       if (!snapshot) continue;
@@ -181,6 +253,12 @@ export async function rebuildIndexFromSnapshots(deps: {
         if (legacySnap !== snapPath) {
           text = await guard.readTextIfExists(legacySnap, { maxBytes: MAX_SOURCE_BYTES });
         }
+      }
+      if (text === undefined && legacy) {
+        // 旧布局 vault/raw 通常配 vault/sources；若快照被迁至主 sources/，上面的主读取已命中。
+        stats.stale += 1;
+        warn?.(`anic-wiki: 旧版快照缺失 ${docId}`);
+        continue;
       }
       if (text === undefined) {
         stats.stale += 1;
@@ -236,14 +314,15 @@ export async function rebuildIndexFromSnapshots(deps: {
       );
     }
   }
-  // 第二轮：识别索引中存在、但 raw/ 已无对应 .json 的孤儿文档（仓库删除/同步移除）。
-  const presentDocIds = new Set<string>();
-  for (const file of entries) {
-    if (!file.endsWith(".json")) continue;
-    const docId = file.slice(0, -5);
-    if (/^[a-f0-9]{16}$/.test(docId)) presentDocIds.add(docId);
+  // 第二轮：识别索引中存在、但 raw/ 与 vault/raw/ 均无对应 .json 的孤儿文档（仓库删除/同步移除）。
+  const presentDocIds = new Set(rawFiles.map((entry) => entry.docId));
+  const orphans = [...existing.keys()].filter(
+    (docId) => !presentDocIds.has(docId) || excludedDocIds.has(docId),
+  );
+  if (!reconcilable) {
+    if (orphans.length > 0) warn?.("anic-wiki: raw 目录不可读，跳过孤儿对账");
+    return stats;
   }
-  const orphans = [...existing.keys()].filter((docId) => !presentDocIds.has(docId));
   for (const docId of orphans.sort()) {
     if (typeof index.deleteDocument !== "function") {
       warn?.(`anic-wiki: 当前索引不支持删除文档，跳过孤儿对账 ${docId}`);

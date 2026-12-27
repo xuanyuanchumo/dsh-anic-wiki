@@ -271,6 +271,54 @@ describe("storage backup and migrate (P5)", () => {
     expect(invalidLock.packDrift[0]).toMatchObject({ packId: "packs.lock", kind: "lock_invalid" });
   }, 30_000);
 
+  it("scans v0.3 vault/raw legacy snapshots and flags corrupt or mismatched pointers", async () => {
+    const { dir, handle } = await setup({ storage: { packs: PACKS } });
+    const home = path.join(dir, "home");
+    const legacyRaw = path.join(home, "vault", "raw");
+    const legacySources = path.join(home, "vault", "sources");
+    await fs.mkdir(legacyRaw, { recursive: true });
+    await fs.mkdir(legacySources, { recursive: true });
+    const rawFiles = (await fs.readdir(path.join(home, "raw"))).filter((f) => f.endsWith(".json"));
+    const sources = (await fs.readdir(path.join(home, "sources"))).filter((f) => f.endsWith(".md"));
+    for (const file of rawFiles) {
+      await fs.rename(path.join(home, "raw", file), path.join(legacyRaw, file));
+    }
+    for (const file of sources) {
+      await fs.rename(path.join(home, "sources", file), path.join(legacySources, file));
+    }
+    await fs.rm(path.join(home, "raw"), { recursive: true, force: true });
+    await fs.rm(path.join(home, "sources"), { recursive: true, force: true });
+    // 主 raw 路径不可读（是普通文件）时仍应尽力扫描旧布局。
+    await fs.writeFile(path.join(home, "raw"), "not-a-directory", "utf8");
+
+    const clean = await handle.runtime.storage.health();
+    expect(clean.summary.snapshotMissing).toBe(0);
+    expect(clean.summary.snapshotStale).toBe(0);
+    expect(rawFiles).toHaveLength(8);
+
+    const corruptFile = rawFiles[0]!;
+    await fs.writeFile(path.join(legacyRaw, corruptFile), "{broken", "utf8");
+    const mismatchFile = rawFiles[1]!;
+    const mismatch = JSON.parse(await fs.readFile(path.join(legacyRaw, mismatchFile), "utf8"));
+    mismatch.docId = "f".repeat(16);
+    await fs.writeFile(path.join(legacyRaw, mismatchFile), JSON.stringify(mismatch), "utf8");
+
+    const health = await handle.runtime.storage.health();
+    expect(health.summary.snapshotMissing).toBe(0);
+    expect(health.summary.snapshotStale).toBe(2);
+    expect(health.snapshotIssues).toHaveLength(2);
+    expect(
+      health.snapshotIssues
+        .filter((item) => item.kind === "stale")
+        .map((item) => item.docId)
+        .sort(),
+    ).toEqual([corruptFile.slice(0, -5), mismatchFile.slice(0, -5)].sort());
+    expect(health.snapshotIssues.some((item) => item.detail.includes("无法读取或解析"))).toBe(true);
+    expect(health.snapshotIssues.some((item) => item.detail.includes("docId 与文件名不一致"))).toBe(
+      true,
+    );
+  }, 30_000);
+
   it("reports git worktree dirty state in health for git storage mode", async () => {
     const { handle } = await setup({
       storage: {

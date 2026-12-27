@@ -272,8 +272,12 @@ describe("frontmatter / privacy / sanitize / snippet / graph / temporal", () => 
       { pageId: "c", body: "[[b]]" },
     ]);
     const out = graphDiffusion(new Map([["a", 1]]), adj, { alpha: 0.5, depth: 2 });
-    expect(out.find((x) => x.id === "b")?.score).toBeGreaterThan(0);
-    expect(out.find((x) => x.id === "a")?.score).toBeGreaterThan(0);
+    // u(a)=1+0.5²/2=1.125；u(b)=0.5；u(c)=0.5²/2=0.125；g=u/(1+u)
+    expect(Object.fromEntries(out.map((x) => [x.id, x.score]))).toEqual({
+      a: 0.529412,
+      b: 0.333333,
+      c: 0.111111,
+    });
   });
 
   it("computes temporal decay and detects time queries", () => {

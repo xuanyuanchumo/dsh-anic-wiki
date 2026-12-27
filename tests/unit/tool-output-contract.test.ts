@@ -67,7 +67,7 @@ function collectSchemaViolations(schema: unknown, path: string, out: string[]): 
 describe("tool output contract", () => {
   it("declares output.render and DSH-supported schemas for all awiki tools", () => {
     const tools = buildTools({} as ToolRuntime);
-    expect(tools.length).toBe(11);
+    expect(tools.length).toBe(12);
     for (const tool of tools) {
       expect(tool.name.startsWith("awiki_")).toBe(true);
       expect(typeof tool.output.render).toBe("function");
@@ -75,6 +75,29 @@ describe("tool output contract", () => {
       collectSchemaViolations(tool.parameters, `${tool.name}.parameters`, violations);
       collectSchemaViolations(tool.output.schema, `${tool.name}.output`, violations);
       expect(violations).toEqual([]);
+    }
+  });
+
+  it("every envelope carries the five required keys against OUTPUT_SCHEMA", () => {
+    // 宿主对每个成功 canonical value 强校验 output.schema；缺键即被宿主判 schema 失败，
+    // 模型侧看到的是宿主 schema 错而非插件信封。故断言五键恒定存在。
+    const required = OUTPUT_SCHEMA.required as string[];
+    expect(required.sort()).toEqual(["code", "degraded", "fix", "ok", "text"]);
+    const samples = [
+      okEnvelope("ok", {}),
+      okEnvelope("ok", { items: [] }, true),
+      failEnvelope("AW_BAD_REQUEST", "坏", "改"),
+      failEnvelope("AW_DEGRADED", "降级", "重试", { extra: 1 }, true),
+    ];
+    for (const env of samples) {
+      for (const key of required) {
+        expect(Object.hasOwn(env, key)).toBe(true);
+      }
+      expect(env.code === null || typeof env.code === "string").toBe(true);
+      expect(env.fix === null || typeof env.fix === "string").toBe(true);
+      expect(typeof env.ok).toBe("boolean");
+      expect(typeof env.text).toBe("string");
+      expect(typeof env.degraded).toBe("boolean");
     }
   });
 

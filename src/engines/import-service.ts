@@ -22,7 +22,7 @@ import { splitDocument } from "../core/chunk";
 import { cleanKnowledgeText } from "../core/knowledge-clean";
 import { redactSecrets } from "../core/redact";
 import { assertImportActive, readImportFile } from "./import-signal";
-import { applyDocxParagraphAnchors, applyPdfPageAnchors } from "../core/document-anchors";
+import { extractImportText } from "./import-extract";
 import { DEFAULT_KB_ID } from "../shared/knowledge-bases";
 import type { FileGuard } from "../stores/file-guard";
 import type {
@@ -47,7 +47,7 @@ export type {
   PreparedImport,
   WebFetcher,
 } from "./import-types";
-import { detectFormat, extractText, looksBinary } from "./import-text";
+import { detectFormat } from "./import-text";
 
 export { extractText } from "./import-text";
 
@@ -249,7 +249,8 @@ export class ImportService {
     options: { signal?: AbortSignal } = {},
   ): Promise<ImportResult> {
     const signal = options.signal;
-    const rawText = plan.preprocessedText ?? (await this.extractDocumentText(plan, signal));
+    const rawText =
+      plan.preprocessedText ?? (await extractImportText(plan, this.deps.extractor, signal));
     assertImportActive(signal, "导入");
     const text = cleanKnowledgeText(redactSecrets(rawText)).text;
     if (!text) {
@@ -298,75 +299,6 @@ export class ImportService {
       kbId: plan.kbId,
     });
     return result;
-  }
-
-  private async extractDocumentText(plan: PreparedImport, signal?: AbortSignal): Promise<string> {
-    if (plan.format === "docx" || plan.format === "pdf") {
-      const extractor = this.deps.extractor;
-      if (!extractor) {
-        throw new DomainError(
-          "AW_IMPORT_UNSUPPORTED",
-          `${plan.format} 需要可选 DocumentExtractor 适配器（宿主 subprocess 不可用）`,
-          "转成 md/txt 后导入，或在 DSH 宿主启用 subprocess 并安装 pandoc/pdftotext",
-        );
-      }
-      const can = extractor.canExtract?.(plan.format) ?? extractor.available;
-      if (!can) {
-        throw new DomainError(
-          "AW_IMPORT_UNSUPPORTED",
-          `${plan.format} 需要可选 DocumentExtractor 适配器（宿主 subprocess 不可用）`,
-          "转成 md/txt 后导入，或在 DSH 宿主启用 subprocess 并安装 pandoc/pdftotext",
-        );
-      }
-      let out;
-      try {
-        out = await extractor.extract({
-          format: plan.format,
-          realPath: plan.realPath,
-          sourceName: plan.sourceName,
-          ...(signal ? { signal } : {}),
-        });
-      } catch (err) {
-        assertImportActive(signal, `${plan.sourceName} 提取`);
-        const reason = (err instanceof Error ? err.message : String(err)).slice(0, 120);
-        throw new DomainError(
-          "AW_IMPORT_UNSUPPORTED",
-          `${plan.sourceName} 提取失败：${reason}`,
-          "安装 pandoc/pdftotext，或转成 md/txt 后导入",
-        );
-      }
-      if (!out.ok) {
-        assertImportActive(signal, `${plan.sourceName} 提取`);
-        throw new DomainError(
-          "AW_IMPORT_UNSUPPORTED",
-          `${plan.sourceName} 提取失败（${out.reason}）`,
-          "安装 pandoc/pdftotext，或转成 md/txt 后导入",
-        );
-      }
-      const text = out.text.trim();
-      if (!text) {
-        throw new DomainError(
-          "AW_IMPORT_UNSUPPORTED",
-          `${plan.sourceName} 提取结果为空`,
-          "确认文档包含可提取文本（扫描版 PDF 不在支持范围），或转成 md/txt 后导入",
-        );
-      }
-      if (plan.format === "pdf") return applyPdfPageAnchors(text) || text;
-      if (plan.format === "docx") return applyDocxParagraphAnchors(text) || text;
-      return text;
-    }
-    if (looksBinary(plan.bytes)) {
-      throw new DomainError(
-        "AW_IMPORT_UNSUPPORTED",
-        `${plan.sourceName} 看起来是二进制文件，不能按纯文本导入`,
-        "改用文档/代码文本文件，或先转换为 md/txt 后导入",
-      );
-    }
-    return extractText(
-      new TextDecoder("utf-8", { fatal: false }).decode(plan.bytes),
-      plan.format,
-      plan.sourceName,
-    );
   }
 
   async importDocument(input: {

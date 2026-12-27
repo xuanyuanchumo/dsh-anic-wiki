@@ -83,15 +83,25 @@ export function renderRecallMessage(
   return [...head, ...body, "</anic-wiki-recall>"].join("\n");
 }
 
+const DEFAULT_TRACE_CAPACITY = 20;
+const MAX_TRACE_CAPACITY = 100;
+
 export class RecallEngine {
-  private readonly traces = new LruCache<string, RecallTraceFull>(20, 300_000);
+  private readonly traces: LruCache<string, RecallTraceFull>;
   private readonly recentOrder: string[] = [];
+  private readonly traceCapacity: number;
   private readonly router: IntentRouterPort;
   private seq = 0;
 
   constructor(private readonly deps: RecallDeps) {
     // 默认路由器固定 auto；强制路由在每次 recall 时读取当前 volatile 配置，支持热更新。
     this.router = deps.router ?? new HeuristicRouter("auto");
+    const rawCapacity = deps.traceCapacity;
+    this.traceCapacity =
+      typeof rawCapacity === "number" && Number.isFinite(rawCapacity)
+        ? Math.max(1, Math.min(Math.floor(rawCapacity), MAX_TRACE_CAPACITY))
+        : DEFAULT_TRACE_CAPACITY;
+    this.traces = new LruCache<string, RecallTraceFull>(this.traceCapacity, 300_000);
   }
 
   getRouter(): IntentRouterPort {
@@ -108,8 +118,11 @@ export class RecallEngine {
   }
 
   listTraces(limit = 5): RecallTraceItem[] {
+    // slice(-0) 会返回整个数组；非正/非有限 limit 一律视为不查询。
+    const cap = typeof limit === "number" && Number.isFinite(limit) ? Math.floor(limit) : 0;
+    if (cap <= 0) return [];
     return this.recentOrder
-      .slice(-limit)
+      .slice(-cap)
       .reverse()
       .map((id) => this.traces.get(id))
       .filter((t): t is RecallTraceFull => t !== undefined)
@@ -244,7 +257,7 @@ export class RecallEngine {
     };
     this.traces.set(traceId, trace);
     this.recentOrder.push(traceId);
-    while (this.recentOrder.length > 20) this.recentOrder.shift();
+    while (this.recentOrder.length > this.traceCapacity) this.recentOrder.shift();
     this.router.recordOutcome({
       evidenceHit: plan.items.some((i) => i.plane === "evidence"),
       wikiHit: plan.items.some((i) => i.plane === "wiki"),

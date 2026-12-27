@@ -13,7 +13,15 @@ import type {
   StoredChunk,
   StoredDocument,
 } from "../contracts/ports";
-import { bm25fScore, countOccurrences, likeScore, normalizeScore } from "../core/bm25";
+import {
+  bm25fScore,
+  countOccurrences,
+  likeScore,
+  LIKE_FALLBACK_TOP_K_LIMIT,
+  normalizeScore,
+  normalizeSearchTopK,
+  SEARCH_TOP_K_LIMIT,
+} from "../core/bm25";
 import { canonicalJson, sha256Hex } from "../core/hash";
 import { indexKeys, normalizeQuery, queryTerms, shouldUseFts5 } from "../core/tokenize";
 import { documentKnowledgeBaseId } from "../shared/knowledge-bases";
@@ -179,7 +187,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
     }
     const n = this.chunks.size;
     const avgLen = this.totalChunkLength / Math.max(1, n);
-    const topK = Math.max(0, Math.floor(query.topK));
+    const topK = normalizeSearchTopK(query.topK, SEARCH_TOP_K_LIMIT);
     if (topK === 0) return [];
     const top: SearchHit[] = [];
     const betterThanWorst = (raw: number, docId: string, ordinal: number): boolean => {
@@ -256,7 +264,7 @@ export class MemoryLexicalIndex implements LexicalIndex {
 
   /** LIKE 回退路径（短查询或倒排主路径 0 结果）：与 SQLite 回退同公式、同排序。 */
   private searchLikeFallback(terms: string[], query: SearchQuery): SearchHit[] {
-    const topK = Math.max(0, Math.floor(query.topK));
+    const topK = normalizeSearchTopK(query.topK, LIKE_FALLBACK_TOP_K_LIMIT);
     if (topK === 0) return [];
     const lowered = terms.map((t) => t.toLowerCase());
     const hits: SearchHit[] = [];

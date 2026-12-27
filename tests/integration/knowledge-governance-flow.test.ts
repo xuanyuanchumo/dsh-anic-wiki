@@ -2,12 +2,22 @@
  * 知识治理端到端流程：网页导入（宿主可选 web.fetch）→ 来源元数据/类型过滤；
  * 适用性检索（版本软降权、as-of 硬过滤、supersededBy 排除）与错误参数校验。
  */
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRuntime, type RuntimeHandle } from "../../src/host/runtime";
+import { setWebHostResolver } from "../../src/engines/import-web";
 import type { ToolDefinition } from "../../src/tools/types";
+
+// 测试用域名（docs.example.com 等）在真实 DNS 下不可解析；注入固定公网解析结果，
+// 使 SSRF 的 DNS 结果校验在测试中可确定（受限地址分支由 web-import 单测覆盖）。
+beforeAll(() => {
+  setWebHostResolver(async () => ["93.184.216.34"]);
+});
+afterAll(() => {
+  setWebHostResolver(undefined);
+});
 
 const tempDirs: string[] = [];
 const handles: RuntimeHandle[] = [];

@@ -43,17 +43,19 @@ const namespaceTools = manifest.contributes?.["x-tool-namespaces"]?.[0]?.tools;
 const componentTools = manifest.contributes?.["x-components"]?.[0]?.tools;
 if (
   !Array.isArray(namespaceTools) ||
-  namespaceTools.length !== 11 ||
-  !namespaceTools.includes("storage")
+  namespaceTools.length !== 12 ||
+  !namespaceTools.includes("storage") ||
+  !namespaceTools.includes("proposal")
 ) {
-  fail("x-tool-namespaces.tools must list 11 tools including storage");
+  fail("x-tool-namespaces.tools must list 12 tools including storage and proposal");
 }
 if (
   !Array.isArray(componentTools) ||
-  componentTools.length !== 11 ||
-  !componentTools.includes("awiki_storage")
+  componentTools.length !== 12 ||
+  !componentTools.includes("awiki_storage") ||
+  !componentTools.includes("awiki_proposal")
 ) {
-  fail("x-components.tools must list 11 tools including awiki_storage");
+  fail("x-components.tools must list 12 tools including awiki_storage and awiki_proposal");
 }
 ok(`manifest ${manifest.id}@${manifest.version}, permissions: ${scopes.join(", ")}`);
 finish("validate-manifest");

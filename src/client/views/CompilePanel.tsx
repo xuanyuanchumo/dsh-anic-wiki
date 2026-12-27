@@ -4,7 +4,7 @@
  * 失败模式：概览/预览失败显示错误框；旧 Host 缺接口时降级提示不阻塞其他页签。
  * 质量属性：FR-58、SEC-06、REL-05、COMPAT-02。
  */
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import ops from "./ops.module.css";
@@ -15,32 +15,10 @@ import type {
 } from "../../shared/ops-dto";
 import { PROPOSAL_STATUS_LABELS, labelOf } from "./format";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { buildCompilePreviewInput } from "./compile-preview-form";
+import { CompilePreviewResultView } from "./CompilePreviewResultView";
 
 const TYPE_OPTIONS = ["entity", "concept", "comparison", "project", "query", "daily", "other"];
-
-function splitList(raw: string): string[] | undefined {
-  const items = raw
-    .split(/[,，\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return items.length > 0 ? items : undefined;
-}
-
-function parseChunkIds(raw: string): { ids?: number[]; error?: string } {
-  const tokens = raw
-    .split(/[,\s，]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (tokens.length === 0) return {};
-  const ids: number[] = [];
-  for (const token of tokens) {
-    if (!/^\d{1,9}$/.test(token)) return { error: "片段编号必须是非负整数" };
-    const n = Number(token);
-    if (!ids.includes(n)) ids.push(n);
-  }
-  if (ids.length > 12) return { error: "最多选择 12 个片段" };
-  return { ids };
-}
 
 export interface CompilePanelProps {
   idPrefix?: string;
@@ -86,35 +64,38 @@ export function CompilePanel(props: CompilePanelProps) {
   const [related, setRelated] = useState("");
   const [localErr, setLocalErr] = useState<string | null>(null);
 
+  // 切换知识库或概览刷新后来源文档已被移除/停用时，清空失效选择，避免把旧 docId 发往 Host。
+  useEffect(() => {
+    setDocId("");
+    setChunkIds("");
+    setLocalErr(null);
+  }, [kb]);
+
+  useEffect(() => {
+    if (!docId || !overview) return;
+    if (overview.documents.some((doc) => doc.docId === docId)) return;
+    setDocId("");
+    setChunkIds("");
+  }, [overview, docId]);
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const parsed = parseChunkIds(chunkIds);
-    if (parsed.error) {
-      setLocalErr(parsed.error);
-      return;
-    }
-    if (parsed.ids && !docId) {
-      setLocalErr("指定片段编号前需先选择来源文档");
-      return;
-    }
-    if (!docId && !summary.trim()) {
-      setLocalErr("请选择来源文档或填写摘要");
+    const built = buildCompilePreviewInput({
+      docId,
+      chunkIds,
+      summary,
+      title,
+      type,
+      tags,
+      aliases,
+      related,
+    });
+    if (!built.ok) {
+      setLocalErr(built.error);
       return;
     }
     setLocalErr(null);
-    const input: CompilePreviewRequestDto = {};
-    if (docId) input.docId = docId;
-    if (parsed.ids) input.chunkIds = parsed.ids;
-    if (summary.trim()) input.summary = summary.trim();
-    if (title.trim()) input.title = title.trim();
-    if (type) input.type = type;
-    const tagList = splitList(tags);
-    if (tagList) input.tags = tagList;
-    const aliasList = splitList(aliases);
-    if (aliasList) input.aliases = aliasList;
-    const relatedList = splitList(related);
-    if (relatedList) input.relatedPageIds = relatedList;
-    onPreview(input);
+    onPreview(built.value);
   };
 
   return (
@@ -324,77 +305,7 @@ export function CompilePanel(props: CompilePanelProps) {
         ) : null}
       </form>
       {previewErr ? <ErrorBox err={previewErr} /> : null}
-      {preview ? (
-        <section className={ops.section} aria-label="编译预览结果" data-compile-preview="1">
-          <div className={ops.sectionHead}>
-            <h3 className={ops.sectionTitle}>预览结果</h3>
-            <span
-              className={`${styles.badge}${preview.ok ? ` ${styles.status_committed}` : ` ${styles.status_denied}`}`}
-            >
-              {preview.ok ? "草稿校验通过" : "草稿校验未通过"}
-            </span>
-          </div>
-          {preview.degraded.length > 0 ? (
-            <div className={styles.banner}>预览降级：{preview.degraded.join("、")}</div>
-          ) : null}
-          {preview.errors.length > 0 ? (
-            <ul className={styles.list}>
-              {preview.errors.map((issue, idx) => (
-                <li key={`${issue.errorType}-${idx}`} className={ops.meta} role="alert">
-                  {issue.errorType} · {issue.pageId || "(未知页面)"} · {issue.detail}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {preview.draft ? (
-            <>
-              <div className={ops.meta}>
-                页面：{preview.draft.pageId} · 标题：{preview.draft.title} · 类型：
-                {preview.draft.type}
-              </div>
-              {preview.draft.summary ? (
-                <div className={styles.snippet}>{preview.draft.summary}</div>
-              ) : null}
-              {preview.draft.bodyPreview ? (
-                <pre className={ops.pre} aria-label="编译正文预览">
-                  {preview.draft.bodyPreview}
-                </pre>
-              ) : null}
-              {preview.draft.bodyTruncated ? (
-                <div className={ops.meta}>正文已截断展示。</div>
-              ) : null}
-              {preview.draft.tags.length > 0 || preview.draft.aliases.length > 0 ? (
-                <div className={styles.sources}>
-                  {preview.draft.tags.map((t) => (
-                    <span key={`t-${t}`} className={styles.chip}>
-                      #{t}
-                    </span>
-                  ))}
-                  {preview.draft.aliases.map((a) => (
-                    <span key={`a-${a}`} className={styles.chip}>
-                      {a}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              {preview.draft.relatedPageIds.length > 0 ? (
-                <div className={ops.meta}>关联页面：{preview.draft.relatedPageIds.join("、")}</div>
-              ) : null}
-              {preview.draft.sources.length > 0 ? (
-                <div className={styles.sources}>
-                  <span className={styles.subtle}>来源：</span>
-                  {preview.draft.sources.map((s) => (
-                    <span key={s} className={styles.chip}>
-                      {s}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </>
-          ) : null}
-          <div className={ops.note}>以上仅为只读干跑结果，未写入任何页面、提案或错题本。</div>
-        </section>
-      ) : null}
+      {preview ? <CompilePreviewResultView preview={preview} /> : null}
     </div>
   );
 }

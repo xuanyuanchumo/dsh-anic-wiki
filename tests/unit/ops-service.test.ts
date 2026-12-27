@@ -173,6 +173,39 @@ describe("ops service: proposalDetail", () => {
     expect(dto.expired).toBe(true);
     expect(dto.daysRemaining).toBe(0);
   });
+
+  it("rejects corrupt or kbId-conflicting records and treats invalid expiry as expired", async () => {
+    const corruptDeps = makeDeps();
+    (corruptDeps.proposals.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      proposalId: "p-abcdef123456",
+    });
+    await expectOpError(
+      () => createOpsServices(corruptDeps as never).proposalDetail("p-abcdef123456"),
+      "proposal_corrupt",
+      400,
+    );
+
+    const conflictDeps = makeDeps();
+    (conflictDeps.proposals.get as ReturnType<typeof vi.fn>).mockResolvedValue(
+      proposal({
+        kbId: "general",
+        patch: { ...proposal().patch, kbId: "project" },
+      }),
+    );
+    await expectOpError(
+      () => createOpsServices(conflictDeps as never).proposalDetail("p-abcdef123456"),
+      "proposal_corrupt",
+      400,
+    );
+
+    const invalidExpiry = makeDeps();
+    (invalidExpiry.proposals.get as ReturnType<typeof vi.fn>).mockResolvedValue(
+      proposal({ status: "pending", expiresAt: "not-a-date" }),
+    );
+    const dto = await createOpsServices(invalidExpiry as never).proposalDetail("p-abcdef123456");
+    expect(dto.expired).toBe(true);
+    expect(dto.daysRemaining).toBe(0);
+  });
 });
 
 describe("ops service: packs", () => {

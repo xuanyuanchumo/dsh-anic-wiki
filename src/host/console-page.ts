@@ -5,6 +5,7 @@
  */
 import type { AppliesTo } from "../shared/applicability";
 import type { KnowledgeBasePageDetailDto, PageTypeDto } from "../shared/dto";
+import { PAGE_TYPE_SET } from "../shared/page-types";
 
 export const MAX_TITLE_CHARS = 200;
 export const MAX_SUMMARY_CHARS = 300;
@@ -13,27 +14,25 @@ export const MAX_PAGE_BODY_CHARS = 20_000;
 const MAX_META_ITEMS = 50;
 const MAX_META_ITEM_CHARS = 200;
 export const PAGE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const PAGE_TYPES = new Set<PageTypeDto>([
-  "entity",
-  "concept",
-  "comparison",
-  "project",
-  "query",
-  "daily",
-  "other",
-]);
+/** 页面类型集合：派生于 shared/page-types 的唯一清单，禁止本地复制。 */
+const PAGE_TYPES = PAGE_TYPE_SET;
 
+/** 裁剪单行文本：控制字符替换为空格，按 Unicode 码点上限截断（不切分代理对）。 */
 export function clipText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
+  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
+  if (limit === 0) return "";
   let out = "";
+  let count = 0;
   for (const ch of value) {
+    if (count >= limit) break;
     const code = ch.codePointAt(0) ?? 0;
     const isControl =
       (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
     out += isControl ? " " : ch;
-    if (out.length >= max * 2) break;
+    count += 1;
   }
-  return out.trim().slice(0, max);
+  return out.trim();
 }
 
 export function asPageType(value: unknown): PageTypeDto {
@@ -42,22 +41,23 @@ export function asPageType(value: unknown): PageTypeDto {
     : "other";
 }
 
-/** 裁剪页面正文：保留换行/制表符，其他控制字符替换为空格；按 Unicode 码点截断。 */
+/** 裁剪页面正文：保留换行/制表符，其他控制字符替换为空格；按 Unicode 码点上限截断（不切分代理对）。 */
 export function clipBody(value: unknown, max: number): { text: string; truncated: boolean } {
   if (typeof value !== "string") return { text: "", truncated: false };
-  const chars = Array.from(value);
+  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
   let out = "";
+  let count = 0;
   let truncated = false;
-  for (let i = 0; i < chars.length; i += 1) {
-    if (out.length >= max) {
-      truncated = i < chars.length;
+  for (const ch of value) {
+    if (count >= limit) {
+      truncated = true;
       break;
     }
-    const ch = chars[i]!;
     const code = ch.codePointAt(0) ?? 0;
     const isControl =
       (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
     out += isControl ? " " : ch;
+    count += 1;
   }
   return { text: out.replace(/\r\n?/g, "\n"), truncated };
 }

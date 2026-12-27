@@ -12,16 +12,8 @@ import {
   normalizeKnowledgeBaseId,
 } from "../shared/knowledge-bases";
 import { normalizeIsoTimestamp, validateAppliesTo } from "../shared/applicability";
+import { PAGE_TYPES } from "../shared/page-types";
 
-const PAGE_TYPES = [
-  "entity",
-  "concept",
-  "comparison",
-  "project",
-  "query",
-  "daily",
-  "other",
-] as const;
 const FM_ORDER = [
   "pageId",
   "kb",
