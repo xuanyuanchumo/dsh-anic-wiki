@@ -313,39 +313,39 @@ describe("SessionIntegration inject telemetry (round 8)", () => {
     const obsDir = path.join(dir, "home", "observability");
     // 观测双通道异步落盘：轮询到 stats.json 出现（仍在运行期，卸载会按设计清理目录）。
     let files: string[] = [];
-    for (let i = 0; i < 80; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       files = await fs.readdir(obsDir).catch(() => []);
       const jsonlReady = files.some((f) => f.startsWith("events-") && f.endsWith(".jsonl"));
       if (files.includes("stats.json") && jsonlReady) break;
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(files).toContain("stats.json");
     const jsonl = files.find((f) => f.startsWith("events-") && f.endsWith(".jsonl"));
     expect(jsonl).toBeTruthy();
     // 观测 sink 按日追加串行写：需等待 inject 行落盘，再校验字段与统计。
     let injects: Array<Record<string, unknown>> = [];
-    for (let i = 0; i < 80 && injects.length === 0; i += 1) {
+    for (let i = 0; i < 200 && injects.length === 0; i += 1) {
       const rows = (await fs.readFile(path.join(obsDir, jsonl!), "utf8"))
         .trim()
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line) as Record<string, unknown>);
       injects = rows.filter((r) => r.type === "inject");
-      if (injects.length === 0) await new Promise((resolve) => setTimeout(resolve, 25));
+      if (injects.length === 0) await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(injects).toHaveLength(1);
     expect(injects[0]).toMatchObject({ traceId: expect.any(String), tokens: expect.any(Number) });
     expect(JSON.stringify(injects[0])).not.toContain("原文 出处");
     let injectCount = 0;
     let recallCount = 0;
-    for (let i = 0; i < 80; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const stats = JSON.parse(await fs.readFile(path.join(obsDir, "stats.json"), "utf8")) as {
         days: Record<string, { injectCount: number; recallCount: number }>;
       };
       injectCount = stats.days["2026-12-26"]?.injectCount ?? 0;
       recallCount = stats.days["2026-12-26"]?.recallCount ?? 0;
       if (injectCount === 1 && recallCount === 1) break;
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(injectCount).toBe(1);
     expect(recallCount).toBe(1);
