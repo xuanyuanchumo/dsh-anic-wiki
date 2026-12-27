@@ -26,12 +26,22 @@ export interface UseOpsOptions {
   storageReady: boolean;
   /** 宿主状态已带 storage 摘要时懒加载存储维护操作台（不依赖是否配置知识包）。 */
   maintenanceReady?: boolean;
-  /** 维护操作完成后通知工作台静默刷新状态（最近同步/降级/待重载）。 */
+  /** 已注册知识库 ID（状态快照）：用于编译页清理已下线的知识库选择。 */
+  kbIds?: readonly string[] | undefined;
+  /** 维护操作或知识包启停/重导入完成后通知工作台静默刷新状态（最近同步/降级/待重载/计数）。 */
   onStorageChanged?: () => void;
 }
 
 export function useOps(opts: UseOpsOptions) {
-  const { api, aliveRef, tab, storageReady, maintenanceReady = false, onStorageChanged } = opts;
+  const {
+    api,
+    aliveRef,
+    tab,
+    storageReady,
+    maintenanceReady = false,
+    kbIds,
+    onStorageChanged,
+  } = opts;
   const [packs, setPacks] = useState<PacksDto | null>(null);
   const [packsErr, setPacksErr] = useState<ErrorInfo | null>(null);
   const [packsLoading, setPacksLoading] = useState(false);
@@ -75,6 +85,8 @@ export function useOps(opts: UseOpsOptions) {
           setPacks(next);
           setPacksErr(null);
           setPacksLoading(false);
+          // 启停/重导入会改变索引与存储摘要（知识库计数、降级、知识包正常标记），静默刷新状态快照。
+          onStorageChanged?.();
         }
       } catch (err) {
         if (aliveRef.current) {
@@ -87,7 +99,7 @@ export function useOps(opts: UseOpsOptions) {
         if (aliveRef.current) setPackBusy(null);
       }
     },
-    [api, aliveRef],
+    [api, aliveRef, onStorageChanged],
   );
 
   const [maintenance, setMaintenance] = useState<MaintenanceDto | null>(null);
@@ -216,7 +228,7 @@ export function useOps(opts: UseOpsOptions) {
     setProposalDetailLoading(false);
   }, []);
 
-  const compileOps = useCompileOps({ api, aliveRef, tab });
+  const compileOps = useCompileOps({ api, aliveRef, tab, kbIds });
 
   // 卸载时中止全部在途运维请求，避免在卸载后 setState
   useEffect(

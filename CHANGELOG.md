@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 2026-12-27 第十轮前后端业务与界面导航复查（FR-72，分支 `feature/ANIC-70-round8-audit`）：
+  - **程序化页签焦点闭环**：面板内直达动作（状态页「在…中检索/查看…知识库详情」、健康页「查看页面/查看项目知识库」、检索「定位原文」、知识库「在…中检索」等）经领域 Hook 调裸 `setState` 切页签，不走程序化焦点路径，动作按钮卸载后焦点悬空 `document.body`；`use-workbench` 现将 `setTab` 包装为「仅页签变化时登记 `programmaticTabRef`」并暴露 `consumeProgrammaticTab()`，`Workbench` 的页签变化 effect 与 `pendingFocusRef` 合流后把焦点移入当前 `tabpanel`（同一事件至多聚焦一次）。
+  - **下线知识库选择回退**：自定义知识库被移除后仅 `kbFilter` 有回退，召回筛选、提案筛选停在已不存在的选项、编译页知识库选择继续触发 `unknown_kb`；`use-query-ops` 同步回退 `recallKbFilter`/`proposalKbFilter` 到 `"all"`，`use-ops` 把 `status.knowledgeBases` 派生的 `kbIds` 传入 `use-compile-ops`，后者在 `compileKb` 下线时 `changeCompileKb("")`（取消在途预览、清空预览/错误、重载默认库概览）。
+  - **知识包动作写后刷新**：`use-ops.managePack` 成功后调用 `onStorageChanged?.()` 静默刷新状态快照（与维护操作一致），知识库计数/降级/待重载不再陈旧。
+  - **阅读器重入收起**：`use-kb-reader` 的 `openPage`/`openDocument` 再次点击当前「正在查看」时早退分支互调对侧关闭函数（no-op）；现分别 `closePage()` 与 `closeDoc()+resetStudy()`。
+  - **Host 知识库归属口径统一**：`src/host/ops-service.ts` 的 `compileOverview`/`compilePreview` 文档归属改用 `documentKnowledgeBaseId`、`sourceType` 经 `normalizeDocumentSourceType`，最近编译提案改用 `proposalKbId`（缺 `patch` 的损坏记录退回记录级 `kbId` 不抛异常），与浏览/检索/学习/审批重放同口径。
+  - **回归测试**：新增 `tests/client/workbench-nav-r10.test.tsx`（4 项）、`tests/unit/ops-service-kb-scope-r10.test.ts`（3 项）。
+  - **文档集同步**：SRS FR-72、验收 UC-35、总体架构 §16、宿主契约 §26、核心算法 §10.18、数学模型 §17、开发指南 §22、测试计划 §21.9、追溯矩阵 §13、宿主冒烟记录 §2.43、多知识库分型研究风险表、文档中心与 CHANGELOG。
+  - **验证基线**：`pnpm exec vp check` **465 文件格式化通过、440 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **133 文件 637 项通过 + 2 跳过（639 项）**；覆盖率 All files Stmts **93.52%** / Branch **83.72%** / Funcs **97.54%** / Lines **96.14%**；`check-trace` FR-01..FR-72；`check-size` **448 文件**；`dist/host.js` **740,244 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **257,634 B**（gzip **65,181 B**，raw 98.3% / gzip 99.5%，余量预警不失败）；构建产物沙箱探针 **56/56**、隔离真实 DSH **0.3.0-rc.5** 探针 **23/23**，详见宿主冒烟记录 §2.43 与测试计划 §21.9。
+
 - 2026-12-27 第九轮前后端业务与界面导航复查（FR-71，分支 `feature/ANIC-70-round8-audit`）：
   - **知识包受控写串行化**：`src/host/storage-pack-manager.ts` 此前仅 `manage(enable/disable/reimport)` 经 `chain` 串行，独立 `importPacks()`（工具 `awiki_storage import-packs` 与启动导入路径）直接执行，可与 `disable` 的索引撤销交错，把已停用包的文档重新写回索引；现抽出统一 `enqueue(run)`，所有知识包写事务共用同一把进程内链式锁，`manage` 内部导入复用队列节点（`importPacksNow`）避免自锁。
   - **陈旧提案详情清理**：工作台提案列表刷新后，若已打开的详情提案因审批/过期清理而不再出现在（未截断的）结果中，详情面板仍继续展示其正文与状态；`src/client/use-workbench.ts` 现按「列表未截断且选中提案不在结果中」关闭详情面板，列表截断时保持不误关。

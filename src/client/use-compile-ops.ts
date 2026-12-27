@@ -19,9 +19,11 @@ export interface UseCompileOpsOptions {
   api: UiApi;
   aliveRef: { current: boolean };
   tab: WorkbenchTabId;
+  /** 已注册知识库 ID（来自状态快照）；提供时用于清理已下线的知识库选择，缺省（旧 Host）不清理。 */
+  kbIds?: readonly string[] | undefined;
 }
 
-export function useCompileOps({ api, aliveRef, tab }: UseCompileOpsOptions) {
+export function useCompileOps({ api, aliveRef, tab, kbIds }: UseCompileOpsOptions) {
   const [compileOverview, setCompileOverview] = useState<CompileOverviewDto | null>(null);
   const [compileErr, setCompileErr] = useState<ErrorInfo | null>(null);
   const [compileLoading, setCompileLoading] = useState(false);
@@ -112,6 +114,13 @@ export function useCompileOps({ api, aliveRef, tab }: UseCompileOpsOptions) {
     setCompilePreviewErr(null);
     setCompilePreviewLoading(false);
   }, []);
+
+  // 状态刷新发现所选自定义知识库已下线：回退默认知识库并重载概览，避免停在 unknown_kb 错误。
+  useEffect(() => {
+    if (!compileKb || !kbIds) return;
+    if (kbIds.includes(compileKb)) return;
+    changeCompileKb("");
+  }, [kbIds, compileKb, changeCompileKb]);
 
   useEffect(
     () => () => {

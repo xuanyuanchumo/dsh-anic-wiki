@@ -40,7 +40,21 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     [props.prefix, props.fetcher],
   );
   const aliveRef = useRef(true);
-  const [tab, setTab] = useState<WorkbenchTabId>(props.initialTab ?? "status");
+  const [tab, setTabState] = useState<WorkbenchTabId>(props.initialTab ?? "status");
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const programmaticTabRef = useRef(false);
+  // 面板内直达动作（状态页→检索/知识库、检索→原文等）经领域 Hook 调用的是此包装：
+  // 仅当页签真的变化时标记程序化切换，供工作台把焦点移入新面板（与页签条点击/键盘同一路径）。
+  const setTab = useCallback((next: WorkbenchTabId) => {
+    if (next !== tabRef.current) programmaticTabRef.current = true;
+    setTabState(next);
+  }, []);
+  const consumeProgrammaticTab = useCallback(() => {
+    const pending = programmaticTabRef.current;
+    programmaticTabRef.current = false;
+    return pending;
+  }, []);
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const statusPoll = useStatusPoll({ api, aliveRef, refreshMs });
   const { status, statusErr, statusLoading, statusUpdatedAt, loadStatus, cancelStatus } =
@@ -58,6 +72,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     tab,
     onConfigSaved: refreshStatusSilently,
   });
+  // 已注册知识库 ID 快照：供编译页清理已下线的知识库选择（稳定引用，避免每次渲染重跑清理 effect）
+  const registeredKbIds = useMemo(() => status?.knowledgeBases?.map((kb) => kb.id), [status]);
   const opsState = useOps({
     api,
     aliveRef,
@@ -66,6 +82,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
       status?.storage !== undefined &&
       (status.storage.configuredPacks ?? status.storage.packs.length) > 0,
     maintenanceReady: status?.storage !== undefined,
+    kbIds: registeredKbIds,
     onStorageChanged: refreshStatusSilently,
   });
 
@@ -147,7 +164,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     ...opsState,
     apiPrefix: api.prefix,
     tab,
-    setTab,
+    setTab: setTabState,
+    consumeProgrammaticTab,
     status,
     statusErr,
     statusLoading,

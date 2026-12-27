@@ -15310,6 +15310,13 @@ function createOpsServices(deps) {
 		if (!normalized || !knownKb().includes(normalized)) throw new UiOpError("unknown_kb", "知识库不存在", "从知识库列表选择有效知识库", 400);
 		return normalized;
 	};
+	/**
+	* 提案归属知识库：与审批重放/工具列表共用 proposalKbId（patch.kbId 优先）口径；
+	* 磁盘损坏记录可能缺 patch，此时退回记录级 kbId，不因读取概览抛异常。
+	*/
+	const kbOfProposal = (p) => {
+		return p.patch ? proposalKbId(p) : p.kbId ?? "general";
+	};
 	const projectProposal = async (rec) => {
 		const nowMs = deps.now().getTime();
 		const expiresMs = Date.parse(rec.expiresAt);
@@ -15363,7 +15370,7 @@ function createOpsServices(deps) {
 		let result;
 		if (input.docId) {
 			const doc = await deps.index.getDocument(input.docId);
-			if (!doc || (doc.kbId ?? "general") !== kbId) throw new UiOpError("document_not_found", "证据文档不存在或不属于目标知识库", "刷新文档列表后重试", 404);
+			if (!doc || documentKnowledgeBaseId(doc) !== kbId) throw new UiOpError("document_not_found", "证据文档不存在或不属于目标知识库", "刷新文档列表后重试", 404);
 			let chunkIds = input.chunkIds;
 			if (!chunkIds || chunkIds.length === 0) {
 				chunkIds = (await deps.index.listChunks(input.docId)).slice(0, 12).map((chunk) => chunk.chunkId);
@@ -15438,14 +15445,14 @@ function createOpsServices(deps) {
 		},
 		async compileOverview(kbRaw) {
 			const kbId = resolveKb(kbRaw);
-			const docs = (await deps.index.listDocuments()).filter((doc) => (doc.kbId ?? "general") === kbId).map((doc) => ({
+			const docs = (await deps.index.listDocuments()).filter((doc) => documentKnowledgeBaseId(doc) === kbId).map((doc) => ({
 				docId: doc.docId,
 				title: safeLabel(doc.sourceMeta?.pageTitle, 120) || safeLabel(doc.sourceName, 120) || doc.docId,
 				kbId,
-				sourceType: doc.sourceType ?? "file",
+				sourceType: normalizeDocumentSourceType(doc.sourceType),
 				chunkCount: doc.chunkCount
 			})).sort((a, b) => a.title < b.title ? -1 : a.title > b.title ? 1 : a.docId < b.docId ? -1 : 1);
-			const recentProposals = (await deps.proposals.listAll()).filter((p) => p.origin === "compile" && (p.kbId ?? p.patch.kbId ?? "general") === kbId).sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0).slice(0, COMPILE_RECENT_MAX).map((p) => ({
+			const recentProposals = (await deps.proposals.listAll()).filter((p) => p.origin === "compile" && kbOfProposal(p) === kbId).sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0).slice(0, COMPILE_RECENT_MAX).map((p) => ({
 				proposalId: p.proposalId,
 				targetPageId: p.targetPageId,
 				status: p.status,
