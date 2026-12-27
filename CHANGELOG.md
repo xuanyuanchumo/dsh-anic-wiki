@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **客户端预算重校准与同源（FR-73）**：归因确认 91 模块/80+ 文件无单点可裁剪热点（最大未压缩 ≤17 KiB，Vite 8 默认压缩充分），`src/contracts/constants.ts` 将 client 预算由 256 KiB/64 KiB 校准为 **320 KiB（327,680 B）/ 80 KiB（81,920 B）** 并写明调整纪律（使用率 ≤85%、留 ≥15% 余量并同步文档）；`tests/unit/client-bundle.test.ts` 改为引用常量消除测试侧硬编码；本轮产物 257,717 B / gzip 65,208 B（使用率 78.6% / 79.6%）。
   - **回归测试**：新增 `tests/unit/local-hash-embedding.test.ts`（3 项）、`tests/unit/vector-lane-runtime.test.ts`（2 项）、`tests/integration/vector-lane-flow.test.ts`（2 项）、`tests/unit/starter-online.test.ts`（6 项）；`tests/unit/git-repo.test.ts` 新增「governs multi-device conflicts」用例（文件 6 项）；`tests/unit/starter-drift.test.ts` `NOW` 对齐 `2026-12-27`；`tests/scripts.d.ts` 声明联网脚本类型。
   - **工具链与文档集**：`check-starter-online` 不纳入 `verify`/CI 门禁；文档同步 SRS FR-73..FR-76/性能预算/变更记录、验收 UC-26/UC-35/UC-36、追溯矩阵 PERF-05 与 §14、总体架构 §17、数据与存储设计 §17.4/§23、宿主契约 §27、核心算法 §10.19、数学模型 §18、开发指南 §23、测试计划 §21.10、宿主冒烟记录 §2.44、多知识库分型研究风险表、研究卷 08 §18、发布清单 §17、README 与文档中心；版本统一升级为 0.12.0。
+  - **验证基线**：`pnpm exec vp check` 473 文件格式化通过、448 文件 0 告警/0 类型错误；`pnpm run verify` **18/18 全绿**；测试 **137 文件 652 项通过 + 2 跳过（654 项）**；覆盖率 Stmts 93.52% / Branch 83.68% / Funcs 97.54% / Lines 96.14%；构建产物沙箱探针 **62/62**、隔离真实 DSH `0.3.0-rc.5` 探针 **25/25**、无头 Chrome 真机工作台探针 **28/28**；`check:starter-online` 实跑 7/8 `current` + 1 `review`（Java SE 27 > 基线 21）。
 
 ### Fixed
 
