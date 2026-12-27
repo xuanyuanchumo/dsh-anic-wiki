@@ -118,7 +118,7 @@ export function useKbReader(opts: UseKbReaderOptions) {
 
   const openPage = (pageId: string): void => {
     if (pageId === selectedPageId && !pageErr) {
-      closeDoc();
+      closePage();
       return;
     }
     closeDoc();
@@ -131,7 +131,8 @@ export function useKbReader(opts: UseKbReaderOptions) {
 
   const openDocument = (docId: string): void => {
     if (docId === selectedDocId && !docErr) {
-      closePage();
+      closeDoc();
+      resetStudy();
       return;
     }
     closePage();

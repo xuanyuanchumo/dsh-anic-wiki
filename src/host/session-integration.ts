@@ -228,6 +228,16 @@ export class SessionIntegration {
         source: makeRecallSource(trace.traceId, plan.tokens.total),
         content: [{ type: "text", text: result.messageText }],
       };
+      // 仅在本次确实追加注入消息时记账；字段只含 ID/计数/枚举，绝不含注入正文。
+      this.deps.emit({
+        ts: this.deps.now().toISOString(),
+        type: "inject",
+        traceId: trace.traceId,
+        tokens: plan.tokens.total,
+        kind: plan.items.some((item) => item.plane === "evidence") ? "evidence" : "wiki",
+        ids: plan.items.map((item) => item.id),
+        truncated: plan.droppedIds.length > 0 || plan.droppedPlanes !== null,
+      });
       return { ...decision, messages: [...decision.messages, inject] };
     } catch (err) {
       this.deps.logger.warn?.(

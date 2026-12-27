@@ -1044,7 +1044,7 @@ function buildSchema() {
 		}).default({}).volatile(),
 		evidence: Schema.object({
 			maxSourceBytes: Schema.number().default(MAX_SOURCE_BYTES).volatile().description("单文档导入上限（字节）"),
-			vector: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane") }).default({})
+			vector: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane（内置本地哈希 embedding，离线无网络；mode=hybrid 亦启用）") }).default({})
 		}).default({}),
 		knowledgeBases: Schema.object({
 			defaultWrite: Schema.string().default(DEFAULT_KB_ID).description("默认写入知识库 ID（general/experience/project 或自定义）"),
@@ -2090,24 +2090,40 @@ function hasControlChars$2(text) {
 }
 /** 按 UTF-16 安全截断（不拆代理对），可选追加省略号。 */
 function truncateSafe(text, maxChars, ellipsis = "…") {
-	if (maxChars <= 0) return "";
-	if (text.length <= maxChars) return text;
-	let cut = Math.max(0, maxChars - ellipsis.length);
+	if (typeof maxChars !== "number" || Number.isNaN(maxChars) || maxChars <= 0) return "";
+	if (maxChars === Number.POSITIVE_INFINITY) return text;
+	const limit = Math.floor(maxChars);
+	if (limit <= 0) return "";
+	if (text.length <= limit) return text;
+	const mark = typeof ellipsis === "string" ? ellipsis : "";
+	if (mark.length >= limit) {
+		let out = "";
+		for (const ch of mark) {
+			if (out.length + ch.length > limit) break;
+			out += ch;
+		}
+		return out;
+	}
+	let cut = Math.max(0, limit - mark.length);
 	if (cut > 0 && cut < text.length) {
 		const prev = text.charCodeAt(cut - 1);
 		const next = text.charCodeAt(cut);
 		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) cut -= 1;
 	}
-	return text.slice(0, cut) + ellipsis;
+	return text.slice(0, cut) + mark;
 }
 /** 截断首尾各 50%（数学模型 §8.1），总长恰为 limit（含 …）。 */
 function truncateHeadTail(text, limit) {
-	if (text.length <= limit) return text;
-	if (limit <= 4) return truncateSafe(text, limit, "");
+	if (typeof limit !== "number" || Number.isNaN(limit) || limit <= 0) return "";
+	if (limit === Number.POSITIVE_INFINITY) return text;
+	const cap = Math.floor(limit);
+	if (cap <= 0) return "";
+	if (text.length <= cap) return text;
+	if (cap <= 4) return truncateSafe(text, cap, "");
 	const chars = Array.from(text);
-	if (chars.length <= limit) return text;
-	const headLen = Math.ceil((limit - 1) / 2);
-	const tailLen = Math.floor((limit - 1) / 2);
+	if (chars.length <= cap) return text;
+	const headLen = Math.ceil((cap - 1) / 2);
+	const tailLen = Math.floor((cap - 1) / 2);
 	return `${chars.slice(0, headLen).join("")}…${chars.slice(chars.length - tailLen).join("")}`;
 }
 const cache = /* @__PURE__ */ new Map();
@@ -2938,17 +2954,6 @@ var VaultFsStore = class {
 		return this.enqueue(() => this.guard.atomicWrite(path.join(this.rawDir, `${docId}.json`), `${canonicalJson(meta)}\n`));
 	}
 };
-// src/adapters/none-vector-lane.ts
-var NoneVectorLane = class {
-	reason;
-	kind = "none";
-	constructor(reason = "disabled") {
-		this.reason = reason;
-	}
-	async search(_query, _topK) {
-		return [];
-	}
-};
 // src/host/ctx-get.ts
 function getService(ctx, name) {
 	if (!ctx || typeof name !== "string") return void 0;
@@ -3383,7 +3388,7 @@ function shouldUseFts5(codePointLen) {
 */
 function temporalScore(updatedIso, nowMs, daysBack = 7) {
 	const updated = Date.parse(updatedIso);
-	if (!Number.isFinite(updated) || !Number.isFinite(nowMs) || daysBack <= 0) return 0;
+	if (!Number.isFinite(updated) || !Number.isFinite(nowMs) || !Number.isFinite(daysBack) || daysBack <= 0) return 0;
 	const delta = Math.max(0, nowMs - updated) / (daysBack * 864e5);
 	if (delta > 1) return 0;
 	return Math.round(Math.pow(2, -delta) * 1e6) / 1e6;
@@ -3459,6 +3464,9 @@ function tokenOf(c) {
 	if (typeof c.tokens === "number" && Number.isFinite(c.tokens)) return Math.max(0, Math.ceil(c.tokens));
 	return estimateTokens(c.text ?? "");
 }
+function finiteFloor(value) {
+	return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
 function sortCandidates(list) {
 	return [...list].sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
@@ -3479,17 +3487,19 @@ function arbitrateBudget(input) {
 	};
 	if (input.route === "none") return empty;
 	if (input.evidence.length === 0 && input.wiki.length === 0) return empty;
-	const hardMax = Math.max(0, Math.floor(budget.max));
+	const hardMax = finiteFloor(budget.max);
 	const effTotal = Math.floor(hardMax * .95);
-	const effEvidence = Math.floor(Math.floor(budget.evidenceMax) * .95);
-	const effWiki = Math.floor(Math.floor(budget.wikiMax) * .95);
+	const effEvidence = Math.floor(finiteFloor(budget.evidenceMax) * .95);
+	const effWiki = Math.floor(finiteFloor(budget.wikiMax) * .95);
 	const allowEvidence = input.route === "evidence" || input.route === "both";
 	const allowWiki = input.route === "wiki" || input.route === "both";
 	const evidenceSorted = allowEvidence ? sortCandidates(input.evidence) : [];
 	const wikiSorted = allowWiki ? sortCandidates(input.wiki) : [];
 	if (evidenceSorted.length === 0 && wikiSorted.length === 0) return empty;
-	const allCandidates = [...evidenceSorted.map((c) => tokenOf(c)), ...wikiSorted.map((c) => tokenOf(c))];
-	if (effTotal <= 0 || allCandidates.length > 0 && Math.min(...allCandidates) > effTotal) return {
+	let minCandidateTokens = Number.POSITIVE_INFINITY;
+	for (const c of evidenceSorted) minCandidateTokens = Math.min(minCandidateTokens, tokenOf(c));
+	for (const c of wikiSorted) minCandidateTokens = Math.min(minCandidateTokens, tokenOf(c));
+	if (effTotal <= 0 || minCandidateTokens > effTotal) return {
 		...empty,
 		droppedPlanes: "both",
 		reason: "budget:too_small"
@@ -3692,45 +3702,124 @@ var HeuristicRouter = class {
 * 质量属性：UP-01、PERF-03、SEC-03。
 */
 function safeBoundary(text, pos) {
-	if (pos > 0 && pos < text.length) {
-		const prev = text.charCodeAt(pos - 1);
-		const next = text.charCodeAt(pos);
-		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) return pos - 1;
+	const clamped = Math.max(0, Math.min(text.length, pos));
+	if (clamped > 0 && clamped < text.length) {
+		const prev = text.charCodeAt(clamped - 1);
+		const next = text.charCodeAt(clamped);
+		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) return clamped - 1;
 	}
-	return pos;
+	return clamped;
+}
+/** 向后对齐到码点边界（用于起点）：落在代理对中间时前进到下一个码元。 */
+function ceilBoundary(text, pos) {
+	const clamped = Math.max(0, Math.min(text.length, pos));
+	if (clamped > 0 && clamped < text.length) {
+		const prev = text.charCodeAt(clamped - 1);
+		const next = text.charCodeAt(clamped);
+		if (prev >= 55296 && prev <= 56319 && next >= 56320 && next <= 57343) return clamped + 1;
+	}
+	return clamped;
+}
+/**
+* 小写折叠并记录每个折叠码元对应的原始 UTF-16 起始下标。
+* 某些字符（如 U+0130 `İ`）小写后会展开为多个码元，直接对 `toLowerCase()` 结果取下标
+* 会把片段偏移错位到原文错误位置。
+*/
+function foldWithMap(text) {
+	let lower = "";
+	const origin = [];
+	for (let i = 0; i < text.length;) {
+		const width = (text.codePointAt(i) ?? 0) > 65535 ? 2 : 1;
+		const folded = text.slice(i, i + width).toLowerCase();
+		lower += folded;
+		for (let k = 0; k < folded.length; k += 1) origin.push(i);
+		i += width;
+	}
+	return {
+		lower,
+		origin
+	};
+}
+function charWidthAt(text, index) {
+	return (text.codePointAt(index) ?? 0) > 65535 ? 2 : 1;
+}
+function findEarliestHit(content, terms) {
+	if (!Array.isArray(terms) || terms.length === 0) return void 0;
+	const usable = terms.filter((t) => typeof t === "string" && t.length > 0);
+	if (usable.length === 0) return void 0;
+	const { lower, origin } = foldWithMap(content);
+	let best;
+	for (const term of usable) {
+		const needle = term.toLowerCase();
+		if (!needle) continue;
+		const idx = lower.indexOf(needle);
+		if (idx < 0) continue;
+		const start = origin[idx];
+		const last = origin[idx + needle.length - 1];
+		if (start === void 0 || last === void 0) continue;
+		const end = last + charWidthAt(content, last);
+		if (!best || start < best.start) best = {
+			start,
+			end
+		};
+	}
+	return best;
 }
 function makeSnippet(content, terms, maxChars = 400) {
-	if (content.length === 0) return {
+	const empty = {
 		text: "",
 		relStart: 0,
 		relEnd: 0
 	};
-	if (content.length <= maxChars) return {
+	if (typeof content !== "string" || content.length === 0) return empty;
+	if (typeof maxChars !== "number" || !Number.isFinite(maxChars)) return empty;
+	const limit = Math.floor(maxChars);
+	if (limit <= 0) return empty;
+	if (content.length <= limit) return {
 		text: content,
 		relStart: 0,
 		relEnd: content.length
 	};
-	const lower = content.toLowerCase();
-	let firstHit = -1;
-	for (const t of terms) {
-		if (!t) continue;
-		const idx = lower.indexOf(t);
-		if (idx !== -1 && (firstHit === -1 || idx < firstHit)) firstHit = idx;
+	if (limit < 3) return {
+		text: "…",
+		relStart: 0,
+		relEnd: 0
+	};
+	const hit = findEarliestHit(content, terms);
+	const budget = limit - 2;
+	const hitLength = hit ? hit.end - hit.start : 0;
+	let start;
+	let end;
+	if (hit && hitLength <= budget) {
+		let desired = Math.max(0, hit.start - Math.floor((budget - hitLength) / 2));
+		if (desired + budget > content.length) desired = Math.max(0, content.length - budget);
+		start = ceilBoundary(content, desired);
+		if (start > hit.start) start = hit.start;
+		end = safeBoundary(content, Math.min(content.length, start + budget));
+		if (end < hit.end) {
+			end = hit.end;
+			start = Math.max(0, Math.min(hit.start, end - budget));
+			start = ceilBoundary(content, start);
+			end = safeBoundary(content, Math.min(content.length, start + budget));
+		}
+	} else {
+		start = 0;
+		end = safeBoundary(content, Math.min(content.length, budget));
 	}
-	const center = firstHit === -1 ? 0 : firstHit;
-	const budget = maxChars - 2;
-	let start = Math.max(0, center - Math.floor(budget / 3));
-	start = safeBoundary(content, start);
 	if (start > 0 && start < content.length) {
 		const slice = content.slice(start, start + 40);
 		const sentence = /[。！？.!?\n]/.exec(slice);
-		if (sentence && sentence.index >= 0 && sentence.index < 24) start = safeBoundary(content, start + sentence.index + 1);
-	}
-	let end = Math.min(content.length, start + budget);
-	end = safeBoundary(content, end);
-	if (end <= start) {
-		start = 0;
-		end = safeBoundary(content, budget);
+		if (sentence && sentence.index >= 0 && sentence.index < 24) {
+			const next = ceilBoundary(content, start + sentence.index + 1);
+			if ((!hit || next <= hit.start) && next < end) {
+				start = next;
+				end = safeBoundary(content, Math.min(content.length, start + budget));
+				if (hit && end < hit.end) {
+					start = hit.start;
+					end = safeBoundary(content, Math.min(content.length, start + budget));
+				}
+			}
+		}
 	}
 	const prefix = start > 0 ? "…" : "";
 	const suffix = end < content.length ? "…" : "";
@@ -4704,7 +4793,7 @@ function splitDocument(source, options = {}) {
 * 质量属性：SEC-03、OBS-03、OBS-05。
 */
 const SECRET_RULES = [
-	[/\b(?:sk|pk|ghp|gho|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}\b/g, "[secret]"],
+	[/\b(?:sk|pk|ghp|gho|ghu|ghs|ghr|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}\b/g, "[secret]"],
 	[/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[secret]"],
 	[/\bAKIA[0-9A-Z]{16}\b/g, "[secret]"],
 	[/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[token]"],
@@ -7869,6 +7958,15 @@ var SessionIntegration = class {
 					text: result.messageText
 				}]
 			};
+			this.deps.emit({
+				ts: this.deps.now().toISOString(),
+				type: "inject",
+				traceId: trace.traceId,
+				tokens: plan.tokens.total,
+				kind: plan.items.some((item) => item.plane === "evidence") ? "evidence" : "wiki",
+				ids: plan.items.map((item) => item.id),
+				truncated: plan.droppedIds.length > 0 || plan.droppedPlanes !== null
+			});
 			return {
 				...decision,
 				messages: [...decision.messages, inject]
@@ -12359,7 +12457,8 @@ function createStorageTool(rt) {
 			return okEnvelope(`迁移完成：已复制并校验 ${result.verified}/${result.files} 个文件到目标知识根；旧数据根保留；请更新 storage.dataRoot（及 storage.mode）后重载插件。`, result, false);
 		}
 		const sync = await rt.storage.sync();
-		return okEnvelope(sync.status === "disabled" ? "远端同步未启用（仅本地存储）。" : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。`, sync, sync.status === "conflict" || sync.status === "degraded" || sync.status === "blocked");
+		const conflictNote = sync.conflicts && sync.conflicts.length > 0 ? ` 冲突文件 ${sync.conflicts.length} 个：${sync.conflicts.slice(0, 5).join("、")}${sync.conflicts.length > 5 ? " 等" : ""}；已中止变基、本地提交保持不变，请手动解决冲突后重试同步。` : sync.status === "conflict" ? " 已中止变基、本地提交保持不变，请手动解决冲突后重试同步。" : "";
+		return okEnvelope(sync.status === "disabled" ? "远端同步未启用（仅本地存储）。" : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。${conflictNote}`, sync, sync.status === "conflict" || sync.status === "degraded" || sync.status === "blocked");
 	}));
 }
 // src/shared/proposal-record.ts
@@ -13448,6 +13547,11 @@ function createWebFetcher(ctx, logger) {
 * 失败模式：IO 失败静默降级（calls swallowed），flush 可等待队列。
 * 质量属性：OBS-01/02/03/04/05/06、SEC-03。
 */
+/** 事件所属本地日期桶：非法 ts 回退当前本地日期，绝不让任意文本进入文件名。 */
+function eventLocalDay(ts) {
+	const date = typeof ts === "string" ? new Date(ts) : /* @__PURE__ */ new Date(NaN);
+	return localDateKey(Number.isFinite(date.getTime()) ? date : /* @__PURE__ */ new Date());
+}
 var LocalJsonlSink = class {
 	dir;
 	guard;
@@ -13468,7 +13572,7 @@ var LocalJsonlSink = class {
 			});
 			if (Buffer.byteLength(line, "utf8") > 1024) line = truncateSafe(line, OBS_EVENT_MAX_BYTES, "");
 		}
-		const day = String(event.ts).slice(0, 10);
+		const day = eventLocalDay(event.ts);
 		const file = path.join(this.dir, `events-${day}.jsonl`);
 		this.chain = this.chain.then(() => this.appendWithCap(file, line)).catch(() => void 0);
 	}
@@ -13608,9 +13712,9 @@ var StatsStore = class {
 			bucket.counts[type] = (bucket.counts[type] ?? 0) + 1;
 			if (type === "recall") {
 				bucket.recallCount += 1;
-				if (typeof event.tokens === "number") bucket.tokensTotal += event.tokens;
-				if (typeof event.latencyMs === "number") bucket.latencyMsTotal += event.latencyMs;
-				if (typeof event.dropped === "number") bucket.droppedTotal += event.dropped;
+				bucket.tokensTotal += finiteNonNeg(event.tokens);
+				bucket.latencyMsTotal += finiteNonNeg(event.latencyMs);
+				bucket.droppedTotal += finiteNonNeg(event.dropped);
 			}
 			if (type === "inject") bucket.injectCount += 1;
 			if (type === "error") bucket.errorCount += 1;
@@ -14161,7 +14265,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.11.0";
+const PLUGIN_VERSION = "0.12.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -14265,12 +14369,14 @@ const MAX_NAME_CHARS = 200;
 function field(value, max = MAX_NAME_CHARS) {
 	if (typeof value !== "string") return void 0;
 	let out = "";
+	let count = 0;
 	for (const ch of value) {
 		const code = ch.codePointAt(0) ?? 0;
 		out += code < 32 && code !== 9 && code !== 10 && code !== 13 || code === 127 ? " " : ch;
-		if (out.length >= max * 2) break;
+		count += 1;
+		if (count >= max * 2) break;
 	}
-	const text = out.trim().slice(0, max);
+	const text = Array.from(out.trim()).slice(0, max).join("");
 	return text ? text : void 0;
 }
 function sameSelection(a, b) {
@@ -14358,7 +14464,13 @@ function parseCatalog(rawCatalog) {
 /** 读取宿主默认模型与可用模型目录；能力缺失/目录为空时诚实降级。 */
 async function readModelSettings(ctx) {
 	const defaultModel = getService(ctx, "agentDefaultModel");
-	const current = sanitizeSelection(defaultModel?.currentSelection?.());
+	let rawCurrent;
+	try {
+		rawCurrent = defaultModel?.currentSelection?.();
+	} catch {
+		rawCurrent = void 0;
+	}
+	const current = sanitizeSelection(rawCurrent);
 	const canSwitch = Boolean(defaultModel && typeof defaultModel.saveSelection === "function");
 	const controller = getService(ctx, "modelController");
 	let rawCatalog;
@@ -15188,6 +15300,13 @@ function createOpsServices(deps) {
 		if (!normalized || !knownKb().includes(normalized)) throw new UiOpError("unknown_kb", "知识库不存在", "从知识库列表选择有效知识库", 400);
 		return normalized;
 	};
+	/**
+	* 提案归属知识库：与审批重放/工具列表共用 proposalKbId（patch.kbId 优先）口径；
+	* 磁盘损坏记录可能缺 patch，此时退回记录级 kbId，不因读取概览抛异常。
+	*/
+	const kbOfProposal = (p) => {
+		return p.patch ? proposalKbId(p) : p.kbId ?? "general";
+	};
 	const projectProposal = async (rec) => {
 		const nowMs = deps.now().getTime();
 		const expiresMs = Date.parse(rec.expiresAt);
@@ -15241,7 +15360,7 @@ function createOpsServices(deps) {
 		let result;
 		if (input.docId) {
 			const doc = await deps.index.getDocument(input.docId);
-			if (!doc || (doc.kbId ?? "general") !== kbId) throw new UiOpError("document_not_found", "证据文档不存在或不属于目标知识库", "刷新文档列表后重试", 404);
+			if (!doc || documentKnowledgeBaseId(doc) !== kbId) throw new UiOpError("document_not_found", "证据文档不存在或不属于目标知识库", "刷新文档列表后重试", 404);
 			let chunkIds = input.chunkIds;
 			if (!chunkIds || chunkIds.length === 0) {
 				chunkIds = (await deps.index.listChunks(input.docId)).slice(0, 12).map((chunk) => chunk.chunkId);
@@ -15316,14 +15435,14 @@ function createOpsServices(deps) {
 		},
 		async compileOverview(kbRaw) {
 			const kbId = resolveKb(kbRaw);
-			const docs = (await deps.index.listDocuments()).filter((doc) => (doc.kbId ?? "general") === kbId).map((doc) => ({
+			const docs = (await deps.index.listDocuments()).filter((doc) => documentKnowledgeBaseId(doc) === kbId).map((doc) => ({
 				docId: doc.docId,
 				title: safeLabel(doc.sourceMeta?.pageTitle, 120) || safeLabel(doc.sourceName, 120) || doc.docId,
 				kbId,
-				sourceType: doc.sourceType ?? "file",
+				sourceType: normalizeDocumentSourceType(doc.sourceType),
 				chunkCount: doc.chunkCount
 			})).sort((a, b) => a.title < b.title ? -1 : a.title > b.title ? 1 : a.docId < b.docId ? -1 : 1);
-			const recentProposals = (await deps.proposals.listAll()).filter((p) => p.origin === "compile" && (p.kbId ?? p.patch.kbId ?? "general") === kbId).sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0).slice(0, COMPILE_RECENT_MAX).map((p) => ({
+			const recentProposals = (await deps.proposals.listAll()).filter((p) => p.origin === "compile" && kbOfProposal(p) === kbId).sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0).slice(0, COMPILE_RECENT_MAX).map((p) => ({
 				proposalId: p.proposalId,
 				targetPageId: p.targetPageId,
 				status: p.status,
@@ -17353,14 +17472,46 @@ async function probeGitHubVisibility(remoteUrl, git) {
 	if (NETWORK_RE.test(text) && !AUTH_RE.test(text)) return "unknown";
 	return "non_public";
 }
-// src/adapters/git-sync.ts
+function hasControlChar(line) {
+	for (let i = 0; i < line.length; i += 1) {
+		const code = line.charCodeAt(i);
+		if (code < 32 || code === 127) return true;
+	}
+	return false;
+}
 /**
-* git 远端同步状态机：仅快进/有限变基，冲突立即中止，绝不 force push。
-* 职责：探测远端、比较 origin、计算 ahead/behind 并返回结构化同步结果。
-* 边界：不写凭据、不自动解决冲突、不修改远端 URL 以外的配置。
-* 失败模式：网络/认证/冲突/脏工作区分类型返回 degraded/conflict/blocked，不抛出覆盖本地提交。
-* 质量属性：FR-45、REL-05、SEC-02、COMPAT-02。
+* 净化 `git diff --name-only --diff-filter=U` 输出：仅保留仓库相对路径（无绝对路径/盘符/`..`/控制字符），
+* 去重保序并截断到上限。纯函数，供单测直接调用。
 */
+function sanitizeConflictPaths(stdout, limit = 10) {
+	const out = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const rawLine of stdout.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line || line.length > 240) continue;
+		if (hasControlChar(line)) continue;
+		if (line.startsWith("/") || line.startsWith("\\") || /^[a-zA-Z]:/.test(line)) continue;
+		if (line.split(/[\\/]/).some((p) => p === "" || p === "." || p === "..")) continue;
+		if (seen.has(line)) continue;
+		seen.add(line);
+		out.push(line);
+		if (out.length >= limit) break;
+	}
+	return out;
+}
+async function conflictPaths(git) {
+	const res = await git([
+		"diff",
+		"--name-only",
+		"--diff-filter=U"
+	], 1e4);
+	if (!res.ok) return {};
+	const conflicts = sanitizeConflictPaths(res.stdout);
+	return conflicts.length > 0 ? {
+		conflicts,
+		conflictCount: conflicts.length
+	} : {};
+}
 function classifyAuth(text) {
 	return /authentication failed|could not read username|permission denied|access denied|repository not found|401|403|host key verification failed/i.test(text);
 }
@@ -17539,7 +17690,8 @@ async function runGitSyncOnce(ctx) {
 			reason: "sync_conflict",
 			code: "AW_STORAGE_SYNC_CONFLICT",
 			ahead,
-			behind
+			behind,
+			...await conflictPaths(git)
 		};
 		return {
 			status: "pulled",
@@ -17568,13 +17720,14 @@ async function runGitSyncOnce(ctx) {
 		"rebase",
 		`origin/${branch}`
 	], 6e4)).ok) {
-		await git(["rebase", "--abort"], 1e4);
+		const detail = await conflictPaths(git);
 		return {
 			status: "conflict",
-			reason: "sync_conflict",
+			reason: (await git(["rebase", "--abort"], 1e4)).ok ? "sync_conflict" : "sync_conflict_recovery_required",
 			code: "AW_STORAGE_SYNC_CONFLICT",
 			ahead,
-			behind
+			behind,
+			...detail
 		};
 	}
 	const push = await git([
@@ -17603,6 +17756,7 @@ var GitRepository = class {
 	readOnly = false;
 	initialized = false;
 	lastSync = null;
+	syncInFlight = null;
 	disposed = false;
 	remoteConfig;
 	constructor(options) {
@@ -17729,8 +17883,19 @@ var GitRepository = class {
 			exists: (rel) => repoPathExists(path.join(this.root, rel))
 		});
 	}
-	/** 手动/启动/提交后同步：网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。 */
-	async sync() {
+	/**
+	* 手动/启动/提交后同步：并发调用合并为同一次在途执行（启动同步与手动同步/维护同步不交错），
+	* 网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。
+	*/
+	sync() {
+		if (this.syncInFlight) return this.syncInFlight;
+		const run = this.runSyncWithRetry().finally(() => {
+			if (this.syncInFlight === run) this.syncInFlight = null;
+		});
+		this.syncInFlight = run;
+		return run;
+	}
+	async runSyncWithRetry() {
 		if (!this.remoteConfig.enabled) return { status: "disabled" };
 		const retry = this.remoteConfig.retry;
 		const maxAttempts = Math.max(1, retry.max + 1);
@@ -18836,7 +19001,7 @@ function createStoragePackManager(deps) {
 		overridesLoaded = true;
 	};
 	const isEnabled = (pack) => packOverrides.get(pack.id) ?? pack.enabled;
-	const importPacks = async () => {
+	const importPacksNow = async () => {
 		const importer = deps.getImporter();
 		if (!importer) throw new DomainError("AW_DEGRADED", "导入服务尚未初始化", "稍后重试");
 		await ensureOverrides();
@@ -18869,6 +19034,16 @@ function createStoragePackManager(deps) {
 		setDynamic("knowledge_pack", summary.failed > 0);
 		return summary;
 	};
+	/**
+	* 受控写统一串行队列：独立 import-packs（工具/启动路径）与 enable/disable/reimport
+	* 共用同一把锁，避免并发导入与启停交错导致索引撤销/重建互相踩踏。
+	*/
+	const enqueue = (run) => {
+		const next = chain.then(run, run);
+		chain = next.catch(() => void 0);
+		return next;
+	};
+	const importPacks = () => enqueue(importPacksNow);
 	const snapshot = async () => {
 		await ensureOverrides();
 		const lockVersions = await readPackLockVersions(guard, packsLockFile);
@@ -18907,7 +19082,7 @@ function createStoragePackManager(deps) {
 			} else {
 				if (action === "reimport" && !isEnabled(cfg)) throw new UiOpError("pack_disabled", "知识包已停用，无法重新导入", "先启用该知识包", 400);
 				if (action === "enable") packOverrides = await savePackOverride(guard, packsLockFile, deps.getPacks(), packId, true, ts);
-				await importPacks();
+				await importPacksNow();
 				const st = lastPacks.find((pack) => pack.id === packId);
 				detail = `导入 ${st?.imported ?? 0}，替换 ${st?.replaced ?? 0}，未变 ${st?.unchanged ?? 0}，失败 ${st?.failed ?? 0}`;
 			}
@@ -18933,9 +19108,7 @@ function createStoragePackManager(deps) {
 	};
 	const manage = (action, packId) => {
 		const run = () => manageNow(action, packId);
-		const next = chain.then(run, run);
-		chain = next.catch(() => void 0);
-		return next;
+		return enqueue(run);
 	};
 	return {
 		importPacks,
@@ -19184,6 +19357,140 @@ async function createStorageRuntime(options) {
 		}
 	};
 }
+const LOCAL_HASH_EMBED_MODEL = "local-hash-v1-256";
+const FNV_OFFSET = 0x811c9dc5;
+const FNV_PRIME = 16777619;
+const WORD_RE = /[a-z0-9_]{2,}/g;
+const WIDE_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const MIN_DIMS = 8;
+const MAX_DIMS = 4096;
+/** FNV-1a 32 位散列（无符号）。 */
+function fnv1a32(text) {
+	let hash = FNV_OFFSET;
+	for (let i = 0; i < text.length; i += 1) {
+		hash ^= text.charCodeAt(i);
+		hash = Math.imul(hash, FNV_PRIME) >>> 0;
+	}
+	return hash >>> 0;
+}
+/** 文本归一化（仅用于特征抽取，不落盘）。 */
+function normalizeEmbedText(text) {
+	return text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+/** 归一化文本 → 特征加权计数；导出供单测与规格核对。 */
+function extractEmbedFeatures(text) {
+	const counts = /* @__PURE__ */ new Map();
+	const add = (feature, weight) => {
+		counts.set(feature, (counts.get(feature) ?? 0) + weight);
+	};
+	const normalized = normalizeEmbedText(text);
+	for (const match of normalized.matchAll(WORD_RE)) add(`w:${match[0]}`, 1);
+	let run = [];
+	const flushRun = () => {
+		for (let i = 0; i < run.length; i += 1) {
+			add(`u:${run[i]}`, .5);
+			if (i > 0) add(`b:${run[i - 1]}${run[i]}`, 1);
+		}
+		run = [];
+	};
+	for (const ch of normalized) if (WIDE_RE.test(ch)) run.push(ch);
+	else flushRun();
+	flushRun();
+	return counts;
+}
+function normalizeDims(dims) {
+	if (!Number.isFinite(dims)) return null;
+	const n = Math.floor(dims);
+	if (n < MIN_DIMS || n > MAX_DIMS) return null;
+	return n;
+}
+/**
+* 本地哈希嵌入：返回 L2 归一化的 `dims` 维向量；无可用特征或非法输入返回 null。
+*/
+function localHashEmbed(text, dims = 256) {
+	if (typeof text !== "string") return null;
+	const size = normalizeDims(dims);
+	if (size === null) return null;
+	const features = extractEmbedFeatures(text);
+	if (features.size === 0) return null;
+	const vector = Array.from({ length: size }, () => 0);
+	for (const [feature, tf] of features) {
+		const hash = fnv1a32(feature);
+		const bucket = hash % size;
+		const sign = (hash >>> 31 & 1) === 0 ? 1 : -1;
+		vector[bucket] = (vector[bucket] ?? 0) + sign * (1 + Math.log(tf));
+	}
+	let norm = 0;
+	for (const v of vector) norm += v * v;
+	if (!(norm > 0) || !Number.isFinite(norm)) return null;
+	const inv = 1 / Math.sqrt(norm);
+	return vector.map((v) => v * inv);
+}
+/** 构造可注入 `EmbeddingVectorLane` 的异步嵌入函数。 */
+function createLocalHashEmbedder(dims = 256) {
+	const size = normalizeDims(dims) ?? 256;
+	return async (text) => localHashEmbed(text, size);
+}
+/** 证据索引 → 向量 lane 分块源：按文档枚举片段，按出现顺序截断到上限。 */
+function createIndexChunkSource(options) {
+	const maxChunks = Math.max(0, Math.floor(options.maxChunks ?? 5e3));
+	return { async listChunks() {
+		const index = options.getIndex();
+		if (!index || maxChunks === 0) return [];
+		const out = [];
+		try {
+			const docs = await index.listDocuments();
+			for (const doc of docs) {
+				if (out.length >= maxChunks) break;
+				const chunks = await index.listChunks(doc.docId);
+				for (const chunk of chunks) {
+					if (out.length >= maxChunks) break;
+					out.push({
+						docId: doc.docId,
+						chunkId: chunk.chunkId,
+						content: chunk.content
+					});
+				}
+			}
+		} catch {
+			return out;
+		}
+		return out;
+	} };
+}
+/** 构造内置本地哈希向量 lane（modelKey 固定，切换模型/维度时旧缓存自然失效；默认带噪声门限）。 */
+function createLocalHashVectorLane(options) {
+	const maxChunks = Math.max(0, Math.floor(options.maxChunks ?? 5e3));
+	return new EmbeddingVectorLane({
+		embed: createLocalHashEmbedder(),
+		source: createIndexChunkSource({
+			getIndex: options.getIndex,
+			...options.maxChunks !== void 0 ? { maxChunks } : {}
+		}),
+		modelKey: LOCAL_HASH_EMBED_MODEL,
+		maxChunks,
+		...options.maxCacheEntries !== void 0 ? { maxCacheEntries: options.maxCacheEntries } : {},
+		minScore: options.minScore ?? .05,
+		...options.now ? { now: options.now } : {}
+	});
+}
+/** 选择向量 lane：调用方注入优先（宿主 embedding 端口/测试），否则用内置本地哈希 embedding lane。 */
+function createVectorLaneSlot(injected, now) {
+	if (injected) return {
+		lane: injected,
+		bind: () => void 0
+	};
+	let indexRef;
+	return {
+		lane: createLocalHashVectorLane({
+			getIndex: () => indexRef,
+			now
+		}),
+		bind: (index) => {
+			indexRef = index;
+		}
+	};
+}
 // src/host/import-hook.ts
 function createSnapshotImportHook(deps) {
 	const { guard, paths, wiki, degraded, logger, now } = deps;
@@ -19377,12 +19684,14 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		const degraded = [];
 		if (schemaState().degraded) degraded.push("schema");
 		let emit = () => void 0;
+		const vectorSlot = createVectorLaneSlot(options.vectorLane, now);
+		const vectorLane = vectorSlot.lane;
 		const storage = await createStorageRuntime({
 			env,
 			cwd,
 			storage: cfg.storage,
 			getLiveStorage: () => cfg.storage,
-			vectorLane: options.vectorLane,
+			vectorLane,
 			degraded,
 			logger,
 			now,
@@ -19392,7 +19701,6 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		cleanupParts.storage = storage;
 		const paths = storage.paths;
 		const guard = storage.guard;
-		const vectorLane = options.vectorLane ?? new NoneVectorLane();
 		const degradedNow = () => {
 			const list = [
 				...live.degraded(),
@@ -19404,6 +19712,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		};
 		const workspaceResolver = createWorkspaceResolver(guard, cwd);
 		const index = await openEvidenceIndex(paths.evidenceDb, degraded, logger);
+		vectorSlot.bind(index);
 		cleanupParts.index = index;
 		const wiki = new VaultFsStore(paths.vaultDir, guard, { rawDir: paths.rawDir });
 		const queueStore = new QueueStore(paths.queueFile, guard);

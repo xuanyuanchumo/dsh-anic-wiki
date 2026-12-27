@@ -24,7 +24,7 @@ async function copyStarter() {
   return packDir;
 }
 
-const NOW = new Date("2026-12-22T00:00:00Z");
+const NOW = new Date("2026-12-27T00:00:00Z");
 
 describe("checkStarterDrift", () => {
   it("accepts the repository starter pack with sources manifest", () => {

@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
+## [0.12.0] - 2026-12-27
+
+### Added
+
+- 2026-12-27 第十一轮发布前残余风险收口（FR-73..FR-76，分支 `feature/ANIC-70-round8-audit`）：
+  - **内置本地哈希向量 lane（FR-74）**：新增 `src/adapters/local-hash-embedding.ts`（NFKC+小写+空白折叠；ASCII 词元 + CJK 宽字符单字 0.5/二元组 1.0 特征；sublinear tf → FNV-1a 32 位 signed hashing 到 256 桶 → L2 归一化；空文本/非法维度返回 `null`；`local-hash-v1-256`）与 `src/host/vector-lane-runtime.ts`（分块源按文档枚举、上限 5000、枚举异常返回已收集部分；`createLocalHashVectorLane` 默认噪声门限 0.05；`createVectorLaneSlot` 注入优先否则内置并支持 `bind(index)`）。`host/runtime.ts` 装配后 `evidence.vector.enabled=true` 时 `auto`/`hybrid` 均走 RRF 融合且不再空转标 `degraded:vector`，存储层自动挂载 `SqliteVectorCache`（local 模式 `<dataRoot>/vectors.sqlite`，git 模式 `<derivedDir>/vectors.sqlite`）；注入 `NoneVectorLane` 仍显式降级；不新增权限、网络、工具或配置键。语义边界：本地哈希仅捕获字面/词形相似，非神经网络模型；宿主 embedding 端口/外部模型仍经 `RuntimeOptions.vectorLane` 注入。同步 `src/config.ts` 描述与 DTO 注释。
+  - **多设备远端写冲突治理（FR-75）**：`src/adapters/git-sync.ts` 新增 `sanitizeConflictPaths`（仅仓库相对路径、≤240 字符、拒绝绝对路径/盘符/`..`/空段/控制字符、去重保序、最多 10 条）与 `conflictPaths`（`git diff --name-only --diff-filter=U`）；变基失败先采集冲突路径再 `rebase --abort`，成功返回 `status="conflict", reason="sync_conflict"` + `conflicts/conflictCount`，中止失败标 `sync_conflict_recovery_required`，ff-only 合并失败同样附带路径；`GitRepository.sync()` 以 `syncInFlight` 单飞合并并发调用（重试循环移入 `runSyncWithRetry`）；`StorageStatusDto.git.lastSync` 透传可选字段，状态页摘要追加「冲突文件 N 个」，`awiki_storage` 同步文本列出 ≤5 个冲突文件并提示人工解决；绝不 force push、不覆盖本地提交。
+  - **starter 联网版本比对（FR-76）**：新增 `scripts/lib/starter-online-probe.mjs`（仅 https 公网 URL、拒 IP 字面量/localhost/.local/凭据、`safeUrlLabel` 剥离 query/hash、`resolveCanonicalTarget` 解析 canonical/meta refresh/location.replace、`validateOnlineProbe` 字段白名单与边界、`fetchBounded` 手工逐跳 ≤3 次重定向 + 10 s 超时 + 1 MiB 响应上限）与 `scripts/check-starter-online.mjs`（状态优先级 `invalid_probe/unreachable/stale/moved/version_advanced/current`，`unreachable`/`version_advanced` 为 `review`，默认无 `fail` 即通过、`--strict` 收紧；CLI 支持 `--dir/--source/--json/--strict/--timeout-ms/--max-bytes`）；`packs/starter/sources.json` 8 条来源补 `onlineProbe` 并回填 dev.java 三条 canonical 地址到 `sources.json`/`pack.json`；`package.json` 新增 `check:starter-online`；2026-12-27 实跑 7/8 `current` + `docs/java-platform.md` `version_advanced`（Java SE 27 > 基线 21）。
+  - **客户端预算重校准与同源（FR-73）**：归因确认 91 模块/80+ 文件无单点可裁剪热点（最大未压缩 ≤17 KiB，Vite 8 默认压缩充分），`src/contracts/constants.ts` 将 client 预算由 256 KiB/64 KiB 校准为 **320 KiB（327,680 B）/ 80 KiB（81,920 B）** 并写明调整纪律（使用率 ≤85%、留 ≥15% 余量并同步文档）；`tests/unit/client-bundle.test.ts` 改为引用常量消除测试侧硬编码；本轮产物 257,717 B / gzip 65,208 B（使用率 78.6% / 79.6%）。
+  - **回归测试**：新增 `tests/unit/local-hash-embedding.test.ts`（3 项）、`tests/unit/vector-lane-runtime.test.ts`（2 项）、`tests/integration/vector-lane-flow.test.ts`（2 项）、`tests/unit/starter-online.test.ts`（6 项）；`tests/unit/git-repo.test.ts` 新增「governs multi-device conflicts」用例（文件 6 项）；`tests/unit/starter-drift.test.ts` `NOW` 对齐 `2026-12-27`；`tests/scripts.d.ts` 声明联网脚本类型。
+  - **工具链与文档集**：`check-starter-online` 不纳入 `verify`/CI 门禁；文档同步 SRS FR-73..FR-76/性能预算/变更记录、验收 UC-26/UC-35/UC-36、追溯矩阵 PERF-05 与 §14、总体架构 §17、数据与存储设计 §17.4/§23、宿主契约 §27、核心算法 §10.19、数学模型 §18、开发指南 §23、测试计划 §21.10、宿主冒烟记录 §2.44、多知识库分型研究风险表、研究卷 08 §18、发布清单 §17、README 与文档中心；版本统一升级为 0.12.0。
+  - **验证基线**：`pnpm exec vp check` 473 文件格式化通过、448 文件 0 告警/0 类型错误；`pnpm run verify` **18/18 全绿**；测试 **137 文件 652 项通过 + 2 跳过（654 项）**；覆盖率 Stmts 93.52% / Branch 83.68% / Funcs 97.54% / Lines 96.14%；构建产物沙箱探针 **62/62**、隔离真实 DSH `0.3.0-rc.5` 探针 **25/25**、无头 Chrome 真机工作台探针 **28/28**；`check:starter-online` 实跑 7/8 `current` + 1 `review`（Java SE 27 > 基线 21）。
+
+### Fixed
+
+- 2026-12-27 第十一轮 Linux CI 跨平台测试修复（仅测试，`tests/unit/git-repo.test.ts`）：多设备冲突恢复用例在人工合并冲突阶段直接 `git merge origin/main`、依赖开发机全局 git 身份；无全局身份的 Linux runner 上 `merge` 在产生冲突前即以 `Committer identity unknown` 中止，后续 `git commit` 成为普通提交，再次 `sync()` 返回 `conflict`。现为 `merge` 显式传入 `-c user.name=local -c user.email=local@localhost`，并断言 `.git/MERGE_HEAD` 存在以确认进入冲突态；生产代码不变，Linux VM 复现后 6/6 通过。
+
+- 2026-12-27 第十轮前后端业务与界面导航复查（FR-72，分支 `feature/ANIC-70-round8-audit`）：
+  - **程序化页签焦点闭环**：面板内直达动作（状态页「在…中检索/查看…知识库详情」、健康页「查看页面/查看项目知识库」、检索「定位原文」、知识库「在…中检索」等）经领域 Hook 调裸 `setState` 切页签，不走程序化焦点路径，动作按钮卸载后焦点悬空 `document.body`；`use-workbench` 现将 `setTab` 包装为「仅页签变化时登记 `programmaticTabRef`」并暴露 `consumeProgrammaticTab()`，`Workbench` 的页签变化 effect 与 `pendingFocusRef` 合流后把焦点移入当前 `tabpanel`（同一事件至多聚焦一次）。
+  - **下线知识库选择回退**：自定义知识库被移除后仅 `kbFilter` 有回退，召回筛选、提案筛选停在已不存在的选项、编译页知识库选择继续触发 `unknown_kb`；`use-query-ops` 同步回退 `recallKbFilter`/`proposalKbFilter` 到 `"all"`，`use-ops` 把 `status.knowledgeBases` 派生的 `kbIds` 传入 `use-compile-ops`，后者在 `compileKb` 下线时 `changeCompileKb("")`（取消在途预览、清空预览/错误、重载默认库概览）。
+  - **知识包动作写后刷新**：`use-ops.managePack` 成功后调用 `onStorageChanged?.()` 静默刷新状态快照（与维护操作一致），知识库计数/降级/待重载不再陈旧。
+  - **阅读器重入收起**：`use-kb-reader` 的 `openPage`/`openDocument` 再次点击当前「正在查看」时早退分支互调对侧关闭函数（no-op）；现分别 `closePage()` 与 `closeDoc()+resetStudy()`。
+  - **Host 知识库归属口径统一**：`src/host/ops-service.ts` 的 `compileOverview`/`compilePreview` 文档归属改用 `documentKnowledgeBaseId`、`sourceType` 经 `normalizeDocumentSourceType`，最近编译提案改用 `proposalKbId`（缺 `patch` 的损坏记录退回记录级 `kbId` 不抛异常），与浏览/检索/学习/审批重放同口径。
+  - **回归测试**：新增 `tests/client/workbench-nav-r10.test.tsx`（4 项）、`tests/unit/ops-service-kb-scope-r10.test.ts`（3 项）。
+  - **文档集同步**：SRS FR-72、验收 UC-35、总体架构 §16、宿主契约 §26、核心算法 §10.18、数学模型 §17、开发指南 §22、测试计划 §21.9、追溯矩阵 §13、宿主冒烟记录 §2.43、多知识库分型研究风险表、文档中心与 CHANGELOG。
+  - **验证基线**：`pnpm exec vp check` **465 文件格式化通过、440 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **133 文件 637 项通过 + 2 跳过（639 项）**；覆盖率 All files Stmts **93.52%** / Branch **83.72%** / Funcs **97.54%** / Lines **96.14%**；`check-trace` FR-01..FR-72；`check-size` **448 文件**；`dist/host.js` **740,244 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **257,634 B**（gzip **65,181 B**，raw 98.3% / gzip 99.5%，余量预警不失败）；构建产物沙箱探针 **56/56**、隔离真实 DSH **0.3.0-rc.5** 探针 **23/23**，详见宿主冒烟记录 §2.43 与测试计划 §21.9。
+
+- 2026-12-27 第九轮前后端业务与界面导航复查（FR-71，分支 `feature/ANIC-70-round8-audit`）：
+  - **知识包受控写串行化**：`src/host/storage-pack-manager.ts` 此前仅 `manage(enable/disable/reimport)` 经 `chain` 串行，独立 `importPacks()`（工具 `awiki_storage import-packs` 与启动导入路径）直接执行，可与 `disable` 的索引撤销交错，把已停用包的文档重新写回索引；现抽出统一 `enqueue(run)`，所有知识包写事务共用同一把进程内链式锁，`manage` 内部导入复用队列节点（`importPacksNow`）避免自锁。
+  - **陈旧提案详情清理**：工作台提案列表刷新后，若已打开的详情提案因审批/过期清理而不再出现在（未截断的）结果中，详情面板仍继续展示其正文与状态；`src/client/use-workbench.ts` 现按「列表未截断且选中提案不在结果中」关闭详情面板，列表截断时保持不误关。
+  - **回归测试**：新增 `tests/unit/pack-serialization-r9.test.ts`（2 项，知识包写事务互斥）、`tests/client/proposal-detail-stale-r9.test.tsx`（1 项，陈旧提案详情清理）。
+  - **文档集漂移清理**（本轮研究附带）：入口能力矩阵「六页签」→八页签并补健康/编译页能力、`EVIDENCE_SCHEMA_VERSION`/`user_version` 2→3（补 `source_type`/`source_meta`）、质量属性研究「工具总数 ≤10」→≤12、核心算法与开发指南的页签口径、宿主契约新增 §25、数据与存储设计新增 §18.5.1、数学模型新增 §16、追溯矩阵新增 §12、验收新增 UC-34。
+  - **验证基线**：`pnpm exec vp check` **463 文件格式化通过、438 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **131 文件 630 项通过 + 2 跳过（632 项）**；覆盖率 All files Stmts **93.52%** / Branch **83.72%** / Funcs **97.54%** / Lines **96.14%**；`check-trace` FR-01..FR-71；`check-size` **446 文件**；`dist/host.js` **739,929 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **257,117 B**（gzip **65,003 B**，raw 98.1% / gzip 99.2%，余量预警不失败）；构建产物沙箱探针 **56/56**、隔离真实 DSH **0.3.0-rc.5** 探针 **23/23**，详见宿主冒烟记录 §2.42 与测试计划 §21.8。
+
+### Added
+
+- 2026-12-26 第八轮全方面审计与闭环迭代（FR-68..FR-70，分支 `feature/ANIC-70-round8-audit`）：
+  - **inject 遥测闭环（FR-68）**：`src/host/session-integration.ts#runPreStep` 仅在本次实际追加召回注入消息时发出一次 `inject` 事件（`ts/type/traceId/tokens/kind/ids/truncated`，无正文/路径/凭据）；未命中、空消息、已有注入消息、同 turn 去重、超时、卸载与观测关闭均不发。
+  - **需求与文档同步**：SRS 新增 FR-68..FR-70 并修正 §3.5 工具面总表为实际 12 个工具；新增验收 UC-33，同步核心算法 §10.16、数学模型 §15、宿主契约 §24、数据与存储设计 §22、质量属性研究 §4.3、开发指南 §20、测试计划 §21.7、宿主冒烟记录 §2.41、追溯矩阵 §11 与文档中心说明；保持已发布 0.11.0 与未发布 0.12.0 迭代区分，不触碰版本号与发布资产。
+
+### Security
+
+- 2026-12-26 第八轮观测存储与凭据脱敏加固（FR-68/FR-69）：`StatsStore.record` 仅累计有限非负 `tokens/latencyMs/dropped`，避免 `NaN`/`Infinity`/负数污染持久化日桶；`LocalJsonlSink` 按事件 `ts` 的本地日期键分桶、非法 `ts` 回退当前本地日期，与 `stats.json` 同口径且不让任意文本进入文件名；`core/redact.ts#redactSecrets` 补齐 `ghu_/ghs_/ghr_` 与 `git-cli` 口径一致；`console-model.field` 按码点截断并防御宿主 `currentSelection` 抛错。
+
+### Fixed
+
+- 2026-12-26 第八轮核心纯函数边界与客户端竞态修复（FR-69/FR-70）：
+  - **片段窗口 Unicode 与预算不变量**：`core/snippet.ts#makeSnippet` 以码点折叠映射反解原文 UTF-16 命中区间（修复 `İ` 展开导致偏移错位），句界推进不得越过命中词，`ceilBoundary`/`safeBoundary` 不拆代理对，非有限/非正 `maxChars` 返回空且输出恒 ≤预算。
+  - **非法入参 fail-closed**：`core/temporal.ts#temporalScore` 拒绝非有限/非正 `daysBack`；`core/budget.ts#arbitrateBudget` 归一非有限预算并改为线性扫描最小候选 token（15 万候选不再栈溢出）；`core/sanitize.ts#truncateSafe`/`truncateHeadTail` 归一 `NaN`/`Infinity`/小数且超预算省略标记按码点裁剪。
+  - **客户端写后读竞态**：`use-console-settings.ts` 以代际计数作废旧读并取消在途 GET（保存配置/切换模型/提交反馈不被旧快照覆盖）；`use-compile-ops.ts#runCompilePreview` 新请求清空旧预览、失败无残留，显式 `input.kb` 优先于 Hook 选择。
+  - **回归测试**：新增 `tests/integration/session-inject-telemetry.test.ts`（6 项）、`tests/unit/observability-r8.test.ts`（3 项）、`tests/unit/core-boundary-r8.test.ts`（9 项）、`tests/unit/console-model-r8.test.ts`（2 项）、`tests/client/console-settings-hook-r8.test.tsx`（3 项）、`tests/client/ops-hooks-r8.test.tsx`（2 项）。
+- **验证基线（最终重跑）**：`pnpm exec vp check` **461 文件格式化通过、436 文件 0 告警/0 lint/0 类型错误**；`node scripts/verify.mjs` **18/18 全绿**；测试 **129 文件 627 项通过 + 2 跳过（629 项）**；覆盖率 All files Stmts **93.52%** / Branch **83.72%** / Funcs **97.54%** / Lines **96.14%**；`check-size` **444 文件**；`check-trace` FR-01..FR-70；`dist/host.js` **739,604 B**、`dist/host.d.ts` **848 B**、`dist/client.js` **256,919 B**（gzip **64,942 B**，raw 98.0% / gzip 99.1%，余量预警不失败）；构建产物沙箱探针 **56/56**、隔离真实 DSH **0.3.0-rc.5** 探针 **23/23**，详见宿主冒烟记录 §2.41 与测试计划 §21.7。
+
 ### Added
 
 - 2026-12-26 第七轮全方面审计与契约对齐（分支 `feature/ANIC-69-contract-single-source`）：

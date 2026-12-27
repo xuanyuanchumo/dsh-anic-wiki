@@ -5,6 +5,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
+import {
+  CLIENT_BUNDLE_MAX_BYTES,
+  CLIENT_BUNDLE_MAX_GZIP_BYTES,
+} from "../../src/contracts/constants";
 
 const bundlePath = path.resolve(process.cwd(), "dist/client.js");
 
@@ -31,7 +35,10 @@ describe("dist/client.js", () => {
     for (const dep of required) {
       expect(["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"]).toContain(dep);
     }
-    expect(statSync(bundlePath).size).toBeLessThanOrEqual(256 * 1024);
-    expect(gzipSync(Buffer.from(code, "utf8")).length).toBeLessThanOrEqual(64 * 1024);
+    // 预算单一真相源 = src/contracts/constants.ts（FR-63/PERF-05），测试与 check-build 同源。
+    expect(statSync(bundlePath).size).toBeLessThanOrEqual(CLIENT_BUNDLE_MAX_BYTES);
+    expect(gzipSync(Buffer.from(code, "utf8")).length).toBeLessThanOrEqual(
+      CLIENT_BUNDLE_MAX_GZIP_BYTES,
+    );
   });
 });

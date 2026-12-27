@@ -204,16 +204,22 @@ export function useQueryOps(opts: UseQueryOpsOptions) {
     changeKbFilter(kbId);
   };
 
-  // 状态刷新发现当前所选自定义知识库已被移除时，自动回退到“全部”并重跑检索
+  // 状态刷新发现当前所选自定义知识库已被移除时：检索范围自动回退到“全部”并重跑检索，
+  // 召回/提案的陈旧知识库筛选同步回退到“全部”，避免下拉框停在已不存在的选项上。
   useEffect(() => {
-    if (kbFilter === "all" || !status?.knowledgeBases) return;
-    if (status.knowledgeBases.some((kb) => kb.id === kbFilter)) return;
-    setKbFilter("all");
-    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
-      void runSearch(undefined, { query: lastQuery, limit: searchLimit, kb: "all" });
+    const kbs = status?.knowledgeBases;
+    if (!kbs) return;
+    const exists = (id: string): boolean => kbs.some((kb) => kb.id === id);
+    if (kbFilter !== "all" && !exists(kbFilter)) {
+      setKbFilter("all");
+      if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
+        void runSearch(undefined, { query: lastQuery, limit: searchLimit, kb: "all" });
+      }
     }
+    if (recallKbFilter !== "all" && !exists(recallKbFilter)) setRecallKbFilter("all");
+    if (proposalKbFilter !== "all" && !exists(proposalKbFilter)) setProposalKbFilter("all");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, kbFilter]);
+  }, [status, kbFilter, recallKbFilter, proposalKbFilter]);
 
   const changeRecallLimit = (next: number): void => {
     setRecallLimit(next);

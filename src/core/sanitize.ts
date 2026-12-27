@@ -39,24 +39,41 @@ export function hasControlChars(text: string): boolean {
 
 /** 按 UTF-16 安全截断（不拆代理对），可选追加省略号。 */
 export function truncateSafe(text: string, maxChars: number, ellipsis = "…"): string {
-  if (maxChars <= 0) return "";
-  if (text.length <= maxChars) return text;
-  let cut = Math.max(0, maxChars - ellipsis.length);
+  if (typeof maxChars !== "number" || Number.isNaN(maxChars) || maxChars <= 0) return "";
+  if (maxChars === Number.POSITIVE_INFINITY) return text;
+  const limit = Math.floor(maxChars);
+  if (limit <= 0) return "";
+  if (text.length <= limit) return text;
+  const mark = typeof ellipsis === "string" ? ellipsis : "";
+  if (mark.length >= limit) {
+    // 省略标记本身超出预算时只取不拆代理对的前缀（极端情况下可为空串）。
+    let out = "";
+    for (const ch of mark) {
+      if (out.length + ch.length > limit) break;
+      out += ch;
+    }
+    return out;
+  }
+  let cut = Math.max(0, limit - mark.length);
   if (cut > 0 && cut < text.length) {
     const prev = text.charCodeAt(cut - 1);
     const next = text.charCodeAt(cut);
     if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) cut -= 1;
   }
-  return text.slice(0, cut) + ellipsis;
+  return text.slice(0, cut) + mark;
 }
 
 /** 截断首尾各 50%（数学模型 §8.1），总长恰为 limit（含 …）。 */
 export function truncateHeadTail(text: string, limit: number): string {
-  if (text.length <= limit) return text;
-  if (limit <= 4) return truncateSafe(text, limit, "");
+  if (typeof limit !== "number" || Number.isNaN(limit) || limit <= 0) return "";
+  if (limit === Number.POSITIVE_INFINITY) return text;
+  const cap = Math.floor(limit);
+  if (cap <= 0) return "";
+  if (text.length <= cap) return text;
+  if (cap <= 4) return truncateSafe(text, cap, "");
   const chars = Array.from(text);
-  if (chars.length <= limit) return text;
-  const headLen = Math.ceil((limit - 1) / 2);
-  const tailLen = Math.floor((limit - 1) / 2);
+  if (chars.length <= cap) return text;
+  const headLen = Math.ceil((cap - 1) / 2);
+  const tailLen = Math.floor((cap - 1) / 2);
   return `${chars.slice(0, headLen).join("")}…${chars.slice(chars.length - tailLen).join("")}`;
 }

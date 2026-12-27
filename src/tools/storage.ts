@@ -123,10 +123,16 @@ export function createStorageTool(rt: ToolRuntime) {
           return okEnvelope(text, result, false);
         }
         const sync = await rt.storage.sync();
+        const conflictNote =
+          sync.conflicts && sync.conflicts.length > 0
+            ? ` 冲突文件 ${sync.conflicts.length} 个：${sync.conflicts.slice(0, 5).join("、")}${sync.conflicts.length > 5 ? " 等" : ""}；已中止变基、本地提交保持不变，请手动解决冲突后重试同步。`
+            : sync.status === "conflict"
+              ? " 已中止变基、本地提交保持不变，请手动解决冲突后重试同步。"
+              : "";
         const text =
           sync.status === "disabled"
             ? "远端同步未启用（仅本地存储）。"
-            : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。`;
+            : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。${conflictNote}`;
         return okEnvelope(
           text,
           sync,

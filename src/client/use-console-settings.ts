@@ -33,23 +33,28 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
   const [settingsErr, setSettingsErr] = useState<ErrorInfo | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const settingsAbort = useRef<AbortController | null>(null);
+  /** 写成功后递增：作废更早发起的读取，防止旧快照/旧错误覆盖新状态。 */
+  const settingsEpoch = useRef(0);
   const [feedbackHistory, setFeedbackHistory] = useState<FeedbackListDto | null>(null);
   const [feedbackHistoryErr, setFeedbackHistoryErr] = useState<ErrorInfo | null>(null);
   const [feedbackHistoryLoading, setFeedbackHistoryLoading] = useState(false);
   const feedbackAbort = useRef<AbortController | null>(null);
+  const feedbackEpoch = useRef(0);
 
   const loadSettings = useCallback(async () => {
     cancelController(settingsAbort);
     const ac = new AbortController();
     settingsAbort.current = ac;
+    const epoch = settingsEpoch.current;
     setSettingsLoading(true);
     try {
       const dto = await api.settings(ac.signal);
-      if (ac.signal.aborted || !aliveRef.current) return;
+      if (ac.signal.aborted || !aliveRef.current || epoch !== settingsEpoch.current) return;
       setSettingsData(dto);
       setSettingsErr(null);
     } catch (err) {
       if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
+      if (epoch !== settingsEpoch.current) return;
       setSettingsErr(toErrorInfo(err));
     } finally {
       if (settingsAbort.current === ac) {
@@ -63,14 +68,16 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
     cancelController(feedbackAbort);
     const ac = new AbortController();
     feedbackAbort.current = ac;
+    const epoch = feedbackEpoch.current;
     setFeedbackHistoryLoading(true);
     try {
       const dto = await api.feedbackHistory(20, ac.signal);
-      if (ac.signal.aborted || !aliveRef.current) return;
+      if (ac.signal.aborted || !aliveRef.current || epoch !== feedbackEpoch.current) return;
       setFeedbackHistory(dto);
       setFeedbackHistoryErr(null);
     } catch (err) {
       if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
+      if (epoch !== feedbackEpoch.current) return;
       setFeedbackHistoryErr(toErrorInfo(err));
     } finally {
       if (feedbackAbort.current === ac) {
@@ -132,6 +139,9 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
       try {
         const next = await api.updateConfig(current.revision, patch);
         if (aliveRef.current) {
+          settingsEpoch.current += 1;
+          cancelController(settingsAbort);
+          setSettingsLoading(false);
           setSettingsData(next);
           setSettingsErr(null);
           onConfigSaved();
@@ -149,6 +159,9 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
       try {
         const res = await api.switchModel(input);
         if (aliveRef.current) {
+          settingsEpoch.current += 1;
+          cancelController(settingsAbort);
+          setSettingsLoading(false);
           setSettingsData((prev) =>
             prev ? { ...prev, model: { ...prev.model, current: res.current } } : prev,
           );
@@ -166,6 +179,9 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
       try {
         const res = await api.feedback(input);
         if (aliveRef.current) {
+          feedbackEpoch.current += 1;
+          cancelController(feedbackAbort);
+          setFeedbackHistoryLoading(false);
           setFeedbackHistory((prev) => ({
             items: [res, ...(prev?.items ?? [])].slice(0, 20),
           }));

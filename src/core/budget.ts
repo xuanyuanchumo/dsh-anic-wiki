@@ -49,6 +49,10 @@ function tokenOf(c: BudgetCandidate): number {
   return estimateTokens(c.text ?? "");
 }
 
+function finiteFloor(value: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
+
 function sortCandidates(list: BudgetCandidate[]): BudgetCandidate[] {
   return [...list].sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
@@ -72,20 +76,20 @@ export function arbitrateBudget(input: {
   if (input.route === "none") return empty;
   if (input.evidence.length === 0 && input.wiki.length === 0) return empty;
 
-  const hardMax = Math.max(0, Math.floor(budget.max));
+  const hardMax = finiteFloor(budget.max);
   const effTotal = Math.floor(hardMax * 0.95);
-  const effEvidence = Math.floor(Math.floor(budget.evidenceMax) * 0.95);
-  const effWiki = Math.floor(Math.floor(budget.wikiMax) * 0.95);
+  const effEvidence = Math.floor(finiteFloor(budget.evidenceMax) * 0.95);
+  const effWiki = Math.floor(finiteFloor(budget.wikiMax) * 0.95);
   const allowEvidence = input.route === "evidence" || input.route === "both";
   const allowWiki = input.route === "wiki" || input.route === "both";
   const evidenceSorted = allowEvidence ? sortCandidates(input.evidence) : [];
   const wikiSorted = allowWiki ? sortCandidates(input.wiki) : [];
   if (evidenceSorted.length === 0 && wikiSorted.length === 0) return empty;
-  const allCandidates = [
-    ...evidenceSorted.map((c) => tokenOf(c)),
-    ...wikiSorted.map((c) => tokenOf(c)),
-  ];
-  if (effTotal <= 0 || (allCandidates.length > 0 && Math.min(...allCandidates) > effTotal)) {
+  // 逐个扫描最小 token，避免对大规模候选做展开（Math.min(...arr)）触发调用栈溢出。
+  let minCandidateTokens = Number.POSITIVE_INFINITY;
+  for (const c of evidenceSorted) minCandidateTokens = Math.min(minCandidateTokens, tokenOf(c));
+  for (const c of wikiSorted) minCandidateTokens = Math.min(minCandidateTokens, tokenOf(c));
+  if (effTotal <= 0 || minCandidateTokens > effTotal) {
     return { ...empty, droppedPlanes: "both", reason: "budget:too_small" };
   }
 

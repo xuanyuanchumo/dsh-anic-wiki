@@ -68,12 +68,15 @@ export function Workbench(props: WorkbenchProps = {}) {
       );
     }
     resetScrollTop(scrollRef.current);
-    if (!pendingFocusRef.current) return;
+    // 面板内直达动作触发的切换（状态页→检索/知识库、检索→原文等）同样把焦点移入新面板；
+    // 页签条点击的程序化切换经 onTabChange 写入 pendingFocusRef，两条路径在此合流。
+    const programmatic = wb.consumeProgrammaticTab();
+    if (!pendingFocusRef.current && !programmatic) return;
     pendingFocusRef.current = false;
     // 焦点移入当前页签面板（tabIndex=-1），键盘/读屏用户不会被留在页签条上。
     const panel = scrollRef.current?.querySelector<HTMLElement>('[role="tabpanel"]');
     panel?.focus?.();
-  }, [wb.tab]);
+  }, [wb.tab, wb.consumeProgrammaticTab]);
 
   return (
     <div

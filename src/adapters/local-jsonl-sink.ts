@@ -11,7 +11,14 @@ import type { ActivitySink as SinkPort } from "../contracts/ports";
 import { OBS_DAILY_MAX_BYTES, OBS_EVENT_MAX_BYTES } from "../contracts/constants";
 import { redactObject } from "../core/redact";
 import { truncateSafe } from "../core/sanitize";
+import { localDateKey } from "../core/temporal";
 import type { FileGuard } from "../stores/file-guard";
+
+/** 事件所属本地日期桶：非法 ts 回退当前本地日期，绝不让任意文本进入文件名。 */
+function eventLocalDay(ts: unknown): string {
+  const date = typeof ts === "string" ? new Date(ts) : new Date(Number.NaN);
+  return localDateKey(Number.isFinite(date.getTime()) ? date : new Date());
+}
 
 export class LocalJsonlSink implements SinkPort {
   private dropped = 0;
@@ -30,7 +37,7 @@ export class LocalJsonlSink implements SinkPort {
       if (Buffer.byteLength(line, "utf8") > OBS_EVENT_MAX_BYTES)
         line = truncateSafe(line, OBS_EVENT_MAX_BYTES, "");
     }
-    const day = String(event.ts).slice(0, 10);
+    const day = eventLocalDay(event.ts);
     const file = path.join(this.dir, `events-${day}.jsonl`);
     this.chain = this.chain.then(() => this.appendWithCap(file, line)).catch(() => undefined);
   }

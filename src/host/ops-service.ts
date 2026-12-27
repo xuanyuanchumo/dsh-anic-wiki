@@ -19,8 +19,9 @@ import type { MaintenanceService } from "./maintenance-service";
 import { UiOpError } from "./ops-errors";
 import { cleanKnowledgeText } from "../core/knowledge-clean";
 import { sanitizeInlineText, sanitizeUntrusted, truncateSafe } from "../core/sanitize";
-import { normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
-import { isProposalExpired, parseProposalRecord } from "../shared/proposal-record";
+import { documentKnowledgeBaseId, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
+import { isProposalExpired, parseProposalRecord, proposalKbId } from "../shared/proposal-record";
+import { normalizeDocumentSourceType } from "../shared/document-source";
 import {
   PROPOSAL_ID_RE,
   validateCompilePreviewRequest,
@@ -100,6 +101,14 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
     }
     return normalized;
   };
+  /**
+   * 提案归属知识库：与审批重放/工具列表共用 proposalKbId（patch.kbId 优先）口径；
+   * 磁盘损坏记录可能缺 patch，此时退回记录级 kbId，不因读取概览抛异常。
+   */
+  const kbOfProposal = (p: ProposalRecord): string => {
+    const patch = (p as Partial<ProposalRecord>).patch;
+    return patch ? proposalKbId(p) : (p.kbId ?? "general");
+  };
 
   const projectProposal = async (rec: ProposalRecord): Promise<ProposalDetailDto> => {
     const nowMs = deps.now().getTime();
@@ -165,7 +174,8 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
     let result: CompileResult;
     if (input.docId) {
       const doc = await deps.index.getDocument(input.docId);
-      if (!doc || (doc.kbId ?? "general") !== kbId) {
+      // 与浏览/检索/学习辅助共用 documentKnowledgeBaseId 归一化口径（缺省/非法回退 general）。
+      if (!doc || documentKnowledgeBaseId(doc) !== kbId) {
         throw new UiOpError(
           "document_not_found",
           "证据文档不存在或不属于目标知识库",
@@ -272,7 +282,7 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
     async compileOverview(kbRaw?: string): Promise<CompileOverviewDto> {
       const kbId = resolveKb(kbRaw);
       const docs = (await deps.index.listDocuments())
-        .filter((doc) => (doc.kbId ?? "general") === kbId)
+        .filter((doc) => documentKnowledgeBaseId(doc) === kbId)
         .map((doc) => ({
           docId: doc.docId,
           title:
@@ -280,14 +290,14 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
             safeLabel(doc.sourceName, 120) ||
             doc.docId,
           kbId,
-          sourceType: doc.sourceType ?? "file",
+          sourceType: normalizeDocumentSourceType(doc.sourceType),
           chunkCount: doc.chunkCount,
         }))
         .sort((a, b) =>
           a.title < b.title ? -1 : a.title > b.title ? 1 : a.docId < b.docId ? -1 : 1,
         );
       const recentProposals = (await deps.proposals.listAll())
-        .filter((p) => p.origin === "compile" && (p.kbId ?? p.patch.kbId ?? "general") === kbId)
+        .filter((p) => p.origin === "compile" && kbOfProposal(p) === kbId)
         .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
         .slice(0, COMPILE_RECENT_MAX)
         .map((p) => ({
