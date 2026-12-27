@@ -241,6 +241,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 研究卷 08 新增 §17 记录外部知识仓库体检器与规范知识填充的口径、接入方式、闭环验证与未改变项；文档中心治理规则同步 18 道门禁与 `check-secrets`/`checkKnowledgeRepo` 说明。
 
+### Release
+
+- 2026-12-27 发布闭环（实测回填）：
+  - 分支合入：PR #68（`feature/ANIC-69-contract-single-source` → `main`，merge commit `9df34eb3963b71f4130b4b2c58c2d7174ffd327c`）先闭环合入；PR #69（`feature/ANIC-70-round8-audit` → `main`，head `b8ba64fc34adcfe01bda43a8ca3fb859dfe8f4e8`，merge commit `207b08741103f93dfe010c793dbdc9ed4b143ed9`）CI `verify`/`release-check` pass 后以 merge commit 合入。PR #69 首轮 Linux CI 暴露的测试身份依赖已由提交 `b8ba64f` 修复（仅 `tests/unit/git-repo.test.ts` 显式传提交身份并断言 `.git/MERGE_HEAD`，生产代码未变）。
+  - 合并后 `main` 上重跑 `pnpm run verify` **18/18**、`pnpm run smoke:git-install` 通过（`ok git-hosted install @207b087 skipped build scripts and shipped prebuilt dist`）、`node scripts/check-release.mjs --tag v0.12.0` 通过；CI main run `52074302633` success、PR #69 CI run `52074111819` / Release Check `52074111778` success、Publish run `52074718768` 按未配置 `NPM_PUBLISH_ENABLED` skipped。
+  - 发布资产：annotated tag `v0.12.0`（tag 对象 `ba1e794fed224d57b1f8914ac15439d714ddd36d`，指向 `207b08741103f93dfe010c793dbdc9ed4b143ed9`）；[GitHub Release v0.12.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.12.0) 三资产：`dsh-anic-wiki-0.12.0.tgz` **407,439 B** / SHA-256 `a1fa2daee88d5906056e093b0b4e77907193a51cb047bf6dd020305e13281c65`（12 个文件、不含 `package/packs/`；解包三件套与仓库逐字节一致：`host.js` 746,264 B `a5d70f3c97707a693c7688b6416af941469810205bbf771142b48b3586ff49b4`、`host.d.ts` 848 B `4507bafd79c35f21cad9d1f08b4e0f244b4faebb629d946ea844f3e08d0f66b7`、`client.js` 257,717 B `1f7913706d11f0d456d659675d57ce3ecaceef515e8dbaab9201eeab464db9e5`）；`dsh-anic-wiki.starter-1.0.0.tar.gz` **7,539 B** / SHA-256 `54351b755ef89df3c0f3f7bd8223caceebcd5cc4955d63d541425076bc205d0d`；`SHA256SUMS` **192 B** / SHA-256 `24af201ea81f4508c8623d9849056400b0aeea628c05a543844c4afa68485ef5`。
+  - 全新隔离 `DSH_HOME=%TEMP%\awiki-v12-sb-verify` 的 `sb-verify` profile 执行 `dsh plugin --profile sb-verify add github:xuanyuanchumo/dsh-anic-wiki#v0.12.0` 退出码 0（8.4s，pnpm 11.28.5，`+ dsh-anic-wiki 0.12.0`）；安装目录版本 0.12.0、`engines.dsh=">=0.3.0-rc.3"`、三件套 SHA-256 与仓库逐字节一致、无 `packs/`；`--dump-config` 退出 0 含 3 处 `dsh-anic-wiki`，`plugin list` 显示 `dsh-anic-wiki@0.12.0`。
+
 ## [0.11.0] - 2026-12-22
 
 ### Added
