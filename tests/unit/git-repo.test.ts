@@ -231,7 +231,13 @@ describe("GitRepository", () => {
     expect((await repo.status()).lastSync?.conflicts).toEqual(["vault/page.md"]);
 
     // 人工解决冲突（本地合并远端并提交）后重试同步：推送成功且冲突明细清空。
-    expect((await runGit(["merge", "origin/main"], { cwd: root })).ok).toBe(false);
+    // 显式传入提交身份，避免依赖开发机全局 git config（CI Linux 无全局身份时 merge 会在冲突前中止）。
+    const merge = await runGit(
+      ["-c", "user.name=local", "-c", "user.email=local@localhost", "merge", "origin/main"],
+      { cwd: root },
+    );
+    expect(merge.ok).toBe(false);
+    expect(await fs.stat(path.join(root, ".git", "MERGE_HEAD")).catch(() => null)).not.toBeNull();
     await fs.writeFile(path.join(root, "vault", "page.md"), "resolved\n", "utf8");
     await runGit(["add", "--", "vault/page.md"], { cwd: root });
     const merged = await runGit(

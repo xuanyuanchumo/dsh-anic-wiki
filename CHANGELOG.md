@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 2026-12-27 第十一轮 Linux CI 跨平台测试修复（仅测试，`tests/unit/git-repo.test.ts`）：多设备冲突恢复用例在人工合并冲突阶段直接 `git merge origin/main`、依赖开发机全局 git 身份；无全局身份的 Linux runner 上 `merge` 在产生冲突前即以 `Committer identity unknown` 中止，后续 `git commit` 成为普通提交，再次 `sync()` 返回 `conflict`。现为 `merge` 显式传入 `-c user.name=local -c user.email=local@localhost`，并断言 `.git/MERGE_HEAD` 存在以确认进入冲突态；生产代码不变，Linux VM 复现后 6/6 通过。
+
 - 2026-12-27 第十轮前后端业务与界面导航复查（FR-72，分支 `feature/ANIC-70-round8-audit`）：
   - **程序化页签焦点闭环**：面板内直达动作（状态页「在…中检索/查看…知识库详情」、健康页「查看页面/查看项目知识库」、检索「定位原文」、知识库「在…中检索」等）经领域 Hook 调裸 `setState` 切页签，不走程序化焦点路径，动作按钮卸载后焦点悬空 `document.body`；`use-workbench` 现将 `setTab` 包装为「仅页签变化时登记 `programmaticTabRef`」并暴露 `consumeProgrammaticTab()`，`Workbench` 的页签变化 effect 与 `pendingFocusRef` 合流后把焦点移入当前 `tabpanel`（同一事件至多聚焦一次）。
   - **下线知识库选择回退**：自定义知识库被移除后仅 `kbFilter` 有回退，召回筛选、提案筛选停在已不存在的选项、编译页知识库选择继续触发 `unknown_kb`；`use-query-ops` 同步回退 `recallKbFilter`/`proposalKbFilter` 到 `"all"`，`use-ops` 把 `status.knowledgeBases` 派生的 `kbIds` 传入 `use-compile-ops`，后者在 `compileKb` 下线时 `changeCompileKb("")`（取消在途预览、清空预览/错误、重载默认库概览）。
