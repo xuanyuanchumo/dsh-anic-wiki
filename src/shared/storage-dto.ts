@@ -72,6 +72,10 @@ export interface StorageStatusDto {
       ahead?: number;
       behind?: number;
       attempts?: number;
+      /** 冲突文件数（status=conflict 且可枚举时；旧 Host 缺省）。 */
+      conflictCount?: number;
+      /** 冲突文件仓库相对路径（最多 10 条，已净化，无绝对路径；旧 Host 缺省）。 */
+      conflicts?: string[];
     } | null;
   };
   /** 远端配置摘要（含本地模式预配置状态）；不包含 URL/凭据；旧 Host 可缺省。 */

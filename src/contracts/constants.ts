@@ -68,10 +68,14 @@ export const CORE_FUNCTION_COVERAGE_MIN = 85;
  * 文档（README / 详细设计）引用同一数值。变更时必须同步 docs 并说明原因。
  * 历史：v0.3.0 起 176→200 KiB(raw)/50 KiB(gzip)；v0.9.0 提案/召回详情+编译预览+知识包管理 UI
  *   后实际门禁放宽到 256/64 KiB，但本文件未同步 → 长期双源漂移（本次 ANIC-69 修正）。
+ * v0.12.0 第十一轮重校准：256/64→320/80 KiB。依据（第 10 轮产物实测 257,634 B / gzip 65,181 B）：
+ *   客户端已是 8 页签 + 3 宿主入口的完整工作台（源图 91 模块、80+ 文件，最大单模块 ≤17 KiB 未压缩），
+ *   无单点可裁剪热点；原预算使用率 98.3%/99.5% 使任何一行客户端改动都会触顶。
+ *   新预算下使用率约 78.6%/79.6%，保留 ≥15% 余量；调整须保证使用率 ≤85% 并同步文档。
  * PERF-05。
  */
-export const CLIENT_BUNDLE_MAX_BYTES = 256 * 1024;
-export const CLIENT_BUNDLE_MAX_GZIP_BYTES = 64 * 1024;
+export const CLIENT_BUNDLE_MAX_BYTES = 320 * 1024;
+export const CLIENT_BUNDLE_MAX_GZIP_BYTES = 80 * 1024;
 /** 产物占预算的告警阈值：超过即输出预警（不失败），防止余量被悄悄耗尽。PERF-05。 */
 export const CLIENT_BUNDLE_WARN_RATIO = 0.9;
 /** 单个工具 schema 的 token 预算；scripts/measure-schemas.mjs 从本文件解析。 */

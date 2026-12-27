@@ -2,7 +2,7 @@
 title: dsh-anic-wiki 研究卷
 doc_id: root-readme
 status: current
-version: 0.11.0
+version: 0.12.0
 updated: 2026-12-22
 owner: research
 source_of_truth:

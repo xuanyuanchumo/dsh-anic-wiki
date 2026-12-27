@@ -190,7 +190,7 @@ describe("MaintenancePanel", () => {
 
 describe("StatusPanel maintenance integration", () => {
   const status = {
-    version: "0.11.0",
+    version: "0.12.0",
     degraded: [],
     host: { version: "0.3.0", degraded: [], caps: { available: 14, total: 14, missing: [] } },
     tools: { registered: 12, failed: 0, names: [] },

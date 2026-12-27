@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
+## [0.12.0] - 2026-12-27
+
+### Added
+
+- 2026-12-27 第十一轮发布前残余风险收口（FR-73..FR-76，分支 `feature/ANIC-70-round8-audit`）：
+  - **内置本地哈希向量 lane（FR-74）**：新增 `src/adapters/local-hash-embedding.ts`（NFKC+小写+空白折叠；ASCII 词元 + CJK 宽字符单字 0.5/二元组 1.0 特征；sublinear tf → FNV-1a 32 位 signed hashing 到 256 桶 → L2 归一化；空文本/非法维度返回 `null`；`local-hash-v1-256`）与 `src/host/vector-lane-runtime.ts`（分块源按文档枚举、上限 5000、枚举异常返回已收集部分；`createLocalHashVectorLane` 默认噪声门限 0.05；`createVectorLaneSlot` 注入优先否则内置并支持 `bind(index)`）。`host/runtime.ts` 装配后 `evidence.vector.enabled=true` 时 `auto`/`hybrid` 均走 RRF 融合且不再空转标 `degraded:vector`，存储层自动挂载 `SqliteVectorCache`（local 模式 `<dataRoot>/vectors.sqlite`，git 模式 `<derivedDir>/vectors.sqlite`）；注入 `NoneVectorLane` 仍显式降级；不新增权限、网络、工具或配置键。语义边界：本地哈希仅捕获字面/词形相似，非神经网络模型；宿主 embedding 端口/外部模型仍经 `RuntimeOptions.vectorLane` 注入。同步 `src/config.ts` 描述与 DTO 注释。
+  - **多设备远端写冲突治理（FR-75）**：`src/adapters/git-sync.ts` 新增 `sanitizeConflictPaths`（仅仓库相对路径、≤240 字符、拒绝绝对路径/盘符/`..`/空段/控制字符、去重保序、最多 10 条）与 `conflictPaths`（`git diff --name-only --diff-filter=U`）；变基失败先采集冲突路径再 `rebase --abort`，成功返回 `status="conflict", reason="sync_conflict"` + `conflicts/conflictCount`，中止失败标 `sync_conflict_recovery_required`，ff-only 合并失败同样附带路径；`GitRepository.sync()` 以 `syncInFlight` 单飞合并并发调用（重试循环移入 `runSyncWithRetry`）；`StorageStatusDto.git.lastSync` 透传可选字段，状态页摘要追加「冲突文件 N 个」，`awiki_storage` 同步文本列出 ≤5 个冲突文件并提示人工解决；绝不 force push、不覆盖本地提交。
+  - **starter 联网版本比对（FR-76）**：新增 `scripts/lib/starter-online-probe.mjs`（仅 https 公网 URL、拒 IP 字面量/localhost/.local/凭据、`safeUrlLabel` 剥离 query/hash、`resolveCanonicalTarget` 解析 canonical/meta refresh/location.replace、`validateOnlineProbe` 字段白名单与边界、`fetchBounded` 手工逐跳 ≤3 次重定向 + 10 s 超时 + 1 MiB 响应上限）与 `scripts/check-starter-online.mjs`（状态优先级 `invalid_probe/unreachable/stale/moved/version_advanced/current`，`unreachable`/`version_advanced` 为 `review`，默认无 `fail` 即通过、`--strict` 收紧；CLI 支持 `--dir/--source/--json/--strict/--timeout-ms/--max-bytes`）；`packs/starter/sources.json` 8 条来源补 `onlineProbe` 并回填 dev.java 三条 canonical 地址到 `sources.json`/`pack.json`；`package.json` 新增 `check:starter-online`；2026-12-27 实跑 7/8 `current` + `docs/java-platform.md` `version_advanced`（Java SE 27 > 基线 21）。
+  - **客户端预算重校准与同源（FR-73）**：归因确认 91 模块/80+ 文件无单点可裁剪热点（最大未压缩 ≤17 KiB，Vite 8 默认压缩充分），`src/contracts/constants.ts` 将 client 预算由 256 KiB/64 KiB 校准为 **320 KiB（327,680 B）/ 80 KiB（81,920 B）** 并写明调整纪律（使用率 ≤85%、留 ≥15% 余量并同步文档）；`tests/unit/client-bundle.test.ts` 改为引用常量消除测试侧硬编码；本轮产物 257,717 B / gzip 65,208 B（使用率 78.6% / 79.6%）。
+  - **回归测试**：新增 `tests/unit/local-hash-embedding.test.ts`（3 项）、`tests/unit/vector-lane-runtime.test.ts`（2 项）、`tests/integration/vector-lane-flow.test.ts`（2 项）、`tests/unit/starter-online.test.ts`（6 项）；`tests/unit/git-repo.test.ts` 新增「governs multi-device conflicts」用例（文件 6 项）；`tests/unit/starter-drift.test.ts` `NOW` 对齐 `2026-12-27`；`tests/scripts.d.ts` 声明联网脚本类型。
+  - **工具链与文档集**：`check-starter-online` 不纳入 `verify`/CI 门禁；文档同步 SRS FR-73..FR-76/性能预算/变更记录、验收 UC-26/UC-35/UC-36、追溯矩阵 PERF-05 与 §14、总体架构 §17、数据与存储设计 §17.4/§23、宿主契约 §27、核心算法 §10.19、数学模型 §18、开发指南 §23、测试计划 §21.10、宿主冒烟记录 §2.44、多知识库分型研究风险表、研究卷 08 §18、发布清单 §17、README 与文档中心；版本统一升级为 0.12.0。
+
 ### Fixed
 
 - 2026-12-27 第十轮前后端业务与界面导航复查（FR-72，分支 `feature/ANIC-70-round8-audit`）：

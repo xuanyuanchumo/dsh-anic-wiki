@@ -60,6 +60,7 @@ export class GitRepository {
   private readOnly = false;
   private initialized = false;
   private lastSync: GitSyncResult | null = null;
+  private syncInFlight: Promise<GitSyncResult> | null = null;
   private disposed = false;
   private remoteConfig: AnicWikiGitRemoteConfig;
 
@@ -258,8 +259,20 @@ export class GitRepository {
     });
   }
 
-  /** 手动/启动/提交后同步：网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。 */
-  async sync(): Promise<GitSyncResult> {
+  /**
+   * 手动/启动/提交后同步：并发调用合并为同一次在途执行（启动同步与手动同步/维护同步不交错），
+   * 网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。
+   */
+  sync(): Promise<GitSyncResult> {
+    if (this.syncInFlight) return this.syncInFlight;
+    const run = this.runSyncWithRetry().finally(() => {
+      if (this.syncInFlight === run) this.syncInFlight = null;
+    });
+    this.syncInFlight = run;
+    return run;
+  }
+
+  private async runSyncWithRetry(): Promise<GitSyncResult> {
     if (!this.remoteConfig.enabled) return { status: "disabled" };
     const retry = this.remoteConfig.retry;
     const maxAttempts = Math.max(1, retry.max + 1);

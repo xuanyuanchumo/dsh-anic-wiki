@@ -77,7 +77,7 @@ export const recall: RecallTraceDto = {
       degraded: false,
       createdAt: "2026-12-22T00:00:00.000Z",
       kbScope: ["general"],
-      queryContext: { language: "zh-CN", version: "0.11.0", environment: "prod" },
+      queryContext: { language: "zh-CN", version: "0.12.0", environment: "prod" },
       asOf: "2026-12-22T00:00:00.000Z",
       applicabilityNotes: [{ pageId: "p-old", reasons: ["version_mismatch"] }],
       ineligiblePageIds: ["p-superseded"],

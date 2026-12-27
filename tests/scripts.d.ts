@@ -51,3 +51,62 @@ declare module "*/check-kb-repo.mjs" {
   export function checkKnowledgeRepo(repoDir: string): KnowledgeRepoResult;
   export function runKnowledgeRepoCli(argv?: string[]): boolean;
 }
+
+declare module "*/check-starter-online.mjs" {
+  export interface OnlineCheckItem {
+    path: string;
+    sourceUrl?: string;
+    status: string;
+    severity: "ok" | "review" | "fail";
+    httpStatus?: number;
+    bytes?: number;
+    observedVersion?: number;
+    baselineRef?: number;
+    versionLabel?: string;
+    movedTo?: string;
+    missing?: string[];
+    error?: string;
+    targetError?: string;
+    detail?: string;
+  }
+  export interface OnlineCheckResult {
+    ok: boolean;
+    strict: boolean;
+    checkedAt: string;
+    summary: {
+      total: number;
+      current: number;
+      version_advanced: number;
+      moved: number;
+      stale: number;
+      unreachable: number;
+      invalid_probe: number;
+    };
+    failures: string[];
+    sources: OnlineCheckItem[];
+  }
+  export interface FetchBoundedResult {
+    ok: boolean;
+    status?: number;
+    finalUrl?: string;
+    text?: string;
+    bytes?: number;
+    error?: string;
+    httpStatus?: number;
+  }
+  export const ONLINE_DEFAULTS: { timeoutMs: number; maxBytes: number; maxRedirects: number };
+  export function parsePublicHttpsUrl(raw: unknown): URL | null;
+  export function safeUrlLabel(raw: unknown): string;
+  export function resolveCanonicalTarget(body: string, baseUrl: string): URL | null;
+  export function validateOnlineProbe(probe: unknown): string[];
+  export function fetchBounded(
+    startUrl: string,
+    options?: Record<string, unknown>,
+  ): Promise<FetchBoundedResult>;
+  export function checkSourceOnline(
+    source: unknown,
+    options?: Record<string, unknown>,
+  ): Promise<OnlineCheckItem>;
+  export function checkStarterOnline(options?: Record<string, unknown>): Promise<OnlineCheckResult>;
+  export function runStarterOnlineCli(argv?: string[], io?: Console): Promise<number>;
+}

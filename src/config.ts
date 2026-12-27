@@ -112,7 +112,12 @@ function buildSchema(): unknown {
         .volatile()
         .description("单文档导入上限（字节）"),
       vector: Schema.object({
-        enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane"),
+        enabled: Schema.boolean()
+          .default(false)
+          .volatile()
+          .description(
+            "启用可选向量 lane（内置本地哈希 embedding，离线无网络；mode=hybrid 亦启用）",
+          ),
       }).default({}),
     }).default({}),
     knowledgeBases: Schema.object({

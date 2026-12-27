@@ -6,13 +6,11 @@ import path from "node:path";
 import { createLiveConfig, schemaState } from "../config";
 import { ERRORBOOK_DIR } from "../contracts/constants";
 import type { ActivityEvent } from "../contracts/events";
-import type { VectorLane } from "../contracts/ports";
 import { buildKnowledgeBaseDescriptors } from "../shared/knowledge-bases";
 import { QueueStore } from "../stores/queue-store";
 import { ProposalStore } from "../stores/proposal-store";
 import { ErrorBookStore } from "../stores/errorbook-store";
 import { VaultFsStore } from "../adapters/vault-fs-store";
-import { NoneVectorLane } from "../adapters/none-vector-lane";
 import { createSubprocessExtractor } from "../adapters/extract-subprocess";
 import { RecallEngine } from "../engines/recall";
 import { ImportService } from "../engines/import-service";
@@ -47,6 +45,7 @@ import { createMaintenanceService } from "./maintenance-service";
 import { createHealthLoader } from "./console-health";
 import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
 import { createStorageRuntime } from "./storage-runtime";
+import { createVectorLaneSlot } from "./vector-lane-runtime";
 import { createSnapshotImportHook } from "./import-hook";
 import { createWorkspaceResolver } from "./session-workspace";
 import {
@@ -80,12 +79,15 @@ export async function createRuntime(
     const degraded: string[] = [];
     if (schemaState().degraded) degraded.push("schema");
     let emit: (event: ActivityEvent) => void = () => undefined;
+    // 向量 lane：注入优先；否则内置本地哈希 embedding lane（离线、无网络/密钥，复用 derived/vectors.sqlite 缓存）。
+    const vectorSlot = createVectorLaneSlot(options.vectorLane, now);
+    const vectorLane = vectorSlot.lane;
     const storage = await createStorageRuntime({
       env,
       cwd,
       storage: cfg.storage,
       getLiveStorage: () => cfg.storage,
-      vectorLane: options.vectorLane,
+      vectorLane,
       degraded,
       logger,
       now,
@@ -95,7 +97,6 @@ export async function createRuntime(
     cleanupParts.storage = storage;
     const paths = storage.paths;
     const guard = storage.guard;
-    const vectorLane: VectorLane = options.vectorLane ?? new NoneVectorLane();
     const degradedNow = (): string[] => {
       const list = [...live.degraded(), ...degraded, ...storage.degraded()];
       if (cfg.evidence.vector.enabled && vectorLane.kind !== "embedding") list.push("vector");
@@ -104,6 +105,7 @@ export async function createRuntime(
     const workspaceResolver = createWorkspaceResolver(guard, cwd);
     // 证据索引：优先 SQLite FTS5，失败回退内存并显式标记 degraded
     const index = await openEvidenceIndex(paths.evidenceDb, degraded, logger);
+    vectorSlot.bind(index);
     cleanupParts.index = index;
     const wiki = new VaultFsStore(paths.vaultDir, guard, { rawDir: paths.rawDir });
     const queueStore = new QueueStore(paths.queueFile, guard);
@@ -178,10 +180,8 @@ export async function createRuntime(
       workspaceDir: cwd,
       onImported: createSnapshotImportHook({ guard, paths, wiki, degraded, logger, now }),
     });
-
     storage.bind({ importer, index });
     await storage.runStartupKnowledgeTasks();
-
     const queue = new CaptureQueue({
       queue: queueStore,
       proposals,

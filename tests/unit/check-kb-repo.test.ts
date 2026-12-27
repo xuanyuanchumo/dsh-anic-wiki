@@ -21,7 +21,7 @@ async function makeRepo() {
   await fs.writeFile(
     path.join(dir, "anic-wiki-repo.json"),
     JSON.stringify({
-      createdBy: "dsh-anic-wiki@0.11.0",
+      createdBy: "dsh-anic-wiki@0.12.0",
       repoKind: "anic-wiki-knowledge",
       schemaVersion: 1,
       snapshotPolicy: "portable",

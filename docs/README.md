@@ -2,7 +2,7 @@
 title: 文档中心
 doc_id: docs-index
 status: current
-version: 0.11.0
+version: 0.12.0
 updated: 2026-12-26
 owner: research
 source_of_truth:

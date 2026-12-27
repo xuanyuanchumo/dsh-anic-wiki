@@ -77,6 +77,7 @@ function lastSyncSummary(storage: NonNullable<StatusDto["storage"]>): string | n
   if (sync.ahead || sync.behind) {
     text += ` · 领先 ${sync.ahead ?? 0}/落后 ${sync.behind ?? 0}`;
   }
+  if (sync.conflictCount && sync.conflictCount > 0) text += ` · 冲突文件 ${sync.conflictCount} 个`;
   if (sync.attempts && sync.attempts > 1) text += ` · 尝试 ${sync.attempts} 次`;
   return text;
 }

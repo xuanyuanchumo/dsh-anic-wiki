@@ -19,6 +19,52 @@ export interface GitSyncResult {
   ahead?: number;
   behind?: number;
   attempts?: number;
+  /** 冲突文件数（仅 status=conflict 且可枚举时出现；不泄露绝对路径）。 */
+  conflictCount?: number;
+  /** 冲突文件的仓库相对路径（最多 10 条，已净化；用于多设备并发写冲突时定位与人工解决）。 */
+  conflicts?: string[];
+}
+
+/** 冲突路径上限：只回传可定位的相对路径片段，避免状态载荷膨胀。 */
+export const MAX_CONFLICT_PATHS = 10;
+
+function hasControlChar(line: string): boolean {
+  for (let i = 0; i < line.length; i += 1) {
+    const code = line.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * 净化 `git diff --name-only --diff-filter=U` 输出：仅保留仓库相对路径（无绝对路径/盘符/`..`/控制字符），
+ * 去重保序并截断到上限。纯函数，供单测直接调用。
+ */
+export function sanitizeConflictPaths(stdout: string, limit = MAX_CONFLICT_PATHS): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.length > 240) continue;
+    if (hasControlChar(line)) continue;
+    if (line.startsWith("/") || line.startsWith("\\") || /^[a-zA-Z]:/.test(line)) continue;
+    const parts = line.split(/[\\/]/);
+    if (parts.some((p) => p === "" || p === "." || p === "..")) continue;
+    if (seen.has(line)) continue;
+    seen.add(line);
+    out.push(line);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+async function conflictPaths(
+  git: GitSyncContext["git"],
+): Promise<{ conflicts?: string[]; conflictCount?: number }> {
+  const res = await git(["diff", "--name-only", "--diff-filter=U"], 10_000);
+  if (!res.ok) return {};
+  const conflicts = sanitizeConflictPaths(res.stdout);
+  return conflicts.length > 0 ? { conflicts, conflictCount: conflicts.length } : {};
 }
 
 export interface GitSyncContext {
@@ -159,12 +205,14 @@ export async function runGitSyncOnce(ctx: GitSyncContext): Promise<GitSyncResult
   if (ahead === 0 && behind > 0) {
     const merge = await git(["merge", "--ff-only", `origin/${branch}`], 30_000);
     if (!merge.ok) {
+      const detail = await conflictPaths(git);
       return {
         status: "conflict",
         reason: "sync_conflict",
         code: "AW_STORAGE_SYNC_CONFLICT",
         ahead,
         behind,
+        ...detail,
       };
     }
     return { status: "pulled", ahead: 0, behind: 0 };
@@ -186,13 +234,17 @@ export async function runGitSyncOnce(ctx: GitSyncContext): Promise<GitSyncResult
     60_000,
   );
   if (!rebase.ok) {
-    await git(["rebase", "--abort"], 10_000);
+    // 先记录未合并路径再中止变基（abort 会清空 unmerged 索引）；中止失败时要求人工恢复，
+    // 不尝试强推、不提交合并结果、不覆盖本地提交。
+    const detail = await conflictPaths(git);
+    const abort = await git(["rebase", "--abort"], 10_000);
     return {
       status: "conflict",
-      reason: "sync_conflict",
+      reason: abort.ok ? "sync_conflict" : "sync_conflict_recovery_required",
       code: "AW_STORAGE_SYNC_CONFLICT",
       ahead,
       behind,
+      ...detail,
     };
   }
   const push = await git(["push", "origin", `HEAD:${branch}`], 60_000);

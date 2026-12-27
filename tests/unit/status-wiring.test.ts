@@ -8,7 +8,7 @@ import type { StatusDto } from "../../src/shared/dto";
 
 function baseDto(overrides: Partial<StatusDto> = {}): StatusDto {
   return {
-    version: "0.11.0",
+    version: "0.12.0",
     host: {
       version: "0.3.0-rc.4",
       caps: { available: 14, total: 14, missing: [] },

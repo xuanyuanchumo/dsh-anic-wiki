@@ -35,7 +35,7 @@ const OPS_KB: KnowledgeBaseSummaryDto = {
 
 function statusDto(includeOps = true): StatusDto {
   return {
-    version: "0.11.0",
+    version: "0.12.0",
     host: { version: "0.3.0-rc.4", caps: { available: 12, total: 13, missing: [] }, degraded: [] },
     evidence: { backend: "sqlite-fts5", documents: 2, chunks: 4 },
     compilation: { vault: "fs", pages: 1, proposalsPending: 0 },

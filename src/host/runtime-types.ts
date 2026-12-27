@@ -12,7 +12,7 @@ export interface RuntimeOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   idSeed?: string;
-  /** 可选向量 lane 注入（测试或未来宿主 embedding 端口）；默认 NoneVectorLane。 */
+  /** 可选向量 lane 注入（测试或宿主 embedding 端口）；缺省装配内置本地哈希 embedding lane。 */
   vectorLane?: VectorLane;
   /** 测试可注入远端 URL 策略（例如本地 bare repo）；生产缺省仅允许 GitHub。 */
   remoteUrlValidator?: (url: string) => boolean;

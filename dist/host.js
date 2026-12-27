@@ -1044,7 +1044,7 @@ function buildSchema() {
 		}).default({}).volatile(),
 		evidence: Schema.object({
 			maxSourceBytes: Schema.number().default(MAX_SOURCE_BYTES).volatile().description("单文档导入上限（字节）"),
-			vector: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane") }).default({})
+			vector: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane（内置本地哈希 embedding，离线无网络；mode=hybrid 亦启用）") }).default({})
 		}).default({}),
 		knowledgeBases: Schema.object({
 			defaultWrite: Schema.string().default(DEFAULT_KB_ID).description("默认写入知识库 ID（general/experience/project 或自定义）"),
@@ -2952,17 +2952,6 @@ var VaultFsStore = class {
 	async writeRawPointer(docId, meta) {
 		if (!/^[a-f0-9]{16}$/.test(docId)) throw new DomainError("AW_PATH_DENIED", "文档 ID 非法", "使用导入返回的 16 位十六进制 docId");
 		return this.enqueue(() => this.guard.atomicWrite(path.join(this.rawDir, `${docId}.json`), `${canonicalJson(meta)}\n`));
-	}
-};
-// src/adapters/none-vector-lane.ts
-var NoneVectorLane = class {
-	reason;
-	kind = "none";
-	constructor(reason = "disabled") {
-		this.reason = reason;
-	}
-	async search(_query, _topK) {
-		return [];
 	}
 };
 // src/host/ctx-get.ts
@@ -12468,7 +12457,8 @@ function createStorageTool(rt) {
 			return okEnvelope(`迁移完成：已复制并校验 ${result.verified}/${result.files} 个文件到目标知识根；旧数据根保留；请更新 storage.dataRoot（及 storage.mode）后重载插件。`, result, false);
 		}
 		const sync = await rt.storage.sync();
-		return okEnvelope(sync.status === "disabled" ? "远端同步未启用（仅本地存储）。" : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。`, sync, sync.status === "conflict" || sync.status === "degraded" || sync.status === "blocked");
+		const conflictNote = sync.conflicts && sync.conflicts.length > 0 ? ` 冲突文件 ${sync.conflicts.length} 个：${sync.conflicts.slice(0, 5).join("、")}${sync.conflicts.length > 5 ? " 等" : ""}；已中止变基、本地提交保持不变，请手动解决冲突后重试同步。` : sync.status === "conflict" ? " 已中止变基、本地提交保持不变，请手动解决冲突后重试同步。" : "";
+		return okEnvelope(sync.status === "disabled" ? "远端同步未启用（仅本地存储）。" : `远端同步结果：${sync.status}${sync.reason ? `（${sync.reason}）` : ""}。${conflictNote}`, sync, sync.status === "conflict" || sync.status === "degraded" || sync.status === "blocked");
 	}));
 }
 // src/shared/proposal-record.ts
@@ -14275,7 +14265,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.11.0";
+const PLUGIN_VERSION = "0.12.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -17482,14 +17472,46 @@ async function probeGitHubVisibility(remoteUrl, git) {
 	if (NETWORK_RE.test(text) && !AUTH_RE.test(text)) return "unknown";
 	return "non_public";
 }
-// src/adapters/git-sync.ts
+function hasControlChar(line) {
+	for (let i = 0; i < line.length; i += 1) {
+		const code = line.charCodeAt(i);
+		if (code < 32 || code === 127) return true;
+	}
+	return false;
+}
 /**
-* git 远端同步状态机：仅快进/有限变基，冲突立即中止，绝不 force push。
-* 职责：探测远端、比较 origin、计算 ahead/behind 并返回结构化同步结果。
-* 边界：不写凭据、不自动解决冲突、不修改远端 URL 以外的配置。
-* 失败模式：网络/认证/冲突/脏工作区分类型返回 degraded/conflict/blocked，不抛出覆盖本地提交。
-* 质量属性：FR-45、REL-05、SEC-02、COMPAT-02。
+* 净化 `git diff --name-only --diff-filter=U` 输出：仅保留仓库相对路径（无绝对路径/盘符/`..`/控制字符），
+* 去重保序并截断到上限。纯函数，供单测直接调用。
 */
+function sanitizeConflictPaths(stdout, limit = 10) {
+	const out = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const rawLine of stdout.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line || line.length > 240) continue;
+		if (hasControlChar(line)) continue;
+		if (line.startsWith("/") || line.startsWith("\\") || /^[a-zA-Z]:/.test(line)) continue;
+		if (line.split(/[\\/]/).some((p) => p === "" || p === "." || p === "..")) continue;
+		if (seen.has(line)) continue;
+		seen.add(line);
+		out.push(line);
+		if (out.length >= limit) break;
+	}
+	return out;
+}
+async function conflictPaths(git) {
+	const res = await git([
+		"diff",
+		"--name-only",
+		"--diff-filter=U"
+	], 1e4);
+	if (!res.ok) return {};
+	const conflicts = sanitizeConflictPaths(res.stdout);
+	return conflicts.length > 0 ? {
+		conflicts,
+		conflictCount: conflicts.length
+	} : {};
+}
 function classifyAuth(text) {
 	return /authentication failed|could not read username|permission denied|access denied|repository not found|401|403|host key verification failed/i.test(text);
 }
@@ -17668,7 +17690,8 @@ async function runGitSyncOnce(ctx) {
 			reason: "sync_conflict",
 			code: "AW_STORAGE_SYNC_CONFLICT",
 			ahead,
-			behind
+			behind,
+			...await conflictPaths(git)
 		};
 		return {
 			status: "pulled",
@@ -17697,13 +17720,14 @@ async function runGitSyncOnce(ctx) {
 		"rebase",
 		`origin/${branch}`
 	], 6e4)).ok) {
-		await git(["rebase", "--abort"], 1e4);
+		const detail = await conflictPaths(git);
 		return {
 			status: "conflict",
-			reason: "sync_conflict",
+			reason: (await git(["rebase", "--abort"], 1e4)).ok ? "sync_conflict" : "sync_conflict_recovery_required",
 			code: "AW_STORAGE_SYNC_CONFLICT",
 			ahead,
-			behind
+			behind,
+			...detail
 		};
 	}
 	const push = await git([
@@ -17732,6 +17756,7 @@ var GitRepository = class {
 	readOnly = false;
 	initialized = false;
 	lastSync = null;
+	syncInFlight = null;
 	disposed = false;
 	remoteConfig;
 	constructor(options) {
@@ -17858,8 +17883,19 @@ var GitRepository = class {
 			exists: (rel) => repoPathExists(path.join(this.root, rel))
 		});
 	}
-	/** 手动/启动/提交后同步：网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。 */
-	async sync() {
+	/**
+	* 手动/启动/提交后同步：并发调用合并为同一次在途执行（启动同步与手动同步/维护同步不交错），
+	* 网络错误按配置有限退避重试；认证/冲突不重试；绝不强推。
+	*/
+	sync() {
+		if (this.syncInFlight) return this.syncInFlight;
+		const run = this.runSyncWithRetry().finally(() => {
+			if (this.syncInFlight === run) this.syncInFlight = null;
+		});
+		this.syncInFlight = run;
+		return run;
+	}
+	async runSyncWithRetry() {
 		if (!this.remoteConfig.enabled) return { status: "disabled" };
 		const retry = this.remoteConfig.retry;
 		const maxAttempts = Math.max(1, retry.max + 1);
@@ -19321,6 +19357,140 @@ async function createStorageRuntime(options) {
 		}
 	};
 }
+const LOCAL_HASH_EMBED_MODEL = "local-hash-v1-256";
+const FNV_OFFSET = 0x811c9dc5;
+const FNV_PRIME = 16777619;
+const WORD_RE = /[a-z0-9_]{2,}/g;
+const WIDE_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const MIN_DIMS = 8;
+const MAX_DIMS = 4096;
+/** FNV-1a 32 位散列（无符号）。 */
+function fnv1a32(text) {
+	let hash = FNV_OFFSET;
+	for (let i = 0; i < text.length; i += 1) {
+		hash ^= text.charCodeAt(i);
+		hash = Math.imul(hash, FNV_PRIME) >>> 0;
+	}
+	return hash >>> 0;
+}
+/** 文本归一化（仅用于特征抽取，不落盘）。 */
+function normalizeEmbedText(text) {
+	return text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+/** 归一化文本 → 特征加权计数；导出供单测与规格核对。 */
+function extractEmbedFeatures(text) {
+	const counts = /* @__PURE__ */ new Map();
+	const add = (feature, weight) => {
+		counts.set(feature, (counts.get(feature) ?? 0) + weight);
+	};
+	const normalized = normalizeEmbedText(text);
+	for (const match of normalized.matchAll(WORD_RE)) add(`w:${match[0]}`, 1);
+	let run = [];
+	const flushRun = () => {
+		for (let i = 0; i < run.length; i += 1) {
+			add(`u:${run[i]}`, .5);
+			if (i > 0) add(`b:${run[i - 1]}${run[i]}`, 1);
+		}
+		run = [];
+	};
+	for (const ch of normalized) if (WIDE_RE.test(ch)) run.push(ch);
+	else flushRun();
+	flushRun();
+	return counts;
+}
+function normalizeDims(dims) {
+	if (!Number.isFinite(dims)) return null;
+	const n = Math.floor(dims);
+	if (n < MIN_DIMS || n > MAX_DIMS) return null;
+	return n;
+}
+/**
+* 本地哈希嵌入：返回 L2 归一化的 `dims` 维向量；无可用特征或非法输入返回 null。
+*/
+function localHashEmbed(text, dims = 256) {
+	if (typeof text !== "string") return null;
+	const size = normalizeDims(dims);
+	if (size === null) return null;
+	const features = extractEmbedFeatures(text);
+	if (features.size === 0) return null;
+	const vector = Array.from({ length: size }, () => 0);
+	for (const [feature, tf] of features) {
+		const hash = fnv1a32(feature);
+		const bucket = hash % size;
+		const sign = (hash >>> 31 & 1) === 0 ? 1 : -1;
+		vector[bucket] = (vector[bucket] ?? 0) + sign * (1 + Math.log(tf));
+	}
+	let norm = 0;
+	for (const v of vector) norm += v * v;
+	if (!(norm > 0) || !Number.isFinite(norm)) return null;
+	const inv = 1 / Math.sqrt(norm);
+	return vector.map((v) => v * inv);
+}
+/** 构造可注入 `EmbeddingVectorLane` 的异步嵌入函数。 */
+function createLocalHashEmbedder(dims = 256) {
+	const size = normalizeDims(dims) ?? 256;
+	return async (text) => localHashEmbed(text, size);
+}
+/** 证据索引 → 向量 lane 分块源：按文档枚举片段，按出现顺序截断到上限。 */
+function createIndexChunkSource(options) {
+	const maxChunks = Math.max(0, Math.floor(options.maxChunks ?? 5e3));
+	return { async listChunks() {
+		const index = options.getIndex();
+		if (!index || maxChunks === 0) return [];
+		const out = [];
+		try {
+			const docs = await index.listDocuments();
+			for (const doc of docs) {
+				if (out.length >= maxChunks) break;
+				const chunks = await index.listChunks(doc.docId);
+				for (const chunk of chunks) {
+					if (out.length >= maxChunks) break;
+					out.push({
+						docId: doc.docId,
+						chunkId: chunk.chunkId,
+						content: chunk.content
+					});
+				}
+			}
+		} catch {
+			return out;
+		}
+		return out;
+	} };
+}
+/** 构造内置本地哈希向量 lane（modelKey 固定，切换模型/维度时旧缓存自然失效；默认带噪声门限）。 */
+function createLocalHashVectorLane(options) {
+	const maxChunks = Math.max(0, Math.floor(options.maxChunks ?? 5e3));
+	return new EmbeddingVectorLane({
+		embed: createLocalHashEmbedder(),
+		source: createIndexChunkSource({
+			getIndex: options.getIndex,
+			...options.maxChunks !== void 0 ? { maxChunks } : {}
+		}),
+		modelKey: LOCAL_HASH_EMBED_MODEL,
+		maxChunks,
+		...options.maxCacheEntries !== void 0 ? { maxCacheEntries: options.maxCacheEntries } : {},
+		minScore: options.minScore ?? .05,
+		...options.now ? { now: options.now } : {}
+	});
+}
+/** 选择向量 lane：调用方注入优先（宿主 embedding 端口/测试），否则用内置本地哈希 embedding lane。 */
+function createVectorLaneSlot(injected, now) {
+	if (injected) return {
+		lane: injected,
+		bind: () => void 0
+	};
+	let indexRef;
+	return {
+		lane: createLocalHashVectorLane({
+			getIndex: () => indexRef,
+			now
+		}),
+		bind: (index) => {
+			indexRef = index;
+		}
+	};
+}
 // src/host/import-hook.ts
 function createSnapshotImportHook(deps) {
 	const { guard, paths, wiki, degraded, logger, now } = deps;
@@ -19514,12 +19684,14 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		const degraded = [];
 		if (schemaState().degraded) degraded.push("schema");
 		let emit = () => void 0;
+		const vectorSlot = createVectorLaneSlot(options.vectorLane, now);
+		const vectorLane = vectorSlot.lane;
 		const storage = await createStorageRuntime({
 			env,
 			cwd,
 			storage: cfg.storage,
 			getLiveStorage: () => cfg.storage,
-			vectorLane: options.vectorLane,
+			vectorLane,
 			degraded,
 			logger,
 			now,
@@ -19529,7 +19701,6 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		cleanupParts.storage = storage;
 		const paths = storage.paths;
 		const guard = storage.guard;
-		const vectorLane = options.vectorLane ?? new NoneVectorLane();
 		const degradedNow = () => {
 			const list = [
 				...live.degraded(),
@@ -19541,6 +19712,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 		};
 		const workspaceResolver = createWorkspaceResolver(guard, cwd);
 		const index = await openEvidenceIndex(paths.evidenceDb, degraded, logger);
+		vectorSlot.bind(index);
 		cleanupParts.index = index;
 		const wiki = new VaultFsStore(paths.vaultDir, guard, { rawDir: paths.rawDir });
 		const queueStore = new QueueStore(paths.queueFile, guard);
