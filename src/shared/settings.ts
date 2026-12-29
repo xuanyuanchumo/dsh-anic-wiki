@@ -8,13 +8,13 @@
 import type {
   CaptureModeSetting,
   FeedbackRequestDto,
-  ModelSwitchRequestDto,
   RecallRouteSetting,
   SettingsPatchDto,
 } from "./dto";
 import { FEEDBACK_KIND_LIST } from "./guards-core";
 import { validateKnowledgeBasesPatch, type SettingsPatchContext } from "./settings-kb-patch";
 import { validateStorageSettingsPatch } from "./settings-storage-patch";
+import { validateModelPatch } from "./settings-model";
 import { isValidMaxSearchResults, isValidRefreshIntervalMs } from "./ui-api";
 
 export { buildSettingsConfigDto } from "./settings-config-dto";
@@ -61,6 +61,7 @@ export function validateSettingsPatch(
   if (!isObj(patchRaw)) return { ok: false, reason: "invalid_patch" };
   if (
     !ownKeysWithin(patchRaw, [
+      "model",
       "knowledgeBases",
       "compilation",
       "recall",
@@ -76,6 +77,12 @@ export function validateSettingsPatch(
   const patch: SettingsPatchDto = {};
   let fields = 0;
 
+  if (patchRaw.model !== undefined) {
+    const modelParsed = validateModelPatch(patchRaw.model);
+    if (!modelParsed.ok) return modelParsed;
+    patch.model = modelParsed.value;
+    fields += 1;
+  }
   if (patchRaw.knowledgeBases !== undefined) {
     const kbParsed = validateKnowledgeBasesPatch(patchRaw.knowledgeBases, context);
     if (!kbParsed.ok) return kbParsed;
@@ -282,29 +289,4 @@ export function validateFeedbackRequest(raw: unknown): ValidationResult<Feedback
   };
 }
 
-const MODEL_ID_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
-
-/** 校验模型切换入参：provider/model/reasoningEffort 仅接受安全标识字符。 */
-export function validateModelSwitchRequest(raw: unknown): ValidationResult<ModelSwitchRequestDto> {
-  if (!isObj(raw) || !ownKeysWithin(raw, ["provider", "model", "reasoningEffort"])) {
-    return { ok: false, reason: "invalid_body" };
-  }
-  const { provider, model } = raw;
-  if (typeof provider !== "string" || !MODEL_ID_RE.test(provider)) {
-    return { ok: false, reason: "invalid_provider" };
-  }
-  if (typeof model !== "string" || !MODEL_ID_RE.test(model)) {
-    return { ok: false, reason: "invalid_model" };
-  }
-  let reasoningEffort: string | undefined;
-  if (raw.reasoningEffort !== undefined) {
-    if (typeof raw.reasoningEffort !== "string" || !MODEL_ID_RE.test(raw.reasoningEffort)) {
-      return { ok: false, reason: "invalid_reasoning_effort" };
-    }
-    reasoningEffort = raw.reasoningEffort;
-  }
-  return {
-    ok: true,
-    value: { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) },
-  };
-}
+export { sameModelConfig, validateModelSwitchRequest } from "./settings-model";

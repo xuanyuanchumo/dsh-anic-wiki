@@ -8,6 +8,16 @@ import type { AnicWikiStorageConfig } from "../shared/storage-config";
 export interface AnicWikiConfig {
   storage: AnicWikiStorageConfig;
   evidence: { maxSourceBytes: number; vector: { enabled: boolean } };
+  /**
+   * Anic Wiki 自有模型配置：默认 inherit 只读跟随宿主默认模型；
+   * custom 时编译增强/审稿/学习辅助仅使用此处选择，绝不写回宿主默认模型。
+   */
+  model: {
+    mode: "inherit" | "custom";
+    provider: string;
+    model: string;
+    reasoningEffort: string;
+  };
   knowledgeBases: {
     /** 新建页面/导入文档未显式指定 kb 时的默认写入知识库（必为注册表内 id）。 */
     defaultWrite: string;

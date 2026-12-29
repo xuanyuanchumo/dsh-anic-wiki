@@ -230,6 +230,31 @@ export function isSettingsDto(v: unknown): v is SettingsDto {
       return false;
     }
   }
+  if (model.source !== undefined && model.source !== "plugin" && model.source !== "host") {
+    return false;
+  }
+  if (model.hostCurrent !== undefined && model.hostCurrent !== null) {
+    if (
+      !isObj(model.hostCurrent) ||
+      !isStr(model.hostCurrent.provider) ||
+      !isStr(model.hostCurrent.model) ||
+      (model.hostCurrent.reasoningEffort !== undefined && !isStr(model.hostCurrent.reasoningEffort))
+    ) {
+      return false;
+    }
+  }
+  if (model.config !== undefined) {
+    const cfgModel = model.config;
+    if (
+      !isObj(cfgModel) ||
+      (cfgModel.mode !== "inherit" && cfgModel.mode !== "custom") ||
+      (cfgModel.provider !== undefined && !isStr(cfgModel.provider)) ||
+      (cfgModel.model !== undefined && !isStr(cfgModel.model)) ||
+      (cfgModel.reasoningEffort !== undefined && !isStr(cfgModel.reasoningEffort))
+    ) {
+      return false;
+    }
+  }
   if (!Array.isArray(model.groups) || !Array.isArray(model.failures)) return false;
   const groupsOk = model.groups.every(
     (g) =>
@@ -274,11 +299,35 @@ export function isFeedbackListDto(v: unknown): v is FeedbackListDto {
 }
 
 export function isModelSwitchResultDto(v: unknown): v is ModelSwitchResultDto {
-  return (
-    isObj(v) &&
-    isObj(v.current) &&
-    isStr(v.current.provider) &&
-    isStr(v.current.model) &&
-    (v.current.reasoningEffort === undefined || isStr(v.current.reasoningEffort))
-  );
+  if (!isObj(v)) return false;
+  const currentOk =
+    v.current === null ||
+    (isObj(v.current) &&
+      isStr(v.current.provider) &&
+      isStr(v.current.model) &&
+      (v.current.reasoningEffort === undefined || isStr(v.current.reasoningEffort)));
+  if (!currentOk) return false;
+  if (v.source !== undefined && v.source !== "plugin" && v.source !== "host") return false;
+  if (v.hostCurrent !== undefined && v.hostCurrent !== null) {
+    if (
+      !isObj(v.hostCurrent) ||
+      !isStr(v.hostCurrent.provider) ||
+      !isStr(v.hostCurrent.model) ||
+      (v.hostCurrent.reasoningEffort !== undefined && !isStr(v.hostCurrent.reasoningEffort))
+    ) {
+      return false;
+    }
+  }
+  if (v.config !== undefined) {
+    if (
+      !isObj(v.config) ||
+      (v.config.mode !== "inherit" && v.config.mode !== "custom") ||
+      (v.config.provider !== undefined && !isStr(v.config.provider)) ||
+      (v.config.model !== undefined && !isStr(v.config.model)) ||
+      (v.config.reasoningEffort !== undefined && !isStr(v.config.reasoningEffort))
+    ) {
+      return false;
+    }
+  }
+  return true;
 }

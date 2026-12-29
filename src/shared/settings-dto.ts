@@ -8,8 +8,22 @@ import type { StorageSettingsDto, StorageSettingsPatchDto } from "./storage-dto"
 
 export type RecallRouteSetting = "auto" | "evidence" | "wiki" | "both";
 export type CaptureModeSetting = "off" | "proposal";
+/** Anic Wiki 自有模型来源：inherit=只读跟随宿主默认模型；custom=本项目独立配置。 */
+export type ModelModeSetting = "inherit" | "custom";
+/** 当前生效模型的来源：plugin=插件独立配置；host=继承宿主默认模型（只读引用）。 */
+export type ModelSourceSetting = "plugin" | "host";
+
+/** 插件保存的模型配置投影（不含任何凭据）。 */
+export interface ModelConfigDto {
+  mode: ModelModeSetting;
+  provider?: string;
+  model?: string;
+  reasoningEffort?: string;
+}
 
 export interface SettingsConfigDto {
+  /** 插件自有模型配置投影；旧 Host 可缺省（按 inherit 处理）。 */
+  model?: ModelConfigDto;
   knowledgeBases: {
     defaultWrite: string;
     recallScope: string[];
@@ -89,10 +103,17 @@ export interface ModelCurrentDto {
 }
 
 export interface ModelSettingsDto {
-  /** 宿主 agentDefaultModel.saveSelection 可写入时为 true。 */
+  /** 插件配置命名空间（dsh-anic-wiki）可写时为 true；与宿主 agentDefaultModel 无关。 */
   canSwitch: boolean;
   reason: string;
+  /** 当前生效模型：source=plugin 时为插件配置；source=host 时为宿主默认模型（只读引用）。 */
   current: ModelCurrentDto | null;
+  /** 生效来源；旧 Host 可缺省，按 host 处理。 */
+  source?: ModelSourceSetting;
+  /** 宿主当前默认模型（只读参考，绝不写回）；旧 Host 可缺省。 */
+  hostCurrent?: ModelCurrentDto | null;
+  /** 插件保存的模型配置；旧 Host 可缺省。 */
+  config?: ModelConfigDto;
   groups: ModelGroupDto[];
   failures: ModelFailureDto[];
 }
@@ -110,6 +131,8 @@ export interface SettingsDto {
 }
 
 export interface SettingsPatchDto {
+  /** 插件自有模型配置：inherit 或 {mode:"custom",provider,model,reasoningEffort?}。 */
+  model?: { mode: ModelModeSetting; provider?: string; model?: string; reasoningEffort?: string };
   knowledgeBases?: {
     defaultWrite?: string;
     recallScope?: string[];
@@ -147,11 +170,17 @@ export interface FeedbackListDto {
 }
 
 export interface ModelSwitchRequestDto {
-  provider: string;
-  model: string;
+  /** inherit=恢复跟随宿主默认模型（仅需 mode）；缺省/custom=保存本项目独立模型。 */
+  mode?: ModelModeSetting;
+  provider?: string;
+  model?: string;
   reasoningEffort?: string;
 }
 
 export interface ModelSwitchResultDto {
-  current: ModelCurrentDto;
+  /** 保存后的生效模型；inherit 且宿主未配置默认模型时为 null。 */
+  current: ModelCurrentDto | null;
+  source?: ModelSourceSetting;
+  hostCurrent?: ModelCurrentDto | null;
+  config?: ModelConfigDto;
 }

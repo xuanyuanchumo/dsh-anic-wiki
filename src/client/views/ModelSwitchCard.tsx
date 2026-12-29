@@ -1,6 +1,8 @@
 /**
- * 设置页「模型切换」卡片：委派宿主默认模型保存并读回确认，目录为空/不可切换时诚实降级。
- * 边界：仅提交 provider/model/reasoningEffort；不改已有会话模型；选择器按宿主模型对象身份派生（无 effect 竞态）。
+ * 设置页「本项目模型」卡片：只写 Anic Wiki 插件自有模型配置（dsh-anic-wiki 命名空间），
+ * 默认只读跟随 DSH 宿主默认模型；绝不调用宿主 agentDefaultModel.saveSelection。
+ * 边界：仅提交 mode=inherit 或 provider/model/reasoningEffort；不改已有会话模型与宿主默认模型；
+ *       选择器按宿主模型对象身份派生（无 effect 竞态）；旧 Host 缺 source/config 时按 host 只读跟随展示。
  * 质量属性：FR-31、COMPAT-02、SEC-03、REL-05、MNT-01。
  */
 import { useState, type FormEvent } from "react";
@@ -55,6 +57,10 @@ export function ModelSwitchCard({
 }: ModelSwitchCardProps) {
   const model = settings.model;
   const current = model.current;
+  // 旧 Host 不返回 source/config：按「只读跟随宿主默认模型」展示。
+  const source = model.source ?? "host";
+  const hostCurrent =
+    model.hostCurrent === undefined ? (source === "host" ? current : null) : model.hostCurrent;
   const baseChoice = currentModelOption(settings);
   const [editState, setEditState] = useState<{
     base: SettingsDto["model"];
@@ -92,37 +98,52 @@ export function ModelSwitchCard({
     decodedSelection.provider === current.provider &&
     decodedSelection.model === current.model &&
     normalizedCurrentEffort === modelEffort;
+  // 跟随宿主时允许把同一模型「固定」为本项目独立配置；独立配置下未改动则禁用保存。
+  const submitDisabled =
+    !model.canSwitch || switchingModel || !decodedSelection || (source === "plugin" && isSameModel);
 
-  const handleSwitchModel = async (e: FormEvent): Promise<void> => {
-    e.preventDefault();
-    if (!decodedSelection || switchingModel) return;
-    const input: ModelSwitchRequestDto = {
-      provider: decodedSelection.provider,
-      model: decodedSelection.model,
-      ...(choices.efforts.length > 0 && modelEffort ? { reasoningEffort: modelEffort } : {}),
-    };
+  const saveModel = async (input: ModelSwitchRequestDto, okText: string): Promise<void> => {
+    if (switchingModel) return;
     setSwitchingModel(true);
     setModelMsg(null);
     const outcome = await onSwitchModel(input);
     if (outcome.ok) {
-      setModelMsg({
-        kind: "ok",
-        text: `已切换宿主默认模型为 ${decodedSelection.provider} / ${decodedSelection.model}。后续新建会话与编译增强将使用该选择。`,
-      });
+      setModelMsg({ kind: "ok", text: okText });
     } else {
       setModelMsg({ kind: "err", text: outcome.err.text, fix: outcome.err.fix });
     }
     setSwitchingModel(false);
   };
 
+  const handleSwitchModel = async (e: FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!decodedSelection || switchingModel) return;
+    const input: ModelSwitchRequestDto = {
+      mode: "custom",
+      provider: decodedSelection.provider,
+      model: decodedSelection.model,
+      ...(choices.efforts.length > 0 && modelEffort ? { reasoningEffort: modelEffort } : {}),
+    };
+    await saveModel(
+      input,
+      `已保存本项目独立模型 ${decodedSelection.provider} / ${decodedSelection.model}。仅 Anic Wiki 的编译增强、审稿与学习辅助使用该选择，不会改变宿主默认模型或新会话。`,
+    );
+  };
+
+  const handleInherit = async (): Promise<void> => {
+    if (switchingModel) return;
+    await saveModel({ mode: "inherit" }, "已恢复跟随宿主默认模型（只读引用，不改动宿主配置）。");
+  };
+
   return (
-    <section className={settingsPanel.card} aria-label="模型切换">
+    <section className={settingsPanel.card} aria-label="本项目模型">
       <div className={settingsPanel.cardHead}>
         <div>
-          <h4 className={settingsPanel.cardTitle}>模型切换</h4>
+          <h4 className={settingsPanel.cardTitle}>本项目模型</h4>
           <p className={settingsPanel.cardHint}>
-            切换对象是 DSH 宿主默认模型：Anic Wiki
-            的编译增强复用它，同时影响之后新建的会话；已有会话可在输入框或 /model 中单独切换。
+            仅影响 Anic Wiki 自身的编译增强、审稿与学习辅助。默认只读跟随 DSH
+            宿主默认模型；选择并保存后使用本项目独立配置，不会修改宿主默认模型、DSH
+            设置或新会话使用的模型。
           </p>
         </div>
         <div className={settingsPanel.headActions}>
@@ -132,22 +153,27 @@ export function ModelSwitchCard({
               className={chrome.button}
               onClick={onReloadSettings}
               disabled={reloading || switchingModel}
-              title="重新读取宿主模型目录与默认模型（新增凭据或模型配置后使用）"
+              title="重新读取宿主模型目录与本项目模型配置（新增凭据或模型配置后使用）"
             >
               <Icon name="refresh" size={13} />
               <span>{reloading ? "刷新中…" : "刷新模型目录"}</span>
             </button>
           ) : null}
-          <span className={panel.codeChip}>{model.canSwitch ? "可切换" : "只读"}</span>
+          <span className={panel.codeChip}>
+            {model.canSwitch ? (source === "plugin" ? "本项目独立配置" : "跟随宿主") : "只读"}
+          </span>
         </div>
       </div>
       {!model.canSwitch ? (
         <div className={panel.noticeWarn} role="status">
-          {SETTINGS_REASON_TEXT[model.reason] ?? "宿主未暴露默认模型保存能力。"}
+          {model.reason === "settings_readonly" || model.reason === "ok"
+            ? "插件配置当前不可写，无法保存本项目模型选择。"
+            : (SETTINGS_REASON_TEXT[model.reason] ??
+              "插件配置当前不可写，无法保存本项目模型选择。")}
         </div>
       ) : null}
       <div className={settingsPanel.currentModelRow}>
-        <span className={settingsPanel.label}>当前默认模型</span>
+        <span className={settingsPanel.label}>当前生效模型</span>
         {current ? (
           <span className={settingsPanel.currentModel}>
             <span className={panel.codeChip}>{current.provider}</span>
@@ -155,11 +181,33 @@ export function ModelSwitchCard({
             {current.reasoningEffort ? (
               <span className={panel.badge}>推理强度 {current.reasoningEffort}</span>
             ) : null}
+            <span className={panel.badge}>
+              {source === "plugin" ? "独立配置" : "继承宿主默认（只读）"}
+            </span>
           </span>
         ) : (
-          <span className={settingsPanel.inlineMuted}>未配置默认模型</span>
+          <span className={settingsPanel.inlineMuted}>未配置可用模型</span>
         )}
       </div>
+      {source === "plugin" ? (
+        <div className={settingsPanel.currentModelRow}>
+          <span className={settingsPanel.label}>宿主默认模型（仅参考）</span>
+          {hostCurrent ? (
+            <span className={settingsPanel.currentModel}>
+              <span className={panel.codeChip}>{hostCurrent.provider}</span>
+              <strong>{hostCurrent.model}</strong>
+              {hostCurrent.reasoningEffort ? (
+                <span className={panel.badge}>推理强度 {hostCurrent.reasoningEffort}</span>
+              ) : null}
+            </span>
+          ) : (
+            <span className={settingsPanel.inlineMuted}>未配置默认模型</span>
+          )}
+          <span className={settingsPanel.fieldHint}>
+            本项目使用独立配置，不受宿主默认模型影响。
+          </span>
+        </div>
+      ) : null}
       {model.failures.length > 0 ? (
         <div className={panel.noticeWarn} role="status">
           部分模型提供方目录加载失败：
@@ -167,7 +215,7 @@ export function ModelSwitchCard({
         </div>
       ) : null}
       {model.groups.length === 0 ? (
-        <div className={lists.emptySmall}>宿主未返回可用模型目录，无法从工作台切换默认模型。</div>
+        <div className={lists.emptySmall}>宿主未返回可用模型目录，无法保存本项目模型选择。</div>
       ) : (
         <form className={settingsPanel.modelForm} onSubmit={(e) => void handleSwitchModel(e)}>
           <label className={settingsPanel.field}>
@@ -239,13 +287,20 @@ export function ModelSwitchCard({
             </label>
           ) : null}
           <div className={settingsPanel.formActions}>
-            <button
-              type="submit"
-              className={chrome.buttonPrimary}
-              disabled={!model.canSwitch || switchingModel || !decodedSelection || isSameModel}
-            >
-              {switchingModel ? "切换中…" : "切换默认模型"}
+            <button type="submit" className={chrome.buttonPrimary} disabled={submitDisabled}>
+              {switchingModel ? "保存中…" : "保存本项目模型"}
             </button>
+            {source === "plugin" ? (
+              <button
+                type="button"
+                className={chrome.button}
+                onClick={() => void handleInherit()}
+                disabled={!model.canSwitch || switchingModel}
+                title="恢复只读跟随 DSH 宿主默认模型（不改动宿主配置）"
+              >
+                恢复跟随宿主默认模型
+              </button>
+            ) : null}
             {modelMsg ? (
               <span
                 className={
@@ -258,7 +313,9 @@ export function ModelSwitchCard({
               </span>
             ) : (
               <span className={settingsPanel.inlineMuted}>
-                已有会话请使用输入框模型菜单或 /model 命令切换。
+                {source === "plugin"
+                  ? "已有会话的模型不受影响，请在输入框模型菜单或 /model 中单独切换。"
+                  : "保存后将固定为本项目独立模型，不再随宿主默认模型变化。"}
               </span>
             )}
           </div>

@@ -67,6 +67,18 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
         "所选模型不在宿主当前目录中",
         "刷新模型目录后重新选择",
       );
+    if (
+      detail === "invalid_model" ||
+      detail === "invalid_model_provider" ||
+      detail === "invalid_model_id" ||
+      detail === "invalid_reasoning_effort" ||
+      detail === "invalid_model_mode"
+    )
+      return new UiApiError(
+        "AW_BAD_REQUEST",
+        "本项目模型参数无效",
+        "从模型目录中选择可用模型与推理强度后重试",
+      );
     return new UiApiError(
       "AW_BAD_REQUEST",
       `请求参数无效（${detail || "bad_request"}）`,
@@ -132,7 +144,11 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
       "从工作台页面提交 JSON 请求",
     );
   if (status === 502)
-    return new UiApiError("AW_LLM_FAILED", "宿主模型调用失败", "检查 DSH 默认模型与模型服务后重试");
+    return new UiApiError(
+      "AW_LLM_FAILED",
+      "模型调用失败",
+      "检查本项目模型（或宿主默认模型）与模型服务后重试",
+    );
   if (status === 504)
     return new UiApiError("AW_LLM_TIMEOUT", "宿主模型响应超时", "缩短问题或稍后重试");
   if (status === 503) {
@@ -140,7 +156,7 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
       return new UiApiError(
         "AW_LLM_UNAVAILABLE",
         "宿主模型服务不可用",
-        "在 DSH 设置中选择默认模型或检查模型服务后重试",
+        "在 Anic Wiki 设置中选择本项目模型（或确认宿主默认模型可用）后重试",
       );
     if (detail === "settings_unavailable")
       return new UiApiError(
@@ -157,8 +173,8 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
     if (detail === "model_switch_unavailable" || detail === "model_unavailable")
       return new UiApiError(
         "AW_STORE_UNAVAILABLE",
-        "宿主默认模型切换暂不可用",
-        "确认 DSH 模型服务与配置编辑器已加载",
+        "本项目模型配置暂不可用",
+        "确认 DSH 模型目录与 Anic Wiki 插件配置命名空间可写",
       );
     if (detail === "packs_unavailable")
       return new UiApiError(

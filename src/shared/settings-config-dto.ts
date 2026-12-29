@@ -21,6 +21,16 @@ export function buildSettingsConfigDto(
     if (id && known.has(id) && !recallScope.includes(id)) recallScope.push(id);
   }
   return {
+    model: {
+      mode: cfg.model.mode,
+      ...(cfg.model.mode === "custom"
+        ? {
+            provider: cfg.model.provider,
+            model: cfg.model.model,
+            ...(cfg.model.reasoningEffort ? { reasoningEffort: cfg.model.reasoningEffort } : {}),
+          }
+        : {}),
+    },
     knowledgeBases: {
       defaultWrite,
       recallScope,

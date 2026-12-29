@@ -11,7 +11,7 @@ export const SETTINGS_REASON_TEXT: Readonly<Record<string, string>> = {
   namespace_missing: "未在宿主设置中找到 Anic Wiki 的配置命名空间，无法保存修改。",
   settings_readonly: "当前部署的插件配置为只读，无法从界面保存修改。",
   model_switch_unavailable:
-    "宿主默认模型切换不可用（缺少 agentDefaultModel.saveSelection 或模型目录）。",
+    "本项目模型配置不可写（需要 Anic Wiki 插件配置命名空间可写与宿主模型目录）。",
 };
 
 export const SYNC_MODE_TEXT: Readonly<Record<string, string>> = {

@@ -20,6 +20,7 @@ import {
   normalizeRoutePrefix,
 } from "./shared/ui-api";
 import { normalizeStorageConfig } from "./shared/storage-config";
+import { normalizeModelConfig } from "./shared/model-config";
 import {
   DEFAULT_BUDGET,
   DEFAULT_DEADLINE_MS,
@@ -101,6 +102,8 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
   const audit = obj(raw.audit);
   const ui = obj(raw.ui);
   const compat = obj(raw.compat);
+  const modelParsed = normalizeModelConfig(raw.model);
+  for (const reason of modelParsed.degraded) degraded.push(reason);
   const route = unwrap(recall.route);
   const validRoute =
     route === "auto" || route === "evidence" || route === "wiki" || route === "both";
@@ -166,6 +169,7 @@ export function normalizeConfig(input: unknown): { cfg: AnicWikiConfig; degraded
       ),
       vector: { enabled: bool(vector.enabled, false, degraded, "evidence.vector.enabled") },
     },
+    model: modelParsed.value,
     knowledgeBases: {
       defaultWrite,
       recallScope: recallScopeParsed.kbIds,

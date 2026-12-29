@@ -84,7 +84,50 @@ describe("console-model Unicode-safe truncation (round 8)", () => {
       }),
     );
     expect(throwing.current).toBeNull();
-    expect(throwing.canSwitch).toBe(false);
-    expect(throwing.reason).toBe("model_switch_unavailable");
+    expect(throwing.hostCurrent).toBeNull();
+    expect(throwing.source).toBe("host");
+    expect(throwing.canSwitch).toBe(true);
+    expect(throwing.reason).toBe("ok");
+
+    // 插件配置命名空间不可写时如实降级为只读，与宿主默认模型服务是否存在无关
+    const readOnly = await readModelSettings(
+      ctxWith({ agentDefaultModel: { currentSelection: () => ({ provider: "p", model: "m" }) } }),
+      { pluginWritable: false, writableReason: "settings_readonly" },
+    );
+    expect(readOnly.canSwitch).toBe(false);
+    expect(readOnly.reason).toBe("settings_readonly");
+    expect(readOnly.current).toEqual({ provider: "p", model: "m" });
+
+    // 插件独立配置优先于宿主默认模型，宿主 currentSelection 抛错也不影响生效模型
+    const independent = await readModelSettings(
+      ctxWith({
+        agentDefaultModel: {
+          currentSelection: () => {
+            throw new Error("host offline");
+          },
+        },
+      }),
+      {
+        pluginConfig: {
+          mode: "custom",
+          provider: "openai",
+          model: "gpt-b",
+          reasoningEffort: "high",
+        },
+      },
+    );
+    expect(independent.source).toBe("plugin");
+    expect(independent.current).toEqual({
+      provider: "openai",
+      model: "gpt-b",
+      reasoningEffort: "high",
+    });
+    expect(independent.hostCurrent).toBeNull();
+    expect(independent.config).toEqual({
+      mode: "custom",
+      provider: "openai",
+      model: "gpt-b",
+      reasoningEffort: "high",
+    });
   });
 });

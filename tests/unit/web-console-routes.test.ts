@@ -37,7 +37,15 @@ function baseServices(overrides: Record<string, unknown> = {}) {
     ),
     settings: vi.fn(async () => ({ editable: true, settingsReason: "ok" }) as never),
     updateConfig: vi.fn(async () => ({ editable: true, settingsReason: "ok" }) as never),
-    switchModel: vi.fn(async () => ({ current: { provider: "p", model: "m" } }) as never),
+    switchModel: vi.fn(
+      async () =>
+        ({
+          current: { provider: "p", model: "m" },
+          source: "plugin",
+          hostCurrent: { provider: "p", model: "m" },
+          config: { mode: "custom", provider: "p", model: "m" },
+        }) as never,
+    ),
     feedback: vi.fn(async () => ({
       recorded: true,
       kind: "wrong",
@@ -257,15 +265,34 @@ describe("web console routes: write guards", () => {
     expect(configRes.status).toBe(200);
     expect(services.updateConfig).toHaveBeenCalledWith(configBody);
 
-    const modelBody = { provider: "p", model: "m", reasoningEffort: "high" };
+    const modelBody = {
+      mode: "custom",
+      provider: "p",
+      model: "m",
+      reasoningEffort: "high",
+    };
     const modelRes = await fetch(`${base}/api/anic-wiki/model`, {
       method: "POST",
       headers: WRITE_HEADERS,
       body: JSON.stringify(modelBody),
     });
     expect(modelRes.status).toBe(200);
-    expect(await modelRes.json()).toEqual({ current: { provider: "p", model: "m" } });
+    expect(await modelRes.json()).toEqual({
+      current: { provider: "p", model: "m" },
+      source: "plugin",
+      hostCurrent: { provider: "p", model: "m" },
+      config: { mode: "custom", provider: "p", model: "m" },
+    });
     expect(services.switchModel).toHaveBeenCalledWith(modelBody);
+
+    const inheritBody = { mode: "inherit" };
+    const inheritRes = await fetch(`${base}/api/anic-wiki/model`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(inheritBody),
+    });
+    expect(inheritRes.status).toBe(200);
+    expect(services.switchModel).toHaveBeenCalledWith(inheritBody);
 
     const fbBody = { kind: "wrong", targetId: "trace-1" };
     const fbRes = await fetch(`${base}/api/anic-wiki/feedback`, {

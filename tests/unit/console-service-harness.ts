@@ -28,6 +28,8 @@ type HarnessOverrides = {
   catalogEmpty?: boolean;
   health?: (kbId?: string) => Promise<any>;
   restartRequired?: () => string[];
+  /** 宿主 settings.update 是否可写（模拟只读部署）。 */
+  readOnly?: boolean;
 };
 
 export function makeHarness(overrides: HarnessOverrides = {}) {
@@ -42,6 +44,7 @@ export function makeHarness(overrides: HarnessOverrides = {}) {
     reasoningEffort: "low",
   };
   const update = vi.fn(async (_ns: string, patch: Record<string, unknown>, expected: number) => {
+    if (overrides.readOnly) throw new Error("settings namespace is read-only");
     if (expected !== revision) {
       throw Object.assign(new Error("conflict"), { code: "SETTINGS_CONFLICT" });
     }
@@ -54,6 +57,7 @@ export function makeHarness(overrides: HarnessOverrides = {}) {
   const settings = {
     describe: vi.fn(() => [{ ns: "dsh-anic-wiki", revision, value: liveCfg }]),
     update,
+    ...(overrides.readOnly ? { writable: false } : {}),
   };
   const modelController = {
     catalog: vi.fn(async () =>

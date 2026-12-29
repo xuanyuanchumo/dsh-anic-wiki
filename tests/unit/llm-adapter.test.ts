@@ -237,6 +237,98 @@ describe("host llm adapter", () => {
     expect(injectedText).toContain("[tag]");
   });
 
+  it("routes calls through the plugin-owned model config and never writes the host default", async () => {
+    let pluginConfig: unknown = {
+      mode: "custom",
+      provider: "plugin-provider",
+      model: "plugin-model",
+      reasoningEffort: "low",
+    };
+    let saveSelectionCalled = 0;
+    const calls: Array<Record<string, any>> = [];
+    const services: Record<string, unknown> = {
+      llm: {
+        stream: (options: Record<string, any>) => {
+          calls.push(options);
+          return chunks([
+            { type: "text-delta", index: 0, text: '{"summary":"插件模型摘要"}' },
+            { type: "finish", reason: "stop" },
+          ]);
+        },
+      },
+      agentDefaultModel: {
+        currentSelection: () => ({
+          provider: "host-provider",
+          model: "host-model",
+          reasoningEffort: "max",
+        }),
+        saveSelection: () => {
+          saveSelectionCalled += 1;
+        },
+      },
+    };
+    const adapter = createLlmAdapter(
+      { get: (name: string) => services[name] },
+      undefined,
+      () => pluginConfig,
+    );
+    // 插件独立配置优先于宿主默认模型
+    expect(adapter.selection()).toEqual({
+      provider: "plugin-provider",
+      model: "plugin-model",
+      reasoningEffort: "low",
+    });
+    const enhanced = await adapter.enhanceCompile({
+      title: "t",
+      summary: "s",
+      facts: ["f"],
+      sources: [],
+      relatedPageIds: [],
+    });
+    expect(enhanced.ok).toBe(true);
+    expect(calls[0]).toMatchObject({
+      provider: "plugin-provider",
+      model: "plugin-model",
+      reasoningEffort: "low",
+    });
+    expect(saveSelectionCalled).toBe(0);
+    expect(services.agentDefaultModel).toMatchObject({
+      currentSelection: expect.any(Function),
+    });
+
+    // 热更新回 inherit 后只读跟随宿主默认模型
+    pluginConfig = { mode: "inherit", provider: "ignored", model: "ignored", reasoningEffort: "" };
+    expect(adapter.selection()).toEqual({
+      provider: "host-provider",
+      model: "host-model",
+      reasoningEffort: "max",
+    });
+    await adapter.complete({ system: "s", user: "u" });
+    expect(calls[1]).toMatchObject({
+      provider: "host-provider",
+      model: "host-model",
+      reasoningEffort: "max",
+    });
+
+    // 非法自定义配置回退 inherit，不发出未经验证的路由
+    pluginConfig = { mode: "custom", provider: "", model: "x" };
+    expect(adapter.selection()).toEqual({
+      provider: "host-provider",
+      model: "host-model",
+      reasoningEffort: "max",
+    });
+    // 配置读取抛错时仍回退宿主默认模型
+    const throwing = createLlmAdapter({ get: (name: string) => services[name] }, undefined, () => {
+      throw new Error("config unavailable");
+    });
+    expect(throwing.selection()).toEqual({
+      provider: "host-provider",
+      model: "host-model",
+      reasoningEffort: "max",
+    });
+    expect(saveSelectionCalled).toBe(0);
+  });
+
   it("rejects malformed enhancement outputs with explicit reasons", async () => {
     const cases: Array<[string, string]> = [
       ["not json", "invalid_json"],

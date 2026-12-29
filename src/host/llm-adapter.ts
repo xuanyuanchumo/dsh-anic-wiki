@@ -1,9 +1,10 @@
 /**
- * 宿主 LLM 适配器（经 ctx.get('llm') 与 agentDefaultModel 复用宿主模型能力）。
- * 职责：解析宿主当前默认 provider/model，调用流式 llm.stream 聚合文本，解析严格 JSON 输出并做不可信边界包裹。
- * 边界：不自带 API key、不直连外部网络、不猜默认模型；失败一律返回 {ok:false, reason} 由上层回退确定性。
+ * 宿主 LLM 适配器（经 ctx.get('llm') 逐次显式路由调用，不修改宿主默认模型）。
+ * 职责：解析插件自有模型配置（inherit 时只读跟随宿主 agentDefaultModel.currentSelection），
+ *       调用流式 llm.stream 聚合文本，解析严格 JSON 输出并做不可信边界包裹。
+ * 边界：不自带 API key、不直连外部网络、不猜默认模型、绝不调用 saveSelection；失败一律返回 {ok:false, reason}。
  * 失败模式：服务缺失/无模型选择/流异常/超时/非 JSON → ok:false，不抛出。
- * 质量属性：COMPAT-02、EXT-03、SEC-06、REL-04。
+ * 质量属性：COMPAT-02、EXT-03、SEC-06、REL-04、FR-31。
  */
 import type {
   CompileLlmEnhanceResult,
@@ -13,6 +14,7 @@ import type {
   LlmEnhancer,
 } from "../contracts/ports";
 import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
+import { pluginModelSelection } from "../shared/model-config";
 import { getService, type HostLogger } from "./ctx-get";
 
 export interface HostModelSelection {
@@ -90,10 +92,16 @@ export function parseLlmJsonObject(text: string): Record<string, unknown> | unde
 }
 
 export class HostLlmAdapter implements LlmEnhancer {
+  /** 可选的插件自有模型配置读取器（返回 model.{mode,provider,model,reasoningEffort}）；缺失或 inherit 时只读跟随宿主。 */
+  private readonly pluginModel: (() => unknown) | undefined;
+
   constructor(
     private readonly ctx: unknown,
     private readonly logger?: HostLogger,
-  ) {}
+    pluginModel?: () => unknown,
+  ) {
+    this.pluginModel = pluginModel;
+  }
 
   private llmService(): any {
     return getService(this.ctx, "llm");
@@ -103,8 +111,16 @@ export class HostLlmAdapter implements LlmEnhancer {
     return typeof this.llmService()?.stream === "function";
   }
 
-  /** 读取宿主当前默认模型选择；缺失或异常返回 undefined。 */
+  /** 解析本次调用的模型：优先插件独立配置（custom）；否则只读跟随宿主默认模型。缺失或异常返回 undefined。 */
   selection(): HostModelSelection | undefined {
+    if (this.pluginModel) {
+      try {
+        const own = pluginModelSelection(this.pluginModel());
+        if (own) return own;
+      } catch {
+        /* 配置读取异常回退宿主默认模型 */
+      }
+    }
     try {
       const service = getService(this.ctx, "agentDefaultModel");
       const raw = service?.currentSelection?.();
@@ -318,6 +334,10 @@ export class HostLlmAdapter implements LlmEnhancer {
   }
 }
 
-export function createLlmAdapter(ctx: unknown, logger?: HostLogger): HostLlmAdapter {
-  return new HostLlmAdapter(ctx, logger);
+export function createLlmAdapter(
+  ctx: unknown,
+  logger?: HostLogger,
+  pluginModel?: () => unknown,
+): HostLlmAdapter {
+  return new HostLlmAdapter(ctx, logger, pluginModel);
 }
