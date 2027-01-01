@@ -79,16 +79,16 @@ describe("storage flow", () => {
         packs: Array<{ id: string; ok: boolean; imported: number }>;
       };
     };
-    expect(data.evidence.documents).toBe(12);
+    expect(data.evidence.documents).toBe(13);
     expect(data.storage?.mode).toBe("local");
     expect(data.storage?.snapshotPolicy).toBe("portable");
     expect(data.storage?.packs[0]).toMatchObject({ id: "anic-wiki.starter", ok: true });
 
     const home = path.join(dir, "home");
     const sources = await fs.readdir(path.join(home, "sources"));
-    expect(sources.filter((f) => f.endsWith(".md"))).toHaveLength(12);
+    expect(sources.filter((f) => f.endsWith(".md"))).toHaveLength(13);
     const rawFiles = (await fs.readdir(path.join(home, "raw"))).filter((f) => f.endsWith(".json"));
-    expect(rawFiles).toHaveLength(12);
+    expect(rawFiles).toHaveLength(13);
     const raw = JSON.parse(await fs.readFile(path.join(home, "raw", rawFiles[0]!), "utf8"));
     expect(raw.sourceType).toBe("pack");
     expect(raw.snapshot?.sha256).toMatch(/^[a-f0-9]{64}$/);
@@ -102,7 +102,7 @@ describe("storage flow", () => {
     expect(storageStatus.ok).toBe(true);
     expect(storageStatus.text).toContain("local");
 
-    // 删除派生索引后重启：应由 raw/sources 快照重建 12 篇，再幂等核对知识包
+    // 删除派生索引后重启：应由 raw/sources 快照重建 13 篇，再幂等核对知识包
     await handle.dispose();
     await fs.rm(path.join(home, "evidence"), { recursive: true, force: true });
     const ctx2 = {
@@ -123,7 +123,7 @@ describe("storage flow", () => {
     );
     handles.push(second);
     const rebuilt = await second.runtime.status();
-    expect(rebuilt.evidence.documents).toBe(12);
+    expect(rebuilt.evidence.documents).toBe(13);
     expect(rebuilt.storage?.packs[0]?.ok).toBe(true);
   }, 30_000);
 
@@ -140,7 +140,7 @@ describe("storage flow", () => {
       evidence: { documents: number };
       storage?: { mode: string; git?: { initialized: boolean; remoteEnabled: boolean } };
     };
-    expect(data.evidence.documents).toBe(12);
+    expect(data.evidence.documents).toBe(13);
     expect(data.storage?.mode).toBe("git");
     expect(data.storage?.git?.initialized).toBe(true);
     expect(data.storage?.git?.remoteEnabled).toBe(false);
@@ -172,7 +172,7 @@ describe("storage flow", () => {
 
     const rebuild = await exec("awiki_storage", { action: "rebuild" });
     expect(rebuild.ok).toBe(true);
-    expect((rebuild.data as { scanned: number }).scanned).toBe(12);
+    expect((rebuild.data as { scanned: number }).scanned).toBe(13);
 
     await handle.dispose();
     const gitFiles = await fs.readdir(path.join(knowledge, "derived")).catch(() => []);
@@ -245,15 +245,15 @@ describe("storage flow", () => {
       const status = await exec("awiki_status", {});
       return (status.data as { evidence: { documents: number } }).evidence.documents;
     };
-    expect(await docCount()).toBe(12);
+    expect(await docCount()).toBe(13);
     await handle.runtime.storage.managePack("disable", "anic-wiki.starter");
     expect(await docCount()).toBe(0);
     const rebuilt = await handle.runtime.storage.rebuild();
-    expect(rebuilt.scanned).toBe(12);
+    expect(rebuilt.scanned).toBe(13);
     expect(rebuilt.restored).toBe(0);
     expect(rebuilt.removed).toBe(0);
     expect(await docCount()).toBe(0);
     await handle.runtime.storage.managePack("enable", "anic-wiki.starter");
-    expect(await docCount()).toBe(12);
+    expect(await docCount()).toBe(13);
   }, 30_000);
 });

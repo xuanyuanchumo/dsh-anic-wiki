@@ -2,8 +2,20 @@
  * 证据来源类型与受控来源元数据（纯共享层，数学模型 §12.2）。
  * 边界：仅白名单字段与长度限制；不含正文/本地绝对路径/凭据；未知字段丢弃。
  */
-import type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
-export type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
+import type { DocumentSourceMeta, DocumentSourceType, PackDocType } from "../contracts/ports";
+export type { DocumentSourceMeta, DocumentSourceType, PackDocType } from "../contracts/ports";
+
+/** 知识包条目知识类型白名单（与 pack-manifest 校验共用）。 */
+export const PACK_DOC_TYPES: readonly PackDocType[] = ["skill", "concept", "reference"];
+export const PACK_DOC_TYPE_LABELS: Readonly<Record<PackDocType, string>> = {
+  skill: "技能",
+  concept: "概念",
+  reference: "参考",
+};
+
+export function isPackDocType(value: unknown): value is PackDocType {
+  return typeof value === "string" && (PACK_DOC_TYPES as readonly string[]).includes(value);
+}
 
 export const DOCUMENT_SOURCE_TYPES: readonly DocumentSourceType[] = [
   "file",
@@ -79,6 +91,7 @@ export function sanitizeSourceMeta(raw: unknown): DocumentSourceMeta {
     out.statusCode = src.statusCode;
   }
   if (typeof src.truncated === "boolean") out.truncated = src.truncated;
+  if (isPackDocType(src.packDocType)) out.packDocType = src.packDocType;
   if (Array.isArray(src.scannedFiles)) {
     const files: string[] = [];
     for (const item of src.scannedFiles) {
@@ -117,8 +130,12 @@ export function describeDocumentSource(
   if (type === "pack") {
     const pack = meta?.packId || "知识包";
     const version = meta?.packVersion ? ` v${meta.packVersion}` : "";
+    const kind =
+      meta?.packDocType && isPackDocType(meta.packDocType)
+        ? ` · ${PACK_DOC_TYPE_LABELS[meta.packDocType]}`
+        : "";
     const title = meta?.pageTitle ? `《${meta.pageTitle}》` : "";
-    return `知识包 ${pack}${version}${title}`;
+    return `知识包 ${pack}${version}${kind}${title}`;
   }
   return "本地文件";
 }

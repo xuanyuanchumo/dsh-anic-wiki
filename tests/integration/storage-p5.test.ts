@@ -99,16 +99,16 @@ describe("storage backup and migrate (P5)", () => {
       counts: { raw: number; snapshots: number; other: number };
     };
     expect(data.file).toMatch(/^backups\/anic-wiki-backup-20261222T080000Z\.tar\.gz$/);
-    expect(data.fileCount).toBe(25);
-    expect(data.counts).toEqual({ pages: 0, snapshots: 12, raw: 12, other: 1 });
+    expect(data.fileCount).toBe(27);
+    expect(data.counts).toEqual({ pages: 0, snapshots: 13, raw: 13, other: 1 });
     const archivePath = path.join(dir, "home", data.file);
     const bytes = await fs.readFile(archivePath);
     expect(bytes.byteLength).toBe(data.bytes);
     expect(sha256Hex(bytes)).toBe(data.sha256);
     const names = tarGzNames(bytes);
     expect(names).toContain("manifest.json");
-    expect(names.filter((name) => name.startsWith("files/sources/"))).toHaveLength(12);
-    expect(names.filter((name) => name.startsWith("files/raw/"))).toHaveLength(12);
+    expect(names.filter((name) => name.startsWith("files/sources/"))).toHaveLength(13);
+    expect(names.filter((name) => name.startsWith("files/raw/"))).toHaveLength(13);
     expect(names).toContain("files/packs.lock.json");
     expect(names.some((name) => name.includes("evidence") || name.includes("derived"))).toBe(false);
     const tarText = zlib.gunzipSync(bytes).toString("utf8");
@@ -135,7 +135,7 @@ describe("storage backup and migrate (P5)", () => {
       warnings: string[];
     };
     expect(plan.preview).toBe(true);
-    expect(plan.fileCount).toBe(25);
+    expect(plan.fileCount).toBe(27);
     expect(plan.planToken).toMatch(/^[a-f0-9]{32}$/);
     expect(plan.warnings.join("")).toContain("旧知识根");
     await expect(fs.lstat(targetRoot)).rejects.toMatchObject({ code: "ENOENT" });
@@ -173,18 +173,18 @@ describe("storage backup and migrate (P5)", () => {
     };
     expect(result).toMatchObject({
       migrated: true,
-      verified: 25,
-      files: 25,
+      verified: 27,
+      files: 27,
       oldRootRetained: true,
     });
-    expect(await fs.readdir(path.join(targetRoot, "sources"))).toHaveLength(12);
-    expect(await fs.readdir(path.join(targetRoot, "raw"))).toHaveLength(12);
+    expect(await fs.readdir(path.join(targetRoot, "sources"))).toHaveLength(13);
+    expect(await fs.readdir(path.join(targetRoot, "raw"))).toHaveLength(13);
     expect(await fs.readdir(path.join(targetRoot, "sources"))).not.toContain("derived");
     await expect(fs.lstat(path.join(targetRoot, "evidence"))).rejects.toMatchObject({
       code: "ENOENT",
     });
-    expect(await fs.readdir(path.join(dir, "home", "sources"))).toHaveLength(12);
-    expect(await fs.readdir(path.join(dir, "home", "raw"))).toHaveLength(12);
+    expect(await fs.readdir(path.join(dir, "home", "sources"))).toHaveLength(13);
+    expect(await fs.readdir(path.join(dir, "home", "raw"))).toHaveLength(13);
 
     const again = await exec("awiki_storage", { action: "migrate", targetRoot });
     expect(again.ok).toBe(false);
@@ -210,7 +210,7 @@ describe("storage backup and migrate (P5)", () => {
       planToken: plan.planToken,
     });
     expect(done.ok).toBe(true);
-    expect(await fs.readdir(path.join(targetRoot, "knowledge", "sources"))).toHaveLength(12);
+    expect(await fs.readdir(path.join(targetRoot, "knowledge", "sources"))).toHaveLength(13);
     expect(
       JSON.parse(await fs.readFile(path.join(targetRoot, "knowledge", "packs.lock.json"), "utf8"))
         .packs[0].id,
@@ -263,7 +263,7 @@ describe("storage backup and migrate (P5)", () => {
       packId: "anic-wiki.starter",
       kind: "version_changed",
     });
-    expect(rawFiles).toHaveLength(12);
+    expect(rawFiles).toHaveLength(13);
     expect(JSON.stringify(health)).not.toContain(home);
 
     await fs.writeFile(lockPath, "{broken", "utf8");
@@ -294,7 +294,7 @@ describe("storage backup and migrate (P5)", () => {
     const clean = await handle.runtime.storage.health();
     expect(clean.summary.snapshotMissing).toBe(0);
     expect(clean.summary.snapshotStale).toBe(0);
-    expect(rawFiles).toHaveLength(12);
+    expect(rawFiles).toHaveLength(13);
 
     const corruptFile = rawFiles[0]!;
     await fs.writeFile(path.join(legacyRaw, corruptFile), "{broken", "utf8");

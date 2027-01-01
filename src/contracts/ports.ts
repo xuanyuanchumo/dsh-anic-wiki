@@ -16,6 +16,9 @@ export type DocumentSourceType =
   | "offline"
   | "pack";
 
+/** 知识包条目的知识类型（可选元数据，v0.13.0 起）：技能/概念/参考。 */
+export type PackDocType = "skill" | "concept" | "reference";
+
 export interface DocumentSourceMeta {
   sourceUrl?: string;
   requestedUrl?: string;
@@ -34,6 +37,8 @@ export interface DocumentSourceMeta {
   packId?: string;
   packVersion?: string;
   packEntryHash?: string;
+  /** 知识包条目知识类型（skill/concept/reference）；缺省视为参考。 */
+  packDocType?: PackDocType;
 }
 
 export interface ChunkInput {

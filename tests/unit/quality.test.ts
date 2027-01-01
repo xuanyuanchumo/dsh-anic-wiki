@@ -39,7 +39,8 @@ describe("buildKnowledgeQualityReport", () => {
           pageId: "skill-a",
           type: "skill",
           kbId: "general",
-          body: "## Key Facts\n- 事实一\n\n## Related Pages\n- [[other]]\n- [[third]]\n\n## Related Sources\n- 来源",
+          appliesTo: { language: "typescript" },
+          body: "## Key Facts\n- 事实一\n\n## Procedure\n- 执行步骤\n\n## Verification\n- 验证结果\n\n## Related Pages\n- [[other]]\n- [[third]]\n\n## Related Sources\n- 来源",
         }),
         page({
           pageId: "other",

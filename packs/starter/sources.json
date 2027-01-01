@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packId": "anic-wiki.starter",
-  "reviewedPackVersion": "1.1.0",
+  "reviewedPackVersion": "1.2.0",
   "reviewedAt": "2027-01-01",
   "maxAgeDays": 180,
   "sources": [
@@ -166,6 +166,19 @@
       "note": "Effect 使用边界与状态派生规范以 react.dev 官方文档为准；React 文档或并发特性变化时重新核对。",
       "onlineProbe": {
         "expect": ["You Might Not Need an Effect"]
+      }
+    },
+    {
+      "path": "docs/知识库知识编写与质量规范.md",
+      "title": "知识库知识编写与质量规范",
+      "category": "knowledge",
+      "sourceUrl": "https://diataxis.fr/",
+      "publisher": "Diátaxis",
+      "officialVersion": "Diátaxis 文档框架（diataxis.fr 基线）",
+      "checkedAt": "2027-01-01",
+      "note": "知识编写与质量规范按 Diátaxis 文档分类与项目知识治理约定整理；页面章节、技能规范或质量权重变化时重新核对。",
+      "onlineProbe": {
+        "expect": ["Diátaxis"]
       }
     }
   ]

@@ -47,7 +47,7 @@ function validManifest(path = "docs/Java平台与运行机制.md") {
   return {
     schemaVersion: 1,
     id: "anic-wiki.starter",
-    version: "1.1.0",
+    version: "1.2.0",
     title: "中文知识包",
     updated: "2027-01-01",
     entries: [validManifestEntry(path)],
@@ -72,16 +72,24 @@ describe("round 13 knowledge skill and quality chain", () => {
     expect(isProceduralQuery("")).toBe(false);
   });
 
-  it("accepts skill drafts and still enforces required sections", async () => {
+  it("accepts skill drafts with Procedure/Verification and still enforces required sections", async () => {
     const draft = {
       pageId: "java-debug-skill",
       title: "Java 排查技能",
       type: "skill" as const,
       summary: "排查步骤",
-      body: "## Key Facts\n- 步骤一\n\n## Related Pages\n- （无）\n\n## Related Sources\n- a1b2c3d4e5f6a7b8#0@0011223344556677",
+      body: "## Key Facts\n- 步骤一\n\n## Procedure\n- 执行 jstack\n\n## Verification\n- 核对线程转储\n\n## Related Pages\n- （无）\n\n## Related Sources\n- a1b2c3d4e5f6a7b8#0@0011223344556677",
       sources: ["a1b2c3d4e5f6a7b8#0@0011223344556677"],
     };
     expect(await validatePageDraft(draft)).toEqual([]);
+    const missingProcedure = await validatePageDraft({
+      ...draft,
+      body: "## Key Facts\n- 步骤一\n\n## Related Pages\n- （无）\n\n## Related Sources\n- a1b2c3d4e5f6a7b8#0@0011223344556677",
+    });
+    expect(missingProcedure.map((i) => i.detail).join("\n")).toContain("缺少必需章节 ## Procedure");
+    expect(missingProcedure.map((i) => i.detail).join("\n")).toContain(
+      "缺少必需章节 ## Verification",
+    );
     const missing = await validatePageDraft({ ...draft, body: "## Key Facts\n- 只有事实" });
     expect(missing.map((i) => i.detail).join("\n")).toContain("缺少必需章节");
   });
@@ -213,6 +221,7 @@ describe("round 13 knowledge skill and quality chain", () => {
     });
     expect(text).toContain('awiki_memory_search（技能页可用 type="skill"）');
     expect(text).toContain("awiki_search/awiki_read");
+    expect(text).toContain("先调用知识库检索");
     expect(
       buildSnapshotText({
         version: "0.12.0",

@@ -33,10 +33,10 @@ describe("checkStarterDrift", () => {
     expect(res.ok).toBe(true);
     expect(res.summary).toMatchObject({
       packId: "anic-wiki.starter",
-      version: "1.1.0",
-      entries: 12,
-      sources: 12,
-      fresh: 12,
+      version: "1.2.0",
+      entries: 13,
+      sources: 13,
+      fresh: 13,
     });
   });
 
@@ -67,7 +67,7 @@ describe("checkStarterDrift", () => {
     const freshDir = await copyStarter();
     const packPath = path.join(freshDir, "pack.json");
     const manifest = JSON.parse(await fs.readFile(packPath, "utf8"));
-    manifest.version = "1.2.0";
+    manifest.version = "1.3.0";
     await fs.writeFile(packPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
     const versionDrift = checkStarterDrift({ packDir: freshDir, now: NOW });
     expect(versionDrift.errors.join("\n")).toContain("reviewedPackVersion");
@@ -75,10 +75,19 @@ describe("checkStarterDrift", () => {
     const missingDir = await copyStarter();
     const sourcesPath = path.join(missingDir, "sources.json");
     const sources = JSON.parse(await fs.readFile(sourcesPath, "utf8"));
-    sources.sources = sources.sources.slice(0, 11);
+    sources.sources = sources.sources.slice(0, 12);
     await fs.writeFile(sourcesPath, `${JSON.stringify(sources, null, 2)}\n`, "utf8");
     const missing = checkStarterDrift({ packDir: missingDir, now: NOW });
     expect(missing.errors.join("\n")).toContain("sources.json 缺少条目来源记录");
+
+    const badTypeDir = await copyStarter();
+    const badPackPath = path.join(badTypeDir, "pack.json");
+    const badManifest = JSON.parse(await fs.readFile(badPackPath, "utf8"));
+    badManifest.entries[0].docType = "bogus";
+    await fs.writeFile(badPackPath, `${JSON.stringify(badManifest, null, 2)}\n`, "utf8");
+    expect(checkStarterDrift({ packDir: badTypeDir, now: NOW }).errors.join("\n")).toContain(
+      "非法知识类型",
+    );
   });
 
   it("rejects insecure URLs, invalid dates and missing sources.json", async () => {

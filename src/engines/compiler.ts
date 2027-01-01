@@ -196,6 +196,9 @@ export class CompilerEngine {
       "## Key Facts",
       ...(facts.length ? facts : ["- （待补充）"]),
       "",
+      ...(type === "skill"
+        ? ["## Procedure", "- （待补充）", "", "## Verification", "- （待补充）", ""]
+        : []),
       "## Related Pages",
       ...(related.length ? related.map((id) => `- [[${id}]]`) : ["- （无）"]),
       "",

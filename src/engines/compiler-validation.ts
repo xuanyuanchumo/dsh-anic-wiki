@@ -12,6 +12,7 @@ import { extractWikilinks } from "../core/graph";
 import { serializeFrontmatter } from "../core/frontmatter";
 import { hasControlChars } from "../core/sanitize";
 import { PAGE_TYPES as PAGE_TYPES_SOURCE } from "../shared/page-types";
+import { missingRequiredSections } from "../shared/knowledge-standard";
 import {
   inferLegacyKnowledgeBaseId,
   KB_ID_PATTERN,
@@ -190,6 +191,7 @@ export async function validatePageDraft(
   );
   if (Buffer.byteLength(draft.body, "utf8") > MAX_PAGE_BYTES)
     issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
+  const missingSections = missingRequiredSections(draft.type, draft.body);
   const needsSections = draft.type !== "daily" && draft.type !== "query";
   if (!draft.title.trim()) issues.push(issue("incomplete_page", pageId, "title 为空"));
   else if (hasControlChars(draft.title))
@@ -198,9 +200,8 @@ export async function validatePageDraft(
     issues.push(issue("incomplete_page", pageId, `未知页面类型 ${String(draft.type)}`));
   if (needsSections) {
     if (draft.sources.length === 0) issues.push(issue("incomplete_page", pageId, "sources 为空"));
-    for (const section of ["## Key Facts", "## Related Pages", "## Related Sources"]) {
-      if (!draft.body.includes(section))
-        issues.push(issue("incomplete_page", pageId, `缺少必需章节 ${section}`));
+    for (const section of missingSections) {
+      issues.push(issue("incomplete_page", pageId, `缺少必需章节 ${section}`));
     }
   }
   for (const target of extractWikilinks(draft.body)) {
