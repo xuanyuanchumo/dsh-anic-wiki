@@ -307,6 +307,12 @@ export function isModelSwitchResultDto(v: unknown): v is ModelSwitchResultDto {
       isStr(v.current.model) &&
       (v.current.reasoningEffort === undefined || isStr(v.current.reasoningEffort)));
   if (!currentOk) return false;
+  if (
+    v.revision !== undefined &&
+    (!isNum(v.revision) || !Number.isInteger(v.revision) || v.revision < 0)
+  ) {
+    return false;
+  }
   if (v.source !== undefined && v.source !== "plugin" && v.source !== "host") return false;
   if (v.hostCurrent !== undefined && v.hostCurrent !== null) {
     if (

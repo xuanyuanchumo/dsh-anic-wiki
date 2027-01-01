@@ -47,28 +47,33 @@ export async function switchPluginModel(
   ) {
     throw new ConsoleError(503, "model_switch_unavailable");
   }
-  const modelSettings = await readModelSettings(deps.ctx, {
-    pluginConfig: deps.config.model,
-    pluginWritable: true,
-  });
-  const hostCurrent = modelSettings.hostCurrent ?? null;
   if (parsed.value.mode === "inherit") {
+    // 恢复跟随宿主不读取模型目录：目录为空/变慢/失败时也能随时解除本项目独立配置。
+    const inheritSettings = await readModelSettings(deps.ctx, {
+      pluginConfig: deps.config.model,
+      pluginWritable: true,
+      includeCatalog: false,
+    });
     // 显式清空已保存的自定义选择，避免宿主配置中残留旧 provider/model 造成误读。
     return await persistModelChoice(
       settings,
       found.descriptor.ns,
       { mode: "inherit", provider: "", model: "", reasoningEffort: "" },
-      hostCurrent,
+      inheritSettings.hostCurrent ?? null,
       deps.logger,
     );
   }
+  const modelSettings = await readModelSettings(deps.ctx, {
+    pluginConfig: deps.config.model,
+    pluginWritable: true,
+  });
+  const hostCurrent = modelSettings.hostCurrent ?? null;
   const group = modelSettings.groups.find((item) => item.id === parsed.value.provider);
   const model = group?.models.find((item) => item.id === parsed.value.model);
   if (!group || !model) {
-    throw new ConsoleError(
-      400,
-      modelSettings.groups.length === 0 ? "model_unavailable" : "model_unknown",
-    );
+    throw modelSettings.groups.length === 0
+      ? new ConsoleError(503, "model_unavailable")
+      : new ConsoleError(400, "model_unknown");
   }
   let reasoningEffort = parsed.value.reasoningEffort;
   if (reasoningEffort !== undefined) {
@@ -101,10 +106,10 @@ async function persistModelChoice(
   logger?: HostLogger,
 ): Promise<ModelSwitchResultDto> {
   const fresh = findNamespace(settings);
-  const revision =
+  const expectedRevision =
     typeof fresh.descriptor?.revision === "number" ? fresh.descriptor.revision : undefined;
   try {
-    await settings.update(ns, { model: desired }, revision);
+    await settings.update(ns, { model: desired }, expectedRevision);
   } catch (err) {
     const code = (err as { code?: string } | null)?.code;
     if (code === "SETTINGS_CONFLICT") throw new ConsoleError(409, "settings_conflict");
@@ -132,10 +137,13 @@ async function persistModelChoice(
           ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
         }
       : hostCurrent;
+  const nextRevision =
+    typeof after.descriptor.revision === "number" ? after.descriptor.revision : undefined;
   return {
     current,
     source: config.mode === "custom" ? "plugin" : "host",
     hostCurrent,
     config,
+    ...(nextRevision !== undefined ? { revision: nextRevision } : {}),
   };
 }

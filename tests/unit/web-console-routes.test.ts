@@ -325,6 +325,31 @@ describe("web console routes: write guards", () => {
     expect(inUse.status).toBe(400);
     expect(await inUse.json()).toEqual({ error: "kb_in_use" });
 
+    (services.updateConfig as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      Object.assign(new Error("readonly"), { code: "settings_readonly", status: 403 }),
+    );
+    const readonly = await fetch(`${base}/api/anic-wiki/config`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(configBody),
+    });
+    expect(readonly.status).toBe(403);
+    expect(await readonly.json()).toEqual({ error: "settings_readonly" });
+
+    (services.updateConfig as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      Object.assign(new Error("missing namespace"), {
+        code: "settings_unavailable",
+        status: 503,
+      }),
+    );
+    const unavailableConfig = await fetch(`${base}/api/anic-wiki/config`, {
+      method: "POST",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify(configBody),
+    });
+    expect(unavailableConfig.status).toBe(503);
+    expect(await unavailableConfig.json()).toEqual({ error: "settings_unavailable" });
+
     (services.switchModel as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       Object.assign(new Error("unavailable"), { code: "model_switch_unavailable", status: 503 }),
     );

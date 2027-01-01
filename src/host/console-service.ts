@@ -179,16 +179,14 @@ export class ConsoleService {
       throw new ConsoleError(503, "settings_unavailable");
     }
     const found = findNamespace(settings);
-    if (found.reason === "settings_unavailable")
+    if (found.reason === "settings_unavailable" || found.reason === "namespace_missing") {
       throw new ConsoleError(503, "settings_unavailable");
+    }
     if (found.reason !== "ok" || !found.descriptor) {
-      throw new ConsoleError(
-        400,
-        found.reason === "namespace_missing" ? "settings_unavailable" : found.reason,
-      );
+      throw new ConsoleError(403, "settings_readonly");
     }
     if (!isWritableDescribe(settings, found.descriptor)) {
-      throw new ConsoleError(400, "settings_readonly");
+      throw new ConsoleError(403, "settings_readonly");
     }
     if (
       !rawBody ||

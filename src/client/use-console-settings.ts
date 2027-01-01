@@ -166,6 +166,7 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
             prev
               ? {
                   ...prev,
+                  ...(typeof res.revision === "number" ? { revision: res.revision } : {}),
                   model: {
                     ...prev.model,
                     current: res.current,
@@ -173,6 +174,7 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
                     ...(res.hostCurrent !== undefined ? { hostCurrent: res.hostCurrent } : {}),
                     ...(res.config ? { config: res.config } : {}),
                   },
+                  ...(res.config ? { config: { ...prev.config, model: res.config } } : {}),
                 }
               : prev,
           );

@@ -218,13 +218,43 @@ describe("ModelSwitchCard effort handling", () => {
     ).toBe(true);
   });
 
-  it("treats a legacy Host without source/config as read-only inherit", () => {
+  it("keeps restore-inherit available when the host returns no model catalog", async () => {
+    const settings = pluginSettings(
+      { provider: "p", model: "m-next", reasoningEffort: "low" },
+      { groups: [] },
+    );
+    const { calls } = renderCard(settings);
+    expect(screen.getByText(/宿主未返回可用模型目录/)).toBeTruthy();
+    expect(screen.getByText(/可恢复为跟随宿主默认模型/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "保存本项目模型" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "恢复跟随宿主默认模型" }));
+    await waitFor(() => expect(calls).toEqual([{ mode: "inherit" }]));
+    expect(await screen.findByText(/已恢复跟随宿主默认模型/)).toBeTruthy();
+  });
+
+  it("disables saving when the current host selection is not in the catalog", () => {
+    const settings = makeSettings(
+      makeModelSettings({ current: { provider: "p", model: "m-legacy" }, hostCurrent: null }),
+    );
+    render(<ModelSwitchCard settings={settings} onSwitchModel={vi.fn()} />);
+    expect(screen.getByText(/当前：p \/ m-legacy（不在目录中）/)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "保存本项目模型" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByRole("button", { name: "恢复跟随宿主默认模型" })).toBeNull();
+  });
+
+  it("treats a legacy Host without source/config as read-only inherit and blocks saving", () => {
     const model = makeModelSettings();
     delete (model as Partial<SettingsDto["model"]>).source;
     delete (model as Partial<SettingsDto["model"]>).hostCurrent;
     delete (model as Partial<SettingsDto["model"]>).config;
     render(<ModelSwitchCard settings={makeSettings(model)} onSwitchModel={vi.fn()} />);
     expect(screen.getByText("继承宿主默认（只读）")).toBeTruthy();
+    expect(screen.getByText(/当前宿主模型设置接口为旧版，仅只读跟随宿主默认模型/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "恢复跟随宿主默认模型" })).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "保存本项目模型" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

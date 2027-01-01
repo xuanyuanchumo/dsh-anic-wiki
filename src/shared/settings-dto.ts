@@ -183,4 +183,6 @@ export interface ModelSwitchResultDto {
   source?: ModelSourceSetting;
   hostCurrent?: ModelCurrentDto | null;
   config?: ModelConfigDto;
+  /** 写入后插件命名空间最新 revision（供后续配置保存续用；旧 Host 可缺省）。 */
+  revision?: number;
 }
