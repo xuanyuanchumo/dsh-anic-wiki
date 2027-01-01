@@ -126,6 +126,8 @@ export interface ReadModelOptions {
   pluginWritable?: boolean;
   /** 不可写时的原因码（settings_unavailable / namespace_missing / settings_readonly）。 */
   writableReason?: string;
+  /** 为 false 时跳过宿主模型目录读取（恢复 follow-host 不依赖目录可用性）；缺省 true。 */
+  includeCatalog?: boolean;
 }
 
 /** 读取可用模型目录、插件自有配置与宿主默认模型参考；能力缺失/目录为空时诚实降级。 */
@@ -146,7 +148,8 @@ export async function readModelSettings(
   const current = pluginSelection ?? hostCurrent;
   const source: ModelSourceSetting = pluginSelection ? "plugin" : "host";
   const canSwitch = options.pluginWritable !== false;
-  const controller = getService(ctx, "modelController");
+  const controller =
+    options.includeCatalog === false ? undefined : getService(ctx, "modelController");
   let rawCatalog: unknown;
   if (controller && typeof controller.catalog === "function") {
     try {

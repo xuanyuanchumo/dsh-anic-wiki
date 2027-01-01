@@ -16,6 +16,7 @@ import type { FeedbackListDto, FeedbackResultDto, SettingsDto } from "../../src/
 interface PendingCall {
   url: string;
   method: string;
+  body?: string;
   resolve: (body: unknown, status?: number) => void;
 }
 
@@ -26,6 +27,7 @@ function deferredFetcher() {
       pending.push({
         url,
         method: init?.method ?? "GET",
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
         resolve: (body, status = 200) =>
           resolve(
             new Response(JSON.stringify(body), {
@@ -157,16 +159,70 @@ describe("useConsoleSettings write/read races (round 8)", () => {
     expect(post.method).toBe("POST");
     expect(post.url).toContain("/model");
     await act(async () => {
-      post.resolve({ current: { provider: "p", model: "m2" } });
+      post.resolve({
+        current: { provider: "p", model: "m2" },
+        source: "plugin",
+        config: { mode: "custom", provider: "p", model: "m2" },
+        revision: 4,
+      });
       await switchPromise;
     });
     expect(holder.current?.settingsData?.model.current?.model).toBe("m2");
+    expect(holder.current?.settingsData?.revision).toBe(4);
+    expect(holder.current?.settingsData?.config.model).toEqual({
+      mode: "custom",
+      provider: "p",
+      model: "m2",
+    });
     await resolveCall(staleGet, baseSettings);
     await act(async () => {
       await reloadPromise;
     });
     expect(holder.current?.settingsData?.model.current?.model).toBe("m2");
+    expect(holder.current?.settingsData?.revision).toBe(4);
     expect(holder.current?.settingsLoading).toBe(false);
+    view.unmount();
+  });
+
+  it("uses the revision returned by model switch for the following config save", async () => {
+    const { pending, holder, view, onConfigSaved } = mountHook();
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await resolveCall(pending[0]!, baseSettings);
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    let switchPromise!: Promise<unknown>;
+    act(() => {
+      switchPromise = holder.current!.switchModel({ provider: "p", model: "m2" });
+    });
+    await waitFor(() => expect(pending).toHaveLength(3));
+    const switchPost = pending[2]!;
+    expect(switchPost.url).toContain("/model");
+    await act(async () => {
+      switchPost.resolve({
+        current: { provider: "p", model: "m2" },
+        source: "plugin",
+        config: { mode: "custom", provider: "p", model: "m2" },
+        revision: 4,
+      });
+      await switchPromise;
+    });
+    expect(holder.current?.settingsData?.revision).toBe(4);
+
+    let savePromise!: Promise<unknown>;
+    act(() => {
+      savePromise = holder.current!.saveConfig({ recall: { enabled: false } });
+    });
+    await waitFor(() => expect(pending).toHaveLength(4));
+    const configPost = pending[3]!;
+    expect(configPost.url).toContain("/config");
+    expect(configPost.method).toBe("POST");
+    expect(JSON.parse(configPost.body ?? "{}")).toMatchObject({ expectedRevision: 4 });
+    await act(async () => {
+      configPost.resolve({ ...baseSettings, revision: 5 });
+      await savePromise;
+    });
+    expect(holder.current?.settingsData?.revision).toBe(5);
+    expect(onConfigSaved).toHaveBeenCalledTimes(1);
     view.unmount();
   });
 

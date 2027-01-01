@@ -177,6 +177,7 @@ export function makeHarness(overrides: HarnessOverrides = {}) {
     update,
     saveSelection,
     settings,
+    modelController,
     agentDefaultModel,
     liveCfg: () => liveCfg,
     revision: () => revision,

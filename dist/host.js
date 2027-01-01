@@ -14705,7 +14705,7 @@ async function readModelSettings(ctx, options = {}) {
 	const current = pluginSelection ?? hostCurrent;
 	const source = pluginSelection ? "plugin" : "host";
 	const canSwitch = options.pluginWritable !== false;
-	const controller = getService(ctx, "modelController");
+	const controller = options.includeCatalog === false ? void 0 : getService(ctx, "modelController");
 	let rawCatalog;
 	if (controller && typeof controller.catalog === "function") try {
 		rawCatalog = await controller.catalog();
@@ -14829,20 +14829,27 @@ async function switchPluginModel(deps, rawBody) {
 	const settings = readSettingsService(deps.ctx);
 	const found = findNamespace(settings);
 	if (!settings || typeof settings.update !== "function" || found.reason !== "ok" || !found.descriptor || !isWritableDescribe(settings, found.descriptor)) throw new ConsoleError(503, "model_switch_unavailable");
+	if (parsed.value.mode === "inherit") {
+		const inheritSettings = await readModelSettings(deps.ctx, {
+			pluginConfig: deps.config.model,
+			pluginWritable: true,
+			includeCatalog: false
+		});
+		return await persistModelChoice(settings, found.descriptor.ns, {
+			mode: "inherit",
+			provider: "",
+			model: "",
+			reasoningEffort: ""
+		}, inheritSettings.hostCurrent ?? null, deps.logger);
+	}
 	const modelSettings = await readModelSettings(deps.ctx, {
 		pluginConfig: deps.config.model,
 		pluginWritable: true
 	});
 	const hostCurrent = modelSettings.hostCurrent ?? null;
-	if (parsed.value.mode === "inherit") return await persistModelChoice(settings, found.descriptor.ns, {
-		mode: "inherit",
-		provider: "",
-		model: "",
-		reasoningEffort: ""
-	}, hostCurrent, deps.logger);
 	const group = modelSettings.groups.find((item) => item.id === parsed.value.provider);
 	const model = group?.models.find((item) => item.id === parsed.value.model);
-	if (!group || !model) throw new ConsoleError(400, modelSettings.groups.length === 0 ? "model_unavailable" : "model_unknown");
+	if (!group || !model) throw modelSettings.groups.length === 0 ? new ConsoleError(503, "model_unavailable") : new ConsoleError(400, "model_unknown");
 	let reasoningEffort = parsed.value.reasoningEffort;
 	if (reasoningEffort !== void 0) {
 		if (!model.reasoningEfforts.some((effort) => effort.id === reasoningEffort)) throw new ConsoleError(400, "model_unknown", "invalid_reasoning_effort");
@@ -14858,9 +14865,9 @@ async function switchPluginModel(deps, rawBody) {
 /** 写入插件 model 配置并以 describe 读回校验；返回归一后的当前生效模型与来源。 */
 async function persistModelChoice(settings, ns, desired, hostCurrent, logger) {
 	const fresh = findNamespace(settings);
-	const revision = typeof fresh.descriptor?.revision === "number" ? fresh.descriptor.revision : void 0;
+	const expectedRevision = typeof fresh.descriptor?.revision === "number" ? fresh.descriptor.revision : void 0;
 	try {
-		await settings.update(ns, { model: desired }, revision);
+		await settings.update(ns, { model: desired }, expectedRevision);
 	} catch (err) {
 		if (err?.code === "SETTINGS_CONFLICT") throw new ConsoleError(409, "settings_conflict");
 		const message = err instanceof Error ? err.message : String(err);
@@ -14873,15 +14880,18 @@ async function persistModelChoice(settings, ns, desired, hostCurrent, logger) {
 	const same = normalized.value.mode === expected.mode && normalized.value.provider === expected.provider && normalized.value.model === expected.model && normalized.value.reasoningEffort === expected.reasoningEffort;
 	if (!after.descriptor || !same) throw new ConsoleError(503, "model_switch_unavailable");
 	const config = modelConfigDto(normalized.value);
+	const current = config.mode === "custom" ? {
+		provider: config.provider,
+		model: config.model,
+		...config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}
+	} : hostCurrent;
+	const nextRevision = typeof after.descriptor.revision === "number" ? after.descriptor.revision : void 0;
 	return {
-		current: config.mode === "custom" ? {
-			provider: config.provider,
-			model: config.model,
-			...config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}
-		} : hostCurrent,
+		current,
 		source: config.mode === "custom" ? "plugin" : "host",
 		hostCurrent,
-		config
+		config,
+		...nextRevision !== void 0 ? { revision: nextRevision } : {}
 	};
 }
 const MAX_PAGE_BODY_CHARS = 2e4;
@@ -15463,9 +15473,9 @@ var ConsoleService = class {
 		const settings = readSettingsService(this.deps.ctx);
 		if (!settings || typeof settings.update !== "function" || typeof settings.describe !== "function") throw new ConsoleError(503, "settings_unavailable");
 		const found = findNamespace(settings);
-		if (found.reason === "settings_unavailable") throw new ConsoleError(503, "settings_unavailable");
-		if (found.reason !== "ok" || !found.descriptor) throw new ConsoleError(400, found.reason === "namespace_missing" ? "settings_unavailable" : found.reason);
-		if (!isWritableDescribe(settings, found.descriptor)) throw new ConsoleError(400, "settings_readonly");
+		if (found.reason === "settings_unavailable" || found.reason === "namespace_missing") throw new ConsoleError(503, "settings_unavailable");
+		if (found.reason !== "ok" || !found.descriptor) throw new ConsoleError(403, "settings_readonly");
+		if (!isWritableDescribe(settings, found.descriptor)) throw new ConsoleError(403, "settings_readonly");
 		if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody) || !Number.isInteger(rawBody.expectedRevision) || rawBody.expectedRevision < 0) throw new ConsoleError(400, "invalid_body");
 		const expectedRevision = rawBody.expectedRevision;
 		const currentKb = this.deps.config.knowledgeBases;

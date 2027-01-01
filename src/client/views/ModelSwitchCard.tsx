@@ -57,8 +57,10 @@ export function ModelSwitchCard({
 }: ModelSwitchCardProps) {
   const model = settings.model;
   const current = model.current;
-  // 旧 Host 不返回 source/config：按「只读跟随宿主默认模型」展示。
+  // 旧 Host 不返回 source/config：按「只读跟随宿主默认模型」展示，且禁止保存（旧接口会改宿主默认）。
+  const legacyHost = model.source === undefined || model.config === undefined;
   const source = model.source ?? "host";
+  const writableModel = model.canSwitch && !legacyHost;
   const hostCurrent =
     model.hostCurrent === undefined ? (source === "host" ? current : null) : model.hostCurrent;
   const baseChoice = currentModelOption(settings);
@@ -99,8 +101,13 @@ export function ModelSwitchCard({
     decodedSelection.model === current.model &&
     normalizedCurrentEffort === modelEffort;
   // 跟随宿主时允许把同一模型「固定」为本项目独立配置；独立配置下未改动则禁用保存。
+  // 当前选择不在宿主目录中时也禁止提交（服务端必拒绝），但独立配置仍可恢复跟随宿主。
   const submitDisabled =
-    !model.canSwitch || switchingModel || !decodedSelection || (source === "plugin" && isSameModel);
+    !writableModel ||
+    switchingModel ||
+    !decodedSelection ||
+    !selectionInGroups ||
+    (source === "plugin" && isSameModel);
 
   const saveModel = async (input: ModelSwitchRequestDto, okText: string): Promise<void> => {
     if (switchingModel) return;
@@ -134,6 +141,27 @@ export function ModelSwitchCard({
     if (switchingModel) return;
     await saveModel({ mode: "inherit" }, "已恢复跟随宿主默认模型（只读引用，不改动宿主配置）。");
   };
+  const inheritButton =
+    source === "plugin" ? (
+      <button
+        type="button"
+        className={chrome.button}
+        onClick={() => void handleInherit()}
+        disabled={!writableModel || switchingModel}
+        title="恢复只读跟随 DSH 宿主默认模型（不改动宿主配置）"
+      >
+        恢复跟随宿主默认模型
+      </button>
+    ) : null;
+  const modelFeedback = modelMsg ? (
+    <span
+      className={modelMsg.kind === "ok" ? settingsPanel.inlineOk : settingsPanel.inlineErr}
+      role={modelMsg.kind === "err" ? "alert" : "status"}
+    >
+      {modelMsg.text}
+      {modelMsg.fix ? `（${modelMsg.fix}）` : ""}
+    </span>
+  ) : null;
 
   return (
     <section className={settingsPanel.card} aria-label="本项目模型">
@@ -160,16 +188,18 @@ export function ModelSwitchCard({
             </button>
           ) : null}
           <span className={panel.codeChip}>
-            {model.canSwitch ? (source === "plugin" ? "本项目独立配置" : "跟随宿主") : "只读"}
+            {writableModel ? (source === "plugin" ? "本项目独立配置" : "跟随宿主") : "只读"}
           </span>
         </div>
       </div>
-      {!model.canSwitch ? (
+      {!writableModel ? (
         <div className={panel.noticeWarn} role="status">
-          {model.reason === "settings_readonly" || model.reason === "ok"
-            ? "插件配置当前不可写，无法保存本项目模型选择。"
-            : (SETTINGS_REASON_TEXT[model.reason] ??
-              "插件配置当前不可写，无法保存本项目模型选择。")}
+          {legacyHost
+            ? "当前宿主模型设置接口为旧版，仅只读跟随宿主默认模型，无法保存本项目独立模型。"
+            : model.reason === "settings_readonly" || model.reason === "ok"
+              ? "插件配置当前不可写，无法保存本项目模型选择。"
+              : (SETTINGS_REASON_TEXT[model.reason] ??
+                "插件配置当前不可写，无法保存本项目模型选择。")}
         </div>
       ) : null}
       <div className={settingsPanel.currentModelRow}>
@@ -215,7 +245,14 @@ export function ModelSwitchCard({
         </div>
       ) : null}
       {model.groups.length === 0 ? (
-        <div className={lists.emptySmall}>宿主未返回可用模型目录，无法保存本项目模型选择。</div>
+        <div className={settingsPanel.formActions}>
+          <span className={lists.emptySmall}>
+            宿主未返回可用模型目录，无法保存新的本项目模型选择。
+            {source === "plugin" ? "可恢复为跟随宿主默认模型。" : ""}
+          </span>
+          {inheritButton}
+          {modelFeedback}
+        </div>
       ) : (
         <form className={settingsPanel.modelForm} onSubmit={(e) => void handleSwitchModel(e)}>
           <label className={settingsPanel.field}>
@@ -290,28 +327,8 @@ export function ModelSwitchCard({
             <button type="submit" className={chrome.buttonPrimary} disabled={submitDisabled}>
               {switchingModel ? "保存中…" : "保存本项目模型"}
             </button>
-            {source === "plugin" ? (
-              <button
-                type="button"
-                className={chrome.button}
-                onClick={() => void handleInherit()}
-                disabled={!model.canSwitch || switchingModel}
-                title="恢复只读跟随 DSH 宿主默认模型（不改动宿主配置）"
-              >
-                恢复跟随宿主默认模型
-              </button>
-            ) : null}
-            {modelMsg ? (
-              <span
-                className={
-                  modelMsg.kind === "ok" ? settingsPanel.inlineOk : settingsPanel.inlineErr
-                }
-                role={modelMsg.kind === "err" ? "alert" : "status"}
-              >
-                {modelMsg.text}
-                {modelMsg.fix ? `（${modelMsg.fix}）` : ""}
-              </span>
-            ) : (
+            {inheritButton}
+            {modelFeedback ?? (
               <span className={settingsPanel.inlineMuted}>
                 {source === "plugin"
                   ? "已有会话的模型不受影响，请在输入框模型菜单或 /model 中单独切换。"
