@@ -195,6 +195,7 @@ export function checkStarterDrift(options = {}) {
   }
 
   const manifestSourceUrls = new Set(Array.isArray(manifest.sources) ? manifest.sources : []);
+  const DOC_TYPES = new Set(["skill", "concept", "reference"]);
   const seenPaths = new Set();
   let freshCount = 0;
   let maxAgeSeen = 0;
@@ -210,6 +211,9 @@ export function checkStarterDrift(options = {}) {
     }
     if (seenPaths.has(relPath)) pushError(`pack.json 重复条目：${relPath}`);
     seenPaths.add(relPath);
+    if (entry.docType !== undefined && !DOC_TYPES.has(entry.docType)) {
+      pushError(`pack.json 非法知识类型：${relPath} -> ${String(entry.docType)}`);
+    }
     const abs = path.resolve(packDir, ...relPath.split("/"));
     if (!abs.startsWith(packDir + path.sep)) {
       pushError(`条目越界：${relPath}`);

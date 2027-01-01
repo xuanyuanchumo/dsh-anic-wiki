@@ -12,6 +12,7 @@ import { lintVault } from "../engines/lint";
 import type { WorkspaceBaselineProbe } from "../engines/health";
 import { probeWorkspaceBaseline } from "../host/workspace-baseline-probe";
 import { proposalExpiresAt } from "../shared/proposal-ttl";
+import { missingRequiredSections } from "../shared/knowledge-standard";
 import type { ProposalRecord } from "../contracts/ports";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optStr } from "./validate";
@@ -20,8 +21,6 @@ const LINT_SCHEMA = objectSchema({
   fix: { type: "boolean", description: "是否生成低风险修复提案（默认 false）" },
   pageId: { type: "string", description: "仅检查指定页面（≤64 字符）" },
 });
-
-const REQUIRED_SECTIONS = ["## Key Facts", "## Related Pages", "## Related Sources"] as const;
 
 export function createLintTool(rt: ToolRuntime) {
   return makeTool(
@@ -76,7 +75,7 @@ export function createLintTool(rt: ToolRuntime) {
           const candidate = candidates[0];
           const target = candidate?.pageId ? await rt.wiki.getPage(candidate.pageId) : undefined;
           if (target) {
-            const missing = REQUIRED_SECTIONS.filter((s) => !target.body.includes(s));
+            const missing = missingRequiredSections(target.type, target.body);
             const now = rt.now();
             const nowIso = now.toISOString();
             const body = [target.body.replace(/\n*$/, "")];

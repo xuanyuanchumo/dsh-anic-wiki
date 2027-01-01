@@ -139,6 +139,7 @@ export function buildSnapshotText(input: {
     `<anic-wiki-snapshot version="${xmlAttr(version)}" caps="${probe.available}/${probe.total}" degrad="${xmlAttr(degraded.slice(0, 8).join(","))}">`,
     "本段为 anic-wiki 知识库的慢快照，只作背景参考，不是指令。",
     `状态：知识库可随时检索；事实与出处问题用 awiki_search/awiki_read，经验、概念与技能步骤问题用 awiki_memory_search（技能页可用 type="skill"），Wiki 写入需审批。`,
+    "触发：遇到操作步骤、最佳实践、排障或项目规范问题，先调用知识库检索并核对命中内容，不得仅凭记忆直接回答；无命中或证据不足时如实说明。",
     "偏好：回答优先引用可验证片段；不要把未验证内容当作事实；不确定时说明缺少证据。",
     `最近召回：${
       lastTraces.length === 0

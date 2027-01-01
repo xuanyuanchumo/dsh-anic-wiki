@@ -85,10 +85,14 @@ if (!Array.isArray(manifest.entries) || manifest.entries.length === 0) {
 if (manifest.entries.length > 64) fail("manifest 条目超过 64 个上限");
 
 const entries = new Map();
+const DOC_TYPES = new Set(["skill", "concept", "reference"]);
 entries.set("pack.json", Buffer.from(normalizeText(manifestRaw), "utf8"));
 const seen = new Set();
 for (const entry of manifest.entries) {
   const rel = safeRel(entry?.path);
+  if (entry?.docType !== undefined && !DOC_TYPES.has(entry.docType)) {
+    fail(`非法知识类型：${rel} -> ${String(entry.docType)}`);
+  }
   if (!rel.startsWith("docs/") || !rel.endsWith(".md")) fail(`条目必须是 docs/*.md：${rel}`);
   if (seen.has(rel)) fail(`重复条目：${rel}`);
   seen.add(rel);

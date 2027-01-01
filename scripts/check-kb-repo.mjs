@@ -185,10 +185,14 @@ export function checkKnowledgeRepo(repoDir) {
         errors.push(`${name}: source missing ${source}`);
       }
     }
-    // 必需章节（daily/query 页豁免，与插件校验口径一致）
+    // 必需章节（daily/query 页豁免；skill 页另需 Procedure/Verification，与插件 knowledge-standard 一致）
     if (!["daily", "query"].includes(String(data.type ?? ""))) {
-      for (const section of ["## Key Facts", "## Related Pages", "## Related Sources"]) {
-        if (!body.includes(section)) errors.push(`${name}: missing section ${section}`);
+      const sections = ["## Key Facts", "## Related Pages", "## Related Sources"];
+      if (data.type === "skill") sections.push("## Procedure", "## Verification");
+      for (const section of sections) {
+        if (!body.split(/\r?\n/).some((line) => line.trim() === section)) {
+          errors.push(`${name}: missing section ${section}`);
+        }
       }
     }
     parsed.push({ name, body });

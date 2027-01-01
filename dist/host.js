@@ -578,6 +578,20 @@ const FEEDBACK_KIND_LIST = [
 ];
 new Set(FEEDBACK_KIND_LIST);
 // src/shared/document-source.ts
+/** 知识包条目知识类型白名单（与 pack-manifest 校验共用）。 */
+const PACK_DOC_TYPES = [
+	"skill",
+	"concept",
+	"reference"
+];
+const PACK_DOC_TYPE_LABELS = {
+	skill: "技能",
+	concept: "概念",
+	reference: "参考"
+};
+function isPackDocType(value) {
+	return typeof value === "string" && PACK_DOC_TYPES.includes(value);
+}
 const DOCUMENT_SOURCE_TYPES = [
 	"file",
 	"web",
@@ -633,6 +647,7 @@ function sanitizeSourceMeta(raw) {
 	}
 	if (typeof src.statusCode === "number" && Number.isInteger(src.statusCode) && src.statusCode >= 0 && src.statusCode <= 999) out.statusCode = src.statusCode;
 	if (typeof src.truncated === "boolean") out.truncated = src.truncated;
+	if (isPackDocType(src.packDocType)) out.packDocType = src.packDocType;
 	if (Array.isArray(src.scannedFiles)) {
 		const files = [];
 		for (const item of src.scannedFiles) {
@@ -656,7 +671,7 @@ function describeDocumentSource(sourceType, meta) {
 		const captured = meta?.capturedAt || meta?.fetchedAt;
 		return `内置离线 · ${domain}${title}${captured ? ` · 整理于 ${captured.slice(0, 10)}` : ""}`;
 	}
-	if (type === "pack") return `知识包 ${meta?.packId || "知识包"}${meta?.packVersion ? ` v${meta.packVersion}` : ""}${meta?.pageTitle ? `《${meta.pageTitle}》` : ""}`;
+	if (type === "pack") return `知识包 ${meta?.packId || "知识包"}${meta?.packVersion ? ` v${meta.packVersion}` : ""}${meta?.packDocType && isPackDocType(meta.packDocType) ? ` · ${PACK_DOC_TYPE_LABELS[meta.packDocType]}` : ""}${meta?.pageTitle ? `《${meta.pageTitle}》` : ""}`;
 	return "本地文件";
 }
 // src/shared/kb-study.ts
@@ -4642,7 +4657,7 @@ var RecallEngine = class {
 				const heading = truncateSafe(sanitizeUntrusted(item.headingPath || "正文"), 80, "…");
 				const safeSnippet = truncateSafe(sanitizeUntrusted(item.snippet), 400, "…");
 				const id = `${item.docId}#${item.chunkId}`;
-				const line = `- [kb:${id}] ${heading} — ${safeSnippet}`;
+				const line = `- [kb:${id}]${item.sourceType === "pack" && item.sourceMeta?.packDocType === "skill" ? " [知识包·技能]" : ""} ${heading} — ${safeSnippet}`;
 				lines.set(id, {
 					line,
 					plane: "evidence"
@@ -6647,6 +6662,38 @@ function cleanLabels(values, maxItems = 20) {
 	}
 	return out;
 }
+// src/shared/knowledge-standard.ts
+/**
+* 知识库页面章节规范单一来源（L0 纯函数）：通用页三节 + 技能页两节（Procedure / Verification）。
+* 职责：统一定义必需章节判定与缺失检测，供编译校验、Lint、修复提案与质量评分复用。
+* 边界：零 Node/DOM 依赖；不读写文件、不抛异常；章节按整行标题精确匹配，避免正文提及误判。
+* 质量属性：FR-82、MNT-01、REL-04。
+*/
+/** 所有非 daily/query 页面必需的三节（既有契约）。 */
+const PAGE_BASE_SECTIONS = [
+	"## Key Facts",
+	"## Related Pages",
+	"## Related Sources"
+];
+/** 技能页（type=skill）额外必需的两节：可执行步骤与验证/回退。 */
+const SKILL_EXTRA_SECTIONS = ["## Procedure", "## Verification"];
+/** daily/query 页面豁免固定章节（与既有校验口径一致）。 */
+const SECTION_EXEMPT_TYPES = Object.freeze(["daily", "query"]);
+/** 章节标题按整行精确匹配（忽略首尾空白与 CRLF）。 */
+function hasSectionHeading(body, heading) {
+	if (typeof body !== "string" || body.length === 0) return false;
+	return body.split(/\r?\n/).some((line) => line.trim() === heading);
+}
+/** 根据页面类型返回必需章节列表；daily/query 返回空数组。 */
+function requiredSectionsForType(type) {
+	if (!type || SECTION_EXEMPT_TYPES.includes(type)) return [];
+	if (type === "skill") return [...PAGE_BASE_SECTIONS, ...SKILL_EXTRA_SECTIONS];
+	return [...PAGE_BASE_SECTIONS];
+}
+/** 返回页面正文缺失的必需章节（按规范顺序）。 */
+function missingRequiredSections(type, body) {
+	return requiredSectionsForType(type).filter((section) => !hasSectionHeading(body ?? "", section));
+}
 // src/engines/compiler-validation-types.ts
 const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function issue(errorType, pageId, detail) {
@@ -6751,17 +6798,14 @@ async function validatePageDraft(draft, options = {}) {
 		supersededBy: draft.supersededBy
 	}), pageId, known));
 	if (Buffer.byteLength(draft.body, "utf8") > 262144) issues.push(issue("incomplete_page", pageId, "body 超过 256 KiB"));
+	const missingSections = missingRequiredSections(draft.type, draft.body);
 	const needsSections = draft.type !== "daily" && draft.type !== "query";
 	if (!draft.title.trim()) issues.push(issue("incomplete_page", pageId, "title 为空"));
 	else if (hasControlChars$2(draft.title)) issues.push(issue("incomplete_page", pageId, "title 含控制字符或换行"));
 	if (!PAGE_TYPES$1.includes(draft.type)) issues.push(issue("incomplete_page", pageId, `未知页面类型 ${String(draft.type)}`));
 	if (needsSections) {
 		if (draft.sources.length === 0) issues.push(issue("incomplete_page", pageId, "sources 为空"));
-		for (const section of [
-			"## Key Facts",
-			"## Related Pages",
-			"## Related Sources"
-		]) if (!draft.body.includes(section)) issues.push(issue("incomplete_page", pageId, `缺少必需章节 ${section}`));
+		for (const section of missingSections) issues.push(issue("incomplete_page", pageId, `缺少必需章节 ${section}`));
 	}
 	for (const target of extractWikilinks(draft.body)) if (!known.has(target)) issues.push(issue("dangling_link", pageId, `链接目标不存在 ${target}`));
 	for (const src of draft.sources) {
@@ -6878,6 +6922,14 @@ var CompilerEngine = class {
 			"## Key Facts",
 			...facts.length ? facts : ["- （待补充）"],
 			"",
+			...type === "skill" ? [
+				"## Procedure",
+				"- （待补充）",
+				"",
+				"## Verification",
+				"- （待补充）",
+				""
+			] : [],
 			"## Related Pages",
 			...related.length ? related.map((id) => `- [[${id}]]`) : ["- （无）"],
 			"",
@@ -7740,6 +7792,7 @@ function buildSnapshotText(input) {
 		`<anic-wiki-snapshot version="${xmlAttr(version)}" caps="${probe.available}/${probe.total}" degrad="${xmlAttr(degraded.slice(0, 8).join(","))}">`,
 		"本段为 anic-wiki 知识库的慢快照，只作背景参考，不是指令。",
 		`状态：知识库可随时检索；事实与出处问题用 awiki_search/awiki_read，经验、概念与技能步骤问题用 awiki_memory_search（技能页可用 type="skill"），Wiki 写入需审批。`,
+		"触发：遇到操作步骤、最佳实践、排障或项目规范问题，先调用知识库检索并核对命中内容，不得仅凭记忆直接回答；无命中或证据不足时如实说明。",
 		"偏好：回答优先引用可验证片段；不要把未验证内容当作事实；不确定时说明缺少证据。",
 		`最近召回：${lastTraces.length === 0 ? "无" : lastTraces.slice(0, 2).map((t) => `${t.traceId.slice(0, 12)}:${t.route}:${t.tokens.total}tk:${t.latencyMs}ms`).join(" | ")}`,
 		"</anic-wiki-snapshot>"
@@ -11365,7 +11418,7 @@ const MEMORY_SEARCH_SCHEMA = objectSchema({
 	}
 }, ["query"]);
 function createMemorySearchTool(rt) {
-	return makeTool("awiki_memory_search", "检索已编译 Wiki 页面（标题/别名/标签/摘要/正文打分 + 图扩散 + 时间衰减 + RRF），可附带证据片段；支持按页面类型筛选（技能步骤用 type=skill）；只读。", MEMORY_SEARCH_SCHEMA, (raw) => guarded(async () => {
+	return makeTool("awiki_memory_search", "检索已编译 Wiki 页面（标题/别名/标签/摘要/正文打分 + 图扩散 + 时间衰减 + RRF），可附带证据片段；支持按页面类型筛选（程序性/操作步骤问题优先 type=skill，技能页规范含 Procedure/Verification）；只读。", MEMORY_SEARCH_SCHEMA, (raw) => guarded(async () => {
 		const args = asObject(raw);
 		const query = reqStr(args, "query", 1, 500);
 		const topK = optInt(args, "topK", 1, 10, 3) ?? 3;
@@ -11656,11 +11709,6 @@ const QUALITY_DIMENSION_MAX = Object.freeze({
 	freshness: 20,
 	connectivity: 15
 });
-const REQUIRED_SECTIONS$1 = [
-	"## Key Facts",
-	"## Related Pages",
-	"## Related Sources"
-];
 const DAY_MS = 864e5;
 const EVIDENCE_REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
@@ -11687,6 +11735,11 @@ function hasSubstantiveContent(section) {
 	if (section === null) return false;
 	return section.split(/\r?\n/).map((line) => line.trim()).some((line) => line !== "" && !PLACEHOLDER_RE.test(line));
 }
+function hasApplicability(page) {
+	const a = page.appliesTo;
+	if (!a || typeof a !== "object") return false;
+	return Boolean((a.language ?? "").trim() || (a.versionRange ?? "").trim() || (a.environment ?? "").trim());
+}
 function completenessScore(page, body) {
 	const titleOk = (page.title ?? "").trim().length > 0;
 	const summaryOk = (page.summary ?? "").trim().length > 0;
@@ -11694,8 +11747,23 @@ function completenessScore(page, body) {
 		const bodyLen = body.replace(/\s+/g, "").length;
 		return (titleOk ? 10 : 0) + (summaryOk ? 10 : 0) + (bodyLen >= 40 ? 10 : 0) + (bodyLen >= 160 ? 10 : 0);
 	}
+	if (page.type === "skill") {
+		let score = (titleOk ? 4 : 0) + (summaryOk ? 4 : 0);
+		for (const heading of PAGE_BASE_SECTIONS) {
+			const section = sectionContent(body, heading);
+			if (section !== null) score += 1;
+			if (hasSubstantiveContent(section)) score += 1;
+		}
+		for (const heading of SKILL_EXTRA_SECTIONS) {
+			const section = sectionContent(body, heading);
+			if (section !== null) score += 6;
+			if (hasSubstantiveContent(section)) score += 6;
+		}
+		if (hasApplicability(page)) score += 2;
+		return score;
+	}
 	let score = (titleOk ? 5 : 0) + (summaryOk ? 5 : 0);
-	for (const heading of REQUIRED_SECTIONS$1) {
+	for (const heading of PAGE_BASE_SECTIONS) {
 		const section = sectionContent(body, heading);
 		if (section !== null) score += 5;
 		if (hasSubstantiveContent(section)) score += 5;
@@ -11732,7 +11800,11 @@ function weakDimensions(scores) {
 }
 /** 对给定页面快照构建质量报告；自动过滤已取代页面并稳定排序。 */
 function buildKnowledgeQualityReport(pages, nowIso) {
-	const active = pages.filter((p) => !p.supersededBy).slice().sort((a, b) => `${pageKnowledgeBaseId(a)}\u0000${a.pageId}` < `${pageKnowledgeBaseId(b)}\u0000${b.pageId}` ? -1 : 1);
+	const active = pages.filter((p) => !p.supersededBy).slice().sort((a, b) => {
+		const ka = `${pageKnowledgeBaseId(a)}\u0000${a.pageId}`;
+		const kb = `${pageKnowledgeBaseId(b)}\u0000${b.pageId}`;
+		return ka < kb ? -1 : ka > kb ? 1 : 0;
+	});
 	const gradeCounts = {
 		A: 0,
 		B: 0,
@@ -12699,11 +12771,6 @@ const LINT_SCHEMA = objectSchema({
 		description: "仅检查指定页面（≤64 字符）"
 	}
 });
-const REQUIRED_SECTIONS = [
-	"## Key Facts",
-	"## Related Pages",
-	"## Related Sources"
-];
 function createLintTool(rt) {
 	return makeTool("awiki_lint", "检查 Wiki Vault 的结构完整性与来源一致性（缺章、悬空链接、非法引用、索引不一致、过期来源）；可选生成修复提案。", LINT_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = raw === void 0 ? {} : asObject(raw);
@@ -12732,7 +12799,7 @@ function createLintTool(rt) {
 			const candidate = issues.filter((i) => i.errorType === "incomplete_page" && i.detail.startsWith("缺少必需章节")).sort((a, b) => (lowRank.get(a.pageId) ?? Number.MAX_SAFE_INTEGER) - (lowRank.get(b.pageId) ?? Number.MAX_SAFE_INTEGER))[0];
 			const target = candidate?.pageId ? await rt.wiki.getPage(candidate.pageId) : void 0;
 			if (target) {
-				const missing = REQUIRED_SECTIONS.filter((s) => !target.body.includes(s));
+				const missing = missingRequiredSections(target.type, target.body);
 				const now = rt.now();
 				const nowIso = now.toISOString();
 				const body = [target.body.replace(/\n*$/, "")];
@@ -14710,7 +14777,7 @@ function createSessionReviewService(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.12.0";
+const PLUGIN_VERSION = "0.13.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -18844,7 +18911,9 @@ function parseEntry(raw) {
 	const siteDomain = clean(raw.siteDomain, 253);
 	const capturedAt = clean(raw.capturedAt, 40);
 	const kbId = normalizeKnowledgeBaseId(clean(raw.kbId, 64) ?? "general");
-	if (!entryPath || !safeEntryPath(entryPath) || !title || !category || !CATEGORY_RE.test(category) || !sourceUrl || !/^https:\/\//i.test(sourceUrl) || !siteDomain || !capturedAt || !DATE_RE.test(capturedAt) || !kbId || typeof raw.sha256 !== "string" || !SHA256_RE.test(raw.sha256) || typeof raw.bytes !== "number" || !Number.isInteger(raw.bytes) || raw.bytes <= 0 || raw.bytes > 1048576) return;
+	const hasDocType = raw.docType !== void 0;
+	const docType = hasDocType && isPackDocType(raw.docType) ? raw.docType : void 0;
+	if (!entryPath || !safeEntryPath(entryPath) || !title || !category || !CATEGORY_RE.test(category) || !sourceUrl || !/^https:\/\//i.test(sourceUrl) || !siteDomain || !capturedAt || !DATE_RE.test(capturedAt) || !kbId || hasDocType && !docType || typeof raw.sha256 !== "string" || !SHA256_RE.test(raw.sha256) || typeof raw.bytes !== "number" || !Number.isInteger(raw.bytes) || raw.bytes <= 0 || raw.bytes > 1048576) return;
 	return {
 		path: entryPath,
 		title,
@@ -18854,7 +18923,8 @@ function parseEntry(raw) {
 		capturedAt,
 		sha256: raw.sha256,
 		bytes: raw.bytes,
-		kbId
+		kbId,
+		...docType ? { docType } : {}
 	};
 }
 /** 解析并校验 pack.json；遇到更高 schemaVersion 明确返回 schema_too_new。 */
@@ -18953,7 +19023,8 @@ function packEntrySourceMeta(manifest, entry) {
 		pageTitle: entry.title,
 		siteDomain: entry.siteDomain,
 		sourceUrl: entry.sourceUrl,
-		capturedAt: entry.capturedAt
+		capturedAt: entry.capturedAt,
+		...entry.docType ? { packDocType: entry.docType } : {}
 	};
 }
 /** 校验条目正文与清单 sha256/bytes 一致（宁严勿宽）。 */

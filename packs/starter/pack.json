@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "anic-wiki.starter",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "title": "anic-wiki Starter 知识包（Java、DSH 与工程实践学习摘要）",
   "updated": "2027-01-01",
   "entries": [
@@ -14,7 +14,8 @@
       "capturedAt": "2026-12-21",
       "sha256": "cbed0142bc8300c3515e7ad01937d0352d3929ece76cd01b9393642c2a8afba2",
       "bytes": 1341,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "concept"
     },
     {
       "path": "docs/Java面向对象与语言基础.md",
@@ -25,7 +26,8 @@
       "capturedAt": "2026-12-21",
       "sha256": "7148b42512277720bb3222dbb9396f919a53fdc900ab9d3fe29c1b11680ee98c",
       "bytes": 1419,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "concept"
     },
     {
       "path": "docs/Java集合框架与Stream基础.md",
@@ -36,7 +38,8 @@
       "capturedAt": "2026-12-21",
       "sha256": "7f377643801ea6b6b1bbbf78084e6636026a1549359e04b12580ada9978c920a",
       "bytes": 1445,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "concept"
     },
     {
       "path": "docs/Java并发与虚拟线程.md",
@@ -47,7 +50,8 @@
       "capturedAt": "2026-12-21",
       "sha256": "23e5adeac7daabd3fd8574e2804a6f5143b7630a56feb496c04c04e27f0a6219",
       "bytes": 1627,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "concept"
     },
     {
       "path": "docs/DSH插件结构与生命周期.md",
@@ -58,7 +62,8 @@
       "capturedAt": "2026-12-21",
       "sha256": "1b1a5fd5d50901c6bc100eefd631dc33383189ded1ed8357944fa5e491b24825",
       "bytes": 1257,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "concept"
     },
     {
       "path": "docs/DSH插件配置与热重载.md",
@@ -69,7 +74,8 @@
       "capturedAt": "2026-12-21",
       "sha256": "5212cbe5e784946c3c97104c0ae4370198a6a9e7a47eb49aef614e477072c546",
       "bytes": 1208,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "concept"
     },
     {
       "path": "docs/DSH工具注册与执行契约.md",
@@ -80,7 +86,8 @@
       "capturedAt": "2026-12-21",
       "sha256": "b3626d260508903856c07e97c862840601b043f81276c4f1b43aa866a5c0a92f",
       "bytes": 1272,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "reference"
     },
     {
       "path": "docs/DSH模型流式调用约定.md",
@@ -91,7 +98,8 @@
       "capturedAt": "2026-12-21",
       "sha256": "6a6a63ad46b2dc71282d3b8d100a4a9e6d2d1421e92f0af6fc122117a02bb86b",
       "bytes": 1521,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "reference"
     },
     {
       "path": "docs/软件工程原则与评审清单.md",
@@ -102,7 +110,8 @@
       "capturedAt": "2027-01-01",
       "sha256": "1efabb3122e9798931c3861760f7fc9a64dda27616475a081d8570dbe8670d24",
       "bytes": 3164,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "skill"
     },
     {
       "path": "docs/TypeScript严格模式与类型安全.md",
@@ -113,7 +122,8 @@
       "capturedAt": "2027-01-01",
       "sha256": "d2baabdef644bd2999a3ec98c605af9141a121760382b411a2ee9879026f9dd9",
       "bytes": 3167,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "skill"
     },
     {
       "path": "docs/Python工程化与类型实践.md",
@@ -124,7 +134,8 @@
       "capturedAt": "2027-01-01",
       "sha256": "ac3297fa50727db9952d6f3be7ba5f4cbf36272cc70440513e37d19e0bfcb411",
       "bytes": 3375,
-      "kbId": "general"
+      "kbId": "general",
+      "docType": "skill"
     },
     {
       "path": "docs/React状态设计与副作用规范.md",
@@ -135,6 +146,19 @@
       "capturedAt": "2027-01-01",
       "sha256": "a7c0237abd9b065a36d45e146261e66c5e28526c420558b25e5503396c354d03",
       "bytes": 4005,
+      "kbId": "general",
+      "docType": "skill"
+    },
+    {
+      "path": "docs/知识库知识编写与质量规范.md",
+      "title": "知识库知识编写与质量规范",
+      "category": "knowledge",
+      "docType": "skill",
+      "sourceUrl": "https://diataxis.fr/",
+      "siteDomain": "diataxis.fr",
+      "capturedAt": "2027-01-01",
+      "sha256": "acae23fab4f32adec59c1bb59d18cf6aa638ccceeded38aabedf943ea6b26c52",
+      "bytes": 3442,
       "kbId": "general"
     }
   ],
@@ -150,6 +174,7 @@
     "https://google.github.io/eng-practices/",
     "https://www.typescriptlang.org/tsconfig/strict.html",
     "https://peps.python.org/pep-0008/",
-    "https://react.dev/learn/you-might-not-need-an-effect"
+    "https://react.dev/learn/you-might-not-need-an-effect",
+    "https://diataxis.fr/"
   ]
 }

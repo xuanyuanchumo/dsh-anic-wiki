@@ -50,7 +50,7 @@ const MEMORY_SEARCH_SCHEMA = objectSchema(
 export function createMemorySearchTool(rt: ToolRuntime) {
   return makeTool(
     "awiki_memory_search",
-    "检索已编译 Wiki 页面（标题/别名/标签/摘要/正文打分 + 图扩散 + 时间衰减 + RRF），可附带证据片段；支持按页面类型筛选（技能步骤用 type=skill）；只读。",
+    "检索已编译 Wiki 页面（标题/别名/标签/摘要/正文打分 + 图扩散 + 时间衰减 + RRF），可附带证据片段；支持按页面类型筛选（程序性/操作步骤问题优先 type=skill，技能页规范含 Procedure/Verification）；只读。",
     MEMORY_SEARCH_SCHEMA,
     (raw) =>
       guarded(async () => {

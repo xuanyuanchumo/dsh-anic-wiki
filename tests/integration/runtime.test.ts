@@ -234,6 +234,8 @@ describe("runtime integration", () => {
     const skillPage = await runtime.wiki.getPage("kg-debug-skill");
     expect(skillPage?.type).toBe("skill");
     expect(skillPage?.body).toContain("## Key Facts");
+    expect(skillPage?.body).toContain("## Procedure");
+    expect(skillPage?.body).toContain("## Verification");
 
     const badCompile = await exec("awiki_compile", {
       summary: "非法页面",
@@ -332,7 +334,7 @@ describe("runtime integration", () => {
     });
     expect(rStatus.status).toBe(200);
     expect(rStatus.headers["cache-control"]).toBe("no-store");
-    expect(JSON.parse(rStatus.body).version).toBe("0.12.0");
+    expect(JSON.parse(rStatus.body).version).toBe("0.13.0");
     const rMaint = await callRoute(route, {
       method: "GET",
       url: "/api/anic-wiki/maintenance",
@@ -405,7 +407,7 @@ describe("runtime integration", () => {
     const statusCmd = state.commands.get("awiki-status")!;
     const statusRes = await statusCmd.handler({});
     expect(statusRes.kind).toBe("success");
-    expect(statusRes.text).toContain("anic-wiki 0.12.0");
+    expect(statusRes.text).toContain("anic-wiki 0.13.0");
     const reindexCmd = state.commands.get("awiki-reindex")!;
     expect((await reindexCmd.handler({})).kind).toBe("success");
 

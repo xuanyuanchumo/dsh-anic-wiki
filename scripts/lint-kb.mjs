@@ -26,10 +26,16 @@ for (const file of pages) {
   for (const source of sources) {
     if (!exists(source)) fail(`${name}: source missing ${source}`);
   }
-  for (const section of ["## Key Facts", "## Related Pages", "## Related Sources"]) {
-    if (!text.includes(section)) fail(`${name}: missing section ${section}`);
-  }
   const body = text.slice(text.indexOf("\n---\n") + 5);
+  if (!["daily", "query"].includes(String(fm.type ?? ""))) {
+    const sections = ["## Key Facts", "## Related Pages", "## Related Sources"];
+    if (fm.type === "skill") sections.push("## Procedure", "## Verification");
+    for (const section of sections) {
+      if (!body.split(/\r?\n/).some((line) => line.trim() === section)) {
+        fail(`${name}: missing section ${section}`);
+      }
+    }
+  }
   docs.push({ file, name, fm, body });
 }
 for (const { name, body, fm } of docs) {

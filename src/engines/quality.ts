@@ -1,6 +1,7 @@
 /**
  * 知识质量评分（L2 纯函数，数学模型 §18）：对未取代 Wiki 页面计算可解释的四维质量分。
  * 职责：完整性 40 + 可追溯性 25 + 时效性 20 + 连通性 15 = 100，输出等级、分级分布与薄弱页面。
+ * 技能页完整性含 Procedure / Verification 与适用性声明（见 knowledge-standard）；
  * 边界：只读 PageRecord 快照；不修改页面、不调用 LLM、不写 ErrorBook；确定性排序与限额。
  * 失败模式：空页面集合返回 grade="none" 与零值；非法时间按 0 分处理。
  * 质量属性：FR-81、REL-04、UP-07、SEC-05。
@@ -8,6 +9,7 @@
 import type { PageRecord } from "../contracts/ports";
 import { extractWikilinks } from "../core/graph";
 import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
+import { PAGE_BASE_SECTIONS, SKILL_EXTRA_SECTIONS } from "../shared/knowledge-standard";
 
 export const QUALITY_DIMENSIONS = [
   "completeness",
@@ -48,7 +50,6 @@ export const QUALITY_DIMENSION_MAX: Readonly<Record<QualityDimension, number>> =
 });
 export const QUALITY_LOW_THRESHOLD = 60;
 export const MAX_LOW_QUALITY_ITEMS = 20;
-const REQUIRED_SECTIONS = ["## Key Facts", "## Related Pages", "## Related Sources"] as const;
 const DAY_MS = 86_400_000;
 const EVIDENCE_REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
@@ -82,6 +83,14 @@ function hasSubstantiveContent(section: string | null): boolean {
     .some((line) => line !== "" && !PLACEHOLDER_RE.test(line));
 }
 
+function hasApplicability(page: PageRecord): boolean {
+  const a = page.appliesTo;
+  if (!a || typeof a !== "object") return false;
+  return Boolean(
+    (a.language ?? "").trim() || (a.versionRange ?? "").trim() || (a.environment ?? "").trim(),
+  );
+}
+
 function completenessScore(page: PageRecord, body: string): number {
   const titleOk = (page.title ?? "").trim().length > 0;
   const summaryOk = (page.summary ?? "").trim().length > 0;
@@ -94,8 +103,25 @@ function completenessScore(page: PageRecord, body: string): number {
       (bodyLen >= 160 ? 10 : 0)
     );
   }
+  if (page.type === "skill") {
+    // 技能页 40 分：标题/摘要 8 + 通用三节 6 + Procedure/Verification 24 + 适用性 2。
+    // 技能专属章节占比 60%，缺失时完整性必然落入薄弱维度（<60%）。
+    let score = (titleOk ? 4 : 0) + (summaryOk ? 4 : 0);
+    for (const heading of PAGE_BASE_SECTIONS) {
+      const section = sectionContent(body, heading);
+      if (section !== null) score += 1;
+      if (hasSubstantiveContent(section)) score += 1;
+    }
+    for (const heading of SKILL_EXTRA_SECTIONS) {
+      const section = sectionContent(body, heading);
+      if (section !== null) score += 6;
+      if (hasSubstantiveContent(section)) score += 6;
+    }
+    if (hasApplicability(page)) score += 2;
+    return score;
+  }
   let score = (titleOk ? 5 : 0) + (summaryOk ? 5 : 0);
-  for (const heading of REQUIRED_SECTIONS) {
+  for (const heading of PAGE_BASE_SECTIONS) {
     const section = sectionContent(body, heading);
     if (section !== null) score += 5;
     if (hasSubstantiveContent(section)) score += 5;
@@ -150,11 +176,11 @@ export function buildKnowledgeQualityReport(
   const active = pages
     .filter((p) => !p.supersededBy)
     .slice()
-    .sort((a, b) =>
-      `${pageKnowledgeBaseId(a)}\u0000${a.pageId}` < `${pageKnowledgeBaseId(b)}\u0000${b.pageId}`
-        ? -1
-        : 1,
-    );
+    .sort((a, b) => {
+      const ka = `${pageKnowledgeBaseId(a)}\u0000${a.pageId}`;
+      const kb = `${pageKnowledgeBaseId(b)}\u0000${b.pageId}`;
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
   const gradeCounts: Record<QualityGrade, number> = { A: 0, B: 0, C: 0, D: 0 };
   const dimensionSums: Record<QualityDimension, number> = {
     completeness: 0,

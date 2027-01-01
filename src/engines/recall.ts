@@ -178,7 +178,11 @@ export class RecallEngine {
         const heading = truncateSafe(sanitizeUntrusted(item.headingPath || "正文"), 80, "…");
         const safeSnippet = truncateSafe(sanitizeUntrusted(item.snippet), 400, "…");
         const id = `${item.docId}#${item.chunkId}`;
-        const line = `- [kb:${id}] ${heading} — ${safeSnippet}`;
+        const packSkillTag =
+          item.sourceType === "pack" && item.sourceMeta?.packDocType === "skill"
+            ? " [知识包·技能]"
+            : "";
+        const line = `- [kb:${id}]${packSkillTag} ${heading} — ${safeSnippet}`;
         lines.set(id, { line, plane: "evidence" });
         const cand: BudgetCandidate = {
           id,

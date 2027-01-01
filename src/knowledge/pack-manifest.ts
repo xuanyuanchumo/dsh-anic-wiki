@@ -5,7 +5,8 @@
  * 失败模式：非法清单返回 {ok:false, reason}；不抛异常。
  * 质量属性：FR-42、SEC-02、SEC-03、MNT-01。
  */
-import type { DocumentSourceMeta } from "../contracts/ports";
+import type { DocumentSourceMeta, PackDocType } from "../contracts/ports";
+import { isPackDocType } from "../shared/document-source";
 import {
   PACK_ENTRY_MAX_BYTES,
   PACK_MAX_BYTES,
@@ -25,6 +26,8 @@ export interface KnowledgePackEntry {
   sha256: string;
   bytes: number;
   kbId: string;
+  /** 知识类型（可选）：skill 技能 / concept 概念 / reference 参考；缺省视为参考。 */
+  docType?: PackDocType;
 }
 
 export interface KnowledgePackManifest {
@@ -96,6 +99,8 @@ function parseEntry(raw: unknown): KnowledgePackEntry | undefined {
   const siteDomain = clean(raw.siteDomain, 253);
   const capturedAt = clean(raw.capturedAt, 40);
   const kbId = normalizeKnowledgeBaseId(clean(raw.kbId, 64) ?? "general");
+  const hasDocType = raw.docType !== undefined;
+  const docType = hasDocType && isPackDocType(raw.docType) ? raw.docType : undefined;
   if (
     !entryPath ||
     !safeEntryPath(entryPath) ||
@@ -108,6 +113,7 @@ function parseEntry(raw: unknown): KnowledgePackEntry | undefined {
     !capturedAt ||
     !DATE_RE.test(capturedAt) ||
     !kbId ||
+    (hasDocType && !docType) ||
     typeof raw.sha256 !== "string" ||
     !SHA256_RE.test(raw.sha256) ||
     typeof raw.bytes !== "number" ||
@@ -127,6 +133,7 @@ function parseEntry(raw: unknown): KnowledgePackEntry | undefined {
     sha256: raw.sha256,
     bytes: raw.bytes,
     kbId,
+    ...(docType ? { docType } : {}),
   };
 }
 
@@ -201,6 +208,7 @@ export function packEntrySourceMeta(
     siteDomain: entry.siteDomain,
     sourceUrl: entry.sourceUrl,
     capturedAt: entry.capturedAt,
+    ...(entry.docType ? { packDocType: entry.docType } : {}),
   };
 }
 
