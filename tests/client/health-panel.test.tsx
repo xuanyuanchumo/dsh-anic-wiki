@@ -208,6 +208,74 @@ describe("HealthPanel via Workbench", () => {
     );
   });
 
+  it("renders the read-only knowledge quality section and lets users open a low-quality page", async () => {
+    const healthWithQuality: HealthOverviewDto = {
+      ...healthAll,
+      quality: {
+        pages: 3,
+        averageScore: 82,
+        grade: "B",
+        gradeCounts: { A: 1, B: 1, C: 1, D: 0 },
+        lowQualityCount: 1,
+        dimensionAverages: {
+          completeness: 30,
+          traceability: 20,
+          freshness: 18,
+          connectivity: 14,
+        },
+        lowQuality: [
+          {
+            kbId: "general",
+            pageId: "g2",
+            title: "稀疏技能页",
+            type: "skill",
+            score: 52,
+            grade: "D",
+            weak: ["traceability", "connectivity"],
+          },
+        ],
+      },
+    };
+    const pageUrls: string[] = [];
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return json(statusDto);
+      if (url.includes("/health")) return json(healthWithQuality);
+      if (url.includes("/kb/page")) {
+        pageUrls.push(url);
+        return json({ ...pageDetail, pageId: "g2", title: "稀疏技能页", type: "skill" });
+      }
+      if (url.includes("/kb?")) return json(kbDetail);
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findByText("sqlite-fts5 · 2 文档 / 4 片段");
+    fireEvent.click(screen.getByRole("tab", { name: "健康" }));
+    await screen.findByText("综合质量均分 82 / 100");
+    expect(screen.getByText("低质量 1")).toBeTruthy();
+    expect(screen.getByText("稀疏技能页")).toBeTruthy();
+    expect(screen.getByText("技能")).toBeTruthy();
+    expect(screen.getByText("薄弱维度：可追溯性、连通性")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "查看页面 稀疏技能页" }));
+    await waitFor(() =>
+      expect(pageUrls.some((url) => url.includes("kb=general") && url.includes("pageId=g2"))).toBe(
+        true,
+      ),
+    );
+  });
+
+  it("degrades gracefully when an older host omits the optional quality field", async () => {
+    const fetcher = vi.fn((url: string) => {
+      if (url.includes("/status")) return json(statusDto);
+      if (url.includes("/health")) return json(healthAll);
+      return json({ items: [], truncated: false, degraded: [] });
+    });
+    render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
+    await screen.findByText("sqlite-fts5 · 2 文档 / 4 片段");
+    fireEvent.click(screen.getByRole("tab", { name: "健康" }));
+    await screen.findByText("冲突候选（1）");
+    expect(screen.getByText("当前宿主未提供知识质量评分。")).toBeTruthy();
+  });
+
   it("shows structured error on failure, retries, and keeps stale data on refresh failure", async () => {
     let failHealth = true;
     let calls = 0;

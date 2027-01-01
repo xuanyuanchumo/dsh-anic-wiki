@@ -99,6 +99,14 @@ export function buildHealthOverview(input: BuildHealthOverviewInput): HealthOver
         }
       : null,
     ...(input.storage ? { storage: input.storage } : {}),
+    quality: {
+      ...report.quality,
+      lowQuality: report.quality.lowQuality.map((item) => ({
+        ...item,
+        pageId: clipText(item.pageId, MAX_HEALTH_PAGE_ID_CHARS),
+        title: clipText(item.title, MAX_HEALTH_TITLE_CHARS),
+      })),
+    },
     degraded: Array.from(new Set(input.degraded ?? [])),
   };
 }

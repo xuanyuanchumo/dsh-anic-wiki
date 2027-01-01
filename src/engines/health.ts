@@ -8,6 +8,7 @@
 import type { PageRecord } from "../contracts/ports";
 import { isApplicabilityMissing, STALE_CANDIDATE_DAYS } from "../shared/applicability";
 import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
+import { buildKnowledgeQualityReport, type KnowledgeQualityReport } from "./quality";
 
 const MAX_CONFLICT_PAIRS = 10;
 const MAX_MISSING = 20;
@@ -50,6 +51,8 @@ export interface HealthReport {
     missingApplicability: number;
     stale: number;
   };
+  /** 知识质量四维评分（纯只读，不参与 summary 形状与 ok 判定）。 */
+  quality: KnowledgeQualityReport;
   /** 工作区基线漂移（仅当调用方提供基线探测时出现；不参与 ok 判定）。 */
   baselineDrift?: HealthBaselineDrift;
 }
@@ -279,6 +282,7 @@ export function buildHealthReport(
   }
 
   const baselineDrift = buildBaselineDrift(sorted, baseline);
+  const quality = buildKnowledgeQualityReport(sorted, nowIso);
   return {
     generatedAt: nowIso,
     conflictCandidates,
@@ -289,6 +293,7 @@ export function buildHealthReport(
       missingApplicability: missingApplicability.length,
       stale: staleCandidates.length,
     },
+    quality,
     ...(baselineDrift ? { baselineDrift } : {}),
   };
 }

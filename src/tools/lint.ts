@@ -63,9 +63,17 @@ export function createLintTool(rt: ToolRuntime) {
           : ["- 无问题"];
         let fixInfo: { proposalId?: string; status?: string; pageId?: string } | undefined;
         if (fix && issues.length > 0) {
-          const candidate = issues.find(
-            (i) => i.errorType === "incomplete_page" && i.detail.startsWith("缺少必需章节"),
+          const lowRank = new Map(
+            full.health.quality.lowQuality.map((q, index) => [q.pageId, index] as const),
           );
+          const candidates = issues
+            .filter((i) => i.errorType === "incomplete_page" && i.detail.startsWith("缺少必需章节"))
+            .sort(
+              (a, b) =>
+                (lowRank.get(a.pageId) ?? Number.MAX_SAFE_INTEGER) -
+                (lowRank.get(b.pageId) ?? Number.MAX_SAFE_INTEGER),
+            );
+          const candidate = candidates[0];
           const target = candidate?.pageId ? await rt.wiki.getPage(candidate.pageId) : undefined;
           if (target) {
             const missing = REQUIRED_SECTIONS.filter((s) => !target.body.includes(s));
@@ -134,7 +142,17 @@ export function createLintTool(rt: ToolRuntime) {
             : drift?.state === "not_imported"
               ? `\n工作区基线：${drift.detail}`
               : "";
-        const text = `Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${healthText}${driftText}${fixText}`;
+        const quality = report.health.quality;
+        const lowest = quality.lowQuality[0];
+        const qualityText =
+          quality.pages > 0
+            ? `\n知识质量：均分 ${quality.averageScore}（${quality.grade}），低质量页面 ${quality.lowQualityCount} 个${
+                lowest
+                  ? `（最低：${lowest.title || lowest.pageId} ${lowest.score} 分，薄弱：${lowest.weak.join("、") || "无"}）`
+                  : ""
+              }`
+            : "\n知识质量：暂无未取代页面";
+        const text = `Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${healthText}${qualityText}${driftText}${fixText}`;
         return okEnvelope(text, { ...report, ...(fixInfo ? { fix: fixInfo } : {}) }, !report.ok);
       }),
   );

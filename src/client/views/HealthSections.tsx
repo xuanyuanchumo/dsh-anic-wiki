@@ -40,7 +40,7 @@ export function SummaryCard(props: {
   );
 }
 
-function PageAction(props: {
+export function PageAction(props: {
   kbId: string;
   pageId: string;
   title: string;

@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
   "packId": "anic-wiki.starter",
-  "reviewedPackVersion": "1.0.0",
-  "reviewedAt": "2026-12-27",
+  "reviewedPackVersion": "1.1.0",
+  "reviewedAt": "2027-01-01",
   "maxAgeDays": 180,
   "sources": [
     {
-      "path": "docs/java-platform.md",
+      "path": "docs/Java平台与运行机制.md",
       "title": "Java 平台与运行机制",
       "category": "java",
       "sourceUrl": "https://docs.oracle.com/en/java/javase/21/",
       "publisher": "Oracle",
       "officialVersion": "Java SE 21 LTS",
-      "checkedAt": "2026-12-27",
+      "checkedAt": "2027-01-01",
       "note": "离线摘要按 Java SE 21 官方文档人工核对；官方发布新 LTS 时更新 officialVersion 与摘要并刷新 checkedAt。",
       "onlineProbe": {
         "url": "https://docs.oracle.com/en/java/javase/",
@@ -22,52 +22,52 @@
       }
     },
     {
-      "path": "docs/java-oop.md",
+      "path": "docs/Java面向对象与语言基础.md",
       "title": "Java 面向对象与语言基础",
       "category": "java",
       "sourceUrl": "https://dev.java/learn/language/oop/classes/",
       "publisher": "Oracle Dev.java",
       "officialVersion": "dev.java 教程（Java 21 基线）",
-      "checkedAt": "2026-12-27",
+      "checkedAt": "2027-01-01",
       "note": "面向对象与语言基础摘要以 dev.java 官方教程为准；官方教程改版或语言特性变化时重新核对。",
       "onlineProbe": {
         "expect": ["Classes and Objects", "Java SE"]
       }
     },
     {
-      "path": "docs/java-collections.md",
+      "path": "docs/Java集合框架与Stream基础.md",
       "title": "Java 集合框架与 Stream 基础",
       "category": "java",
       "sourceUrl": "https://dev.java/learn/api/collections-and-streams/collections-framework/",
       "publisher": "Oracle Dev.java",
       "officialVersion": "dev.java 集合框架教程（Java 21 基线）",
-      "checkedAt": "2026-12-27",
+      "checkedAt": "2027-01-01",
       "note": "集合与 Stream 摘要以 dev.java 官方教程为准；API 新增或弃用变化时重新核对。",
       "onlineProbe": {
         "expect": ["Collections Framework"]
       }
     },
     {
-      "path": "docs/java-concurrency.md",
+      "path": "docs/Java并发与虚拟线程.md",
       "title": "Java 并发与虚拟线程",
       "category": "java",
       "sourceUrl": "https://dev.java/learn/api/virtual-threads/",
       "publisher": "Oracle Dev.java",
       "officialVersion": "dev.java 虚拟线程教程（Java 21 基线）",
-      "checkedAt": "2026-12-27",
+      "checkedAt": "2027-01-01",
       "note": "并发与虚拟线程摘要以 dev.java 官方教程为准；Java 版本演进涉及并发 API 时重新核对。",
       "onlineProbe": {
         "expect": ["Virtual Threads"]
       }
     },
     {
-      "path": "docs/dsh-plugin-lifecycle.md",
+      "path": "docs/DSH插件结构与生命周期.md",
       "title": "DSH 插件结构与生命周期",
       "category": "dsh",
       "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/02-lifecycle-and-effects.zh.md",
       "publisher": "DeepSeek Harness 官方仓库",
       "officialVersion": "DSH 官方文档 cordis-tutorial 02（master 基线）",
-      "checkedAt": "2026-12-27",
+      "checkedAt": "2027-01-01",
       "note": "离线摘要按 DSH 官方教程整理；官方文档生命周期/effect 契约变更时重新核对。",
       "onlineProbe": {
         "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/docs/cordis-tutorial/02-lifecycle-and-effects.zh.md",
@@ -75,13 +75,13 @@
       }
     },
     {
-      "path": "docs/dsh-config-hot-reload.md",
+      "path": "docs/DSH插件配置与热重载.md",
       "title": "DSH 插件配置与热重载",
       "category": "dsh",
       "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/05-config.zh.md",
       "publisher": "DeepSeek Harness 官方仓库",
       "officialVersion": "DSH 官方文档 cordis-tutorial 05（master 基线）",
-      "checkedAt": "2026-12-27",
+      "checkedAt": "2027-01-01",
       "note": "离线摘要按 DSH 官方教程整理；官方热更新/配置 schema 规范变更时重新核对。",
       "onlineProbe": {
         "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/docs/cordis-tutorial/05-config.zh.md",
@@ -89,13 +89,13 @@
       }
     },
     {
-      "path": "docs/dsh-tools-contract.md",
+      "path": "docs/DSH工具注册与执行契约.md",
       "title": "DSH 工具注册与执行契约",
       "category": "dsh",
       "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/tools.zh.md",
       "publisher": "DeepSeek Harness 官方仓库",
       "officialVersion": "DSH 官方文档 subsystems/tools（master 基线）",
-      "checkedAt": "2026-12-27",
+      "checkedAt": "2027-01-01",
       "note": "离线摘要按 DSH 官方工具子系统文档整理；工具注册/执行契约变更时重新核对。",
       "onlineProbe": {
         "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/docs/subsystems/tools.zh.md",
@@ -103,17 +103,69 @@
       }
     },
     {
-      "path": "docs/dsh-llm-streaming.md",
+      "path": "docs/DSH模型流式调用约定.md",
       "title": "DSH LLM 流式调用约定",
       "category": "dsh",
       "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/llm-streaming.zh.md",
       "publisher": "DeepSeek Harness 官方仓库",
       "officialVersion": "DSH 官方文档 subsystems/llm-streaming（master 基线）",
-      "checkedAt": "2026-12-27",
+      "checkedAt": "2027-01-01",
       "note": "离线摘要按 DSH 官方 LLM 流式文档整理；流式事件与错误契约变更时重新核对。",
       "onlineProbe": {
         "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/docs/subsystems/llm-streaming.zh.md",
         "expect": ["LLM（大语言模型）流式输出", "ctx.llm"]
+      }
+    },
+    {
+      "path": "docs/软件工程原则与评审清单.md",
+      "title": "软件工程原则与评审清单",
+      "category": "engineering",
+      "sourceUrl": "https://google.github.io/eng-practices/",
+      "publisher": "Google Engineering Practices",
+      "officialVersion": "Google Engineering Practices Documentation（代码评审基线）",
+      "checkedAt": "2027-01-01",
+      "note": "按软件工程原则与代码评审实践整理为可复用技能清单；官方指南更新或评审流程变化时重新核对。",
+      "onlineProbe": {
+        "expect": ["Google Engineering Practices"]
+      }
+    },
+    {
+      "path": "docs/TypeScript严格模式与类型安全.md",
+      "title": "TypeScript 严格模式与类型安全",
+      "category": "typescript",
+      "sourceUrl": "https://www.typescriptlang.org/tsconfig/strict.html",
+      "publisher": "Microsoft TypeScript",
+      "officialVersion": "TypeScript 5.x tsconfig strict 基线",
+      "checkedAt": "2027-01-01",
+      "note": "严格模式族与类型安全实践以 TypeScript 官方 tsconfig 文档为准；编译器大版本行为变化时重新核对。",
+      "onlineProbe": {
+        "expect": ["TypeScript"]
+      }
+    },
+    {
+      "path": "docs/Python工程化与类型实践.md",
+      "title": "Python 工程化与类型实践",
+      "category": "python",
+      "sourceUrl": "https://peps.python.org/pep-0008/",
+      "publisher": "Python Software Foundation",
+      "officialVersion": "PEP 8 / PEP 484（Python 3.10+ 基线）",
+      "checkedAt": "2027-01-01",
+      "note": "编码风格、类型注解与工程化实践以 Python 官方 PEP 文档为准；PEP 更新时重新核对。",
+      "onlineProbe": {
+        "expect": ["PEP 8"]
+      }
+    },
+    {
+      "path": "docs/React状态设计与副作用规范.md",
+      "title": "React 状态设计与副作用规范",
+      "category": "react",
+      "sourceUrl": "https://react.dev/learn/you-might-not-need-an-effect",
+      "publisher": "Meta Open Source / React",
+      "officialVersion": "React 18 / 19 官方文档（react.dev）",
+      "checkedAt": "2027-01-01",
+      "note": "Effect 使用边界与状态派生规范以 react.dev 官方文档为准；React 文档或并发特性变化时重新核对。",
+      "onlineProbe": {
+        "expect": ["You Might Not Need an Effect"]
       }
     }
   ]

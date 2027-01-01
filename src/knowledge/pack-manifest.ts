@@ -51,7 +51,10 @@ export type PackParseResult<T> = { ok: true; value: T } | { ok: false; reason: s
 
 const PACK_ID_RE = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
-const ENTRY_PATH_RE = /^docs\/[a-z0-9][a-z0-9._/-]{0,120}\.md$/;
+// 路径段：允许 ASCII 字母数字与 CJK 汉字开头，后续允许字母数字、点、下划线、连字符与汉字；
+// 禁止斜杠/反斜杠/控制字符/点段，确保中文文件名可用且无路径穿越。
+const ENTRY_SEGMENT_RE =
+  /^[A-Za-z0-9\u3400-\u4dbf\u4e00-\u9fff][A-Za-z0-9._\-\u3400-\u4dbf\u4e00-\u9fff]{0,80}$/;
 const CATEGORY_RE = /^[a-z][a-z0-9-]{1,24}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -70,8 +73,18 @@ function clean(raw: unknown, maxLen: number): string | undefined {
 }
 
 function safeEntryPath(value: string): boolean {
-  if (!ENTRY_PATH_RE.test(value)) return false;
-  return !value.split("/").some((seg) => seg === "." || seg === "..");
+  if (!value.startsWith("docs/") || !value.endsWith(".md") || value.length > 160) return false;
+  if (CONTROL_RE.test(value) || value.includes("\\")) return false;
+  const parts = value.split("/");
+  if (parts.length < 2 || parts.some((seg) => seg === "" || seg === "." || seg === ".."))
+    return false;
+  const file = parts[parts.length - 1]!;
+  const stem = file.slice(0, -3);
+  if (!stem || !ENTRY_SEGMENT_RE.test(stem)) return false;
+  for (let i = 1; i < parts.length - 1; i += 1) {
+    if (!ENTRY_SEGMENT_RE.test(parts[i]!)) return false;
+  }
+  return true;
 }
 
 function parseEntry(raw: unknown): KnowledgePackEntry | undefined {

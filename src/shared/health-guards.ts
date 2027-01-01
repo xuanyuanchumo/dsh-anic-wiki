@@ -24,6 +24,49 @@ const HEALTH_BASELINE_STATES: ReadonlySet<string> = new Set<HealthBaselineStateD
   "changed",
   "not_imported",
 ]);
+const QUALITY_GRADES = new Set(["A", "B", "C", "D"]);
+const QUALITY_OVERALL_GRADES = new Set(["A", "B", "C", "D", "none"]);
+const QUALITY_DIMENSIONS = new Set(["completeness", "traceability", "freshness", "connectivity"]);
+
+function isNonNegNumber(v: unknown): boolean {
+  return isNum(v) && Number.isFinite(v) && v >= 0;
+}
+
+function isHealthQualityDto(v: unknown): boolean {
+  if (
+    !isObj(v) ||
+    !isNonNegNumber(v.pages) ||
+    !isNonNegNumber(v.averageScore) ||
+    !isStr(v.grade) ||
+    !QUALITY_OVERALL_GRADES.has(v.grade) ||
+    !isNonNegNumber(v.lowQualityCount) ||
+    !isObj(v.gradeCounts) ||
+    !isObj(v.dimensionAverages) ||
+    !Array.isArray(v.lowQuality)
+  ) {
+    return false;
+  }
+  for (const grade of ["A", "B", "C", "D"]) {
+    if (!isNonNegNumber(v.gradeCounts[grade])) return false;
+  }
+  for (const dim of QUALITY_DIMENSIONS) {
+    if (!isNonNegNumber(v.dimensionAverages[dim])) return false;
+  }
+  return v.lowQuality.every(
+    (item) =>
+      isObj(item) &&
+      isStr(item.kbId) &&
+      isStr(item.pageId) &&
+      isStr(item.title) &&
+      isStr(item.type) &&
+      PAGE_TYPES.has(item.type) &&
+      isNonNegNumber(item.score) &&
+      isStr(item.grade) &&
+      QUALITY_GRADES.has(item.grade) &&
+      Array.isArray(item.weak) &&
+      item.weak.every((w) => typeof w === "string" && QUALITY_DIMENSIONS.has(w)),
+  );
+}
 
 function isOptionalStr(v: unknown): boolean {
   return v === undefined || isStr(v);
@@ -94,5 +137,6 @@ export function isHealthOverviewDto(v: unknown): v is HealthOverviewDto {
       isOptionalStr(drift.workspaceName) &&
       isStrArray(drift.affectedPageIds) &&
       isStr(drift.detail));
-  return conflictsOk && missingOk && staleOk && driftOk;
+  const qualityOk = v.quality === undefined || isHealthQualityDto(v.quality);
+  return conflictsOk && missingOk && staleOk && driftOk && qualityOk;
 }

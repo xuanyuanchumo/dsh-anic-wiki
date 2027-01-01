@@ -35,6 +35,7 @@ export const TYPE_DIRS: Partial<Record<PageRecord["type"], string>> = {
   entity: "entities",
   concept: "concepts",
   comparison: "comparisons",
+  skill: "skills",
   project: "projects",
   query: "queries",
 };

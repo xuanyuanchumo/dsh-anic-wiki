@@ -1,7 +1,7 @@
 /**
- * 知识库视图展示元数据：知识库卡片图标与页面类型中文标签（面板与只读页面查看器共用）。
+ * 知识库视图展示元数据：知识库卡片图标、页面类型中文标签与健康巡检标签。
+ * 页面类型标签统一 re-export 自共享层，避免客户端与工具/健康巡检漂移。
  */
-import type { PageTypeDto } from "../../shared/dto";
 import type { IconName } from "./Icon";
 
 export const KB_ICONS: Record<string, IconName> = {
@@ -11,15 +11,7 @@ export const KB_ICONS: Record<string, IconName> = {
   custom: "custom",
 };
 
-export const PAGE_TYPE_LABELS: Record<PageTypeDto, string> = {
-  entity: "实体",
-  concept: "概念",
-  comparison: "对比",
-  project: "项目",
-  query: "查询",
-  daily: "编年史",
-  other: "其他",
-};
+export { PAGE_TYPE_LABELS } from "../../shared/page-types";
 
 export const HEALTH_CONFLICT_LABELS: Record<string, string> = {
   version_variant: "版本变体",

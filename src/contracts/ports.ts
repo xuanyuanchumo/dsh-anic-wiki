@@ -124,7 +124,7 @@ export interface LexicalIndex {
 export interface PageRecord {
   pageId: string;
   title: string;
-  type: "entity" | "concept" | "comparison" | "project" | "query" | "daily" | "other";
+  type: import("../shared/page-types").PageTypeDto;
   aliases: string[];
   tags: string[];
   summary: string;
