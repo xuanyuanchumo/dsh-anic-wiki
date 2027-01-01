@@ -185,13 +185,13 @@ describe("storage pack manager", () => {
     const dir = await makeDir();
     const { manager, index, importer } = setup(dir);
     const summary = await manager.importPacks();
-    expect(summary.imported).toBe(8);
-    expect(importer.executeImport).toHaveBeenCalledTimes(8);
+    expect(summary.imported).toBe(12);
+    expect(importer.executeImport).toHaveBeenCalledTimes(12);
     let snap = await manager.snapshot();
     expect(snap.packs[0]).toMatchObject({
       id: CONFIG.id,
       status: "ok",
-      entries: 8,
+      entries: 12,
       enabled: true,
       overridden: false,
     });
@@ -229,7 +229,7 @@ describe("storage pack manager", () => {
 
     snap = await manager.manage("reimport", CONFIG.id);
     expect(snap.audit[0]).toMatchObject({ action: "reimport", ok: true });
-    expect(snap.audit[0]?.detail).toContain("导入 8");
+    expect(snap.audit[0]?.detail).toContain("导入 12");
     afterFail = snap;
     expect(afterFail.degraded).toEqual([]);
   }, 30_000);

@@ -11,6 +11,7 @@ export const PAGE_TYPES = [
   "entity",
   "concept",
   "comparison",
+  "skill",
   "project",
   "query",
   "daily",
@@ -18,6 +19,18 @@ export const PAGE_TYPES = [
 ] as const;
 
 export type PageTypeDto = (typeof PAGE_TYPES)[number];
+
+/** 页面类型中文标签（唯一真相源，供客户端、工具与健康巡检共用）。 */
+export const PAGE_TYPE_LABELS: Readonly<Record<PageTypeDto, string>> = Object.freeze({
+  entity: "实体",
+  concept: "概念",
+  comparison: "对比",
+  skill: "技能",
+  project: "项目",
+  query: "查询",
+  daily: "编年史",
+  other: "其他",
+});
 
 /**
  * 运行时成员判定集合（从 PAGE_TYPES 派生）。

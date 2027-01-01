@@ -28,13 +28,28 @@ function startOfUtcDay(input) {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 }
 
-function safeEntryPath(raw) {
-  if (typeof raw !== "string" || raw === "" || raw.includes("\\") || raw.startsWith("/")) {
-    return null;
+const ENTRY_SEGMENT_RE =
+  /^[A-Za-z0-9\u3400-\u4dbf\u4e00-\u9fff][A-Za-z0-9._\-\u3400-\u4dbf\u4e00-\u9fff]{0,80}$/;
+
+function hasControlChar(raw) {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
   }
+  return false;
+}
+
+function safeEntryPath(raw) {
+  if (typeof raw !== "string" || raw === "" || raw.length > 160) return null;
+  if (raw.includes("\\") || raw.startsWith("/") || hasControlChar(raw)) return null;
   const parts = raw.split("/");
-  if (parts.some((p) => p === "" || p === "." || p === "..")) return null;
-  if (!raw.startsWith("docs/") || !raw.endsWith(".md")) return null;
+  if (parts.length < 2 || parts.some((p) => p === "" || p === "." || p === "..")) return null;
+  if (parts[0] !== "docs" || !raw.endsWith(".md")) return null;
+  const stem = parts[parts.length - 1].slice(0, -3);
+  if (!stem || !ENTRY_SEGMENT_RE.test(stem)) return null;
+  for (let i = 1; i < parts.length - 1; i += 1) {
+    if (!ENTRY_SEGMENT_RE.test(parts[i])) return null;
+  }
   return raw;
 }
 

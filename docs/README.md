@@ -21,6 +21,8 @@ derived_from: []
 > v0.12.0 历史交付：第九轮（分支 `feature/ANIC-70-round8-audit`）——完成 FR-71 前后端业务与界面导航复查与两处真实缺口修复：`host/storage-pack-manager.ts` 抽出统一 `enqueue` 链式队列，使独立 `importPacks()`（工具/启动路径）与 `manage(enable/disable/reimport)` 共用同一把锁（修复前独立导入可与停用的索引撤销交错，把已停用包文档写回索引）；`use-workbench` 在提案列表刷新后若选中提案已不在（未截断）结果中即关闭陈旧详情面板（列表截断时不误关）。同步清理文档集漂移：入口能力矩阵「六页签」→八页签、`EVIDENCE_SCHEMA_VERSION`/`user_version` 2→3、质量属性研究「工具总数 ≤10」→≤12、核心算法与开发指南的页签口径、宿主契约 §25、数据与存储设计 §18.5.1、数学模型 §16、追溯矩阵 §12、验收 UC-34。验证基线：`verify` **18/18 全绿**、测试 **131 文件 630 项通过 + 2 跳过（632 项）**、覆盖率 93.52/83.72/97.54/96.14、构建产物沙箱探针 **56/56**、隔离真实 DSH **0.3.0-rc.5** 探针 **23/23**；详见 [开发指南 §21](04-开发/01-开发指南.md)、[核心算法 §10.17](03-详细设计/02-核心算法与工具设计.md)、[数学模型 §16](03-详细设计/03-数学模型与算法规格.md)、[测试计划 §21.8](05-测试/01-测试计划与用例矩阵.md)、[宿主冒烟记录 §2.42](05-测试/宿主冒烟记录.md) 与 CHANGELOG `[未发布]`。该轮已随 v0.12.0 发布，版本与资产见 CHANGELOG [0.12.0]。
 > 未发布 Issue #71（FR-77，分支 `feature/ANIC-71-plugin-owned-model`）：设置页「模型切换」改为**插件自有独立配置「本项目模型」**——`AnicWikiConfig.model.{mode,provider,model,reasoningEffort}`（volatile，默认 `inherit` 只读跟随 DSH 宿主默认模型）；`HostLlmAdapter.selection()` 优先插件 `custom` 配置并逐次传入 `ctx.llm.stream`，`inherit` 只读回退宿主 `currentSelection()`；`POST /api/anic-wiki/model` 仅写插件命名空间 `dsh-anic-wiki` 的 `model` 字段并读回校验，绝不调用 `agentDefaultModel.saveSelection`；`GET /settings` 的 `model` 增 `source/hostCurrent/config`；卡片改名「本项目模型」，新增来源徽标、宿主默认仅参考展示与「恢复跟随宿主默认模型」按钮；修订 [ADR-008](07-决策/ADR-008-受控设置与宿主设置分区.md) §6、SRS FR-77、验收 UC-16、总体架构、宿主契约 §12.2、核心算法 §10.11、数学模型 §12.2、开发指南、测试计划 §21.11、追溯矩阵 §15、宿主冒烟记录 §2.45 与 CHANGELOG `[未发布]`。作用域为 per-profile 插件命名空间，不提供按工作区目录分别保存；未做真实模型凭据下的端到端流式复验。
 >
+> 未发布第十三轮（FR-79..FR-81，分支 `feature/ANIC-73-round13-knowledge-skill-quality`，2027-01-01）：① **技能知识类型与中文知识包**：`PAGE_TYPES` 增加 `skill` 并由 `src/shared/page-types.ts` 统一导出 `PAGE_TYPE_LABELS`，页面契约/vault 目录 `skills`/编译校验/Lint/知识库视图与编译面板共用单一真相源；知识包清单与打包脚本支持中文及嵌套中文文件名（逐段 Unicode 校验、长度 ≤160、拒绝路径穿越/控制字符/反斜杠，tar 头按 UTF-8 字节判断并码点排序），starter 升级为 `1.1.0`（12 篇中文文件名文档 / 12 来源，新增软件工程、TypeScript、Python、React 四篇专业文档）；② **DSH 模型知识调用链路**：新增 `isProceduralQuery` 纯函数，程序性查询对技能页施加 `SKILL_TYPE_BOOST=1.15` 加权并在召回行标注 `[技能]`；`awiki_memory_search` 新增可选 `type`（enum=`PAGE_TYPES`）筛选与非法类型 `AW_BAD_REQUEST`；慢快照与 `skills/anic-wiki.md` 更新事实/经验/技能/质量治理路由；③ **知识质量评分与治理闭环**：新增 `src/engines/quality.ts` 四维评分（完整性 40/可追溯性 25/时效性 20/连通性 15，A/B/C/D，低质量 <60 分升序最多 20 条），健康巡检 `HealthOverviewDto.quality?` 可选扩展（旧 Host 兼容、`console-health` 裁剪、`health-guards` 条件守卫），工作台健康页新增只读 `QualitySection` 区块（缺失降级提示、低质量页面可跳转只读查看），`awiki_lint` 文本输出质量摘要且 `fix` 优先最低质量页面。验证基线：`verify` **18/18 全绿**、测试 **140 文件通过 + 2 跳过（142 文件，681 项通过 + 2 跳过）**、覆盖率 93.76/83.91/97.69/96.31、客户端 265,757 B / gzip 67,132 B（81.9%）、构建产物沙箱探针 **16/16**、隔离真实 DSH `0.4.0-rc.2` 探针 **32/32**、无头 Chrome 真机工作台探针 **34/34**；详见 [开发指南 §25](04-开发/01-开发指南.md)、[核心算法 §10.21](03-详细设计/02-核心算法与工具设计.md)、[数学模型 §20](03-详细设计/03-数学模型与算法规格.md)、[测试计划 §21.13](05-测试/01-测试计划与用例矩阵.md)、[ADR-014](07-决策/ADR-014-技能知识类型、中文知识包与知识质量闭环.md)、[宿主冒烟记录 §2.47](05-测试/宿主冒烟记录.md) 与 CHANGELOG `[未发布]`。
+>
 > 未发布第十二轮（FR-78，分支 `feature/ANIC-72-round12-audit`，2027-01-01）：在 FR-77 基线上修复并加固本项目模型闭环——① `ModelSwitchResultDto.revision?` 返回写入读回后的最新命名空间版本，客户端 `switchModel` 同步合并 `revision` 与 `config.model`，修复切模型后立即保存其他配置沿用旧 `expectedRevision` 导致 409；② `inherit` 恢复跳过 `modelController.catalog()`，模型目录为空/变慢/失败时仍可恢复跟随宿主，卡片在 `groups=[]` 时保留恢复入口与回显；③ 旧 Host 缺 `source/config` 时严格只读（chip「只读」、提示旧接口、保存/恢复禁用），防止新客户端经旧 `/model` 语义写宿主默认；目录外当前选择禁用保存；④ 服务层 `ConsoleError.status` 与共享 `KNOWN_ERROR_STATUS`/路由输出单源对齐（只读 403 `settings_readonly`、命名空间缺失 503 `settings_unavailable`、模型目录为空 503 `model_unavailable`），并补路由 403/503 透传回归；⑤ 模型切换单测拆分至 `tests/unit/console-service-model.test.ts`（5 项）保持 ≤500 行。同步 SRS FR-78、验收 UC-37、宿主契约 §12.2/§28、数据与存储设计 §24、核心算法 §10.20、数学模型 §12.2/§19、ADR-008 §6、开发指南 §24、测试计划 §21.12、追溯矩阵 §16、宿主冒烟记录 §2.46 与 CHANGELOG `[未发布]`；修正文档中心索引表与开发指南/研究卷 08 的旧残余项口径漂移。
 >
 >
@@ -67,15 +69,15 @@ derived_from: []
 
 | 阶段 | 文档 | 状态 | 版本 |
 | ---- | ---- | ---- | ---- |
-| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-78、NFR、去糟粕清单） | current | 0.12.0 |
-| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-37、金标 fixture） | current | 0.12.0 |
+| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-81、NFR、去糟粕清单） | current | 0.12.0 |
+| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-38、金标 fixture） | current | 0.12.0 |
 | 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.12.0 |
 | 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.12.0 |
 | 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、设置分区、只读 API 与受控写） | current | 0.12.0 |
 | 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.12.0 |
 | 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.12.0 |
 | 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、18 道门禁、S5 沙箱） | current | 0.12.0 |
-| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api/设置写路由、FR-01..FR-78、UC-14..UC-37、S5-9） | current | 0.12.0 |
+| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api/设置写路由、FR-01..FR-81、UC-14..UC-38、S5-9） | current | 0.12.0 |
 | 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.12.0 |
 
 ### 1.2 研究卷与决策（设计依据）
@@ -104,6 +106,7 @@ derived_from: []
 | 决策 | [ADR-011 入库统一清洗、只读运维页面与知识包受控管理](07-决策/ADR-011-入库清洗运维页面与知识包受控管理.md) | current | 0.12.0 |
 | 决策 | [ADR-012 仓库快照对账移除、同步后索引刷新与 anic-wiki 测试知识仓库](07-决策/ADR-012-仓库对账同步刷新与测试知识仓库.md) | current | 0.12.0 |
 | 决策 | [ADR-013 工作台存储维护操作台与持久化维护审计](07-决策/ADR-013-工作台存储维护操作台与维护审计.md) | current | 0.12.0 |
+| 决策 | [ADR-014 技能知识类型、中文知识包与知识质量闭环](07-决策/ADR-014-技能知识类型、中文知识包与知识质量闭环.md) | current | 0.12.0 |
 
 > 说明：文档链按阶段组织（`01-研究`、`01-需求`、`02-总体设计`、`03-详细设计`、`04-开发`、`05-测试`、`06-发布`、`07-决策`）。实现期产生的 `宿主冒烟记录.md`、`基准记录.md`、`发布记录.md` 在首次执行时创建并登记到本页与 manifest。研究卷保留不删；实现期设计变更以“新增 ADR + 更新详细设计”方式记录。
 
@@ -115,7 +118,7 @@ derived_from: []
 | 包版本（包轨） | `package.json.version`（当前 `0.12.0`） | `dsh-plugin.json`、`src/version.ts`（唯一 `PLUGIN_VERSION` 声明）、`CHANGELOG.md` 最新版本段与 git 标签 `vX.Y.Z` 一致；`sync-version` 拒绝 `src/**` 内其它文件重复声明；与文档轨独立，不要求相等 |
 | Vault 模式版本 | 设计常量 `VAULT_SCHEMA_VERSION` | 草案 v1 | 页面 frontmatter 与索引各自带版本，独立迁移 |
 | 证据库模式版本 | 代码常量 `EVIDENCE_SCHEMA_VERSION=3` | v3 | `documents.kb_id` + `source_type`/`source_meta` 新列；`open()` 幂等检测缺列并 `ALTER TABLE`（旧文档归 `file`、空 meta）后写 `PRAGMA user_version=3`；`indexHash` 纳入 `kb_id`/`source_type`/`source_meta` |
-| 宿主已验证基线 | 隔离沙箱实测 | DSH Desktop `0.4.0-rc.2`（第十二轮实测；历史轮次记录为 `0.3.0-rc.5`；`engines.node >=24.22.3`） | 仅记录实测版本，不设 `engines.dsh` 上界 |
+| 宿主已验证基线 | 隔离沙箱实测 | DSH Desktop `0.4.0-rc.2`（第十三轮实测；历史轮次记录为 `0.3.0-rc.5`；`engines.node >=24.22.3`） | 仅记录实测版本，不设 `engines.dsh` 上界 |
 | 工具链基线 | ADR-005 | TypeScript strict；Vite+ 1.11.x（`vp` / Vite 8 / Vitest 4 via `vite-plus/test`）；React 19.3；pnpm 11.25.0 | 单一 `vite.config.ts`；发布只含 `dist/` |
 | 上游参考基线 | 05 号文档 §2 取证表（四个 MIT 仓库的 commit） | 固定至所列 commit | 只作设计与归属参考，不作运行时依赖；UI 不照搬 |
 
@@ -144,7 +147,7 @@ derived_from: []
 | 发布、回退、写发布记录 | 发布流程与检查清单（含 `dsh.client` 与 `dist/` 发布物） |
 | 设计或评审某个质量属性 | 01 号文档对应章节 + 04 号文档追溯矩阵（含风险 R-15/R-16） |
 | 查某个 DSH 接缝的准确语义 | 02 号文档 §3 宿主契约表 + `dsh-plugin-dev-kb` 官方镜像 |
-| 解释为什么这样决策 | 07-决策 下对应 ADR（001–013；客户端双入口见 ADR-006，多知识库与无表情前端见 ADR-007，受控设置与宿主设置分区见 ADR-008，分页学习阅读器与离线知识种子见 ADR-009，知识外置与可选外部存储形态见 ADR-010，入库清洗/运维页面/知识包受控管理与 starter 漂移见 ADR-011，仓库对账/同步刷新/测试知识仓库见 ADR-012，工作台存储维护操作台与审计见 ADR-013） |
+| 解释为什么这样决策 | 07-决策 下对应 ADR（001–014；客户端双入口见 ADR-006，多知识库与无表情前端见 ADR-007，受控设置与宿主设置分区见 ADR-008，分页学习阅读器与离线知识种子见 ADR-009，知识外置与可选外部存储形态见 ADR-010，入库清洗/运维页面/知识包受控管理与 starter 漂移见 ADR-011，仓库对账/同步刷新/测试知识仓库见 ADR-012，工作台存储维护操作台与审计见 ADR-013，技能知识类型/中文知识包/知识质量闭环见 ADR-014） |
 | 看知识库分型与 DSH 入口能力差异 | 06 号研究文档（§3 全链路矩阵、§5 四入口差异、§6 残余风险）+ 宿主集成契约 §12 |
 
 ## 5. 文档变更流程

@@ -222,6 +222,19 @@ describe("runtime integration", () => {
     expect(page?.body).toContain("## Key Facts");
     expect(page?.sources[0]).toContain(`${impData.docId}#0`);
 
+    const skillCompiled = await exec("awiki_compile", {
+      docId: impData.docId,
+      chunkIds: [0],
+      summary: "知识图谱排查技能步骤",
+      targetPageId: "kg-debug-skill",
+      title: "知识图谱排查技能",
+      type: "skill",
+    });
+    expect(skillCompiled.ok).toBe(true);
+    const skillPage = await runtime.wiki.getPage("kg-debug-skill");
+    expect(skillPage?.type).toBe("skill");
+    expect(skillPage?.body).toContain("## Key Facts");
+
     const badCompile = await exec("awiki_compile", {
       summary: "非法页面",
       targetPageId: "Bad Page!",
@@ -238,10 +251,30 @@ describe("runtime integration", () => {
         (i) => i.pageId === "kg-overview",
       ),
     ).toBe(true);
+    const skillSearch = await exec("awiki_memory_search", {
+      query: "知识图谱 如何排查",
+      type: "skill",
+      topK: 5,
+    });
+    expect(skillSearch.ok).toBe(true);
+    const skillItems = (skillSearch.data as { items: Array<{ pageId: string; type: string }> })
+      .items;
+    expect(skillItems.length).toBeGreaterThan(0);
+    expect(skillItems.every((i) => i.type === "skill")).toBe(true);
+    expect(skillItems.some((i) => i.pageId === "kg-debug-skill")).toBe(true);
+    expect(skillSearch.text).toContain("技能");
+    const badTypeSearch = await exec("awiki_memory_search", { query: "知识图谱", type: "bogus" });
+    expect(badTypeSearch.ok).toBe(false);
+    expect(badTypeSearch.code).toBe("AW_BAD_REQUEST");
 
     const lint = await exec("awiki_lint", {});
     expect(lint.ok).toBe(true);
     expect(Array.isArray((lint.data as { issues: unknown[] }).issues)).toBe(true);
+    const lintHealth = (lint.data as { health: { quality: { pages: number; grade: string } } })
+      .health;
+    expect(lintHealth.quality.pages).toBeGreaterThanOrEqual(2);
+    expect(lint.text).toContain("知识质量：均分");
+    expect(lint.text).toContain("低质量页面");
 
     const feedback = await exec("awiki_feedback", {
       kind: "wrong",

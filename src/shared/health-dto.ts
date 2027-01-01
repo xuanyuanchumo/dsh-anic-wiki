@@ -8,6 +8,34 @@ import type { StorageHealthDto } from "./storage-dto";
 export type HealthConflictKindDto = "version_variant" | "duplicate_topic";
 export type HealthStaleReasonDto = "valid_until_expired" | "inactive_long";
 export type HealthBaselineStateDto = "unchanged" | "changed" | "not_imported";
+export type HealthQualityDimensionDto =
+  | "completeness"
+  | "traceability"
+  | "freshness"
+  | "connectivity";
+export type HealthQualityGradeDto = "A" | "B" | "C" | "D";
+export type HealthQualityOverallGradeDto = HealthQualityGradeDto | "none";
+
+export interface HealthQualityLowPageDto {
+  kbId: string;
+  pageId: string;
+  title: string;
+  type: PageTypeDto;
+  score: number;
+  grade: HealthQualityGradeDto;
+  weak: HealthQualityDimensionDto[];
+}
+
+/** 知识质量四维评分只读摘要（v0.12.0 起扩展）：旧 Host 可缺省。 */
+export interface HealthQualityDto {
+  pages: number;
+  averageScore: number;
+  grade: HealthQualityOverallGradeDto;
+  gradeCounts: Record<HealthQualityGradeDto, number>;
+  lowQualityCount: number;
+  dimensionAverages: Record<HealthQualityDimensionDto, number>;
+  lowQuality: HealthQualityLowPageDto[];
+}
 
 export interface HealthConflictDto {
   kbId: string;
@@ -55,5 +83,7 @@ export interface HealthOverviewDto {
   baselineDrift: HealthBaselineDriftDto | null;
   /** 存储体检扩展项（v0.5.0，可选）：旧 Host 可缺省。 */
   storage?: StorageHealthDto;
+  /** 知识质量评分扩展项（第十三轮，可选）：旧 Host 可缺省。 */
+  quality?: HealthQualityDto;
   degraded: string[];
 }

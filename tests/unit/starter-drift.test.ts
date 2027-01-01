@@ -24,7 +24,7 @@ async function copyStarter() {
   return packDir;
 }
 
-const NOW = new Date("2026-12-27T00:00:00Z");
+const NOW = new Date("2027-01-02T00:00:00Z");
 
 describe("checkStarterDrift", () => {
   it("accepts the repository starter pack with sources manifest", () => {
@@ -33,10 +33,10 @@ describe("checkStarterDrift", () => {
     expect(res.ok).toBe(true);
     expect(res.summary).toMatchObject({
       packId: "anic-wiki.starter",
-      version: "1.0.0",
-      entries: 8,
-      sources: 8,
-      fresh: 8,
+      version: "1.1.0",
+      entries: 12,
+      sources: 12,
+      fresh: 12,
     });
   });
 
@@ -58,7 +58,7 @@ describe("checkStarterDrift", () => {
 
   it("detects content hash drift, manifest version drift and missing source records", async () => {
     const packDir = await copyStarter();
-    const doc = path.join(packDir, "docs", "java-platform.md");
+    const doc = path.join(packDir, "docs", "Java平台与运行机制.md");
     await fs.appendFile(doc, "\n漂移内容\n", "utf8");
     const tampered = checkStarterDrift({ packDir, now: NOW });
     expect(tampered.ok).toBe(false);
@@ -67,7 +67,7 @@ describe("checkStarterDrift", () => {
     const freshDir = await copyStarter();
     const packPath = path.join(freshDir, "pack.json");
     const manifest = JSON.parse(await fs.readFile(packPath, "utf8"));
-    manifest.version = "1.1.0";
+    manifest.version = "1.2.0";
     await fs.writeFile(packPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
     const versionDrift = checkStarterDrift({ packDir: freshDir, now: NOW });
     expect(versionDrift.errors.join("\n")).toContain("reviewedPackVersion");
@@ -75,7 +75,7 @@ describe("checkStarterDrift", () => {
     const missingDir = await copyStarter();
     const sourcesPath = path.join(missingDir, "sources.json");
     const sources = JSON.parse(await fs.readFile(sourcesPath, "utf8"));
-    sources.sources = sources.sources.slice(0, 7);
+    sources.sources = sources.sources.slice(0, 11);
     await fs.writeFile(sourcesPath, `${JSON.stringify(sources, null, 2)}\n`, "utf8");
     const missing = checkStarterDrift({ packDir: missingDir, now: NOW });
     expect(missing.errors.join("\n")).toContain("sources.json 缺少条目来源记录");

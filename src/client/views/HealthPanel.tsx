@@ -15,6 +15,7 @@ import {
   StaleList,
   SummaryCard,
 } from "./HealthSections";
+import { QualitySection } from "./QualitySection";
 
 export interface HealthPanelProps {
   idPrefix?: string;
@@ -129,6 +130,7 @@ export function HealthPanel(props: HealthPanelProps) {
           </div>
           <BaselineSection drift={drift} onOpenKb={onOpenKb} />
           {health.storage ? <StorageHealthSection storage={health.storage} /> : null}
+          <QualitySection quality={health.quality} onOpenPage={onOpenPage} />
           <section className={hp.section} aria-label="冲突候选">
             <div className={hp.sectionHead}>
               <h3 className={hp.sectionTitle}>冲突候选（{health.conflictCandidates.length}）</h3>

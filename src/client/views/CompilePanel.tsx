@@ -17,8 +17,7 @@ import { PROPOSAL_STATUS_LABELS, labelOf } from "./format";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { buildCompilePreviewInput } from "./compile-preview-form";
 import { CompilePreviewResultView } from "./CompilePreviewResultView";
-
-const TYPE_OPTIONS = ["entity", "concept", "comparison", "project", "query", "daily", "other"];
+import { PAGE_TYPE_LABELS, PAGE_TYPES } from "../../shared/page-types";
 
 export interface CompilePanelProps {
   idPrefix?: string;
@@ -274,9 +273,9 @@ export function CompilePanel(props: CompilePanelProps) {
             页面类型（可选）
             <select value={type} onChange={(e) => setType(e.target.value)}>
               <option value="">自动推断</option>
-              {TYPE_OPTIONS.map((t) => (
+              {PAGE_TYPES.map((t) => (
                 <option key={t} value={t}>
-                  {t}
+                  {PAGE_TYPE_LABELS[t]}
                 </option>
               ))}
             </select>

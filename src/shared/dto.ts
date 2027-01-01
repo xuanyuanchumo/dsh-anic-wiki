@@ -247,6 +247,11 @@ export type {
   HealthConflictKindDto,
   HealthMissingApplicabilityDto,
   HealthOverviewDto,
+  HealthQualityDimensionDto,
+  HealthQualityDto,
+  HealthQualityGradeDto,
+  HealthQualityLowPageDto,
+  HealthQualityOverallGradeDto,
   HealthStaleDto,
   HealthStaleReasonDto,
 } from "./health-dto";

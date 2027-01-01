@@ -28,13 +28,36 @@ function normalizeText(text) {
   return text.replace(/\r\n/g, "\n").replace(/\uFEFF/g, "");
 }
 
+function hasControlChar(raw) {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function safeRel(raw) {
-  if (typeof raw !== "string" || raw === "" || raw.startsWith("/") || raw.includes("\\")) {
+  if (
+    typeof raw !== "string" ||
+    raw === "" ||
+    raw.length > 160 ||
+    raw.startsWith("/") ||
+    raw.includes("\\")
+  ) {
     fail(`非法条目路径：${String(raw)}`);
   }
+  if (hasControlChar(raw)) fail(`条目路径含控制字符：${JSON.stringify(raw)}`);
   const parts = raw.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) {
     fail(`条目路径包含穿越片段：${raw}`);
+  }
+  const seg =
+    /^[A-Za-z0-9\u3400-\u4dbf\u4e00-\u9fff][A-Za-z0-9._\-\u3400-\u4dbf\u4e00-\u9fff]{0,80}$/;
+  if (parts[0] !== "docs" || !raw.endsWith(".md")) fail(`条目必须是 docs/*.md：${raw}`);
+  const stem = parts[parts.length - 1].slice(0, -3);
+  if (!stem || !seg.test(stem)) fail(`非法条目文件名：${raw}`);
+  for (let i = 1; i < parts.length - 1; i += 1) {
+    if (!seg.test(parts[i])) fail(`非法条目目录名：${raw}`);
   }
   return parts.join("/");
 }
@@ -91,11 +114,15 @@ function header(rel, size) {
   const buf = Buffer.alloc(512, 0);
   let name = rel;
   let prefix = "";
-  if (name.length > 100) {
+  // USTAR name/prefix 上限按 UTF-8 字节计，中文文件名不能按 JS 字符数判断。
+  if (Buffer.byteLength(name, "utf8") > 100) {
     const cut = name.lastIndexOf("/");
+    if (cut <= 0) fail(`条目路径过长（USTAR name 超过 100 字节）：${rel}`);
     prefix = name.slice(0, cut);
     name = name.slice(cut + 1);
-    if (prefix.length > 155 || name.length > 100) fail(`条目路径过长：${rel}`);
+    if (Buffer.byteLength(prefix, "utf8") > 155 || Buffer.byteLength(name, "utf8") > 100) {
+      fail(`条目路径过长：${rel}`);
+    }
   }
   buf.write(name, 0, 100, "utf8");
   writeOctal(buf, 100, 8, 0o644);
@@ -116,7 +143,8 @@ function header(rel, size) {
 
 function buildTarGz() {
   const parts = [];
-  for (const rel of [...entries.keys()].sort((a, b) => a.localeCompare(b))) {
+  // 码点序比较保证跨 locale 确定性（localeCompare 会受运行环境语言排序影响）。
+  for (const rel of [...entries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     const data = entries.get(rel);
     parts.push(header(rel, data.byteLength));
     parts.push(data);

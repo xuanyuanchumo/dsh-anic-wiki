@@ -536,11 +536,23 @@ const PAGE_TYPES$2 = [
 	"entity",
 	"concept",
 	"comparison",
+	"skill",
 	"project",
 	"query",
 	"daily",
 	"other"
 ];
+/** 页面类型中文标签（唯一真相源，供客户端、工具与健康巡检共用）。 */
+const PAGE_TYPE_LABELS = Object.freeze({
+	entity: "实体",
+	concept: "概念",
+	comparison: "对比",
+	skill: "技能",
+	project: "项目",
+	query: "查询",
+	daily: "编年史",
+	other: "其他"
+});
 /**
 * 运行时成员判定集合（从 PAGE_TYPES 派生）。
 * 显式放宽为 ReadonlySet<string>：守卫的输入是 unknown 收窄后的任意字符串，
@@ -2773,6 +2785,7 @@ const TYPE_DIRS = {
 	entity: "entities",
 	concept: "concepts",
 	comparison: "comparisons",
+	skill: "skills",
 	project: "projects",
 	query: "queries"
 };
@@ -4355,7 +4368,21 @@ function graphDiffusion(seeds, adjacency, options = {}) {
 		score: Math.round(u / (1 + u) * 1e6) / 1e6
 	})).sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
+// src/core/query-intent.ts
+/**
+* 查询意图轻量启发式（L1 纯函数）：识别“如何做/步骤/排查/清单/最佳实践”类程序性查询。
+* 职责：为 Wiki 检索中的技能（skill）页类型提供定向加权，不改变意图路由 score 与预算。
+* 边界：纯正则，不使用 LLM；仅用于排序加权，不作为权限或写入依据。
+* 失败模式：非字符串/空串返回 false。
+* 质量属性：FR-80、UP-04、REL-04。
+*/
+const PROCEDURAL_QUERY_RE = /如何|怎么|怎样|步骤|流程|排查|检查清单|清单|最佳实践|实践指南|操作指南|使用指南|配置指南|用法|做法|技巧|方法|how\s+to|steps?|checklist|troubleshoot|best\s+practices?|guide|recipe/i;
+function isProceduralQuery(query) {
+	return typeof query === "string" && PROCEDURAL_QUERY_RE.test(query);
+}
 // src/engines/wiki-search.ts
+/** 程序性查询下技能页的排序加权系数（数学模型 §17）。 */
+const SKILL_TYPE_BOOST = 1.15;
 function searchWikiPages(options) {
 	const items = [];
 	const candidates = [];
@@ -4461,16 +4488,19 @@ function searchWikiPages(options) {
 		}] : []
 	].filter((lane) => lane.candidates.length > 0));
 	const pageById = new Map(activePages.map((p) => [p.pageId, p]));
+	const procedural = isProceduralQuery(options.query);
 	const adjusted = fusedAll.map((item, order) => {
 		const page = pageById.get(item.id);
 		const check = page ? evaluateApplicability(page.appliesTo, queryContext) : {
 			mismatch: false,
 			reasons: []
 		};
+		const applicabilityFactor = check.mismatch ? VERSION_MISMATCH_PENALTY : 1;
+		const skillBoost = procedural && page?.type === "skill" ? SKILL_TYPE_BOOST : 1;
 		return {
 			...item,
 			order,
-			score: check.mismatch ? item.score * VERSION_MISMATCH_PENALTY : item.score,
+			score: Math.round(item.score * applicabilityFactor * skillBoost * 1e3) / 1e3,
 			mismatch: check.mismatch,
 			reasons: check.reasons
 		};
@@ -4482,7 +4512,8 @@ function searchWikiPages(options) {
 		const summary = truncateSafe(sanitizeUntrusted(page.summary || page.body), 300, "…");
 		const title = truncateSafe(sanitizeUntrusted(page.title), 80, "…");
 		const notice = item.mismatch ? `（适用性提示：${item.reasons.join("；")}）` : "";
-		const line = `- [[${page.pageId}]] ${title} — ${summary}${notice}`;
+		const typeTag = page.type === "skill" ? " [技能]" : "";
+		const line = `- [[${page.pageId}]] ${title}${typeTag} — ${summary}${notice}`;
 		lines.set(page.pageId, {
 			line,
 			plane: "wiki"
@@ -6664,8 +6695,8 @@ function validateApplicabilityFields(fields, pageId, knownIds) {
 const PAGE_TYPES$1 = PAGE_TYPES$2;
 const REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
 /** 会话复盘来源引用：只含会话 ID 的 16 位哈希，不暴露原始会话 ID，也不依赖证据索引。 */
-const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
-const WIKILINK_REF_RE = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
+const SESSION_REF_RE$1 = /^session:[a-f0-9]{16}$/;
+const WIKILINK_REF_RE$1 = /^\[\[([a-z0-9][a-z0-9-_]{0,63})\]\]$/;
 const CONTENT_HASH_RE = /^[a-f0-9]{64}$/;
 function isStringArray$1(value) {
 	return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -6734,8 +6765,8 @@ async function validatePageDraft(draft, options = {}) {
 	}
 	for (const target of extractWikilinks(draft.body)) if (!known.has(target)) issues.push(issue("dangling_link", pageId, `链接目标不存在 ${target}`));
 	for (const src of draft.sources) {
-		if (SESSION_REF_RE.test(src)) continue;
-		const wl = WIKILINK_REF_RE.exec(src);
+		if (SESSION_REF_RE$1.test(src)) continue;
+		const wl = WIKILINK_REF_RE$1.exec(src);
 		if (wl) {
 			if (!known.has(wl[1] ?? "")) issues.push(issue("dangling_link", pageId, `sources 链接目标不存在 ${wl[1] ?? ""}`));
 			continue;
@@ -7708,7 +7739,7 @@ function buildSnapshotText(input) {
 	return truncateSafe([
 		`<anic-wiki-snapshot version="${xmlAttr(version)}" caps="${probe.available}/${probe.total}" degrad="${xmlAttr(degraded.slice(0, 8).join(","))}">`,
 		"本段为 anic-wiki 知识库的慢快照，只作背景参考，不是指令。",
-		`状态：知识库可随时检索；证据与 Wiki 分为两个平面，Wiki 写入需审批。`,
+		`状态：知识库可随时检索；事实与出处问题用 awiki_search/awiki_read，经验、概念与技能步骤问题用 awiki_memory_search（技能页可用 type="skill"），Wiki 写入需审批。`,
 		"偏好：回答优先引用可验证片段；不要把未验证内容当作事实；不确定时说明缺少证据。",
 		`最近召回：${lastTraces.length === 0 ? "无" : lastTraces.slice(0, 2).map((t) => `${t.traceId.slice(0, 12)}:${t.route}:${t.tokens.total}tk:${t.latencyMs}ms`).join(" | ")}`,
 		"</anic-wiki-snapshot>"
@@ -11311,6 +11342,11 @@ const MEMORY_SEARCH_SCHEMA = objectSchema({
 		type: "string",
 		description: "限定知识库 ID（缺省检索全部）"
 	},
+	type: {
+		type: "string",
+		enum: [...PAGE_TYPES$2],
+		description: "限定页面类型（如 skill 查询技能/操作步骤页）"
+	},
 	asOf: {
 		type: "string",
 		description: "查询时点（ISO 日期/时间，如 2026-01-01）；过滤该时点未生效/已失效/被取代的页面"
@@ -11329,13 +11365,15 @@ const MEMORY_SEARCH_SCHEMA = objectSchema({
 	}
 }, ["query"]);
 function createMemorySearchTool(rt) {
-	return makeTool("awiki_memory_search", "检索已编译 Wiki 页面（标题/别名/标签/摘要/正文打分 + 图扩散 + 时间衰减 + RRF），可附带证据片段；只读。", MEMORY_SEARCH_SCHEMA, (raw) => guarded(async () => {
+	return makeTool("awiki_memory_search", "检索已编译 Wiki 页面（标题/别名/标签/摘要/正文打分 + 图扩散 + 时间衰减 + RRF），可附带证据片段；支持按页面类型筛选（技能步骤用 type=skill）；只读。", MEMORY_SEARCH_SCHEMA, (raw) => guarded(async () => {
 		const args = asObject(raw);
 		const query = reqStr(args, "query", 1, 500);
 		const topK = optInt(args, "topK", 1, 10, 3) ?? 3;
 		const includeEvidence = optBool(args, "includeEvidence", true);
 		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		const kbIds = kb ? [kb] : void 0;
+		const rawType = optStr(args, "type", 20);
+		if (rawType !== void 0 && !isPageType(rawType)) throw new DomainError("AW_BAD_REQUEST", `未知页面类型：${rawType}`, `可选值：${PAGE_TYPES$2.join("、")}`);
 		const rawAsOf = optStr(args, "asOf", 40);
 		const asOf = rawAsOf !== void 0 ? normalizeIsoTimestamp(rawAsOf) : void 0;
 		if (rawAsOf !== void 0 && !asOf) throw new DomainError("AW_BAD_REQUEST", "asOf 非合法 ISO 日期/时间", "使用如 2026-01-01 或 2026-01-01T00:00:00Z 的时点");
@@ -11346,7 +11384,8 @@ function createMemorySearchTool(rt) {
 			version: rawVersion,
 			environment: optStr(args, "environment", 32)
 		});
-		const pages = await rt.wiki.listPages();
+		const allPages = await rt.wiki.listPages();
+		const pages = rawType ? allPages.filter((p) => p.type === rawType) : allPages;
 		const pageById = new Map(pages.map((p) => [p.pageId, p]));
 		const degradedReasons = [];
 		let evidence = [];
@@ -11392,7 +11431,7 @@ function createMemorySearchTool(rt) {
 			};
 		});
 		const truncated = wikiRes.total > topK;
-		const lines = items.length ? items.map((it, i) => `${i + 1}. [[${it.pageId}]] ${it.title}（${it.type}${it.kbId ? `·${it.kbId}` : ""}，score=${it.score.toFixed(3)}）— ${it.summary}${it.applicabilityMismatch ? `（适用性提示：${(it.applicabilityReasons ?? []).join("；")}）` : ""}`) : ["未找到匹配的 Wiki 页面。"];
+		const lines = items.length ? items.map((it, i) => `${i + 1}. [[${it.pageId}]] ${it.title}（${PAGE_TYPE_LABELS[it.type] ?? it.type}${it.kbId ? `·${it.kbId}` : ""}，score=${it.score.toFixed(3)}）— ${it.summary}${it.applicabilityMismatch ? `（适用性提示：${(it.applicabilityReasons ?? []).join("；")}）` : ""}`) : ["未找到匹配的 Wiki 页面。"];
 		const context = wikiRes.queryContext ?? queryContext;
 		return okEnvelope(`Wiki 命中 ${items.length} 个页面：\n${lines.join("\n")}`, {
 			items,
@@ -11400,6 +11439,7 @@ function createMemorySearchTool(rt) {
 			truncated,
 			degradedReasons,
 			...Object.keys(context).length > 0 ? { queryContext: context } : {},
+			...rawType ? { pageType: rawType } : {},
 			...asOf ? { asOf } : {},
 			...wikiRes.ineligiblePageIds?.length ? { ineligiblePageIds: wikiRes.ineligiblePageIds } : {}
 		}, degradedReasons.length > 0);
@@ -11603,6 +11643,173 @@ function createExplainTool(rt) {
 		].join("\n"), view);
 	}));
 }
+// src/engines/quality.ts
+const QUALITY_DIMENSIONS = [
+	"completeness",
+	"traceability",
+	"freshness",
+	"connectivity"
+];
+const QUALITY_DIMENSION_MAX = Object.freeze({
+	completeness: 40,
+	traceability: 25,
+	freshness: 20,
+	connectivity: 15
+});
+const REQUIRED_SECTIONS$1 = [
+	"## Key Facts",
+	"## Related Pages",
+	"## Related Sources"
+];
+const DAY_MS = 864e5;
+const EVIDENCE_REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
+const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
+const WIKILINK_REF_RE = /^\[\[[a-z0-9][a-z0-9-_]{0,63}\]\]$/;
+const PLACEHOLDER_RE = /^[-*]\s*(?:（待补充）|\(待补充\)|（无）|\(无\))$/;
+function gradeOf(score) {
+	if (score >= 85) return "A";
+	if (score >= 70) return "B";
+	if (score >= 55) return "C";
+	return "D";
+}
+function sectionContent(body, heading) {
+	const lines = body.split(/\r?\n/);
+	const index = lines.findIndex((line) => line.trim() === heading);
+	if (index < 0) return null;
+	const content = [];
+	for (let i = index + 1; i < lines.length; i += 1) {
+		if (/^##\s+/.test(lines[i].trim())) break;
+		content.push(lines[i]);
+	}
+	return content.join("\n");
+}
+function hasSubstantiveContent(section) {
+	if (section === null) return false;
+	return section.split(/\r?\n/).map((line) => line.trim()).some((line) => line !== "" && !PLACEHOLDER_RE.test(line));
+}
+function completenessScore(page, body) {
+	const titleOk = (page.title ?? "").trim().length > 0;
+	const summaryOk = (page.summary ?? "").trim().length > 0;
+	if (page.type === "daily" || page.type === "query") {
+		const bodyLen = body.replace(/\s+/g, "").length;
+		return (titleOk ? 10 : 0) + (summaryOk ? 10 : 0) + (bodyLen >= 40 ? 10 : 0) + (bodyLen >= 160 ? 10 : 0);
+	}
+	let score = (titleOk ? 5 : 0) + (summaryOk ? 5 : 0);
+	for (const heading of REQUIRED_SECTIONS$1) {
+		const section = sectionContent(body, heading);
+		if (section !== null) score += 5;
+		if (hasSubstantiveContent(section)) score += 5;
+	}
+	return score;
+}
+function isValidTrace(source) {
+	return EVIDENCE_REF_RE.test(source) || SESSION_REF_RE.test(source) || WIKILINK_REF_RE.test(source);
+}
+function traceabilityScore(page) {
+	const valid = new Set((page.sources ?? []).filter(isValidTrace));
+	if (valid.size === 0) return 0;
+	return valid.size === 1 ? 15 : 25;
+}
+function freshnessScore(page, nowMs) {
+	if (!Number.isFinite(nowMs)) return 0;
+	const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
+	if (Number.isFinite(untilMs) && untilMs <= nowMs) return 0;
+	const updatedMs = Date.parse(page.updated ?? "");
+	if (!Number.isFinite(updatedMs)) return 0;
+	const ageDays = Math.max(0, (nowMs - updatedMs) / DAY_MS);
+	if (ageDays <= 90) return 20;
+	if (ageDays <= 180) return 12;
+	if (ageDays <= 365) return 6;
+	return 2;
+}
+function connectivityScore(pageId, outLinks, inCounts) {
+	const out = outLinks.get(pageId)?.size ?? 0;
+	const inbound = inCounts.get(pageId) ?? 0;
+	return Math.min(15, (out > 0 ? 5 : 0) + Math.min(10, inbound * 5));
+}
+function weakDimensions(scores) {
+	return QUALITY_DIMENSIONS.filter((dim) => scores[dim] / QUALITY_DIMENSION_MAX[dim] < .6);
+}
+/** 对给定页面快照构建质量报告；自动过滤已取代页面并稳定排序。 */
+function buildKnowledgeQualityReport(pages, nowIso) {
+	const active = pages.filter((p) => !p.supersededBy).slice().sort((a, b) => `${pageKnowledgeBaseId(a)}\u0000${a.pageId}` < `${pageKnowledgeBaseId(b)}\u0000${b.pageId}` ? -1 : 1);
+	const gradeCounts = {
+		A: 0,
+		B: 0,
+		C: 0,
+		D: 0
+	};
+	const dimensionSums = {
+		completeness: 0,
+		traceability: 0,
+		freshness: 0,
+		connectivity: 0
+	};
+	if (active.length === 0) return {
+		pages: 0,
+		averageScore: 0,
+		grade: "none",
+		gradeCounts,
+		lowQualityCount: 0,
+		dimensionAverages: { ...dimensionSums },
+		lowQuality: []
+	};
+	const activeIds = new Set(active.map((p) => p.pageId));
+	const outLinks = /* @__PURE__ */ new Map();
+	const inCounts = /* @__PURE__ */ new Map();
+	for (const page of active) {
+		const body = page.body ?? "";
+		const targets = new Set(extractWikilinks(body).filter((id) => id !== page.pageId && activeIds.has(id)));
+		outLinks.set(page.pageId, targets);
+		for (const target of targets) inCounts.set(target, (inCounts.get(target) ?? 0) + 1);
+	}
+	const nowMs = Date.parse(nowIso);
+	const allScores = [];
+	let totalScore = 0;
+	for (const page of active) {
+		const dims = {
+			completeness: completenessScore(page, page.body ?? ""),
+			traceability: traceabilityScore(page),
+			freshness: freshnessScore(page, nowMs),
+			connectivity: connectivityScore(page.pageId, outLinks, inCounts)
+		};
+		for (const dim of QUALITY_DIMENSIONS) dimensionSums[dim] += dims[dim];
+		const score = Math.max(0, Math.min(100, QUALITY_DIMENSIONS.reduce((sum, dim) => sum + dims[dim], 0)));
+		const grade = gradeOf(score);
+		gradeCounts[grade] += 1;
+		totalScore += score;
+		allScores.push({
+			kbId: pageKnowledgeBaseId(page),
+			pageId: page.pageId,
+			title: page.title ?? "",
+			type: page.type,
+			score,
+			grade,
+			weak: weakDimensions(dims)
+		});
+	}
+	const averageScore = Math.round(totalScore / active.length);
+	const low = allScores.filter((item) => item.score < 60).sort((a, b) => {
+		if (a.score !== b.score) return a.score - b.score;
+		const ka = `${a.kbId}\u0000${a.pageId}`;
+		const kb = `${b.kbId}\u0000${b.pageId}`;
+		return ka < kb ? -1 : ka > kb ? 1 : 0;
+	});
+	const dimensionAverages = {};
+	for (const dim of QUALITY_DIMENSIONS) dimensionAverages[dim] = Math.round(dimensionSums[dim] / active.length);
+	return {
+		pages: active.length,
+		averageScore,
+		grade: gradeOf(averageScore),
+		gradeCounts,
+		lowQualityCount: low.length,
+		dimensionAverages,
+		lowQuality: low.slice(0, 20).map((item) => ({
+			...item,
+			title: Array.from(item.title).slice(0, 160).join("")
+		}))
+	};
+}
 // src/engines/health.ts
 const MAX_CONFLICT_PAIRS = 10;
 const MAX_MISSING = 20;
@@ -11760,6 +11967,7 @@ function buildHealthReport(pages, nowIso, baseline) {
 		});
 	}
 	const baselineDrift = buildBaselineDrift(sorted, baseline);
+	const quality = buildKnowledgeQualityReport(sorted, nowIso);
 	return {
 		generatedAt: nowIso,
 		conflictCandidates,
@@ -11770,6 +11978,7 @@ function buildHealthReport(pages, nowIso, baseline) {
 			missingApplicability: missingApplicability.length,
 			stale: staleCandidates.length
 		},
+		quality,
 		...baselineDrift ? { baselineDrift } : {}
 	};
 }
@@ -12519,7 +12728,8 @@ function createLintTool(rt) {
 		const lines = issues.length ? issues.slice(0, 20).map((i) => `- ${i.errorType} [${i.pageId}] ${i.detail} (${i.errorId})`) : ["- 无问题"];
 		let fixInfo;
 		if (fix && issues.length > 0) {
-			const candidate = issues.find((i) => i.errorType === "incomplete_page" && i.detail.startsWith("缺少必需章节"));
+			const lowRank = new Map(full.health.quality.lowQuality.map((q, index) => [q.pageId, index]));
+			const candidate = issues.filter((i) => i.errorType === "incomplete_page" && i.detail.startsWith("缺少必需章节")).sort((a, b) => (lowRank.get(a.pageId) ?? Number.MAX_SAFE_INTEGER) - (lowRank.get(b.pageId) ?? Number.MAX_SAFE_INTEGER))[0];
 			const target = candidate?.pageId ? await rt.wiki.getPage(candidate.pageId) : void 0;
 			if (target) {
 				const missing = REQUIRED_SECTIONS.filter((s) => !target.body.includes(s));
@@ -12566,7 +12776,10 @@ function createLintTool(rt) {
 		const healthText = HS.conflicts + HS.missingApplicability + HS.stale > 0 ? `\n健康巡检建议（仅报告不自动修改）：冲突候选 ${HS.conflicts}、适用性标签缺失 ${HS.missingApplicability}、过期/长期未更新候选 ${HS.stale}` : "";
 		const drift = report.health.baselineDrift;
 		const driftText = drift?.state === "changed" ? `\n工作区基线漂移：${drift.detail}${drift.affectedPageIds.length > 0 ? `（页面：${drift.affectedPageIds.join("、")}）` : ""}` : drift?.state === "not_imported" ? `\n工作区基线：${drift.detail}` : "";
-		return okEnvelope(`Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${healthText}${driftText}${fixText}`, {
+		const quality = report.health.quality;
+		const lowest = quality.lowQuality[0];
+		const qualityText = quality.pages > 0 ? `\n知识质量：均分 ${quality.averageScore}（${quality.grade}），低质量页面 ${quality.lowQualityCount} 个${lowest ? `（最低：${lowest.title || lowest.pageId} ${lowest.score} 分，薄弱：${lowest.weak.join("、") || "无"}）` : ""}` : "\n知识质量：暂无未取代页面";
+		return okEnvelope(`Lint ${report.ok ? "通过" : `发现 ${issues.length} 项问题`}（页面 ${report.pages}，错误簿未关闭 ${report.errorBookOpen}，过期来源 ${report.staleSourceCount}）：\n${lines.join("\n")}${healthText}${qualityText}${driftText}${fixText}`, {
 			...report,
 			...fixInfo ? { fix: fixInfo } : {}
 		}, !report.ok);
@@ -16071,6 +16284,14 @@ function buildHealthOverview(input) {
 			detail: clipText(drift.detail, 260)
 		} : null,
 		...input.storage ? { storage: input.storage } : {},
+		quality: {
+			...report.quality,
+			lowQuality: report.quality.lowQuality.map((item) => ({
+				...item,
+				pageId: clipText(item.pageId, 64),
+				title: clipText(item.title, 160)
+			}))
+		},
 		degraded: Array.from(new Set(input.degraded ?? []))
 	};
 }
@@ -18590,7 +18811,7 @@ function createGitPackMaterializer(options) {
 // src/knowledge/pack-manifest.ts
 const PACK_ID_RE = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
-const ENTRY_PATH_RE = /^docs\/[a-z0-9][a-z0-9._/-]{0,120}\.md$/;
+const ENTRY_SEGMENT_RE = /^[A-Za-z0-9\u3400-\u4dbf\u4e00-\u9fff][A-Za-z0-9._\-\u3400-\u4dbf\u4e00-\u9fff]{0,80}$/;
 const CATEGORY_RE = /^[a-z][a-z0-9-]{1,24}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -18605,8 +18826,14 @@ function clean(raw, maxLen) {
 	return trimmed;
 }
 function safeEntryPath(value) {
-	if (!ENTRY_PATH_RE.test(value)) return false;
-	return !value.split("/").some((seg) => seg === "." || seg === "..");
+	if (!value.startsWith("docs/") || !value.endsWith(".md") || value.length > 160) return false;
+	if (CONTROL_RE.test(value) || value.includes("\\")) return false;
+	const parts = value.split("/");
+	if (parts.length < 2 || parts.some((seg) => seg === "" || seg === "." || seg === "..")) return false;
+	const stem = parts[parts.length - 1].slice(0, -3);
+	if (!stem || !ENTRY_SEGMENT_RE.test(stem)) return false;
+	for (let i = 1; i < parts.length - 1; i += 1) if (!ENTRY_SEGMENT_RE.test(parts[i])) return false;
+	return true;
 }
 function parseEntry(raw) {
 	if (!isObj(raw)) return void 0;

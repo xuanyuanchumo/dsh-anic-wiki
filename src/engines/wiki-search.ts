@@ -13,6 +13,7 @@ import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import { buildCorpusStats, keywordScore } from "../core/page-score";
 import { buildAdjacency, graphDiffusion } from "../core/graph";
 import { isTemporalQuery, temporalScore } from "../core/temporal";
+import { isProceduralQuery } from "../core/query-intent";
 import { rrfFuse } from "../core/rrf";
 import {
   evaluateApplicability,
@@ -40,6 +41,9 @@ export interface WikiLine {
   line: string;
   plane: "wiki";
 }
+
+/** 程序性查询下技能页的排序加权系数（数学模型 §17）。 */
+export const SKILL_TYPE_BOOST = 1.15;
 
 export interface WikiSearchOptions {
   query: string;
@@ -175,16 +179,20 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
   ].filter((lane) => lane.candidates.length > 0);
   const fusedAll = rrfFuse(lanes);
   const pageById = new Map<string, PageRecord>(activePages.map((p) => [p.pageId, p]));
+  const procedural = isProceduralQuery(options.query);
   const adjusted = fusedAll
     .map((item, order) => {
       const page = pageById.get(item.id);
       const check = page
         ? evaluateApplicability(page.appliesTo, queryContext)
         : { mismatch: false, reasons: [] as string[] };
+      const applicabilityFactor = check.mismatch ? VERSION_MISMATCH_PENALTY : 1;
+      // 程序性查询优先呈现技能页（skill），仅影响排序分数，不打乱同分稳定顺序。
+      const skillBoost = procedural && page?.type === "skill" ? SKILL_TYPE_BOOST : 1;
       return {
         ...item,
         order,
-        score: check.mismatch ? item.score * VERSION_MISMATCH_PENALTY : item.score,
+        score: Math.round(item.score * applicabilityFactor * skillBoost * 1000) / 1000,
         mismatch: check.mismatch,
         reasons: check.reasons,
       };
@@ -201,7 +209,8 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
     );
     const title = truncateSafe(sanitizeUntrusted(page.title), 80, "…");
     const notice = item.mismatch ? `（适用性提示：${item.reasons.join("；")}）` : "";
-    const line = `- [[${page.pageId}]] ${title} — ${summary}${notice}`;
+    const typeTag = page.type === "skill" ? " [技能]" : "";
+    const line = `- [[${page.pageId}]] ${title}${typeTag} — ${summary}${notice}`;
     lines.set(page.pageId, { line, plane: "wiki" });
     candidates.push({
       id: page.pageId,
