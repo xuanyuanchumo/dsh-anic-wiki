@@ -35,6 +35,7 @@ const descriptors = buildKnowledgeBaseDescriptors(cfg.knowledgeBases.custom);
 describe("settings pure validation", () => {
   it("projects sanitized effective config including custom knowledge bases", () => {
     const dto = buildSettingsConfigDto(cfg, descriptors);
+    expect(dto.model).toEqual({ mode: "inherit" });
     expect(dto.knowledgeBases.defaultWrite).toBe("project");
     expect(dto.knowledgeBases.recallScope).toEqual(["general", "project"]);
     expect(dto.knowledgeBases.items.map((kb) => kb.id)).toEqual([
@@ -47,6 +48,60 @@ describe("settings pure validation", () => {
     expect(dto.governance.approvalRequired).toBe(true);
     expect(dto.governance.proposalRetentionDays).toBeGreaterThan(0);
     expect(dto.ui.routePrefix).toBe("/api/anic-wiki");
+  });
+
+  it("normalizes plugin model config fail-soft and defaults to inherit", () => {
+    const fallback = normalizeConfig({});
+    expect(fallback.cfg.model).toEqual({
+      mode: "inherit",
+      provider: "",
+      model: "",
+      reasoningEffort: "",
+    });
+    expect(fallback.degraded).toEqual([]);
+
+    const custom = normalizeConfig({
+      model: { mode: "custom", provider: "openai", model: "gpt-b", reasoningEffort: "high" },
+    });
+    expect(custom.cfg.model).toEqual({
+      mode: "custom",
+      provider: "openai",
+      model: "gpt-b",
+      reasoningEffort: "high",
+    });
+    expect(custom.degraded).toEqual([]);
+
+    // inherit 下忽略残留字段
+    const inherit = normalizeConfig({
+      model: { mode: "inherit", provider: "openai", model: "gpt-b", reasoningEffort: "high" },
+    });
+    expect(inherit.cfg.model).toEqual({
+      mode: "inherit",
+      provider: "",
+      model: "",
+      reasoningEffort: "",
+    });
+    expect(inherit.degraded).toEqual([]);
+
+    // 非法 custom 回退 inherit 并记录 degraded
+    for (const raw of [
+      { mode: "custom" },
+      { mode: "custom", provider: "bad provider", model: "m" },
+      { mode: "custom", provider: "p", model: "bad model" },
+      { mode: "custom", provider: "p", model: "m", reasoningEffort: "bad effort" },
+      { mode: "auto" },
+      { mode: "custom", provider: 1, model: "m" },
+    ]) {
+      const res = normalizeConfig({ model: raw });
+      expect(res.degraded.length).toBeGreaterThan(0);
+      if (raw.mode === "custom" && raw.provider === "p" && raw.model === "m") {
+        // 仅推理强度非法：保留模型选择，清空非法档位
+        expect(res.cfg.model.mode).toBe("custom");
+        expect(res.cfg.model.reasoningEffort).toBe("");
+      } else {
+        expect(res.cfg.model.mode).toBe("inherit");
+      }
+    }
   });
 
   it("accepts allowlisted patches and rejects unknown or out-of-range fields", () => {
@@ -233,7 +288,20 @@ describe("settings pure validation", () => {
       }),
     ).toEqual({
       ok: true,
-      value: { provider: "openai", model: "gpt-5.2-codex", reasoningEffort: "high" },
+      value: {
+        mode: "custom",
+        provider: "openai",
+        model: "gpt-5.2-codex",
+        reasoningEffort: "high",
+      },
+    });
+    expect(validateModelSwitchRequest({ mode: "inherit" })).toEqual({
+      ok: true,
+      value: { mode: "inherit" },
+    });
+    expect(validateModelSwitchRequest({ mode: "custom", provider: "p", model: "m" })).toEqual({
+      ok: true,
+      value: { mode: "custom", provider: "p", model: "m" },
     });
     for (const raw of [
       null,
@@ -242,8 +310,46 @@ describe("settings pure validation", () => {
       { provider: "p", model: "m", reasoningEffort: "x".repeat(129) },
       { provider: "p", model: "m", extra: 1 },
       { provider: 1, model: "m" },
+      { mode: "inherit", provider: "p", model: "m" },
+      { mode: "inherit", reasoningEffort: "high" },
+      { mode: "bogus" },
+      { mode: "custom" },
     ]) {
       expect(validateModelSwitchRequest(raw).ok).toBe(false);
+    }
+  });
+
+  it("accepts allowlisted model patches and rejects invalid shapes or identifiers", () => {
+    const ctx = { descriptors, defaultWrite: "project", recallScope: ["general", "project"] };
+    expect(
+      validateSettingsPatch(
+        {
+          expectedRevision: 1,
+          patch: { model: { mode: "custom", provider: "p", model: "m", reasoningEffort: "low" } },
+        },
+        ctx,
+      ),
+    ).toEqual({
+      ok: true,
+      value: { model: { mode: "custom", provider: "p", model: "m", reasoningEffort: "low" } },
+    });
+    expect(
+      validateSettingsPatch({ expectedRevision: 1, patch: { model: { mode: "inherit" } } }, ctx),
+    ).toEqual({
+      ok: true,
+      value: { model: { mode: "inherit" } },
+    });
+    for (const model of [
+      null,
+      "inherit",
+      { mode: "inherit", provider: "p" },
+      { mode: "custom", provider: "bad provider", model: "m" },
+      { mode: "custom", provider: "p", model: "" },
+      { mode: "custom", provider: "p", model: "m", reasoningEffort: "bad effort" },
+      { mode: "custom", provider: "p", model: "m", extra: 1 },
+      { mode: "auto" },
+    ]) {
+      expect(validateSettingsPatch({ expectedRevision: 1, patch: { model } }, ctx).ok).toBe(false);
     }
   });
 });

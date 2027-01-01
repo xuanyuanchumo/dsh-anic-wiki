@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [未发布]
 
+### Changed
+
+- 2026-12-29 Issue #71（FR-77，分支 `feature/ANIC-71-plugin-owned-model`）：**模型切换改为插件自有独立配置「本项目模型」**，不再修改 DSH 宿主默认模型。
+  - **配置与归一**：`AnicWikiConfig.model = { mode: "inherit" | "custom", provider, model, reasoningEffort }`（全部 `.volatile()`，默认 `inherit`）；新增 `src/shared/model-config.ts`（`MODEL_ID_RE`/`normalizeModelConfig`/`pluginModelSelection`/`modelConfigDto`），非法值 fail-soft 回退 `inherit` 并记 `config:model.*` degraded，支持解包 DSH Schemastery volatile 引用；`src/config.ts`/`src/config-normalize.ts`/`src/contracts/config.ts`/`src/shared/settings-config-dto.ts` 同步。
+  - **Host**：`src/host/console-model.ts#readModelSettings` 合并插件配置与宿主只读参考，输出 `source/hostCurrent/config/canSwitch`（`canSwitch` 表示插件命名空间可写）；新增 `src/host/console-model-switch.ts#switchPluginModel`，`POST /model` 仅写插件命名空间 `dsh-anic-wiki` 的 `model` 字段（`inherit` 清空已保存选择并恢复跟随；`custom` 对照目录校验并读回 `settings.describe()` 比对），**绝不调用 `agentDefaultModel.saveSelection`**；`src/host/llm-adapter.ts#HostLlmAdapter.selection` 优先插件独立配置，`inherit`/配置异常只读回退宿主 `currentSelection()`；`src/host/runtime.ts` 注入 `() => cfg.model` 实现热更新，编译增强、审稿与学习辅助统一按次显式路由。
+  - **共享契约与前端**：`ModelSettingsDto` 增 `source/hostCurrent/config`，`ModelConfigDto`/`ModelModeSetting`/`ModelSourceSetting` 类型；`ModelSwitchRequestDto` 支持 `{mode:"inherit"}` 或 `{mode:"custom"|省略, provider, model, reasoningEffort?}`；`SettingsPatchDto.model` 白名单校验；`console-guards` 守卫兼容新字段；`ModelSwitchCard` 改名「本项目模型」，展示「当前生效模型」与来源徽标（独立配置 / 继承宿主默认（只读）），独立配置时只读展示「宿主默认模型（仅参考）」，提供「保存本项目模型」「恢复跟随宿主默认模型」按钮，插件命名空间只读时禁用并提示，旧 Host 缺 `source/config` 按只读继承展示；`use-console-settings.ts` 保存后合并返回的 `source/hostCurrent/config`；`api-errors.ts`/`settings-panel-shared.ts` 文案改为本项目模型。
+  - **测试**：更新并新增 `tests/unit/settings-console.test.ts`（模型配置归一与 patch 校验）、`tests/unit/console-service.test.ts`（只写插件命名空间、`saveSelection` 零调用、inherit 恢复、只读降级、冲突）、`tests/unit/console-model-r8.test.ts`、`tests/unit/llm-adapter.test.ts`（插件模型逐次路由与热更新）、`tests/client/model-switch-card.test.tsx`（9 项）、`tests/client/knowledge-settings-panel.test.tsx`、`tests/unit/web-console-routes.test.ts`、`tests/integration/llm-host.test.ts`（集成闭环）；全量 137 测试文件 661 项通过 + 2 跳过。
+  - **文档**：修订 [ADR-008](docs/07-决策/ADR-008-受控设置与宿主设置分区.md) §2.1/§4/§6、SRS FR-31/FR-41/FR-77、验收 UC-16、总体架构、宿主契约 §12.2、核心算法 §10.11、数学模型 §12.2、开发指南 §1、测试计划 §21.11、追溯矩阵 §15、多知识库分型研究 §5、宿主冒烟记录 §2.45、README、文档中心与发布检查清单。作用域说明：「本项目独立」为 per-profile 插件命名空间独立于宿主默认，不提供按工作区目录分别保存模型配置；未做真实模型凭据下的端到端流式复验（沿用 S5-10 边界）。
+
 ## [0.12.0] - 2026-12-27
 
 ### Added

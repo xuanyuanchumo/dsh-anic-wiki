@@ -46,6 +46,9 @@ export function makeSettings(overrides: Partial<SettingsDto> = {}): SettingsDto 
       canSwitch: true,
       reason: "ok",
       current: { provider: "p", model: "m1", reasoningEffort: "low" },
+      source: "host",
+      hostCurrent: { provider: "p", model: "m1", reasoningEffort: "low" },
+      config: { mode: "inherit" },
       groups: [
         {
           id: "p",

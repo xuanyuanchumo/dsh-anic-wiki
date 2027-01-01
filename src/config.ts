@@ -27,6 +27,7 @@ export type { AnicWikiConfig } from "./contracts/config";
 export const DEFAULT_CONFIG: AnicWikiConfig = {
   storage: DEFAULT_STORAGE_CONFIG,
   evidence: { maxSourceBytes: MAX_SOURCE_BYTES, vector: { enabled: false } },
+  model: { mode: "inherit", provider: "", model: "", reasoningEffort: "" },
   knowledgeBases: { defaultWrite: DEFAULT_KB_ID, recallScope: [], custom: [] },
   compilation: { autoCapture: { mode: "proposal" }, llm: { enabled: false } },
   recall: {
@@ -119,6 +120,26 @@ function buildSchema(): unknown {
             "启用可选向量 lane（内置本地哈希 embedding，离线无网络；mode=hybrid 亦启用）",
           ),
       }).default({}),
+    }).default({}),
+    model: Schema.object({
+      mode: Schema.union(["inherit", "custom"])
+        .default("inherit")
+        .volatile()
+        .description(
+          "模型来源：inherit 跟随宿主默认模型（只读引用）；custom 使用本项目独立配置，不改变宿主默认模型",
+        ),
+      provider: Schema.string()
+        .default("")
+        .volatile()
+        .description("自定义模型的提供方路由（mode=custom 时必填，如 deepseek-account）"),
+      model: Schema.string()
+        .default("")
+        .volatile()
+        .description("自定义模型 ID（mode=custom 时必填）"),
+      reasoningEffort: Schema.string()
+        .default("")
+        .volatile()
+        .description("自定义模型的推理强度（可选；留空沿用提供方默认）"),
     }).default({}),
     knowledgeBases: Schema.object({
       defaultWrite: Schema.string()

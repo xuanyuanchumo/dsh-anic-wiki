@@ -2,7 +2,8 @@
  * 学习辅助用例：按需调用 DSH 宿主默认模型解释/总结/出题（只读、不持久化）。
  * 职责：请求边界校验 → 读取页面/文档正文（附引用锚点）→ 不可信数据与历史包裹 → 调用 LlmTextCompleter →
  *       确定性提取并校验引用锚点 → 输出裁剪与错误映射。
- * 边界：仅使用宿主 ctx.get('llm') + agentDefaultModel（经注入适配器）；不落盘、不写 Vault/证据索引；不泄露 sourcePath。
+ * 边界：经注入适配器按插件自有模型配置调用 ctx.get('llm').stream（inherit 时只读跟随宿主默认模型，绝不写回）；
+ *       不落盘、不写 Vault/证据索引；不泄露 sourcePath。
  * 失败模式：无模型/超时/流失败映射为 503/504/502 ConsoleError；原始 provider 错误只进日志。
  * 质量属性：FR-41、FR-55、SEC-03、SEC-05、SEC-06、REL-04、COMPAT-02。
  */

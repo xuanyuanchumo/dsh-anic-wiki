@@ -163,7 +163,18 @@ export function useConsoleSettings(opts: UseConsoleSettingsOptions) {
           cancelController(settingsAbort);
           setSettingsLoading(false);
           setSettingsData((prev) =>
-            prev ? { ...prev, model: { ...prev.model, current: res.current } } : prev,
+            prev
+              ? {
+                  ...prev,
+                  model: {
+                    ...prev.model,
+                    current: res.current,
+                    ...(res.source ? { source: res.source } : {}),
+                    ...(res.hostCurrent !== undefined ? { hostCurrent: res.hostCurrent } : {}),
+                    ...(res.config ? { config: res.config } : {}),
+                  },
+                }
+              : prev,
           );
         }
         return { ok: true, value: undefined };

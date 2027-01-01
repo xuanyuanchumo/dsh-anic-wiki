@@ -250,7 +250,7 @@ describe("knowledge base study reader and host model assistant", () => {
     studyFail = true;
     fireEvent.click(within(reader).getByRole("button", { name: "生成复习题" }));
     expect(await within(reader).findByText(/错误 AW_LLM_UNAVAILABLE/)).toBeTruthy();
-    expect(within(reader).getByText(/在 DSH 设置中选择默认模型/)).toBeTruthy();
+    expect(within(reader).getByText(/在 Anic Wiki 设置中选择本项目模型/)).toBeTruthy();
     const buttons = within(reader)
       .getAllByRole("button")
       .map((b) => b.textContent?.trim() || "");

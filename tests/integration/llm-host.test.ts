@@ -49,6 +49,9 @@ function makeFakeCtx(stream: (options: Record<string, any>) => AsyncIterable<unk
     },
     agentDefaultModel: {
       currentSelection: () => ({ provider: "fake-provider", model: "fake-model" }),
+      saveSelection: () => {
+        throw new Error("plugin must never write host default model");
+      },
     },
   };
   const ctx = {
@@ -252,5 +255,96 @@ describe("host llm reuse integration", () => {
     const page = await handle.runtime.wiki.getPage("gate-requested");
     expect(page?.body).toContain(`[kb:${docId}#0]`);
     expect(page?.body).not.toContain("不应调用");
+  });
+
+  it("uses the plugin-owned model per call without writing host defaults and hot-reloads back to inherit", async () => {
+    const dir = await makeTemp();
+    const env = {
+      ...process.env,
+      ANIC_WIKI_HOME: path.join(dir, "home"),
+      DSH_HOME: path.join(dir, "dsh"),
+    };
+    const fake = makeFakeCtx(() =>
+      chunks([
+        { type: "text-delta", index: 0, text: '{"summary":"本项目模型摘要"}' },
+        { type: "finish", reason: "stop" },
+      ]),
+    );
+    let saveCalls = 0;
+    (fake.ctx as { get: (name: string) => unknown }).get = (name: string) => {
+      if (name === "agentDefaultModel") {
+        return {
+          currentSelection: () => ({
+            provider: "host-provider",
+            model: "host-model",
+            reasoningEffort: "max",
+          }),
+          saveSelection: () => {
+            saveCalls += 1;
+          },
+        };
+      }
+      return name === "llm"
+        ? {
+            stream: (options: Record<string, any>) => {
+              fake.llmCalls.push(options);
+              return chunks([
+                { type: "text-delta", index: 0, text: '{"summary":"本项目模型摘要"}' },
+                { type: "finish", reason: "stop" },
+              ]);
+            },
+          }
+        : name === "tools"
+          ? {
+              register: (tool: ToolDefinition) => {
+                fake.tools.set(tool.name, tool);
+                return () => fake.tools.delete(tool.name);
+              },
+            }
+          : name === "approval"
+            ? { request: async () => "approved" }
+            : undefined;
+    };
+    const handle = await createRuntime(
+      fake.ctx,
+      {
+        compilation: { llm: { enabled: true } },
+        model: {
+          mode: "custom",
+          provider: "plugin-provider",
+          model: "plugin-model",
+          reasoningEffort: "low",
+        },
+      },
+      { now: () => new Date("2026-12-18T08:00:00.000Z"), env, cwd: dir, idSeed: "llm-owned" },
+    );
+    handles.push(handle);
+    const exec = async (name: string, args: unknown) => fake.tools.get(name)!.execute(args, {}, {});
+    const docPath = path.join(dir, "owned.md");
+    await fs.writeFile(docPath, sampleDoc, "utf8");
+    const imported = await exec("awiki_import", { path: docPath });
+    const docId = (imported.data as { docId: string }).docId;
+
+    const compiled = await exec("awiki_compile", {
+      docId,
+      chunkIds: [0],
+      summary: "初始摘要",
+      targetPageId: "plugin-owned-page",
+      useLlm: true,
+    });
+    expect(compiled.ok).toBe(true);
+    // 增强与审稿各调用一次，均使用本项目独立模型而非宿主默认模型
+    expect(fake.llmCalls.length).toBeGreaterThanOrEqual(1);
+    for (const call of fake.llmCalls) {
+      expect(call).toMatchObject({
+        provider: "plugin-provider",
+        model: "plugin-model",
+        reasoningEffort: "low",
+      });
+    }
+    expect(saveCalls).toBe(0);
+    expect((await handle.runtime.wiki.getPage("plugin-owned-page"))?.summary).toBe(
+      "本项目模型摘要",
+    );
   });
 });

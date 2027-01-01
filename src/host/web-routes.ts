@@ -52,15 +52,15 @@ export interface UiDataServices extends KbReadServices, OpsRouteServices {
   ): Promise<SearchResultDto>;
   recall(limit: number): Promise<RecallTraceDto>;
   proposals(limit: number): Promise<ProposalDto>;
-  /** 学习辅助（POST /kb/study）：按需调用宿主默认模型，只读不落盘；缺失时返回 503 llm_unavailable。 */
+  /** 学习辅助（POST /kb/study）：按需调用插件生效模型（默认只读跟随宿主），只读不落盘；缺失时返回 503 llm_unavailable。 */
   kbStudy?(body: unknown, signal?: AbortSignal): Promise<KnowledgeBaseStudyResultDto>;
   /** 健康巡检只读总览（/health?kb=，缺省/all=全部）；缺失时返回 503 health_unavailable。 */
   health?(kbId?: string): Promise<HealthOverviewDto>;
-  /** 生效配置 + 模型目录/默认模型 + 可写性；缺失时返回 503。 */
+  /** 生效配置 + 模型目录/插件模型配置 + 宿主默认模型参考 + 可写性；缺失时返回 503。 */
   settings?(): Promise<SettingsDto>;
   /** 受控配置写入：body 为 { expectedRevision, patch }，委派宿主 settings 服务。 */
   updateConfig?(body: unknown): Promise<SettingsDto>;
-  /** 默认模型切换：body 为 { provider, model, reasoningEffort? }，委派宿主 agentDefaultModel。 */
+  /** 本项目模型保存：body 为 { mode:"inherit" } 或 { provider, model, reasoningEffort? }，只写插件命名空间，不触碰宿主默认模型。 */
   switchModel?(body: unknown): Promise<ModelSwitchResultDto>;
   /** 知识治理反馈：只记录 noteHash，不保存原文。 */
   feedback?(body: unknown): Promise<FeedbackResultDto>;

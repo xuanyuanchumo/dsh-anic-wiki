@@ -1,5 +1,5 @@
 /**
- * 设置页面容器：生效配置受控编辑 + 宿主默认模型切换 + 知识治理反馈入口。
+ * 设置页面容器：生效配置受控编辑 + 本项目独立模型配置 + 知识治理反馈入口。
  * 职责：拉取/降级/只读提示与三张卡片编排；具体状态与校验在子卡片和 shared/settings 中。
  * 边界：不直接发请求；配置写入仅提交差异字段并携带 revision；反馈说明仅提交服务端哈希；不 import node:*。
  * 质量属性：FR-31、SEC-03、REL-05、RD-04、MNT-01。
@@ -98,8 +98,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
         <div>
           <h3 className={panel.sectionTitle}>设置</h3>
           <p className={panel.sectionHint}>
-            配置修改委派宿主 DSH settings
-            服务持久化并即时生效；模型与反馈分别复用宿主默认模型服务与知识治理引擎。
+            配置修改委派宿主 DSH settings 服务持久化并即时生效；模型选择仅保存到 Anic Wiki
+            插件自有命名空间（不修改宿主默认模型），反馈复用知识治理引擎。
           </p>
         </div>
         <button type="button" className={chrome.button} onClick={onRetry} disabled={loading}>

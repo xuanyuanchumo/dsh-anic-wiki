@@ -1,6 +1,6 @@
 /**
  * 知识库详情 / 设置 / 模型切换 / 反馈 的 Host 应用服务。
- * 职责：为同源 HTTP 路由提供受控读写用例；配置与默认模型写入委派宿主 settings / agentDefaultModel 官方服务。
+ * 职责：为同源 HTTP 路由提供受控读写用例；配置与插件自有模型写入委派宿主 settings 服务（模型仅写插件命名空间）。
  * 边界：不直接读写宿主配置文件；不返回 sourcePath/密钥/模型凭据；不触达 Vault 内容写入。
  * 失败模式：统一抛 ConsoleError（带 code/status），由路由映射 JSON；宿主能力缺失按降级返回或 503。
  * 质量属性：FR-28、FR-31、SEC-01/03、COMPAT-02、EXT-03、REL-05。
@@ -16,7 +16,6 @@ import type {
   KnowledgeBaseDocumentDetailDto,
   KnowledgeBasePageDetailDto,
   KnowledgeBaseStudyResultDto,
-  ModelCurrentDto,
   ModelSwitchResultDto,
   SettingsDto,
 } from "../shared/dto";
@@ -25,11 +24,11 @@ import {
   MAX_FEEDBACK_TARGET_CHARS,
   buildSettingsConfigDto,
   validateFeedbackRequest,
-  validateModelSwitchRequest,
   validateSettingsPatch,
 } from "../shared/settings";
-import { getService, type HostLogger } from "./ctx-get";
-import { readModelSettings, sameSelection, sanitizeSelection } from "./console-model";
+import type { HostLogger } from "./ctx-get";
+import { readModelSettings } from "./console-model";
+import { switchPluginModel } from "./console-model-switch";
 import { findNamespace, isWritableDescribe, readSettingsService } from "./console-ns";
 import { clipText } from "./console-page";
 import { ConsoleError } from "./console-error";
@@ -154,13 +153,18 @@ export class ConsoleService {
     const writable = found.descriptor ? isWritableDescribe(settings, found.descriptor) : false;
     const editable = found.reason === "ok" && writable;
     const restart = this.deps.restartRequired?.() ?? [];
+    const writableReason = found.reason === "ok" ? "settings_readonly" : found.reason;
     return {
       editable,
       settingsReason: editable ? "ok" : found.reason === "ok" ? "settings_readonly" : found.reason,
       ...(found.descriptor ? { revision: found.descriptor.revision as number } : {}),
       degraded: Array.from(new Set(this.deps.degraded())),
       config: buildSettingsConfigDto(this.deps.config, this.descriptors()),
-      model: await readModelSettings(this.deps.ctx),
+      model: await readModelSettings(this.deps.ctx, {
+        pluginConfig: this.deps.config.model,
+        pluginWritable: editable,
+        writableReason,
+      }),
       ...(restart.length > 0 ? { restartRequired: restart } : {}),
     };
   }
@@ -225,51 +229,14 @@ export class ConsoleService {
   }
 
   async switchModel(rawBody: unknown): Promise<ModelSwitchResultDto> {
-    const parsed = validateModelSwitchRequest(rawBody);
-    if (!parsed.ok)
-      throw new ConsoleError(
-        400,
-        parsed.reason === "invalid_body" ? "invalid_body" : "model_unknown",
-        parsed.reason,
-      );
-    const defaultModel = getService(this.deps.ctx, "agentDefaultModel");
-    if (!defaultModel || typeof defaultModel.saveSelection !== "function") {
-      throw new ConsoleError(503, "model_switch_unavailable");
-    }
-    const modelSettings = await readModelSettings(this.deps.ctx);
-    const group = modelSettings.groups.find((item) => item.id === parsed.value.provider);
-    const model = group?.models.find((item) => item.id === parsed.value.model);
-    if (!group || !model) {
-      throw new ConsoleError(
-        400,
-        modelSettings.groups.length === 0 ? "model_unavailable" : "model_unknown",
-      );
-    }
-    let reasoningEffort = parsed.value.reasoningEffort;
-    if (reasoningEffort !== undefined) {
-      if (!model.reasoningEfforts.some((effort) => effort.id === reasoningEffort)) {
-        throw new ConsoleError(400, "model_unknown", "invalid_reasoning_effort");
-      }
-    } else if (model.defaultReasoningEffort !== undefined) {
-      reasoningEffort = model.defaultReasoningEffort;
-    }
-    const desired: ModelCurrentDto = {
-      provider: group.id,
-      model: model.id,
-      ...(reasoningEffort ? { reasoningEffort } : {}),
-    };
-    try {
-      await defaultModel.saveSelection(desired);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.deps.logger?.warn?.(`anic-wiki: 默认模型保存失败：${message.slice(0, 160)}`);
-      throw new ConsoleError(503, "model_switch_unavailable");
-    }
-    const after = sanitizeSelection(defaultModel.currentSelection?.());
-    if (!after || !sameSelection(after, desired)) {
-      throw new ConsoleError(503, "model_switch_unavailable");
-    }
-    return { current: after };
+    return await switchPluginModel(
+      {
+        ctx: this.deps.ctx,
+        config: this.deps.config,
+        ...(this.deps.logger ? { logger: this.deps.logger } : {}),
+      },
+      rawBody,
+    );
   }
 
   submitFeedback(rawBody: unknown): FeedbackResultDto {

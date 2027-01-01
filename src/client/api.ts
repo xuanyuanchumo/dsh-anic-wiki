@@ -244,7 +244,11 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
       const parsed = validateModelSwitchRequest(input);
       if (!parsed.ok) {
         return Promise.reject(
-          new UiApiError("AW_BAD_REQUEST", "模型参数无效", "从模型目录中选择可用模型"),
+          new UiApiError(
+            "AW_BAD_REQUEST",
+            "模型参数无效",
+            "从模型目录中选择可用模型，或恢复跟随宿主默认模型",
+          ),
         );
       }
       return post("model", parsed.value, isModelSwitchResultDto, signal);

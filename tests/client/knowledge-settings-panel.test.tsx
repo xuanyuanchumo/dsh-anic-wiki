@@ -83,7 +83,7 @@ describe("knowledge base page", () => {
 });
 
 describe("settings page", () => {
-  it("saves allowlisted config diff, handles conflict, switches default model and submits hashed feedback", async () => {
+  it("saves allowlisted config diff, handles conflict, saves project-owned model and submits hashed feedback", async () => {
     const posts: Array<{ url: string; body: unknown; headers: Record<string, string> }> = [];
     let settings = makeSettings();
     let conflictNext = false;
@@ -114,7 +114,12 @@ describe("settings page", () => {
           return json(settings);
         }
         if (url.includes("/model")) {
-          return json({ current: { provider: "p", model: "m2" } });
+          return json({
+            current: { provider: "p", model: "m2" },
+            source: "plugin",
+            hostCurrent: { provider: "p", model: "m1", reasoningEffort: "low" },
+            config: { mode: "custom", provider: "p", model: "m2" },
+          });
         }
         if (url.includes("/feedback")) {
           return json({
@@ -135,7 +140,7 @@ describe("settings page", () => {
     await screen.findByText("sqlite-fts5 · 2 文档 / 6 片段");
     fireEvent.click(screen.getByRole("tab", { name: "设置" }));
     expect(await screen.findByText("相关配置")).toBeTruthy();
-    expect(screen.getByText("当前默认模型")).toBeTruthy();
+    expect(screen.getByText("当前生效模型")).toBeTruthy();
     expect(screen.getByText("m1")).toBeTruthy();
 
     // 本地非法值不触发请求
@@ -168,15 +173,17 @@ describe("settings page", () => {
     expect(await screen.findByText(/配置已被其他窗口修改/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "还原修改" }));
 
-    // 模型切换：m2 无推理强度
+    // 本项目模型：m2 无推理强度；只保存到插件命名空间，不改宿主默认模型
     fireEvent.change(screen.getByLabelText("模型"), {
       target: { value: encodeModelOption("p", "m2") },
     });
-    fireEvent.click(screen.getByRole("button", { name: "切换默认模型" }));
-    expect(await screen.findByText(/已切换宿主默认模型为 p \/ m2/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保存本项目模型" }));
+    expect(await screen.findByText(/已保存本项目独立模型 p \/ m2/)).toBeTruthy();
     const modelPost = posts.find((p) => p.url.includes("/model"))!;
-    expect(modelPost.body).toEqual({ provider: "p", model: "m2" });
+    expect(modelPost.body).toEqual({ mode: "custom", provider: "p", model: "m2" });
     expect(screen.getByText("m2")).toBeTruthy();
+    expect(screen.getByText("宿主默认模型（仅参考）")).toBeTruthy();
+    expect(screen.getByText("本项目独立配置")).toBeTruthy();
 
     // 反馈：仅保存哈希，提交后清空说明
     fireEvent.change(screen.getByLabelText("反馈类型"), { target: { value: "stale" } });

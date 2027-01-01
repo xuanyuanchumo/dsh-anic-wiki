@@ -50,7 +50,7 @@ const BUILTIN_KNOWLEDGE_BASES = Object.freeze([
 		captureMode: "proposal"
 	})
 ]);
-function isObj$9(v) {
+function isObj$11(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function sliceChars(text, max) {
@@ -64,7 +64,7 @@ function normalizeKnowledgeBaseId(value) {
 }
 /** 校验自定义知识库条目；失败返回 { ok:false, reason }，不抛异常。 */
 function normalizeCustomKnowledgeBase(raw) {
-	if (!isObj$9(raw)) return {
+	if (!isObj$11(raw)) return {
 		ok: false,
 		reason: "entry_not_object"
 	};
@@ -301,7 +301,7 @@ const PACK_ID_RE$2 = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,80}$/;
 const GITHUB_HTTPS_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
 const GITHUB_SSH_RE = /^git@github\.com:([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?$/;
-function isObj$8(v) {
+function isObj$10(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 function cleanString$1(raw, maxLen) {
@@ -355,7 +355,7 @@ function isValidStorageRetryBackoffMs(value) {
 	return typeof value === "number" && Number.isFinite(value) && value >= 100 && value <= 6e4;
 }
 function normalizePackEntry(raw) {
-	if (!isObj$8(raw)) return void 0;
+	if (!isObj$10(raw)) return void 0;
 	const id = cleanString$1(raw.id, 61);
 	if (!id || !PACK_ID_RE$2.test(id)) return void 0;
 	const source = raw.source === "local-dir" || raw.source === "git" || raw.source === "release-asset" ? raw.source : void 0;
@@ -388,7 +388,7 @@ function normalizePackEntry(raw) {
 }
 /** 规范化存储配置；非法字段回默认并通过 degraded 输出具体键名。 */
 function normalizeStorageConfig(raw, degraded) {
-	const src = isObj$8(raw) ? raw : {};
+	const src = isObj$10(raw) ? raw : {};
 	const mode = src.mode === "local" || src.mode === "git" ? src.mode : "local";
 	if (src.mode !== void 0 && src.mode !== "local" && src.mode !== "git") degraded.push("config:storage.mode");
 	let dataRoot;
@@ -403,7 +403,7 @@ function normalizeStorageConfig(raw, degraded) {
 		derivedDir = cleanPath(src.derivedDir, 1024);
 		if (!derivedDir) degraded.push("config:storage.derivedDir");
 	}
-	const gitRaw = isObj$8(src.git) ? src.git : {};
+	const gitRaw = isObj$10(src.git) ? src.git : {};
 	let localDir;
 	if (gitRaw.localDir !== void 0 && gitRaw.localDir !== "") {
 		localDir = cleanPath(gitRaw.localDir, 1024);
@@ -415,7 +415,7 @@ function normalizeStorageConfig(raw, degraded) {
 	if (gitRaw.autoInit !== void 0 && typeof gitRaw.autoInit !== "boolean") degraded.push("config:storage.git.autoInit");
 	const commitStrategy = gitRaw.commitStrategy === "manual" || gitRaw.commitStrategy === "onApproval" ? gitRaw.commitStrategy : "onApproval";
 	if (gitRaw.commitStrategy !== void 0 && gitRaw.commitStrategy !== "manual" && gitRaw.commitStrategy !== "onApproval") degraded.push("config:storage.git.commitStrategy");
-	const remoteRaw = isObj$8(gitRaw.remote) ? gitRaw.remote : {};
+	const remoteRaw = isObj$10(gitRaw.remote) ? gitRaw.remote : {};
 	let remoteUrl = "";
 	if (remoteRaw.url !== void 0 && remoteRaw.url !== "") {
 		const rawUrl = cleanString$1(remoteRaw.url, 512);
@@ -431,7 +431,7 @@ function normalizeStorageConfig(raw, degraded) {
 	}
 	const syncMode = remoteRaw.syncMode === "manual" || remoteRaw.syncMode === "onStartup" || remoteRaw.syncMode === "afterCommit" ? remoteRaw.syncMode : "manual";
 	if (remoteRaw.syncMode !== void 0 && remoteRaw.syncMode !== "manual" && remoteRaw.syncMode !== "onStartup" && remoteRaw.syncMode !== "afterCommit") degraded.push("config:storage.git.remote.syncMode");
-	const retryRaw = isObj$8(remoteRaw.retry) ? remoteRaw.retry : {};
+	const retryRaw = isObj$10(remoteRaw.retry) ? remoteRaw.retry : {};
 	let retryMax = 3;
 	if (retryRaw.max !== void 0) {
 		if (!isValidStorageRetryMax(retryRaw.max)) degraded.push("config:storage.git.remote.retry.max");
@@ -551,7 +551,7 @@ function isPageType(value) {
 	return typeof value === "string" && PAGE_TYPE_SET.has(value);
 }
 // src/shared/guards-core.ts
-function isObj$7(v) {
+function isObj$9(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 /**
@@ -660,10 +660,10 @@ const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$3 = /^[a-f0-9]{16}$/;
 const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
 const ANSWER_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-function isObj$6(v) {
+function isObj$8(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
-function ownKeysWithin$3(raw, allowed) {
+function ownKeysWithin$4(raw, allowed) {
 	return Object.keys(raw).every((key) => allowed.includes(key));
 }
 function codepointLength(text) {
@@ -682,7 +682,7 @@ function validateStudyHistory(raw) {
 	const turns = [];
 	let total = 0;
 	for (const item of raw) {
-		if (!isObj$6(item) || !ownKeysWithin$3(item, ["question", "answer"])) return {
+		if (!isObj$8(item) || !ownKeysWithin$4(item, ["question", "answer"])) return {
 			ok: false,
 			reason: "invalid_history"
 		};
@@ -717,7 +717,7 @@ function validateStudyHistory(raw) {
 }
 /** 校验并归一化学习辅助请求：按 targetType 只允许对应 ID 字段，阻止未知字段夹带。 */
 function validateKnowledgeBaseStudyRequest(raw) {
-	if (!isObj$6(raw)) return {
+	if (!isObj$8(raw)) return {
 		ok: false,
 		reason: "invalid_body"
 	};
@@ -726,7 +726,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 		ok: false,
 		reason: "invalid_target"
 	};
-	if (!ownKeysWithin$3(raw, targetType === "page" ? [
+	if (!ownKeysWithin$4(raw, targetType === "page" ? [
 		"targetType",
 		"kbId",
 		"pageId",
@@ -852,8 +852,128 @@ function parseIntParam(raw, fallback, max) {
 	if (!Number.isFinite(n) || n < 1) return fallback;
 	return Math.min(n, Math.max(1, Math.floor(max)));
 }
+// src/shared/model-config.ts
+/** 模型标识安全字符集：与宿主目录中的 provider/model/reasoningEffort 标识一致。 */
+const MODEL_ID_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
+const MODEL_MODES = ["inherit", "custom"];
+Object.freeze({
+	mode: "inherit",
+	provider: "",
+	model: "",
+	reasoningEffort: ""
+});
+function isObj$7(v) {
+	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+/** 解包 DSH Schemastery volatile 引用（.get()）；普通值原样返回（与 config-normalize 同语义）。 */
+function unwrap$1(v) {
+	let cur = v;
+	for (let i = 0; i < 4; i++) {
+		if (cur === null || typeof cur !== "object" && typeof cur !== "function") break;
+		const get = cur.get;
+		if (typeof get !== "function") break;
+		try {
+			cur = get.call(cur);
+		} catch {
+			return;
+		}
+	}
+	return cur;
+}
+function text(value) {
+	value = unwrap$1(value);
+	if (value === void 0) return {
+		value: "",
+		invalid: false
+	};
+	if (typeof value !== "string") return {
+		value: "",
+		invalid: true
+	};
+	return {
+		value: value.trim(),
+		invalid: false
+	};
+}
+/**
+* 归一插件模型配置：mode 仅 inherit|custom；custom 必须给出合法 provider/model 且 effort 可选合法。
+* 非法 custom（缺 provider/model 或标识非法）整体回退 inherit 并记 degraded；inherit 下清空已保存选择。
+*/
+function normalizeModelConfig(raw) {
+	const degraded = [];
+	const unwrapped = unwrap$1(raw);
+	const rec = isObj$7(unwrapped) ? unwrapped : {};
+	let mode = "inherit";
+	const rawMode = unwrap$1(rec.mode);
+	if (rawMode !== void 0) {
+		if (rawMode === "inherit" || rawMode === "custom") mode = rawMode;
+		else degraded.push("config:model.mode");
+	}
+	const provider = text(rec.provider);
+	const model = text(rec.model);
+	const effort = text(rec.reasoningEffort);
+	if (provider.invalid) degraded.push("config:model.provider");
+	if (model.invalid) degraded.push("config:model.model");
+	if (effort.invalid) degraded.push("config:model.reasoningEffort");
+	let outProvider = provider.value;
+	let outModel = model.value;
+	let outEffort = effort.value;
+	if (mode === "custom") {
+		if (!MODEL_ID_RE.test(outProvider)) {
+			degraded.push("config:model.provider");
+			outProvider = "";
+		}
+		if (!MODEL_ID_RE.test(outModel)) {
+			degraded.push("config:model.model");
+			outModel = "";
+		}
+		if (outEffort !== "" && !MODEL_ID_RE.test(outEffort)) {
+			degraded.push("config:model.reasoningEffort");
+			outEffort = "";
+		}
+		if (!outProvider || !outModel) {
+			mode = "inherit";
+			degraded.push("config:model.mode");
+		}
+	}
+	if (mode === "inherit") {
+		outProvider = "";
+		outModel = "";
+		outEffort = "";
+	}
+	return {
+		value: {
+			mode,
+			provider: outProvider,
+			model: outModel,
+			reasoningEffort: outEffort
+		},
+		degraded: Array.from(new Set(degraded))
+	};
+}
+/** 派生插件独立模型选择；inherit 或配置不完整时返回 null（由调用方回退宿主默认模型）。 */
+function pluginModelSelection(raw) {
+	const { value } = normalizeModelConfig(raw);
+	if (value.mode !== "custom") return null;
+	return {
+		provider: value.provider,
+		model: value.model,
+		...value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}
+	};
+}
+/** 生成对外投影的模型配置 DTO（不含空字段与凭据）。 */
+function modelConfigDto(raw) {
+	const { value } = normalizeModelConfig(raw);
+	if (value.mode !== "custom") return { mode: "inherit" };
+	return {
+		mode: "custom",
+		provider: value.provider,
+		model: value.model,
+		...value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}
+	};
+}
 // src/config-normalize.ts
-function isObj$5(v) {
+function isObj$6(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 /** 解包 DSH Schemastery volatile 引用（.get()）；普通值原样返回。 */
@@ -873,7 +993,7 @@ function unwrap(v) {
 }
 function obj(v) {
 	const u = unwrap(v);
-	return isObj$5(u) ? u : {};
+	return isObj$6(u) ? u : {};
 }
 function num$1(v, fallback, min, max, degraded, key) {
 	const value = unwrap(v);
@@ -909,6 +1029,8 @@ function normalizeConfig(input) {
 	const audit = obj(raw.audit);
 	const ui = obj(raw.ui);
 	const compat = obj(raw.compat);
+	const modelParsed = normalizeModelConfig(raw.model);
+	for (const reason of modelParsed.degraded) degraded.push(reason);
 	const route = unwrap(recall.route);
 	const validRoute = route === "auto" || route === "evidence" || route === "wiki" || route === "both";
 	if (route !== void 0 && !validRoute) degraded.push("config:recall.route");
@@ -941,6 +1063,7 @@ function normalizeConfig(input) {
 				maxSourceBytes: num$1(evidence.maxSourceBytes, MAX_SOURCE_BYTES, 1024, 67108864, degraded, "evidence.maxSourceBytes"),
 				vector: { enabled: bool(vector.enabled, false, degraded, "evidence.vector.enabled") }
 			},
+			model: modelParsed.value,
 			knowledgeBases: {
 				defaultWrite,
 				recallScope: recallScopeParsed.kbIds,
@@ -1045,6 +1168,12 @@ function buildSchema() {
 		evidence: Schema.object({
 			maxSourceBytes: Schema.number().default(MAX_SOURCE_BYTES).volatile().description("单文档导入上限（字节）"),
 			vector: Schema.object({ enabled: Schema.boolean().default(false).volatile().description("启用可选向量 lane（内置本地哈希 embedding，离线无网络；mode=hybrid 亦启用）") }).default({})
+		}).default({}),
+		model: Schema.object({
+			mode: Schema.union(["inherit", "custom"]).default("inherit").volatile().description("模型来源：inherit 跟随宿主默认模型（只读引用）；custom 使用本项目独立配置，不改变宿主默认模型"),
+			provider: Schema.string().default("").volatile().description("自定义模型的提供方路由（mode=custom 时必填，如 deepseek-account）"),
+			model: Schema.string().default("").volatile().description("自定义模型 ID（mode=custom 时必填）"),
+			reasoningEffort: Schema.string().default("").volatile().description("自定义模型的推理强度（可选；留空沿用提供方默认）")
 		}).default({}),
 		knowledgeBases: Schema.object({
 			defaultWrite: Schema.string().default(DEFAULT_KB_ID).description("默认写入知识库 ID（general/experience/project 或自定义）"),
@@ -8063,7 +8192,7 @@ function hasControlChars$1(text) {
 }
 /** 严格校验单条自定义知识库写入：拒绝未知键、超长截断、控制字符与内置占用。 */
 function validateCustomKnowledgeBaseEntry(raw) {
-	if (!isObj$7(raw)) return {
+	if (!isObj$9(raw)) return {
 		ok: false,
 		reason: "not_object"
 	};
@@ -8152,7 +8281,7 @@ function validateCustomKnowledgeBaseList(raw) {
 	};
 }
 // src/shared/settings-kb-patch.ts
-function ownKeysWithin$2(obj, allowed) {
+function ownKeysWithin$3(obj, allowed) {
 	const set = new Set(allowed);
 	return Object.keys(obj).every((key) => set.has(key));
 }
@@ -8162,7 +8291,7 @@ function ownKeysWithin$2(obj, allowed) {
 * 移除仍被引用且未同步改写的自定义库返回 kb_in_use。
 */
 function validateKnowledgeBasesPatch(raw, context) {
-	if (!isObj$7(raw) || !ownKeysWithin$2(raw, [
+	if (!isObj$9(raw) || !ownKeysWithin$3(raw, [
 		"defaultWrite",
 		"recallScope",
 		"custom"
@@ -8233,10 +8362,10 @@ function validateKnowledgeBasesPatch(raw, context) {
 	};
 }
 // src/shared/settings-storage-patch.ts
-function isObj$4(v) {
+function isObj$5(v) {
 	return v !== null && typeof v === "object" && !Array.isArray(v);
 }
-function ownKeysWithin$1(obj, allowed) {
+function ownKeysWithin$2(obj, allowed) {
 	return Object.keys(obj).every((key) => allowed.includes(key));
 }
 /** 把完整存储配置投影为设置页安全的可序列化子集（不含路径原文与知识包内容）。 */
@@ -8263,7 +8392,7 @@ function projectStorageSettings(storage) {
 	};
 }
 function validateRemote(raw, outRemote) {
-	if (!isObj$4(raw) || !ownKeysWithin$1(raw, [
+	if (!isObj$5(raw) || !ownKeysWithin$2(raw, [
 		"enabled",
 		"url",
 		"syncMode",
@@ -8307,7 +8436,7 @@ function validateRemote(raw, outRemote) {
 		fields += 1;
 	}
 	if (raw.retry !== void 0) {
-		if (!isObj$4(raw.retry) || !ownKeysWithin$1(raw.retry, ["max", "backoffMs"])) return {
+		if (!isObj$5(raw.retry) || !ownKeysWithin$2(raw.retry, ["max", "backoffMs"])) return {
 			ok: false,
 			reason: "invalid_storage_retry"
 		};
@@ -8347,7 +8476,7 @@ function validateRemote(raw, outRemote) {
 * 结构性字段（路径、autoInit、packs）不在此 patch 范围，继续由配置文件/宿主系统设置维护。
 */
 function validateStorageSettingsPatch(raw, context = {}) {
-	if (!isObj$4(raw) || !ownKeysWithin$1(raw, [
+	if (!isObj$5(raw) || !ownKeysWithin$2(raw, [
 		"mode",
 		"snapshotPolicy",
 		"git"
@@ -8374,7 +8503,7 @@ function validateStorageSettingsPatch(raw, context = {}) {
 		fields += 1;
 	}
 	if (raw.git !== void 0) {
-		if (!isObj$4(raw.git) || !ownKeysWithin$1(raw.git, [
+		if (!isObj$5(raw.git) || !ownKeysWithin$2(raw.git, [
 			"branch",
 			"commitStrategy",
 			"remote"
@@ -8432,6 +8561,124 @@ function validateStorageSettingsPatch(raw, context = {}) {
 		fields
 	};
 }
+// src/shared/settings-model.ts
+function isObj$4(v) {
+	return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function ownKeysWithin$1(raw, allowed) {
+	return Object.keys(raw).every((key) => allowed.includes(key));
+}
+/**
+* 校验设置 patch 中的 `model` 子字段：
+* - `{ mode: "inherit" }`：恢复跟随宿主默认模型（不接受其他字段）；
+* - `{ mode: "custom"|省略, provider, model, reasoningEffort? }`：本项目独立模型配置。
+*/
+function validateModelPatch(rawModel) {
+	if (!isObj$4(rawModel) || !ownKeysWithin$1(rawModel, [
+		"mode",
+		"provider",
+		"model",
+		"reasoningEffort"
+	])) return {
+		ok: false,
+		reason: "invalid_model"
+	};
+	if (rawModel.mode === "inherit") {
+		if (rawModel.provider !== void 0 || rawModel.model !== void 0 || rawModel.reasoningEffort !== void 0) return {
+			ok: false,
+			reason: "invalid_model"
+		};
+		return {
+			ok: true,
+			value: { mode: "inherit" }
+		};
+	}
+	if (rawModel.mode !== void 0 && rawModel.mode !== "custom") return {
+		ok: false,
+		reason: "invalid_model"
+	};
+	const provider = rawModel.provider;
+	const modelId = rawModel.model;
+	const effort = rawModel.reasoningEffort;
+	if (typeof provider !== "string" || !MODEL_ID_RE.test(provider)) return {
+		ok: false,
+		reason: "invalid_model_provider"
+	};
+	if (typeof modelId !== "string" || !MODEL_ID_RE.test(modelId)) return {
+		ok: false,
+		reason: "invalid_model_id"
+	};
+	if (effort !== void 0 && (typeof effort !== "string" || !MODEL_ID_RE.test(effort))) return {
+		ok: false,
+		reason: "invalid_reasoning_effort"
+	};
+	return {
+		ok: true,
+		value: {
+			mode: "custom",
+			provider,
+			model: modelId,
+			...effort ? { reasoningEffort: effort } : {}
+		}
+	};
+}
+/**
+* 校验本项目模型保存入参（POST /model）：
+* - `{ mode: "inherit" }`：恢复跟随宿主默认模型（只读引用），不接受其他字段；
+* - `{ provider, model, reasoningEffort? }` 或 `{ mode: "custom", provider, model, reasoningEffort? }`：
+*   保存插件自有模型选择，仅接受安全标识字符；绝不写宿主默认模型。
+*/
+function validateModelSwitchRequest(raw) {
+	if (!isObj$4(raw) || !ownKeysWithin$1(raw, [
+		"mode",
+		"provider",
+		"model",
+		"reasoningEffort"
+	])) return {
+		ok: false,
+		reason: "invalid_body"
+	};
+	if (raw.mode !== void 0 && !MODEL_MODES.includes(raw.mode)) return {
+		ok: false,
+		reason: "invalid_model_mode"
+	};
+	if (raw.mode === "inherit") {
+		if (raw.provider !== void 0 || raw.model !== void 0 || raw.reasoningEffort !== void 0) return {
+			ok: false,
+			reason: "invalid_body"
+		};
+		return {
+			ok: true,
+			value: { mode: "inherit" }
+		};
+	}
+	const { provider, model } = raw;
+	if (typeof provider !== "string" || !MODEL_ID_RE.test(provider)) return {
+		ok: false,
+		reason: "invalid_provider"
+	};
+	if (typeof model !== "string" || !MODEL_ID_RE.test(model)) return {
+		ok: false,
+		reason: "invalid_model"
+	};
+	let reasoningEffort;
+	if (raw.reasoningEffort !== void 0) {
+		if (typeof raw.reasoningEffort !== "string" || !MODEL_ID_RE.test(raw.reasoningEffort)) return {
+			ok: false,
+			reason: "invalid_reasoning_effort"
+		};
+		reasoningEffort = raw.reasoningEffort;
+	}
+	return {
+		ok: true,
+		value: {
+			mode: "custom",
+			provider,
+			model,
+			...reasoningEffort ? { reasoningEffort } : {}
+		}
+	};
+}
 // src/shared/settings-config-dto.ts
 function buildSettingsConfigDto(cfg, descriptors) {
 	const known = new Set(descriptors.map((kb) => kb.id));
@@ -8443,6 +8690,14 @@ function buildSettingsConfigDto(cfg, descriptors) {
 		if (id && known.has(id) && !recallScope.includes(id)) recallScope.push(id);
 	}
 	return {
+		model: {
+			mode: cfg.model.mode,
+			...cfg.model.mode === "custom" ? {
+				provider: cfg.model.provider,
+				model: cfg.model.model,
+				...cfg.model.reasoningEffort ? { reasoningEffort: cfg.model.reasoningEffort } : {}
+			} : {}
+		},
 		knowledgeBases: {
 			defaultWrite,
 			recallScope,
@@ -8524,6 +8779,7 @@ function validateSettingsPatch(raw, context) {
 		reason: "invalid_patch"
 	};
 	if (!ownKeysWithin(patchRaw, [
+		"model",
 		"knowledgeBases",
 		"compilation",
 		"recall",
@@ -8538,6 +8794,12 @@ function validateSettingsPatch(raw, context) {
 	};
 	const patch = {};
 	let fields = 0;
+	if (patchRaw.model !== void 0) {
+		const modelParsed = validateModelPatch(patchRaw.model);
+		if (!modelParsed.ok) return modelParsed;
+		patch.model = modelParsed.value;
+		fields += 1;
+	}
 	if (patchRaw.knowledgeBases !== void 0) {
 		const kbParsed = validateKnowledgeBasesPatch(patchRaw.knowledgeBases, context);
 		if (!kbParsed.ok) return kbParsed;
@@ -8772,43 +9034,6 @@ function validateFeedbackRequest(raw) {
 			kind,
 			targetId,
 			...note ? { note } : {}
-		}
-	};
-}
-const MODEL_ID_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
-/** 校验模型切换入参：provider/model/reasoningEffort 仅接受安全标识字符。 */
-function validateModelSwitchRequest(raw) {
-	if (!isObj$3(raw) || !ownKeysWithin(raw, [
-		"provider",
-		"model",
-		"reasoningEffort"
-	])) return {
-		ok: false,
-		reason: "invalid_body"
-	};
-	const { provider, model } = raw;
-	if (typeof provider !== "string" || !MODEL_ID_RE.test(provider)) return {
-		ok: false,
-		reason: "invalid_provider"
-	};
-	if (typeof model !== "string" || !MODEL_ID_RE.test(model)) return {
-		ok: false,
-		reason: "invalid_model"
-	};
-	let reasoningEffort;
-	if (raw.reasoningEffort !== void 0) {
-		if (typeof raw.reasoningEffort !== "string" || !MODEL_ID_RE.test(raw.reasoningEffort)) return {
-			ok: false,
-			reason: "invalid_reasoning_effort"
-		};
-		reasoningEffort = raw.reasoningEffort;
-	}
-	return {
-		ok: true,
-		value: {
-			provider,
-			model,
-			...reasoningEffort ? { reasoningEffort } : {}
 		}
 	};
 }
@@ -13196,9 +13421,12 @@ function parseLlmJsonObject(text) {
 var HostLlmAdapter = class {
 	ctx;
 	logger;
-	constructor(ctx, logger) {
+	/** 可选的插件自有模型配置读取器（返回 model.{mode,provider,model,reasoningEffort}）；缺失或 inherit 时只读跟随宿主。 */
+	pluginModel;
+	constructor(ctx, logger, pluginModel) {
 		this.ctx = ctx;
 		this.logger = logger;
+		this.pluginModel = pluginModel;
 	}
 	llmService() {
 		return getService(this.ctx, "llm");
@@ -13206,8 +13434,12 @@ var HostLlmAdapter = class {
 	get available() {
 		return typeof this.llmService()?.stream === "function";
 	}
-	/** 读取宿主当前默认模型选择；缺失或异常返回 undefined。 */
+	/** 解析本次调用的模型：优先插件独立配置（custom）；否则只读跟随宿主默认模型。缺失或异常返回 undefined。 */
 	selection() {
+		if (this.pluginModel) try {
+			const own = pluginModelSelection(this.pluginModel());
+			if (own) return own;
+		} catch {}
 		try {
 			const raw = getService(this.ctx, "agentDefaultModel")?.currentSelection?.();
 			if (!raw || typeof raw !== "object") return void 0;
@@ -13455,8 +13687,8 @@ var HostLlmAdapter = class {
 		};
 	}
 };
-function createLlmAdapter(ctx, logger) {
-	return new HostLlmAdapter(ctx, logger);
+function createLlmAdapter(ctx, logger, pluginModel) {
+	return new HostLlmAdapter(ctx, logger, pluginModel);
 }
 // src/host/web-adapter.ts
 /**
@@ -14379,9 +14611,6 @@ function field(value, max = MAX_NAME_CHARS) {
 	const text = Array.from(out.trim()).slice(0, max).join("");
 	return text ? text : void 0;
 }
-function sameSelection(a, b) {
-	return a.provider === b.provider && a.model === b.model && (a.reasoningEffort ?? void 0) === (b.reasoningEffort ?? void 0);
-}
 function sanitizeSelection(raw) {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const rec = raw;
@@ -14461,8 +14690,8 @@ function parseCatalog(rawCatalog) {
 		failures: failures.slice(0, 16)
 	};
 }
-/** 读取宿主默认模型与可用模型目录；能力缺失/目录为空时诚实降级。 */
-async function readModelSettings(ctx) {
+/** 读取可用模型目录、插件自有配置与宿主默认模型参考；能力缺失/目录为空时诚实降级。 */
+async function readModelSettings(ctx, options = {}) {
 	const defaultModel = getService(ctx, "agentDefaultModel");
 	let rawCurrent;
 	try {
@@ -14470,8 +14699,12 @@ async function readModelSettings(ctx) {
 	} catch {
 		rawCurrent = void 0;
 	}
-	const current = sanitizeSelection(rawCurrent);
-	const canSwitch = Boolean(defaultModel && typeof defaultModel.saveSelection === "function");
+	const hostCurrent = sanitizeSelection(rawCurrent);
+	const configured = modelConfigDto(options.pluginConfig);
+	const pluginSelection = pluginModelSelection(configured);
+	const current = pluginSelection ?? hostCurrent;
+	const source = pluginSelection ? "plugin" : "host";
+	const canSwitch = options.pluginWritable !== false;
 	const controller = getService(ctx, "modelController");
 	let rawCatalog;
 	if (controller && typeof controller.catalog === "function") try {
@@ -14482,8 +14715,11 @@ async function readModelSettings(ctx) {
 	const { groups, failures } = parseCatalog(rawCatalog);
 	return {
 		canSwitch,
-		reason: canSwitch ? "ok" : "model_switch_unavailable",
+		reason: canSwitch ? "ok" : options.writableReason ?? "settings_readonly",
 		current,
+		source,
+		hostCurrent,
+		config: configured,
 		groups,
 		failures
 	};
@@ -14567,6 +14803,86 @@ function isWritableDescribe(settings, descriptor) {
 	} catch {
 		return false;
 	}
+}
+// src/host/console-error.ts
+/**
+* ConsoleService 统一错误类型（独立模块避免 service 与 KB 用例循环依赖）。
+* 边界：仅携带 HTTP status 与稳定 code；reason 仅供日志/测试，不直接回显给客户端。
+*/
+var ConsoleError = class extends Error {
+	status;
+	code;
+	reason;
+	constructor(status, code, reason) {
+		super(reason ?? code);
+		this.status = status;
+		this.code = code;
+		this.reason = reason;
+		this.name = "ConsoleError";
+	}
+};
+// src/host/console-model-switch.ts
+/** 保存本项目模型选择：`{mode:"inherit"}` 恢复跟随宿主；否则保存自定义 provider/model/reasoningEffort。 */
+async function switchPluginModel(deps, rawBody) {
+	const parsed = validateModelSwitchRequest(rawBody);
+	if (!parsed.ok) throw new ConsoleError(400, parsed.reason === "invalid_body" || parsed.reason === "invalid_model_mode" ? "invalid_body" : "model_unknown", parsed.reason);
+	const settings = readSettingsService(deps.ctx);
+	const found = findNamespace(settings);
+	if (!settings || typeof settings.update !== "function" || found.reason !== "ok" || !found.descriptor || !isWritableDescribe(settings, found.descriptor)) throw new ConsoleError(503, "model_switch_unavailable");
+	const modelSettings = await readModelSettings(deps.ctx, {
+		pluginConfig: deps.config.model,
+		pluginWritable: true
+	});
+	const hostCurrent = modelSettings.hostCurrent ?? null;
+	if (parsed.value.mode === "inherit") return await persistModelChoice(settings, found.descriptor.ns, {
+		mode: "inherit",
+		provider: "",
+		model: "",
+		reasoningEffort: ""
+	}, hostCurrent, deps.logger);
+	const group = modelSettings.groups.find((item) => item.id === parsed.value.provider);
+	const model = group?.models.find((item) => item.id === parsed.value.model);
+	if (!group || !model) throw new ConsoleError(400, modelSettings.groups.length === 0 ? "model_unavailable" : "model_unknown");
+	let reasoningEffort = parsed.value.reasoningEffort;
+	if (reasoningEffort !== void 0) {
+		if (!model.reasoningEfforts.some((effort) => effort.id === reasoningEffort)) throw new ConsoleError(400, "model_unknown", "invalid_reasoning_effort");
+	} else if (model.defaultReasoningEffort !== void 0) reasoningEffort = model.defaultReasoningEffort;
+	const desired = {
+		mode: "custom",
+		provider: group.id,
+		model: model.id,
+		reasoningEffort: reasoningEffort ?? ""
+	};
+	return await persistModelChoice(settings, found.descriptor.ns, desired, hostCurrent, deps.logger);
+}
+/** 写入插件 model 配置并以 describe 读回校验；返回归一后的当前生效模型与来源。 */
+async function persistModelChoice(settings, ns, desired, hostCurrent, logger) {
+	const fresh = findNamespace(settings);
+	const revision = typeof fresh.descriptor?.revision === "number" ? fresh.descriptor.revision : void 0;
+	try {
+		await settings.update(ns, { model: desired }, revision);
+	} catch (err) {
+		if (err?.code === "SETTINGS_CONFLICT") throw new ConsoleError(409, "settings_conflict");
+		const message = err instanceof Error ? err.message : String(err);
+		logger?.warn?.(`anic-wiki: 插件模型配置保存失败：${message.slice(0, 160)}`);
+		throw new ConsoleError(503, "model_switch_unavailable");
+	}
+	const after = findNamespace(settings);
+	const normalized = normalizeModelConfig(after.descriptor?.value?.model);
+	const expected = normalizeModelConfig(desired).value;
+	const same = normalized.value.mode === expected.mode && normalized.value.provider === expected.provider && normalized.value.model === expected.model && normalized.value.reasoningEffort === expected.reasoningEffort;
+	if (!after.descriptor || !same) throw new ConsoleError(503, "model_switch_unavailable");
+	const config = modelConfigDto(normalized.value);
+	return {
+		current: config.mode === "custom" ? {
+			provider: config.provider,
+			model: config.model,
+			...config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}
+		} : hostCurrent,
+		source: config.mode === "custom" ? "plugin" : "host",
+		hostCurrent,
+		config
+	};
 }
 const MAX_PAGE_BODY_CHARS = 2e4;
 const MAX_META_ITEMS = 50;
@@ -14666,23 +14982,6 @@ function projectPageDetail(page, kbId, requestedPageId, degraded) {
 		...supersededBy ? { supersededBy } : {}
 	};
 }
-// src/host/console-error.ts
-/**
-* ConsoleService 统一错误类型（独立模块避免 service 与 KB 用例循环依赖）。
-* 边界：仅携带 HTTP status 与稳定 code；reason 仅供日志/测试，不直接回显给客户端。
-*/
-var ConsoleError = class extends Error {
-	status;
-	code;
-	reason;
-	constructor(status, code, reason) {
-		super(reason ?? code);
-		this.status = status;
-		this.code = code;
-		this.reason = reason;
-		this.name = "ConsoleError";
-	}
-};
 // src/host/console-kb-paging.ts
 function asPositiveInt(value, fallback) {
 	return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback;
@@ -15145,13 +15444,18 @@ var ConsoleService = class {
 		const writable = found.descriptor ? isWritableDescribe(settings, found.descriptor) : false;
 		const editable = found.reason === "ok" && writable;
 		const restart = this.deps.restartRequired?.() ?? [];
+		const writableReason = found.reason === "ok" ? "settings_readonly" : found.reason;
 		return {
 			editable,
 			settingsReason: editable ? "ok" : found.reason === "ok" ? "settings_readonly" : found.reason,
 			...found.descriptor ? { revision: found.descriptor.revision } : {},
 			degraded: Array.from(new Set(this.deps.degraded())),
 			config: buildSettingsConfigDto(this.deps.config, this.descriptors()),
-			model: await readModelSettings(this.deps.ctx),
+			model: await readModelSettings(this.deps.ctx, {
+				pluginConfig: this.deps.config.model,
+				pluginWritable: editable,
+				writableReason
+			}),
 			...restart.length > 0 ? { restartRequired: restart } : {}
 		};
 	}
@@ -15183,33 +15487,11 @@ var ConsoleService = class {
 		return this.readSettingsSnapshot();
 	}
 	async switchModel(rawBody) {
-		const parsed = validateModelSwitchRequest(rawBody);
-		if (!parsed.ok) throw new ConsoleError(400, parsed.reason === "invalid_body" ? "invalid_body" : "model_unknown", parsed.reason);
-		const defaultModel = getService(this.deps.ctx, "agentDefaultModel");
-		if (!defaultModel || typeof defaultModel.saveSelection !== "function") throw new ConsoleError(503, "model_switch_unavailable");
-		const modelSettings = await readModelSettings(this.deps.ctx);
-		const group = modelSettings.groups.find((item) => item.id === parsed.value.provider);
-		const model = group?.models.find((item) => item.id === parsed.value.model);
-		if (!group || !model) throw new ConsoleError(400, modelSettings.groups.length === 0 ? "model_unavailable" : "model_unknown");
-		let reasoningEffort = parsed.value.reasoningEffort;
-		if (reasoningEffort !== void 0) {
-			if (!model.reasoningEfforts.some((effort) => effort.id === reasoningEffort)) throw new ConsoleError(400, "model_unknown", "invalid_reasoning_effort");
-		} else if (model.defaultReasoningEffort !== void 0) reasoningEffort = model.defaultReasoningEffort;
-		const desired = {
-			provider: group.id,
-			model: model.id,
-			...reasoningEffort ? { reasoningEffort } : {}
-		};
-		try {
-			await defaultModel.saveSelection(desired);
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			this.deps.logger?.warn?.(`anic-wiki: 默认模型保存失败：${message.slice(0, 160)}`);
-			throw new ConsoleError(503, "model_switch_unavailable");
-		}
-		const after = sanitizeSelection(defaultModel.currentSelection?.());
-		if (!after || !sameSelection(after, desired)) throw new ConsoleError(503, "model_switch_unavailable");
-		return { current: after };
+		return await switchPluginModel({
+			ctx: this.deps.ctx,
+			config: this.deps.config,
+			...this.deps.logger ? { logger: this.deps.logger } : {}
+		}, rawBody);
 	}
 	submitFeedback(rawBody) {
 		const parsed = validateFeedbackRequest(rawBody);
@@ -19753,7 +20035,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			now,
 			idFactory
 		});
-		const llm = createLlmAdapter(ctx, logger);
+		const llm = createLlmAdapter(ctx, logger, () => cfg.model);
 		const compiler = new CompilerEngine({
 			wiki,
 			proposals,

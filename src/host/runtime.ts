@@ -143,7 +143,7 @@ export async function createRuntime(
     };
     const idFactory = options.idSeed ? deterministicIdFactory(options.idSeed) : makeIdFactory(now);
     const recall = new RecallEngine({ index, wiki, config: cfg, vectorLane, now, idFactory });
-    const llm = createLlmAdapter(ctx, logger);
+    const llm = createLlmAdapter(ctx, logger, () => cfg.model);
     const compiler = new CompilerEngine({
       wiki,
       proposals,

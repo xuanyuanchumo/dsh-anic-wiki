@@ -1,8 +1,9 @@
 /**
- * 宿主默认模型目录与当前选择读取（受控设置服务协作模块）。
- * 职责：只读探测 agentDefaultModel / modelController，把宿主目录归一为 ModelSettingsDto；提供选择归一/比较。
- * 边界：不保存模型、不读凭据；所有宿主异常按空目录降级，不抛出。
- * 失败模式：目录/能力缺失返回 canSwitch=false 或空 groups，由调用方决定降级。
+ * 模型目录与插件自有模型设置读取（受控设置服务协作模块）。
+ * 职责：只读探测 agentDefaultModel / modelController，把宿主目录归一为 ModelSettingsDto；
+ *       合并插件保存的 model.{mode,provider,model,reasoningEffort} 得出当前生效模型与来源。
+ * 边界：绝不调用 saveSelection、不读凭据；宿主异常按空目录/空当前模型降级，不抛出。
+ * 失败模式：目录/能力缺失返回 canSwitch=false（插件配置不可写）或空 groups；宿主默认缺失时 current=null。
  * 质量属性：FR-31、COMPAT-02、SEC-03、MNT-01。
  */
 import type {
@@ -10,7 +11,9 @@ import type {
   ModelFailureDto,
   ModelGroupDto,
   ModelSettingsDto,
+  ModelSourceSetting,
 } from "../shared/dto";
+import { modelConfigDto, pluginModelSelection } from "../shared/model-config";
 import { getService } from "./ctx-get";
 
 const MAX_NAME_CHARS = 200;
@@ -116,8 +119,20 @@ function parseCatalog(rawCatalog: unknown): {
   return { groups: groups.slice(0, 32), failures: failures.slice(0, 16) };
 }
 
-/** 读取宿主默认模型与可用模型目录；能力缺失/目录为空时诚实降级。 */
-export async function readModelSettings(ctx: unknown): Promise<ModelSettingsDto> {
+export interface ReadModelOptions {
+  /** 插件保存的模型配置；缺省/inherit 时只读跟随宿主默认模型。 */
+  pluginConfig?: unknown;
+  /** 插件配置命名空间是否可写（settings.update 可用）；与宿主 saveSelection 无关。 */
+  pluginWritable?: boolean;
+  /** 不可写时的原因码（settings_unavailable / namespace_missing / settings_readonly）。 */
+  writableReason?: string;
+}
+
+/** 读取可用模型目录、插件自有配置与宿主默认模型参考；能力缺失/目录为空时诚实降级。 */
+export async function readModelSettings(
+  ctx: unknown,
+  options: ReadModelOptions = {},
+): Promise<ModelSettingsDto> {
   const defaultModel = getService(ctx, "agentDefaultModel");
   let rawCurrent: unknown;
   try {
@@ -125,8 +140,12 @@ export async function readModelSettings(ctx: unknown): Promise<ModelSettingsDto>
   } catch {
     rawCurrent = undefined;
   }
-  const current = sanitizeSelection(rawCurrent);
-  const canSwitch = Boolean(defaultModel && typeof defaultModel.saveSelection === "function");
+  const hostCurrent = sanitizeSelection(rawCurrent);
+  const configured = modelConfigDto(options.pluginConfig);
+  const pluginSelection = pluginModelSelection(configured);
+  const current = pluginSelection ?? hostCurrent;
+  const source: ModelSourceSetting = pluginSelection ? "plugin" : "host";
+  const canSwitch = options.pluginWritable !== false;
   const controller = getService(ctx, "modelController");
   let rawCatalog: unknown;
   if (controller && typeof controller.catalog === "function") {
@@ -139,8 +158,11 @@ export async function readModelSettings(ctx: unknown): Promise<ModelSettingsDto>
   const { groups, failures } = parseCatalog(rawCatalog);
   return {
     canSwitch,
-    reason: canSwitch ? "ok" : "model_switch_unavailable",
+    reason: canSwitch ? "ok" : (options.writableReason ?? "settings_readonly"),
     current,
+    source,
+    hostCurrent,
+    config: configured,
     groups,
     failures,
   };
