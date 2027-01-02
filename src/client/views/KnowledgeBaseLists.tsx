@@ -75,6 +75,7 @@ export function KnowledgeBaseLists(props: KnowledgeBaseListsProps) {
                   >
                     <div className={lists.listItemHead}>
                       <span className={lists.listTitle}>{page.title}</span>
+                      {page.archived ? <span className={panel.badgeArchived}>已归档</span> : null}
                       <span className={panel.badgeMuted}>
                         {PAGE_TYPE_LABELS[page.type] ?? "其他"}
                       </span>

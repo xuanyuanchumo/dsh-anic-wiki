@@ -174,7 +174,7 @@ export function buildKnowledgeQualityReport(
   nowIso: string,
 ): KnowledgeQualityReport {
   const active = pages
-    .filter((p) => !p.supersededBy)
+    .filter((p) => !p.supersededBy && !p.archived)
     .slice()
     .sort((a, b) => {
       const ka = `${pageKnowledgeBaseId(a)}\u0000${a.pageId}`;

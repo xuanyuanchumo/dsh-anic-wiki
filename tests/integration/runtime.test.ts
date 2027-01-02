@@ -38,7 +38,7 @@ describe("runtime integration", () => {
     const { runtime } = handle;
 
     // 注册齐全
-    expect(state.tools.size).toBe(12);
+    expect(state.tools.size).toBe(13);
     expect([...state.tools.keys()]).toEqual(
       expect.arrayContaining([
         "awiki_search",
@@ -53,6 +53,7 @@ describe("runtime integration", () => {
         "awiki_feedback",
         "awiki_storage",
         "awiki_proposal",
+        "awiki_lifecycle",
       ]),
     );
     expect([...state.commands.keys()]).toEqual(
@@ -124,8 +125,8 @@ describe("runtime integration", () => {
     expect(statusData.evidence.documents).toBe(1);
     expect(statusData.evidence.chunks).toBeGreaterThanOrEqual(1);
     expect(statusData.ui.enabled).toBe(true);
-    expect(statusData.tools).toEqual({ registered: 12, failed: 0 });
-    expect(state.tools.size).toBe(12);
+    expect(statusData.tools).toEqual({ registered: 13, failed: 0 });
+    expect(state.tools.size).toBe(13);
 
     // pre-step：注入一次、重复同 turn 不重复、返回新数组
     const preStep = state.handlers.get("agent/pre-step")!;
@@ -334,7 +335,7 @@ describe("runtime integration", () => {
     });
     expect(rStatus.status).toBe(200);
     expect(rStatus.headers["cache-control"]).toBe("no-store");
-    expect(JSON.parse(rStatus.body).version).toBe("0.15.0");
+    expect(JSON.parse(rStatus.body).version).toBe("0.16.0");
     const rMaint = await callRoute(route, {
       method: "GET",
       url: "/api/anic-wiki/maintenance",
@@ -407,7 +408,7 @@ describe("runtime integration", () => {
     const statusCmd = state.commands.get("awiki-status")!;
     const statusRes = await statusCmd.handler({});
     expect(statusRes.kind).toBe("success");
-    expect(statusRes.text).toContain("anic-wiki 0.15.0");
+    expect(statusRes.text).toContain("anic-wiki 0.16.0");
     const reindexCmd = state.commands.get("awiki-reindex")!;
     expect((await reindexCmd.handler({})).kind).toBe("success");
 
@@ -482,7 +483,7 @@ describe("runtime integration", () => {
       const { ctx, state } = makeFakeCtx();
       cleanup = await apply(ctx, { observability: { enabled: false }, ui: { enabled: false } });
       expect(typeof cleanup).toBe("function");
-      expect(state.tools.size).toBe(12);
+      expect(state.tools.size).toBe(13);
       expect(state.commands.size).toBeGreaterThan(0);
       await cleanup?.();
       cleanup = undefined;

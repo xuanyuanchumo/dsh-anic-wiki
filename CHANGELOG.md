@@ -11,6 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无未发布变更。
 
+## [0.16.0] - 2027-01-02
+
+### Added
+
+- 2027-01-02 第十七轮全方面审计与 v0.16.0 迭代（知识页面生命周期归档/恢复/编辑与统一检索页面命中，FR-88/FR-89，分支 `feature/ANIC-79-round17-knowledge-lifecycle-unified-search`）：
+  - **知识页面生命周期（FR-88）**：新增可选 `archived` 布尔字段贯穿 `PageRecord`/`PagePatch`/`ApplicabilityFields`/frontmatter（`FM_ORDER` 位于 `supersededBy` 之后，仅严格 `true` 生效，未知字段白名单自动排除，编译校验要求布尔值）；`evaluateEligibility` 对 `archived === true` 优先返回 `{ eligible: false, reason: "archived" }`，`mergeApplicabilityFields` 采用 tri-state；`ProposalRecord.origin` 新增 `"lifecycle"`。
+  - **全链路排除归档页**：健康巡检（基线受影响页、标签、缺失适用性、过期候选）、质量统计、会话复盘相似页候选与召回/检索页面命中均排除归档页；`awiki_lint(fix)` 对归档页返回 `no_auto_fix`；`awiki_memory_save`（编年史与 `target=page` 两支）对归档页返回 `AW_BAD_REQUEST` 并提示 `awiki_lifecycle restore`。
+  - **新工具 `awiki_lifecycle`**（`src/tools/lifecycle.ts`，工具总数 13）：`action = archive | restore | update`；`archive/restore` 幂等（目标态返回 `status:"noop", deduplicated:true`）；`update` 支持 `title/summary/type/tags/aliases/content` 至少一项，归档页拒绝更新，`content` ≤64000 字符、清洗后非空且页面体积 ≤`MAX_PAGE_BYTES-2048`；patch 全量保留原字段并设置 `archived`；提案 `origin:"lifecycle"`、`originRef:"lifecycle:<action>:<pageId>:<digest>"`、`baseSha256=existing.sha256`，经 `rt.publishProposal` 两阶段审批，已提交按 `originRef` 软去重、pending 去重返回 `NOT_APPROVED`。
+  - **统一检索页面命中（FR-89）**：`awiki_search` 新增 `includePages`（默认 `true`），同源调用 `searchWiki` 返回 `pages[{pageId,title,type,summary,score}]`（`topK=min(3,topK)`）、`pagesTotal`、`pagesTruncated`，`text` 追加「相关 Wiki 页面」列表；`includePages=false` 时完全省略上述键；继承多知识库范围、时间治理与归档排除。
+  - **前端只读 UI/UX**：`KnowledgeBasePageViewer` 对归档页显示「已归档」生命周期 chip 与提示条（不参与检索、召回与质量统计，可经 `awiki_lifecycle(action=restore)` 恢复），并抽取 `PageCopyRefButton.tsx` 提供「复制引用/已复制引用/复制失败，请重试」按钮（复制 `[[pageId]]`，按 pageId 派生状态避免旧结果污染）；`KnowledgeBaseLists` 列表项显示「已归档」徽标；`console-panel.module.css` 新增 `.badgeArchived`（主题 warn 令牌）；`ProposalDetail` 对 `patch.archived` 显示「将归档（软删除，可恢复）」/「将恢复为活跃页面」。
+  - **兼容与结构**：`shared/dto.ts` 页面清单/详情 DTO 新增可选 `archived`，`ops-dto.ts` 与 `console-guards.ts` 校验布尔值并投影；`skills/anic-wiki.md` 更新路由说明；`dsh-plugin.json` 工具数组新增 `lifecycle`/`awiki_lifecycle`，`scripts/validate-manifest.mjs` 断言 13 工具；不新增配置键、权限与宿主上界，旧 Host/旧页面/旧客户端全部 fail-soft。
+  - **回归测试**：新增 `tests/unit/round17-lifecycle.test.ts`（6 项）、`tests/integration/round17-lifecycle-flow.test.ts`（1 项端到端）、`tests/client/round17-lifecycle-ui.test.tsx`（1 项），更新 13 工具计数与 fixture 版本断言。
+  - **文档与版本**：版本升至 `0.16.0`（package/dsh-plugin/src/version.ts/CHANGELOG/doc-manifest），新增 ADR-018，SRS 新增 FR-88/FR-89，验收新增 UC-44/UC-45，追溯矩阵 §21，数学模型 §24，核心算法 §10.25，数据与存储设计 §29，宿主契约 §33，开发指南 §29，测试计划 §21.17，宿主冒烟记录 §2.51，发布检查清单 §20，README/文档中心/doc-manifest 同步（41 manifest / 40 markdown）。
+- **验证基线（最终实测）**：`pnpm run verify` **18/18 道门禁全绿**；测试 **151 文件通过 + 2 跳过（153 文件）/ 726 项通过 + 2 跳过（728 项）**；覆盖率 All files Stmts 93.85% / Branch 84.02% / Funcs 97.49% / Lines 96.41%；`check-docs` 41 manifest / 40 markdown、`check-trace` FR-01..FR-89（89）、`check-boundaries` 298 源文件、`check-size` 504 文件、`verify-eol` 626 文本文件；`dist/host.js` 806,992 B（gzip 241,811 B，SHA-256 `dca18a8d6e7b89487ecfe9328e40e52f631aa2e3a5390995840c38b84b655162`）、`dist/host.d.ts` 848 B、`dist/client.js` 295,216 B（gzip 74,204 B / raw 90.1% / gzip 90.6%，预算 327,680 / 81,920 B 内；`check-build` 提示接近 90% 告警线）；构建产物沙箱探针 **35/35**、隔离真实 DSH `0.4.0-rc.2` 探针 **47/47**、无头 Chrome 真机探针 **47/47**（宿主冒烟记录 §2.51）；fixture `createdBy` 升至 `dsh-anic-wiki@0.16.0` 后 `rebuild-index` 基线刷新为 `4bb2a5a573ec82c4ed10901ba1454b32edf4a134c07bc0ba0dcf1ae66b48a34c`（30 fixture 文件）。
+- **发布闭环**：待功能分支 PR 合入 `main` 并发布 `v0.16.0` 后回填。
+
+### Changed
+
+- 暂无其它变更。
+
 ## [0.15.0] - 2027-01-02
 
 ### Added

@@ -113,5 +113,6 @@ export function projectPageDetail(
     ...(validFrom ? { validFrom } : {}),
     ...(validUntil ? { validUntil } : {}),
     ...(supersededBy ? { supersededBy } : {}),
+    ...(page.archived === true ? { archived: true } : {}),
   };
 }

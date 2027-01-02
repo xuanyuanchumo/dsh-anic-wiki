@@ -148,6 +148,8 @@ export interface PageRecord {
   validUntil?: string;
   /** 被同库页面取代时指向新页面 ID（设置即视为不活跃）。 */
   supersededBy?: string;
+  /** 归档标记（软删除）：归档后不参与检索/召回/质量统计，可经 awiki_lifecycle 恢复。 */
+  archived?: boolean;
 }
 
 export interface PagePatch {
@@ -166,6 +168,8 @@ export interface PagePatch {
   validFrom?: string;
   validUntil?: string;
   supersededBy?: string;
+  /** true=归档，false=恢复，未提供=沿用现有页面值（与适用性字段合并语义一致）。 */
+  archived?: boolean;
 }
 
 export interface ProposalRecord {
@@ -176,7 +180,7 @@ export interface ProposalRecord {
   patch: PagePatch;
   sources: string[];
   summary: string;
-  origin: "capture" | "memory_save" | "compile" | "lint" | "session_review";
+  origin: "capture" | "memory_save" | "compile" | "lint" | "session_review" | "lifecycle";
   originRef: string;
   status: "pending" | "committed" | "denied" | "expired";
   createdAt: string;

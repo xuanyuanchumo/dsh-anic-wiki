@@ -199,6 +199,8 @@ export interface KnowledgeBasePageItemDto {
   summary: string;
   updated: string;
   sources: number;
+  /** 已归档（软删除，不参与检索/召回/质量统计；v0.16.0 FR-88，旧 Host 可缺省）。 */
+  archived?: boolean;
 }
 
 export interface KnowledgeBaseDocumentItemDto {
@@ -269,6 +271,8 @@ export interface KnowledgeBasePageDetailDto {
   validFrom?: string;
   validUntil?: string;
   supersededBy?: string;
+  /** 已归档（软删除，可经 awiki_lifecycle 恢复；v0.16.0 FR-88，旧 Host 可缺省）。 */
+  archived?: boolean;
 }
 
 // 设置/模型/反馈 DTO 已迁至 shared/settings-dto（控制本文件规模）；此处再导出保持既有导入不变。

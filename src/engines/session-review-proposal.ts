@@ -98,6 +98,7 @@ function suggestAction(
     .filter(
       (p) =>
         !p.supersededBy &&
+        !p.archived &&
         pageKnowledgeBaseId(p) === "experience" &&
         p.pageId !== pageId &&
         p.appliesTo?.language === candidate.applicability.language,

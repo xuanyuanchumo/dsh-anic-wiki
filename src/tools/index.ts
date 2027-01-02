@@ -1,5 +1,5 @@
 /**
- * 工具定义汇总与宿主注册（12 个 awiki_* 工具 + 可选旧名别名）。
+ * 工具定义汇总与宿主注册（13 个 awiki_* 工具 + 可选旧名别名）。
  * 职责：构造 ToolDefinition[]；通过 ctx.get('tools').register 注册并在卸载时释放。
  * 边界：注册失败只记录日志并返回已成功数量；不直接调用工具 execute。
  * 失败模式：宿主无 tools 服务时返回 0；不抛异常。
@@ -19,6 +19,7 @@ import { createLintTool } from "./lint";
 import { createFeedbackTool } from "./feedback";
 import { createStorageTool } from "./storage";
 import { createProposalTool } from "./proposal";
+import { createLifecycleTool } from "./lifecycle";
 import { DomainError, asDomainError, failEnvelope } from "../contracts/errors";
 import { getService, type HostLogger } from "../host/ctx-get";
 import { RuntimeLifecycle, signalOf } from "../host/runtime-lifecycle";
@@ -48,6 +49,7 @@ export function buildTools(rt: ToolRuntime): ToolDefinition[] {
     createFeedbackTool(rt),
     createStorageTool(rt),
     createProposalTool(rt),
+    createLifecycleTool(rt),
   ];
 }
 

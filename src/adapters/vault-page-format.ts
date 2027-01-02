@@ -26,6 +26,7 @@ const FM_ORDER = [
   "validFrom",
   "validUntil",
   "supersededBy",
+  "archived",
   "sources",
   "updated",
   "contentHash",
@@ -127,6 +128,7 @@ export function pageToMarkdown(
     ...(page.validFrom ? { validFrom: page.validFrom } : {}),
     ...(page.validUntil ? { validUntil: page.validUntil } : {}),
     ...(page.supersededBy ? { supersededBy: page.supersededBy } : {}),
+    ...(page.archived ? { archived: true } : {}),
     sources: page.sources,
     updated: page.updated,
     contentHash: sha256Hex(body),
@@ -147,6 +149,7 @@ export function buildPageFromFiles(pageId: string, raw: string): PageRecord {
     typeof data.supersededBy === "string" && /^[a-z0-9][a-z0-9-_]{0,63}$/.test(data.supersededBy)
       ? data.supersededBy
       : undefined;
+  const archived = data.archived === true;
   return {
     pageId,
     kbId: normalizeKnowledgeBaseId(data.kb) ?? inferLegacyKnowledgeBaseId(type),
@@ -165,6 +168,7 @@ export function buildPageFromFiles(pageId: string, raw: string): PageRecord {
     ...(validFrom ? { validFrom } : {}),
     ...(validUntil ? { validUntil } : {}),
     ...(supersededBy ? { supersededBy } : {}),
+    ...(archived ? { archived: true } : {}),
   };
 }
 

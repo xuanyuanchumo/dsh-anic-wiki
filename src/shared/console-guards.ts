@@ -95,7 +95,8 @@ export function isKnowledgeBaseDetailDto(v: unknown): v is KnowledgeBaseDetailDt
       PAGE_TYPES.has(p.type) &&
       isStr(p.summary) &&
       isStr(p.updated) &&
-      isNum(p.sources),
+      isNum(p.sources) &&
+      (p.archived === undefined || typeof p.archived === "boolean"),
   );
   const docsOk = v.documents.every(
     (d) =>
@@ -148,7 +149,8 @@ export function isKnowledgeBasePageDetailDto(v: unknown): v is KnowledgeBasePage
     isStrArray(v.sources) &&
     isStr(v.body) &&
     typeof v.bodyTruncated === "boolean" &&
-    isStrArray(v.degraded)
+    isStrArray(v.degraded) &&
+    (v.archived === undefined || typeof v.archived === "boolean")
   );
 }
 

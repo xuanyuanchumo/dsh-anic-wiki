@@ -84,6 +84,7 @@ export async function getKnowledgeBaseDetail(
       summary: clipText(page.summary, MAX_SUMMARY_CHARS),
       updated: clipText(page.updated, 64),
       sources: Array.isArray(page.sources) ? Math.min(page.sources.length, 9999) : 0,
+      ...(page.archived === true ? { archived: true } : {}),
     }))
     .filter((page) => page.pageId !== "")
     .sort((a, b) =>

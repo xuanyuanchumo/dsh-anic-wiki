@@ -1,7 +1,7 @@
 /**
  * 知识库学习/审阅页面阅读器：安全 Markdown、目录大纲、阅读统计、上下页导航与宿主模型学习辅助。
  * 边界：仅渲染只读 DTO；不提供内容写入、审批或删除按钮；模型调用仅在显式点击后由上层触发。
- * 质量属性：FR-29、FR-39、FR-41、FR-86、SEC-06、RD-04、MNT-01。
+ * 质量属性：FR-29、FR-39、FR-41、FR-86、FR-88、SEC-06、RD-04、MNT-01。
  */
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
@@ -16,6 +16,7 @@ import type {
 } from "../../shared/dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { formatLocalTime } from "../workbench-utils";
+import { PageCopyRefButton } from "./PageCopyRefButton";
 import { PAGE_TYPE_LABELS } from "./kb-view-meta";
 import { MarkdownLite, extractOutline, type CitationClickHandler } from "./MarkdownLite";
 import { StudyAssistant } from "./StudyAssistant";
@@ -78,6 +79,7 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
     if (detail.appliesTo.environment) appliesChips.push(`环境 ${detail.appliesTo.environment}`);
   }
   const lifecycleChips: string[] = [];
+  if (detail?.archived) lifecycleChips.push("已归档");
   if (detail?.validFrom) lifecycleChips.push(`生效 ${detail.validFrom}`);
   if (detail?.validUntil) lifecycleChips.push(`失效 ${detail.validUntil}`);
   if (detail?.supersededBy) lifecycleChips.push(`已被 ${detail.supersededBy} 取代`);
@@ -108,6 +110,7 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
           )}
         </div>
         <div className={kbPanel.readerHeadActions}>
+          {detail ? <PageCopyRefButton pageId={detail.pageId} /> : null}
           {detail && onOpenPage ? (
             <>
               <button
@@ -151,6 +154,12 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
 
       {detail ? (
         <>
+          {detail.archived ? (
+            <div className={panel.notice} role="status">
+              本页已归档：不参与检索、召回与质量统计；可经
+              awiki_lifecycle（action=restore）工具恢复。
+            </div>
+          ) : null}
           {detail.summary ? <p className={panel.detailDesc}>{detail.summary}</p> : null}
           <div className={kbPanel.readingStats} aria-label="阅读信息">
             <span>{charCount} 字符</span>

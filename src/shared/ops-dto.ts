@@ -40,6 +40,7 @@ export interface ProposalDetailPatchDto {
   validFrom?: string;
   validUntil?: string;
   supersededBy?: string;
+  archived?: boolean;
 }
 
 export interface ProposalDetailDto {
@@ -152,6 +153,7 @@ export function isProposalDetailDto(v: unknown): v is ProposalDetailDto {
   if (p.validFrom !== undefined && !isStr(p.validFrom)) return false;
   if (p.validUntil !== undefined && !isStr(p.validUntil)) return false;
   if (p.supersededBy !== undefined && !isStr(p.supersededBy)) return false;
+  if (p.archived !== undefined && !isBool(p.archived)) return false;
   return true;
 }
 

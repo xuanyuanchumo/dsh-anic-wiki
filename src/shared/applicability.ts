@@ -40,6 +40,7 @@ export interface ApplicabilityFields {
   validFrom?: string;
   validUntil?: string;
   supersededBy?: string;
+  archived?: boolean;
 }
 
 export interface ApplicabilityCheck {
@@ -197,7 +198,7 @@ export function normalizeIsoTimestamp(raw: unknown): string | undefined {
   return out.toISOString();
 }
 
-/** 页面时点资格：supersededBy 优先；validUntil<=时点或 validFrom>时点不合格（坏日期 fail-open）。 */
+/** 页面时点资格：supersededBy/archived 优先；validUntil<=时点或 validFrom>时点不合格（坏日期 fail-open）。 */
 export function evaluateEligibility(
   fields: ApplicabilityFields,
   asOf?: string,
@@ -205,6 +206,7 @@ export function evaluateEligibility(
 ): EligibilityResult {
   if (fields.supersededBy)
     return { eligible: false, reason: `superseded by ${fields.supersededBy}` };
+  if (fields.archived === true) return { eligible: false, reason: "archived" };
   const pointRaw = asOf ?? nowIso;
   const pointMs = Date.parse(pointRaw);
   if (!Number.isFinite(pointMs)) return { eligible: true };
@@ -329,6 +331,8 @@ export function mergeApplicabilityFields(
   const supersededBy =
     patch.supersededBy !== undefined ? patch.supersededBy : current?.supersededBy;
   if (supersededBy) out.supersededBy = supersededBy;
+  const archived = patch.archived !== undefined ? patch.archived : current?.archived;
+  if (archived === true) out.archived = true;
   return out;
 }
 

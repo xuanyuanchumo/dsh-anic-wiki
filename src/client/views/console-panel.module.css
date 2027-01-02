@@ -161,6 +161,18 @@
   background: var(--dsw-alias-bg-layer-2, #eef1f4);
   border-color: transparent;
 }
+.badgeArchived {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.55;
+  color: var(--dsw-alias-state-warn-label, #9a6700);
+  background: var(--dsw-alias-state-warn-tertiary, #fff8c5);
+  border: 0.5px solid
+    color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d4a72c) 40%, transparent);
+}
 .codeChip {
   display: inline-flex;
   align-items: center;

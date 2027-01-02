@@ -121,11 +121,19 @@ export function ProposalDetail(props: ProposalDetailProps) {
             页面标题：{detail.patch.title} · 类型：{detail.patch.type}
             {detail.patch.kbId ? ` · 知识库 ${detail.patch.kbId}` : ""}
           </div>
-          {detail.patch.validFrom || detail.patch.validUntil || detail.patch.supersededBy ? (
+          {detail.patch.validFrom ||
+          detail.patch.validUntil ||
+          detail.patch.supersededBy ||
+          typeof detail.patch.archived === "boolean" ? (
             <div className={ops.meta}>
               {detail.patch.validFrom ? `生效 ${detail.patch.validFrom} ` : ""}
               {detail.patch.validUntil ? `失效 ${detail.patch.validUntil} ` : ""}
-              {detail.patch.supersededBy ? `被替代 ${detail.patch.supersededBy}` : ""}
+              {detail.patch.supersededBy ? `被替代 ${detail.patch.supersededBy} ` : ""}
+              {detail.patch.archived === true
+                ? "将归档（软删除，可恢复）"
+                : detail.patch.archived === false
+                  ? "将恢复为活跃页面"
+                  : ""}
             </div>
           ) : null}
           {detail.patch.summary ? (

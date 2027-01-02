@@ -20,6 +20,7 @@ export const TOOL_NAMES = [
   "awiki_feedback",
   "awiki_storage",
   "awiki_proposal",
+  "awiki_lifecycle",
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -53,6 +54,10 @@ export const SEARCH_SCHEMA = objectSchema(
       type: "string",
       enum: [...DOCUMENT_SOURCE_TYPES],
       description: `限定来源类型：${DOCUMENT_SOURCE_TYPES.map((t) => `${t} ${DOCUMENT_SOURCE_LABELS[t]}`).join("、")}`,
+    },
+    includePages: {
+      type: "boolean",
+      description: "是否同时返回 Wiki 页面命中（默认 true；false 仅证据片段）",
     },
   },
   ["query"],

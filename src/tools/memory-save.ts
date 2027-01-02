@@ -102,6 +102,13 @@ export function createMemorySaveTool(rt: ToolRuntime) {
           });
           targetPageId = resolution.pageId;
           existingRecord = targetPageId === qualifiedId ? qualifiedRecord : legacyRecord;
+          if (existingRecord?.archived === true) {
+            throw new DomainError(
+              "AW_BAD_REQUEST",
+              `当日编年史页面 ${targetPageId} 已归档，不能继续追加`,
+              "先用 awiki_lifecycle action=restore 恢复该页面，或换用 target=page",
+            );
+          }
           const summary = truncateSafe(content.replace(/\s+/g, " "), 160, "…");
           const entryTitle =
             sanitizeInlineText(optStr(args, "title", 120) ?? "Memory Save", 80) || "Memory Save";
@@ -139,6 +146,13 @@ export function createMemorySaveTool(rt: ToolRuntime) {
               "AW_BAD_REQUEST",
               `页面不存在：${pageId}`,
               "先用 awiki_compile 创建页面，或改用 target=chronicle",
+            );
+          }
+          if (existingRecord.archived === true) {
+            throw new DomainError(
+              "AW_BAD_REQUEST",
+              `页面 ${pageId} 已归档，不能追加内容`,
+              "先用 awiki_lifecycle action=restore 恢复页面，再重试保存",
             );
           }
           targetKb = kb ?? pageKnowledgeBaseId(existingRecord);
