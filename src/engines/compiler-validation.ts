@@ -116,6 +116,7 @@ export function validatePageFrontmatter(input: PageFrontmatterInput): Validation
         validFrom: has("validFrom") ? data.validFrom : undefined,
         validUntil: has("validUntil") ? data.validUntil : undefined,
         supersededBy: has("supersededBy") ? data.supersededBy : undefined,
+        archived: has("archived") ? data.archived : undefined,
       }),
       pageId,
     ),

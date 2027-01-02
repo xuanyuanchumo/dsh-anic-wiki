@@ -1,6 +1,6 @@
 /**
  * awiki_lint：Vault 健康检查与可选低风险自动修复提案。
- * 职责：调用 lintVault 枚举缺章/悬空链接/格式非法/索引不一致/过期来源；fix=true 时仅补缺失必需章节。
+ * 职责：调用 lintVault 枚举缺章/悬空链接/格式非法/索引不一致/过期来源；fix=true 时仅补缺失必需章节（跳过已归档页面）。
  * 边界：不删除页面；不自动写入，仅生成 repair 提案并走审批。
  * 失败模式：无修复项时返回 fixed=false；审批失败按 NOT_APPROVED 返回。
  * 质量属性：FR-17、REL-06、MNT-04。
@@ -74,7 +74,7 @@ export function createLintTool(rt: ToolRuntime) {
             );
           const candidate = candidates[0];
           const target = candidate?.pageId ? await rt.wiki.getPage(candidate.pageId) : undefined;
-          if (target) {
+          if (target && target.archived !== true) {
             const missing = missingRequiredSections(target.type, target.body);
             const now = rt.now();
             const nowIso = now.toISOString();

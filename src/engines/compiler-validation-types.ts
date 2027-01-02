@@ -71,6 +71,7 @@ export function toApplicabilityFields(src: {
   validFrom?: unknown;
   validUntil?: unknown;
   supersededBy?: unknown;
+  archived?: unknown;
 }): ApplicabilityFields {
   const out: ApplicabilityFields = {};
   if (src.appliesTo !== undefined)
@@ -78,6 +79,7 @@ export function toApplicabilityFields(src: {
   if (src.validFrom !== undefined) out.validFrom = src.validFrom as string;
   if (src.validUntil !== undefined) out.validUntil = src.validUntil as string;
   if (src.supersededBy !== undefined) out.supersededBy = src.supersededBy as string;
+  if (src.archived !== undefined) out.archived = src.archived as boolean;
   return out;
 }
 
@@ -113,6 +115,9 @@ export function validateApplicabilityFields(
   }
   if (fromMs !== undefined && untilMs !== undefined && fromMs >= untilMs) {
     issues.push(issue("malformed_ref", pageId, "validFrom 必须早于 validUntil"));
+  }
+  if (fields.archived !== undefined && typeof fields.archived !== "boolean") {
+    issues.push(issue("malformed_ref", pageId, "archived 必须为布尔值"));
   }
   if (fields.supersededBy !== undefined) {
     if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE.test(fields.supersededBy)) {

@@ -1,13 +1,14 @@
 /**
- * awiki_search：证据平面只读检索。
- * 职责：参数兜底 → RecallEngine.searchEvidence → 紧凑文本 + DTO。
- * 边界：只读；不注入；向量不可用以 degraded=true 显式标注。
+ * awiki_search：统一检索入口（证据平面 + 默认附带 Wiki 页面命中）。
+ * 职责：参数兜底 → RecallEngine.searchEvidence → 可选 RecallEngine.searchWiki → 紧凑文本 + DTO。
+ * 边界：只读；不注入；向量不可用时 degraded=true 显式标注；includePages=false 退化为纯证据检索。
  * 失败模式：非法参数 AW_BAD_REQUEST；索引不可用 AW_STORE_UNAVAILABLE。
- * 质量属性：FR-09、REL-05、OBS-02。
+ * 质量属性：FR-09、FR-89、REL-05、OBS-02。
  */
 import { SEARCH_SCHEMA } from "../contracts/tools";
 import { DomainError, okEnvelope } from "../contracts/errors";
 import { sanitizeUntrusted, truncateSafe } from "../core/sanitize";
+import { PAGE_TYPE_LABELS } from "../shared/page-types";
 import {
   DOCUMENT_SOURCE_TYPES,
   describeDocumentSource,
@@ -15,13 +16,13 @@ import {
 } from "../shared/document-source";
 import type { DocumentSourceType } from "../contracts/ports";
 import { makeTool, type ToolRuntime } from "./types";
-import { asObject, guarded, optInt, optStr, reqStr } from "./validate";
+import { asObject, guarded, optBool, optInt, optStr, reqStr } from "./validate";
 import { optToolKb } from "./kb";
 
 export function createSearchTool(rt: ToolRuntime) {
   return makeTool(
     "awiki_search",
-    "在已导入证据库中做关键词/混合检索；返回带 docId#chunkId 与偏移的片段，用于引用与后续 awiki_read/compile。",
+    "在证据库中做关键词/混合检索，并默认附带 Wiki 页面命中（includePages=false 可关闭）；证据片段带 docId#chunkId 与偏移，用于引用与后续 awiki_read/compile。",
     SEARCH_SCHEMA,
     (raw) =>
       guarded(async () => {
@@ -36,6 +37,7 @@ export function createSearchTool(rt: ToolRuntime) {
           );
         }
         const topK = optInt(args, "topK", 1, 10, rt.config.recall.topK) ?? 5;
+        const includePages = optBool(args, "includePages", true);
         const docId = optStr(args, "docId", 128);
         const kb = optToolKb(rt.config, optStr(args, "kb", 40));
         const sourceTypeRaw = optStr(args, "sourceType", 32);
@@ -73,7 +75,42 @@ export function createSearchTool(rt: ToolRuntime) {
         const head = items.length
           ? `找到 ${items.length} 条证据（${res.degraded ? "降级模式" : "正常"}）：`
           : "未找到匹配的证据片段；可尝试更具体的关键词或先 awiki_import 导入资料。";
-        const text = lines.length ? `${head}\n${lines.join("\n")}` : head;
+        const evidenceText = lines.length ? `${head}\n${lines.join("\n")}` : head;
+        let pages: Array<{
+          pageId: string;
+          title: string;
+          type: string;
+          summary: string;
+          score: number;
+        }> = [];
+        let pagesTotal = 0;
+        if (includePages) {
+          const wikiRes = await rt.recall.searchWiki(query, {
+            topK: Math.min(3, topK),
+            temporalOn: true,
+            evidenceMeta: items.map((it) => ({ id: `${it.docId}#${it.chunkId}`, score: it.score })),
+            ...(kb ? { kbIds: [kb] } : {}),
+            nowMs: rt.now().getTime(),
+          });
+          pagesTotal = wikiRes.total;
+          pages = wikiRes.items.map((it) => ({
+            pageId: it.pageId,
+            title: it.title,
+            type: it.type,
+            summary: truncateSafe(sanitizeUntrusted(it.summary || ""), 160, "…"),
+            score: it.score,
+          }));
+        }
+        const pageLines = pages.map(
+          (p, i) =>
+            `${i + 1}. [[${p.pageId}]] ${p.title}（${PAGE_TYPE_LABELS[p.type as keyof typeof PAGE_TYPE_LABELS] ?? p.type}，score=${p.score.toFixed(3)}）— ${p.summary}`,
+        );
+        const pageText = includePages
+          ? pages.length
+            ? `\n\n相关 Wiki 页面（${pages.length}${pagesTotal > pages.length ? ` / 共 ${pagesTotal}` : ""} 个，可用 awiki_memory_search 细查）：\n${pageLines.join("\n")}`
+            : "\n\n未找到相关 Wiki 页面。"
+          : "";
+        const text = `${evidenceText}${pageText}`;
         if (res.dto.degradedReasons.length > 0) {
           rt.emit({
             ts: rt.now().toISOString(),
@@ -89,6 +126,9 @@ export function createSearchTool(rt: ToolRuntime) {
             query,
             ...(kb ? { kb } : {}),
             ...(sourceTypeRaw ? { sourceType: sourceTypeRaw } : {}),
+            ...(includePages
+              ? { pages, pagesTotal, pagesTruncated: pagesTotal > pages.length }
+              : {}),
           },
           res.degraded,
         );

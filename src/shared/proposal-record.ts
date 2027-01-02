@@ -20,6 +20,7 @@ const ORIGINS = new Set<ProposalRecord["origin"]>([
   "compile",
   "lint",
   "session_review",
+  "lifecycle",
 ]);
 const STATUSES = new Set<ProposalRecord["status"]>(["pending", "committed", "denied", "expired"]);
 const OPERATIONS = new Set<PagePatch["operation"]>(["create", "update", "append"]);
@@ -126,6 +127,9 @@ export function parseProposalRecord(raw: unknown, proposalId: string): ProposalR
   if (validUntil !== undefined && typeof validUntil !== "string") return validUntil;
   const supersededBy = parseOptionalString(p, "supersededBy", 64);
   if (supersededBy !== undefined && typeof supersededBy !== "string") return supersededBy;
+  if (p.archived !== undefined && typeof p.archived !== "boolean") {
+    return fail("patch.archived 非法");
+  }
   let appliesTo: AppliesTo | undefined;
   if (p.appliesTo !== undefined) {
     const validated = validateAppliesTo(p.appliesTo);
@@ -146,6 +150,7 @@ export function parseProposalRecord(raw: unknown, proposalId: string): ProposalR
     ...(validFrom !== undefined ? { validFrom } : {}),
     ...(validUntil !== undefined ? { validUntil } : {}),
     ...(supersededBy !== undefined ? { supersededBy } : {}),
+    ...(typeof p.archived === "boolean" ? { archived: p.archived } : {}),
   };
   return {
     ok: true,

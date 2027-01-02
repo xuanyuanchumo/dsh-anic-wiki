@@ -2,7 +2,7 @@
   "manifestVersion": "0.15",
   "id": "dsh-anic-wiki",
   "name": "dsh-anic-wiki",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "license": "MIT",
   "facets": {
     "host": {
@@ -66,7 +66,8 @@
           "lint",
           "feedback",
           "storage",
-          "proposal"
+          "proposal",
+          "lifecycle"
         ],
         "shellPermission": "不直接联网；读取受 FileGuard 约束；存储维护经系统 git 子进程执行固定参数、禁交互与 hooks，仅操作用户配置的本地/私有仓库；写入仅经审批后的 Vault 原子提交与允许的存储/数据目录。"
       }
@@ -90,7 +91,8 @@
           "awiki_lint",
           "awiki_feedback",
           "awiki_storage",
-          "awiki_proposal"
+          "awiki_proposal",
+          "awiki_lifecycle"
         ],
         "notes": "单包单组件；能力缺失逐面降级不抛错；清单描述可能的能力与权限，不真正注册工具。"
       }

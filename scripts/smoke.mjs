@@ -19,7 +19,7 @@ try {
   const { ctx, state } = makeFakeCtx();
   handle = await mod.apply(ctx, { observability: { enabled: false }, ui: { enabled: true } });
   if (typeof handle !== "function") throw new Error("apply did not return cleanup effect");
-  if (state.tools.size !== 12) fail(`expected 12 tools, got ${state.tools.size}`);
+  if (state.tools.size !== 13) fail(`expected 13 tools, got ${state.tools.size}`);
   if (state.routes.length !== 1 || state.routes[0].path !== "/api/anic-wiki") {
     fail(`expected one UI route /api/anic-wiki, got ${state.routes.map((r) => r.path).join(",")}`);
   }

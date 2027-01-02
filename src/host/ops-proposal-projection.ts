@@ -80,6 +80,7 @@ export async function projectProposal(
       ...(patch.validFrom ? { validFrom: patch.validFrom.slice(0, 64) } : {}),
       ...(patch.validUntil ? { validUntil: patch.validUntil.slice(0, 64) } : {}),
       ...(patch.supersededBy ? { supersededBy: patch.supersededBy.slice(0, 64) } : {}),
+      ...(typeof patch.archived === "boolean" ? { archived: patch.archived } : {}),
     },
     degraded: ctx.degraded(),
   };

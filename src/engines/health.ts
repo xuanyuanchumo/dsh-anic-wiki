@@ -88,7 +88,7 @@ export function collectBaselineAffectedPages(
   const prefix = `${docId}#`;
   const ids = new Set<string>();
   for (const page of pages) {
-    if (page.supersededBy) continue;
+    if (page.supersededBy || page.archived) continue;
     if (page.sources.some((s) => s === docId || s.startsWith(prefix))) ids.add(page.pageId);
   }
   return Array.from(ids).sort().slice(0, Math.max(0, max));
@@ -189,7 +189,7 @@ export function buildHealthReport(
   const labelBuckets = new Map<string, number[]>();
   for (let i = 0; i < sorted.length; i += 1) {
     const page = sorted[i]!;
-    const labels = page.supersededBy ? [] : topicLabels(page);
+    const labels = page.supersededBy || page.archived ? [] : topicLabels(page);
     labelsByIndex.push(labels);
     const kbId = pageKnowledgeBaseId(page);
     for (const label of labels) {
@@ -238,7 +238,7 @@ export function buildHealthReport(
   const missingApplicability: HealthMissingApplicability[] = [];
   for (const page of sorted) {
     if (missingApplicability.length >= MAX_MISSING) break;
-    if (page.supersededBy) continue;
+    if (page.supersededBy || page.archived) continue;
     const kbId = pageKnowledgeBaseId(page);
     if (kbId !== "experience" && kbId !== "project") continue;
     if (page.type === "daily" || page.type === "query") continue;
@@ -256,7 +256,7 @@ export function buildHealthReport(
   const staleThresholdMs = STALE_CANDIDATE_DAYS * 86_400_000;
   for (const page of sorted) {
     if (staleCandidates.length >= MAX_STALE) break;
-    if (page.supersededBy) continue;
+    if (page.supersededBy || page.archived) continue;
     const kbId = pageKnowledgeBaseId(page);
     const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
     if (validNowMs && Number.isFinite(untilMs) && untilMs <= nowMs) {
