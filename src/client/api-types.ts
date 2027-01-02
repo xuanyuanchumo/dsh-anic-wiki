@@ -49,6 +49,7 @@ export interface UiApi {
     kb?: string,
     sourceType?: DocumentSourceType,
     page?: number,
+    pageType?: string,
   ): Promise<SearchResultDto>;
   recall(
     limit: number,

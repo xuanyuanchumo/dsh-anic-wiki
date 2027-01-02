@@ -194,10 +194,10 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
   return {
     prefix: safePrefix,
     status: (signal) => get("status", {}, isStatusDto, signal),
-    search: (query, limit, signal, kb, sourceType, page) =>
+    search: (query, limit, signal, kb, sourceType, page, pageType) =>
       get(
         "search",
-        searchQueryParams(query, limit, kb, sourceType, page),
+        searchQueryParams(query, limit, kb, sourceType, page, pageType),
         isSearchResultDto,
         signal,
       ),

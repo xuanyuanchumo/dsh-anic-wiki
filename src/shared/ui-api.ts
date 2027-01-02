@@ -65,6 +65,19 @@ export function isSearchResultDto(v: unknown): v is SearchResultDto {
   if (!isObj(v) || !Array.isArray(v.items) || typeof v.truncated !== "boolean") return false;
   if (!isStrArray(v.degradedReasons)) return false;
   if (v.wikiTotal !== undefined && (!isNum(v.wikiTotal) || v.wikiTotal < 0)) return false;
+  if (v.wikiAsOf !== undefined && !isStr(v.wikiAsOf)) return false;
+  if (v.wikiIneligiblePageIds !== undefined && !isStrArray(v.wikiIneligiblePageIds)) return false;
+  if (v.wikiQueryContext !== undefined) {
+    const ctx = v.wikiQueryContext;
+    if (
+      !isObj(ctx) ||
+      (ctx.language !== undefined && !isStr(ctx.language)) ||
+      (ctx.version !== undefined && !isStr(ctx.version)) ||
+      (ctx.environment !== undefined && !isStr(ctx.environment))
+    ) {
+      return false;
+    }
+  }
   if (v.pagination !== undefined && !isSearchPagination(v.pagination)) return false;
   if (v.wikiItems !== undefined) {
     if (!Array.isArray(v.wikiItems)) return false;
@@ -78,7 +91,11 @@ export function isSearchResultDto(v: unknown): v is SearchResultDto {
           PAGE_TYPES.has(it.type) &&
           isStr(it.summary) &&
           isNum(it.score) &&
-          (it.kbId === undefined || isStr(it.kbId)),
+          (it.kbId === undefined || isStr(it.kbId)) &&
+          (it.appliesTo === undefined || isObj(it.appliesTo)) &&
+          (it.applicabilityMismatch === undefined ||
+            typeof it.applicabilityMismatch === "boolean") &&
+          (it.applicabilityReasons === undefined || isStrArray(it.applicabilityReasons)),
       )
     ) {
       return false;

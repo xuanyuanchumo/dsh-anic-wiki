@@ -13,9 +13,11 @@ import type {
   ProposalDto,
   RecallTraceDto,
   SearchResultDto,
+  SearchWikiFilters,
   SearchWikiItemDto,
   StatusDto,
 } from "../shared/dto";
+import type { AppliesTo, QueryContext } from "../shared/applicability";
 import { isPageType } from "../shared/page-types";
 import { getService, type HostLogger } from "./ctx-get";
 import type { ConsoleService } from "./console-service";
@@ -43,10 +45,10 @@ export interface RuntimeUiDeps {
         sourceTypes?: DocumentSourceType[];
       },
     ): Promise<{ dto: SearchResultDto }>;
-    /** Wiki 页面检索（v0.14.0 统一检索）；缺失时降级为仅证据结果。 */
+    /** Wiki 页面检索（v0.14.0 统一检索；v0.19.0 支持类型/asOf/上下文过滤）；缺失时降级为仅证据结果。 */
     searchWiki?(
       query: string,
-      opts: { topK: number; offset?: number; kbIds?: string[] },
+      opts: { topK: number; offset?: number; kbIds?: string[] } & SearchWikiFilters,
     ): Promise<{
       items: Array<{
         pageId: string;
@@ -55,8 +57,14 @@ export interface RuntimeUiDeps {
         summary: string;
         score: number;
         kbId?: string;
+        appliesTo?: AppliesTo;
+        applicabilityMismatch?: boolean;
+        applicabilityReasons?: string[];
       }>;
       total: number;
+      queryContext?: QueryContext;
+      asOf?: string;
+      ineligiblePageIds?: string[];
     }>;
     listTraces(limit: number, offset?: number): RecallTraceDto["items"];
   };
@@ -92,7 +100,7 @@ export function mountRuntimeUiRoutes(deps: RuntimeUiDeps): (() => void) | undefi
   if (!webServer) return undefined;
   const services: UiDataServices = {
     status: () => deps.status(),
-    search: async (query, limit, kb, sourceType, pageRaw) => {
+    search: async (query, limit, kb, sourceType, pageRaw, filters) => {
       const pageSize = Math.max(1, Math.min(limit, deps.maxSearchResults()));
       const page = clampPage(pageRaw);
       const offset = (page - 1) * pageSize;
@@ -110,6 +118,9 @@ export function mountRuntimeUiRoutes(deps: RuntimeUiDeps): (() => void) | undefi
                 topK: pageSize,
                 offset,
                 ...(kb ? { kbIds: [kb] } : {}),
+                ...(filters?.pageType ? { pageType: filters.pageType } : {}),
+                ...(filters?.asOf ? { asOf: filters.asOf } : {}),
+                ...(filters?.queryContext ? { queryContext: filters.queryContext } : {}),
               })
               .catch(() => null)
           : Promise.resolve(null),
@@ -124,12 +135,24 @@ export function mountRuntimeUiRoutes(deps: RuntimeUiDeps): (() => void) | undefi
               summary: item.summary,
               score: item.score,
               ...(kbId ? { kbId } : {}),
+              ...(item.appliesTo ? { appliesTo: item.appliesTo } : {}),
+              ...(item.applicabilityMismatch
+                ? {
+                    applicabilityMismatch: true,
+                    applicabilityReasons: item.applicabilityReasons ?? [],
+                  }
+                : {}),
             };
           })
         : undefined;
       return {
         ...evidence.dto,
         ...(wikiItems ? { wikiItems, wikiTotal: wiki?.total ?? wikiItems.length } : {}),
+        ...(wiki?.queryContext ? { wikiQueryContext: wiki.queryContext } : {}),
+        ...(wiki?.asOf ? { wikiAsOf: wiki.asOf } : {}),
+        ...(wiki?.ineligiblePageIds?.length
+          ? { wikiIneligiblePageIds: wiki.ineligiblePageIds }
+          : {}),
         pagination: {
           page,
           pageSize,

@@ -15,6 +15,7 @@ export function searchQueryParams(
   kb?: string,
   sourceType?: string,
   page?: number,
+  pageType?: string,
 ): Record<string, string | number | undefined> {
   return {
     q: query,
@@ -22,6 +23,7 @@ export function searchQueryParams(
     ...(kb ? { kb } : {}),
     ...(sourceType ? { sourceType } : {}),
     ...(page && page > 1 ? { page } : {}),
+    ...(pageType && pageType !== "all" ? { pageType } : {}),
   };
 }
 

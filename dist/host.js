@@ -4910,9 +4910,10 @@ var RecallEngine = class {
 	/** FR-13 Wiki 检索：结构化权重 + 图扩散 + 时间衰减 + 证据关联 RRF；供 memory_search 复用。 */
 	async searchWiki(query, options = {}) {
 		const kbIds = options.kbIds;
+		const scoped = inKnowledgeBaseScope(options.pages ?? await this.deps.wiki.listPages(), kbIds);
 		const res = searchWikiPages({
 			query,
-			pages: inKnowledgeBaseScope(options.pages ?? await this.deps.wiki.listPages(), kbIds),
+			pages: options.pageType ? scoped.filter((p) => p.type === options.pageType) : scoped,
 			topK: Math.max(1, Math.min(options.topK ?? this.deps.config.recall.wikiTopK, 50)),
 			...options.offset !== void 0 ? { offset: options.offset } : {},
 			...options.temporalOn !== void 0 ? { temporalOn: options.temporalOn } : {},
@@ -9804,6 +9805,31 @@ const PROPOSAL_KINDS = /* @__PURE__ */ new Set([
 	"page",
 	"repair"
 ]);
+/** 解析统一检索的 Wiki 过滤（v0.19.0）：pageType/asOf/language/version/environment；任一非法整体拒绝。 */
+function parseWikiSearchFilters$1(url) {
+	const rawPageType = (url.searchParams.get("pageType") ?? "").trim().toLowerCase();
+	if (rawPageType && rawPageType !== "all" && !isPageType(rawPageType)) return { invalid: true };
+	const pageType = rawPageType && rawPageType !== "all" && isPageType(rawPageType) ? rawPageType : void 0;
+	const rawAsOf = (url.searchParams.get("asOf") ?? "").trim();
+	const asOf = rawAsOf ? normalizeIsoTimestamp(rawAsOf) : void 0;
+	if (rawAsOf && !asOf) return { invalid: true };
+	const rawLanguage = (url.searchParams.get("language") ?? "").trim();
+	const rawVersion = (url.searchParams.get("version") ?? "").trim();
+	const rawEnvironment = (url.searchParams.get("environment") ?? "").trim();
+	if (rawLanguage.length > 32 || rawVersion.length > 32 || rawEnvironment.length > 32 || rawVersion !== "" && !parseVersion(rawVersion)) return { invalid: true };
+	const queryContext = sanitizeQueryContext({
+		...rawLanguage ? { language: rawLanguage } : {},
+		...rawVersion ? { version: rawVersion } : {},
+		...rawEnvironment ? { environment: rawEnvironment } : {}
+	});
+	if (rawLanguage && !queryContext.language || rawVersion && !queryContext.version || rawEnvironment && !queryContext.environment) return { invalid: true };
+	const filters = {
+		...pageType ? { pageType } : {},
+		...asOf ? { asOf } : {},
+		...Object.keys(queryContext).length > 0 ? { queryContext } : {}
+	};
+	return Object.keys(filters).length > 0 ? { filters } : {};
+}
 async function handleSearch(url, headOnly, res, services, parseKnownKb, sendJson) {
 	const rawQ = (url.searchParams.get("q") ?? "").trim();
 	if (!rawQ) {
@@ -9826,9 +9852,14 @@ async function handleSearch(url, headOnly, res, services, parseKnownKb, sendJson
 		return true;
 	}
 	const sourceType = rawSourceType && rawSourceType !== "all" ? rawSourceType : void 0;
+	const { filters, invalid } = parseWikiSearchFilters$1(url);
+	if (invalid) {
+		sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+		return true;
+	}
 	const pageParam = url.searchParams.get("page");
 	const page = parseIntParam(pageParam, 1, 9999);
-	sendJson(res, 200, pageParam === null ? await services.search(rawQ, limit, parsedKb.kb, sourceType) : await services.search(rawQ, limit, parsedKb.kb, sourceType, page), headOnly);
+	sendJson(res, 200, pageParam === null ? filters ? await services.search(rawQ, limit, parsedKb.kb, sourceType, void 0, filters) : await services.search(rawQ, limit, parsedKb.kb, sourceType) : filters ? await services.search(rawQ, limit, parsedKb.kb, sourceType, page, filters) : await services.search(rawQ, limit, parsedKb.kb, sourceType, page), headOnly);
 	return true;
 }
 async function handleRecall(url, headOnly, res, services, parseKnownKb, sendJson) {
@@ -10242,7 +10273,7 @@ function mountRuntimeUiRoutes(deps) {
 	if (!webServer) return void 0;
 	const services = {
 		status: () => deps.status(),
-		search: async (query, limit, kb, sourceType, pageRaw) => {
+		search: async (query, limit, kb, sourceType, pageRaw, filters) => {
 			const pageSize = Math.max(1, Math.min(limit, deps.maxSearchResults()));
 			const page = clampPage(pageRaw);
 			const offset = (page - 1) * pageSize;
@@ -10255,7 +10286,10 @@ function mountRuntimeUiRoutes(deps) {
 			}), deps.recall.searchWiki ? deps.recall.searchWiki(query, {
 				topK: pageSize,
 				offset,
-				...kb ? { kbIds: [kb] } : {}
+				...kb ? { kbIds: [kb] } : {},
+				...filters?.pageType ? { pageType: filters.pageType } : {},
+				...filters?.asOf ? { asOf: filters.asOf } : {},
+				...filters?.queryContext ? { queryContext: filters.queryContext } : {}
 			}).catch(() => null) : Promise.resolve(null)]);
 			const wikiItems = wiki ? wiki.items.map((item) => {
 				const kbId = item.kbId ?? kb;
@@ -10265,7 +10299,12 @@ function mountRuntimeUiRoutes(deps) {
 					type: isPageType(item.type) ? item.type : "other",
 					summary: item.summary,
 					score: item.score,
-					...kbId ? { kbId } : {}
+					...kbId ? { kbId } : {},
+					...item.appliesTo ? { appliesTo: item.appliesTo } : {},
+					...item.applicabilityMismatch ? {
+						applicabilityMismatch: true,
+						applicabilityReasons: item.applicabilityReasons ?? []
+					} : {}
 				};
 			}) : void 0;
 			return {
@@ -10274,6 +10313,9 @@ function mountRuntimeUiRoutes(deps) {
 					wikiItems,
 					wikiTotal: wiki?.total ?? wikiItems.length
 				} : {},
+				...wiki?.queryContext ? { wikiQueryContext: wiki.queryContext } : {},
+				...wiki?.asOf ? { wikiAsOf: wiki.asOf } : {},
+				...wiki?.ineligiblePageIds?.length ? { wikiIneligiblePageIds: wiki.ineligiblePageIds } : {},
 				pagination: {
 					page,
 					pageSize,
@@ -10997,6 +11039,27 @@ const SEARCH_SCHEMA = objectSchema({
 	includePages: {
 		type: "boolean",
 		description: "是否同时返回 Wiki 页面命中（默认 true；false 仅证据片段）"
+	},
+	pageType: {
+		type: "string",
+		enum: [...PAGE_TYPES$2],
+		description: "仅供 Wiki 页面命中：按页面类型筛选（如 skill）"
+	},
+	asOf: {
+		type: "string",
+		description: "仅供 Wiki 页面命中：查询时点（ISO 日期/时间），过滤未生效/已失效/被取代页面"
+	},
+	language: {
+		type: "string",
+		description: "仅供 Wiki 页面命中：显式语言/运行时上下文（缺省从 query 保守推断）"
+	},
+	version: {
+		type: "string",
+		description: "仅供 Wiki 页面命中：显式版本上下文（不匹配仅软降权并标注）"
+	},
+	environment: {
+		type: "string",
+		description: "仅供 Wiki 页面命中：显式环境上下文（如 browser/node/docker）"
 	}
 }, ["query"]);
 const READ_SCHEMA = objectSchema({
@@ -11188,16 +11251,44 @@ function defaultWriteKb(config) {
 	if (!id) return DEFAULT_KB_ID;
 	return isKnownKnowledgeBaseId(buildKnowledgeBaseDescriptors(config.knowledgeBases.custom), id) ? id : DEFAULT_KB_ID;
 }
+// src/tools/wiki-search-filters.ts
+/**
+* Wiki 检索过滤参数校验（FR-92）：awiki_search 与 awiki_memory_search 共用同一口径。
+* 职责：校验 pageType/type、asOf、version 并规范化显式查询上下文；非法输入抛 AW_BAD_REQUEST。
+* 边界：只解析已传入的工具参数，不推断、不读取存储；pageType 过滤与 asOf/上下文语义由 searchWikiPages 执行。
+* 失败模式：类型/asOf/版本非法时抛 DomainError；上下文非法片段由 sanitizeQueryContext 保守丢弃。
+* 质量属性：FR-92、MNT-01、REL-05。
+*/
+/** 解析 type（memory_search）或 pageType（search）及 asOf/上下文过滤；错误文案保持一致。 */
+function parseWikiSearchFilters(args, typeKey) {
+	const rawType = optStr(args, typeKey, 20);
+	if (rawType !== void 0 && !isPageType(rawType)) throw new DomainError("AW_BAD_REQUEST", `未知页面类型：${rawType}`, `可选值：${PAGE_TYPES$2.join("、")}`);
+	const rawAsOf = optStr(args, "asOf", 40);
+	const asOf = rawAsOf !== void 0 ? normalizeIsoTimestamp(rawAsOf) : void 0;
+	if (rawAsOf !== void 0 && !asOf) throw new DomainError("AW_BAD_REQUEST", "asOf 非合法 ISO 日期/时间", "使用如 2026-01-01 或 2026-01-01T00:00:00Z 的时点");
+	const rawVersion = optStr(args, "version", 32);
+	if (rawVersion !== void 0 && !parseVersion(rawVersion)) throw new DomainError("AW_BAD_REQUEST", "version 非合法数字版本", "使用 17、21.0 或 21.0.1 这类 1–4 段数字版本");
+	const queryContext = sanitizeQueryContext({
+		language: optStr(args, "language", 32),
+		version: rawVersion,
+		environment: optStr(args, "environment", 32)
+	});
+	return {
+		...rawType !== void 0 ? { pageType: rawType } : {},
+		...asOf ? { asOf } : {},
+		queryContext
+	};
+}
 // src/tools/search.ts
 /**
 * awiki_search：统一检索入口（证据平面 + 默认附带 Wiki 页面命中）。
-* 职责：参数兜底 → RecallEngine.searchEvidence → 可选 RecallEngine.searchWiki → 紧凑文本 + DTO。
+* 职责：参数兜底 → RecallEngine.searchEvidence → 可选 RecallEngine.searchWiki（支持页面类型/asOf/上下文过滤）→ 紧凑文本 + DTO。
 * 边界：只读；不注入；向量不可用时 degraded=true 显式标注；includePages=false 退化为纯证据检索。
 * 失败模式：非法参数 AW_BAD_REQUEST；索引不可用 AW_STORE_UNAVAILABLE。
-* 质量属性：FR-09、FR-89、REL-05、OBS-02。
+* 质量属性：FR-09、FR-89、FR-92、REL-05、OBS-02。
 */
 function createSearchTool(rt) {
-	return makeTool("awiki_search", "在证据库中做关键词/混合检索，并默认附带 Wiki 页面命中（includePages=false 可关闭）；证据片段带 docId#chunkId 与偏移，用于引用与后续 awiki_read/compile。", SEARCH_SCHEMA, (raw) => guarded(async () => {
+	return makeTool("awiki_search", "在证据库中做关键词/混合检索，并默认附带 Wiki 页面命中（includePages=false 可关闭）；页面命中支持 pageType/asOf/language/version/environment 过滤并标注适用性提示；证据片段带 docId#chunkId 与偏移，用于引用与后续 awiki_read/compile。", SEARCH_SCHEMA, (raw) => guarded(async () => {
 		const args = asObject(raw);
 		const query = reqStr(args, "query", 1, 500);
 		const modeRaw = optStr(args, "mode", 16) ?? "auto";
@@ -11209,6 +11300,7 @@ function createSearchTool(rt) {
 		const sourceTypeRaw = optStr(args, "sourceType", 32);
 		if (sourceTypeRaw !== void 0 && !isDocumentSourceType(sourceTypeRaw)) throw new DomainError("AW_BAD_REQUEST", `sourceType 只能为 ${DOCUMENT_SOURCE_TYPES.join("/")}`, "改用合法来源类型或省略该参数");
 		const sourceTypes = sourceTypeRaw ? [sourceTypeRaw] : void 0;
+		const { pageType, asOf, queryContext } = parseWikiSearchFilters(args, "pageType");
 		const res = await rt.recall.searchEvidence(query, {
 			topK,
 			mode: modeRaw,
@@ -11227,8 +11319,9 @@ function createSearchTool(rt) {
 		const evidenceText = lines.length ? `${head}\n${lines.join("\n")}` : head;
 		let pages = [];
 		let pagesTotal = 0;
+		let wikiRes;
 		if (includePages) {
-			const wikiRes = await rt.recall.searchWiki(query, {
+			wikiRes = await rt.recall.searchWiki(query, {
 				topK: Math.min(3, topK),
 				temporalOn: true,
 				evidenceMeta: items.map((it) => ({
@@ -11236,19 +11329,39 @@ function createSearchTool(rt) {
 					score: it.score
 				})),
 				...kb ? { kbIds: [kb] } : {},
-				nowMs: rt.now().getTime()
+				nowMs: rt.now().getTime(),
+				...pageType ? { pageType } : {},
+				...asOf ? { asOf } : {},
+				...Object.keys(queryContext).length > 0 ? { queryContext } : {}
 			});
 			pagesTotal = wikiRes.total;
 			pages = wikiRes.items.map((it) => ({
 				pageId: it.pageId,
 				title: it.title,
 				type: it.type,
+				...it.kbId ? { kbId: it.kbId } : {},
 				summary: truncateSafe(sanitizeUntrusted(it.summary || ""), 160, "…"),
-				score: it.score
+				score: it.score,
+				...it.appliesTo ? { appliesTo: it.appliesTo } : {},
+				...it.applicabilityMismatch ? {
+					applicabilityMismatch: true,
+					applicabilityReasons: it.applicabilityReasons ?? []
+				} : {}
 			}));
 		}
-		const pageLines = pages.map((p, i) => `${i + 1}. [[${p.pageId}]] ${p.title}（${PAGE_TYPE_LABELS[p.type] ?? p.type}，score=${p.score.toFixed(3)}）— ${p.summary}`);
-		const text = `${evidenceText}${includePages ? pages.length ? `\n\n相关 Wiki 页面（${pages.length}${pagesTotal > pages.length ? ` / 共 ${pagesTotal}` : ""} 个，可用 awiki_memory_search 细查）：\n${pageLines.join("\n")}` : "\n\n未找到相关 Wiki 页面。" : ""}`;
+		const pageLines = pages.map((p, i) => {
+			const label = PAGE_TYPE_LABELS[p.type] ?? p.type;
+			const mismatch = p.applicabilityMismatch ? `（适用性提示：${(p.applicabilityReasons ?? []).join("；")}）` : "";
+			return `${i + 1}. [[${p.pageId}]] ${p.title}（${label}${p.kbId ? `·${p.kbId}` : ""}，score=${p.score.toFixed(3)}）— ${p.summary}${mismatch}`;
+		});
+		const context = wikiRes?.queryContext ?? queryContext;
+		const contextParts = [
+			context.language ? `language=${context.language}` : "",
+			context.version ? `version=${context.version}` : "",
+			context.environment ? `environment=${context.environment}` : "",
+			asOf ? `asOf=${asOf}` : ""
+		].filter(Boolean);
+		const text = `${evidenceText}${includePages ? pages.length ? `\n\n相关 Wiki 页面（${pages.length}${pagesTotal > pages.length ? ` / 共 ${pagesTotal}` : ""} 个，可用 awiki_memory_search 细查${contextParts.length > 0 ? `；查询上下文：${contextParts.join("，")}` : ""}）：\n${pageLines.join("\n")}` : "\n\n未找到相关 Wiki 页面。" : ""}`;
 		if (res.dto.degradedReasons.length > 0) rt.emit({
 			ts: rt.now().toISOString(),
 			type: "degrade",
@@ -11260,10 +11373,14 @@ function createSearchTool(rt) {
 			query,
 			...kb ? { kb } : {},
 			...sourceTypeRaw ? { sourceType: sourceTypeRaw } : {},
+			...pageType ? { pageType } : {},
+			...asOf ? { asOf } : {},
+			...Object.keys(context).length > 0 ? { queryContext: context } : {},
 			...includePages ? {
 				pages,
 				pagesTotal,
-				pagesTruncated: pagesTotal > pages.length
+				pagesTruncated: pagesTotal > pages.length,
+				...wikiRes?.ineligiblePageIds?.length ? { ineligiblePageIds: wikiRes.ineligiblePageIds } : {}
 			} : {}
 		}, res.degraded);
 	}));
@@ -12233,18 +12350,7 @@ function createMemorySearchTool(rt) {
 		const includeEvidence = optBool(args, "includeEvidence", true);
 		const kb = optToolKb(rt.config, optStr(args, "kb", 40));
 		const kbIds = kb ? [kb] : void 0;
-		const rawType = optStr(args, "type", 20);
-		if (rawType !== void 0 && !isPageType(rawType)) throw new DomainError("AW_BAD_REQUEST", `未知页面类型：${rawType}`, `可选值：${PAGE_TYPES$2.join("、")}`);
-		const rawAsOf = optStr(args, "asOf", 40);
-		const asOf = rawAsOf !== void 0 ? normalizeIsoTimestamp(rawAsOf) : void 0;
-		if (rawAsOf !== void 0 && !asOf) throw new DomainError("AW_BAD_REQUEST", "asOf 非合法 ISO 日期/时间", "使用如 2026-01-01 或 2026-01-01T00:00:00Z 的时点");
-		const rawVersion = optStr(args, "version", 32);
-		if (rawVersion !== void 0 && !parseVersion(rawVersion)) throw new DomainError("AW_BAD_REQUEST", "version 非合法数字版本", "使用 17、21.0 或 21.0.1 这类 1–4 段数字版本");
-		const queryContext = sanitizeQueryContext({
-			language: optStr(args, "language", 32),
-			version: rawVersion,
-			environment: optStr(args, "environment", 32)
-		});
+		const { pageType: rawType, asOf, queryContext } = parseWikiSearchFilters(args, "type");
 		const allPages = await rt.wiki.listPages();
 		const pages = rawType ? allPages.filter((p) => p.type === rawType) : allPages;
 		const pageById = new Map(pages.map((p) => [p.pageId, p]));
@@ -15459,7 +15565,7 @@ function createProposalPublisher(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.18.0";
+const PLUGIN_VERSION = "0.19.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -21838,11 +21944,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			maxSearchResults: () => cfg.ui.maxSearchResults,
 			recall: {
 				searchEvidence: (query, opts) => recall.searchEvidence(query, opts),
-				searchWiki: (query, opts) => recall.searchWiki(query, {
-					topK: opts.topK,
-					...opts.offset !== void 0 ? { offset: opts.offset } : {},
-					...opts.kbIds && opts.kbIds.length > 0 ? { kbIds: opts.kbIds } : {}
-				}),
+				searchWiki: (query, opts) => recall.searchWiki(query, opts),
 				listTraces: (limit, offset) => recall.listTraces(limit, offset)
 			},
 			proposals,

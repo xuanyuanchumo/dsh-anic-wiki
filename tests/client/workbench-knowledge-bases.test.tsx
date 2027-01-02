@@ -98,8 +98,8 @@ describe("workbench knowledge-base UI", () => {
       return json({ items: [], truncated: false, degraded: [] });
     });
     const { container, rerender } = render(<Workbench refreshIntervalMs={0} fetcher={fetcher} />);
-    await screen.findByText("知识库分型");
-    expect(screen.getByText("共 4 个知识库 · 支持配置扩展")).toBeTruthy();
+    await screen.findByText("共 4 个知识库 · 支持配置扩展");
+    expect(screen.getByText("知识库分型")).toBeTruthy();
     const cards = Array.from(container.querySelectorAll("[data-kb-id]")) as HTMLElement[];
     expect(cards.map((c) => c.getAttribute("data-kb-id"))).toEqual([
       "general",
