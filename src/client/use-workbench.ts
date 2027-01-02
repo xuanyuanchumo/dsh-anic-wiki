@@ -129,6 +129,7 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
           kbState.kbDocPage,
           kbState.kbPageType,
           kbState.kbDocType,
+          kbState.kbKeyword,
         ),
       );
       if (kbState.selectedPageId) tasks.push(kbState.reloadPage());

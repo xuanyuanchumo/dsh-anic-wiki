@@ -11,6 +11,7 @@ import type { WorkbenchTabId } from "./views/WorkbenchChrome";
 import { useKbReader } from "./use-kb-reader";
 import { useKbStudy } from "./use-kb-study";
 import { cancelController, isAbort, toErrorInfo } from "./workbench-utils";
+import { normalizeKbListKeyword } from "../shared/kb-list-filter";
 
 export interface UseKbDetailOptions {
   api: UiApi;
@@ -29,6 +30,8 @@ export function useKbDetail(opts: UseKbDetailOptions) {
   /** 分类筛选（v0.14.0）：按页面类型 / 文档来源类型过滤服务端分页；all 表示不过滤。 */
   const [kbPageType, setKbPageTypeState] = useState("all");
   const [kbDocType, setKbDocTypeState] = useState("all");
+  /** 清单关键词（v0.15.0）：统一过滤页面/文档清单，分类计数与流转汇总仍基于全量。 */
+  const [kbKeyword, setKbKeyword] = useState("");
   const [kbDetail, setKbDetail] = useState<KnowledgeBaseDetailDto | null>(null);
   const [kbErr, setKbErr] = useState<ErrorInfo | null>(null);
   const [kbLoading, setKbLoading] = useState(false);
@@ -50,17 +53,20 @@ export function useKbDetail(opts: UseKbDetailOptions) {
       docPage = 1,
       pageType: string = kbPageType,
       docType: string = kbDocType,
+      keyword: string = kbKeyword,
     ) => {
       cancelController(kbAbort);
       const ac = new AbortController();
       kbAbort.current = ac;
       setKbLoading(true);
       try {
+        const normalizedKeyword = normalizeKbListKeyword(keyword);
         const filters =
-          pageType !== "all" || docType !== "all"
+          pageType !== "all" || docType !== "all" || normalizedKeyword !== ""
             ? {
                 ...(pageType !== "all" ? { pageType } : {}),
                 ...(docType !== "all" ? { documentSourceType: docType } : {}),
+                ...(normalizedKeyword ? { keyword: normalizedKeyword } : {}),
               }
             : undefined;
         const dto = filters
@@ -81,7 +87,7 @@ export function useKbDetail(opts: UseKbDetailOptions) {
         }
       }
     },
-    [api, aliveRef, selectedKbId, kbLimit, kbPageType, kbDocType],
+    [api, aliveRef, selectedKbId, kbLimit, kbPageType, kbDocType, kbKeyword],
   );
 
   const ensureKb = (kbId: string): void => {
@@ -94,7 +100,12 @@ export function useKbDetail(opts: UseKbDetailOptions) {
       setKbDocPage(1);
       setKbPageTypeState("all");
       setKbDocTypeState("all");
-      void loadKbDetail(kbId, kbLimit, 1, 1, "all", "all");
+      setKbKeyword("");
+      void loadKbDetail(kbId, kbLimit, 1, 1, "all", "all", "");
+    } else if (kbDetail === null && !kbLoading) {
+      // 从检索/召回/提案跨视图打开同一知识库时若此前详情失败，清错重试，避免停在旧错误态。
+      setKbErr(null);
+      void loadKbDetail(kbId, kbLimit, kbPage, kbDocPage, kbPageType, kbDocType, kbKeyword);
     }
   };
   const reader = useKbReader({ api, aliveRef, kbId: selectedKbId, ensureKb, resetStudy });
@@ -103,9 +114,20 @@ export function useKbDetail(opts: UseKbDetailOptions) {
   // 懒加载：切到知识库页且当前库无匹配详情、无在途请求、无错误时加载
   useEffect(() => {
     if (tab === "kb" && !kbLoading && !kbErr && kbDetail?.kb.id !== selectedKbId) {
-      void loadKbDetail(selectedKbId, kbLimit, 1, 1, kbPageType, kbDocType);
+      void loadKbDetail(selectedKbId, kbLimit, 1, 1, kbPageType, kbDocType, kbKeyword);
     }
-  }, [tab, kbLoading, kbErr, kbDetail, selectedKbId, kbLimit, kbPageType, kbDocType, loadKbDetail]);
+  }, [
+    tab,
+    kbLoading,
+    kbErr,
+    kbDetail,
+    selectedKbId,
+    kbLimit,
+    kbPageType,
+    kbDocType,
+    kbKeyword,
+    loadKbDetail,
+  ]);
 
   // 状态刷新后发现所选知识库已下线：回退默认写入库（不可用则第一项）
   useEffect(() => {
@@ -122,6 +144,7 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setKbDocPage(1);
     setKbPageTypeState("all");
     setKbDocTypeState("all");
+    setKbKeyword("");
     closePage();
     closeDoc();
     resetStudy();
@@ -136,10 +159,11 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setKbDocPage(1);
     setKbPageTypeState("all");
     setKbDocTypeState("all");
+    setKbKeyword("");
     closePage();
     closeDoc();
     resetStudy();
-    void loadKbDetail(kbId, kbLimit, 1, 1, "all", "all");
+    void loadKbDetail(kbId, kbLimit, 1, 1, "all", "all", "");
   };
 
   const changeKbLimit = (next: number): void => {
@@ -147,33 +171,42 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setKbLimit(clamped);
     setKbPage(1);
     setKbDocPage(1);
-    void loadKbDetail(selectedKbId, clamped, 1, 1, kbPageType, kbDocType);
+    void loadKbDetail(selectedKbId, clamped, 1, 1, kbPageType, kbDocType, kbKeyword);
   };
 
   const changeKbPage = (next: number): void => {
     const page = Math.max(1, Math.floor(next));
     if (page === kbPage && kbDetail?.pagination?.pages.page === page) return;
     setKbPage(page);
-    void loadKbDetail(selectedKbId, kbLimit, page, kbDocPage, kbPageType, kbDocType);
+    void loadKbDetail(selectedKbId, kbLimit, page, kbDocPage, kbPageType, kbDocType, kbKeyword);
   };
 
   const changeKbDocPage = (next: number): void => {
     const page = Math.max(1, Math.floor(next));
     if (page === kbDocPage && kbDetail?.pagination?.documents.page === page) return;
     setKbDocPage(page);
-    void loadKbDetail(selectedKbId, kbLimit, kbPage, page, kbPageType, kbDocType);
+    void loadKbDetail(selectedKbId, kbLimit, kbPage, page, kbPageType, kbDocType, kbKeyword);
   };
 
   const changeKbPageType = (next: string): void => {
     setKbPageTypeState(next);
     setKbPage(1);
-    void loadKbDetail(selectedKbId, kbLimit, 1, kbDocPage, next, kbDocType);
+    void loadKbDetail(selectedKbId, kbLimit, 1, kbDocPage, next, kbDocType, kbKeyword);
   };
 
   const changeKbDocType = (next: string): void => {
     setKbDocTypeState(next);
     setKbDocPage(1);
-    void loadKbDetail(selectedKbId, kbLimit, kbPage, 1, kbPageType, next);
+    void loadKbDetail(selectedKbId, kbLimit, kbPage, 1, kbPageType, next, kbKeyword);
+  };
+
+  /** 统一关键词过滤（FR-87）：重置页面/文档分页并以当前分类条件重查。 */
+  const changeKbKeyword = (next: string): void => {
+    const keyword = normalizeKbListKeyword(next);
+    setKbKeyword(keyword);
+    setKbPage(1);
+    setKbDocPage(1);
+    void loadKbDetail(selectedKbId, kbLimit, 1, 1, kbPageType, kbDocType, keyword);
   };
 
   /** 打开独立知识库页并定位到指定知识库。 */
@@ -188,11 +221,14 @@ export function useKbDetail(opts: UseKbDetailOptions) {
       setKbDocPage(1);
       setKbPageTypeState("all");
       setKbDocTypeState("all");
+      setKbKeyword("");
       closePage();
       closeDoc();
       resetStudy();
-    } else if (kbDetail === null && !kbLoading && !kbErr) {
-      void loadKbDetail(target, kbLimit, 1, 1, kbPageType, kbDocType);
+    } else if (kbDetail === null && !kbLoading) {
+      // 失败后再次从导航/检索进入同一知识库时清错重查，避免错误态锁死入口。
+      setKbErr(null);
+      void loadKbDetail(target, kbLimit, 1, 1, kbPageType, kbDocType, kbKeyword);
     }
   };
 
@@ -212,16 +248,18 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     kbDocPage,
     kbPageType,
     kbDocType,
+    kbKeyword,
     changeKbPage,
     changeKbDocPage,
     changeKbPageType,
     changeKbDocType,
+    changeKbKeyword,
     loadKbDetail,
     selectKb,
     changeKbLimit,
     openKbPage,
     retryKb: () =>
-      void loadKbDetail(selectedKbId, kbLimit, kbPage, kbDocPage, kbPageType, kbDocType),
+      void loadKbDetail(selectedKbId, kbLimit, kbPage, kbDocPage, kbPageType, kbDocType, kbKeyword),
     cancelKb,
     ...reader,
     closeDocument: () => {

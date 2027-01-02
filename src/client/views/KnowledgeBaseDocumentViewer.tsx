@@ -1,7 +1,7 @@
 /**
  * 知识库学习/审阅文档阅读器：按片段分页展示只读正文、来源元数据、上下部分与相邻文档导航与学习辅助。
  * 边界：仅渲染白名单 DTO；不展示 sourcePath/哈希；不提供内容写入、审批或删除按钮。
- * 质量属性：FR-40、FR-41、FR-39、SEC-03、SEC-06、MNT-01。
+ * 质量属性：FR-40、FR-41、FR-39、FR-86、SEC-03、SEC-06、MNT-01。
  */
 import { useEffect, useRef } from "react";
 import styles from "../workbench.module.css";
@@ -35,6 +35,8 @@ export interface KnowledgeBaseDocumentViewerProps {
   prevDoc?: DocNavItem | null;
   nextDoc?: DocNavItem | null;
   onOpenDocument?: (docId: string) => void;
+  /** 打开引用该文档的同库 Wiki 页面 / 片段内 `[[pageId]]` 内链目标（v0.15.0，FR-86）。 */
+  onOpenPage?: (pageId: string) => void;
   onClose?: () => void;
   onRetry?: () => void;
   onChunkPageChange?: (page: number) => void;
@@ -58,6 +60,7 @@ export function KnowledgeBaseDocumentViewer(props: KnowledgeBaseDocumentViewerPr
     prevDoc = null,
     nextDoc = null,
     onOpenDocument,
+    onOpenPage,
     onClose,
     onRetry,
     onChunkPageChange,
@@ -162,6 +165,39 @@ export function KnowledgeBaseDocumentViewer(props: KnowledgeBaseDocumentViewerPr
               </span>
             ) : null}
           </div>
+          {detail.relatedPages !== undefined ? (
+            <div className={kbPanel.pageMetaGroups} aria-label="引用该文档的页面">
+              <div className={kbPanel.pageMetaRow}>
+                <span className={kbPanel.pageMetaLabel}>关联页面</span>
+                {detail.relatedPages.length === 0 ? (
+                  <span className={styles.subtle}>暂无同库页面引用此文档。</span>
+                ) : onOpenPage ? (
+                  <span className={panel.badgeRow}>
+                    {detail.relatedPages.map((item) => (
+                      <button
+                        key={`related-${item.pageId}`}
+                        type="button"
+                        className={kbReader.sourceCite}
+                        title={`打开引用页面 ${item.title}`}
+                        aria-label={`关联页面：${item.title}`}
+                        onClick={() => onOpenPage(item.pageId)}
+                      >
+                        {item.title}
+                      </button>
+                    ))}
+                  </span>
+                ) : (
+                  <span className={panel.badgeRow}>
+                    {detail.relatedPages.map((item) => (
+                      <span key={`related-${item.pageId}`} className={panel.badgeMuted}>
+                        {item.title}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : null}
           {detail.degraded.length > 0 ? (
             <div className={panel.notice} role="status">
               当前处于降级状态：{detail.degraded.join("、")}
@@ -197,6 +233,7 @@ export function KnowledgeBaseDocumentViewer(props: KnowledgeBaseDocumentViewerPr
                       text={chunk.content}
                       idPrefix={`kb-doc-${chunk.chunkId}`}
                       {...(onOpenCitation ? { onCitationClick: onOpenCitation } : {})}
+                      {...(onOpenPage ? { onWikiLinkClick: onOpenPage } : {})}
                     />
                   </article>
                 );

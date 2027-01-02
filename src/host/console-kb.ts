@@ -17,8 +17,13 @@ import {
   normalizeKnowledgeBaseId,
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
-import { DOCUMENT_SOURCE_TYPES, normalizeDocumentSourceType } from "../shared/document-source";
-import { PAGE_TYPES } from "../shared/page-types";
+import {
+  DOCUMENT_SOURCE_TYPES,
+  documentSourceTypeLabel,
+  normalizeDocumentSourceType,
+} from "../shared/document-source";
+import { matchesKbListKeyword, normalizeKbListKeyword } from "../shared/kb-list-filter";
+import { PAGE_TYPE_LABELS, PAGE_TYPES } from "../shared/page-types";
 import { ConsoleError } from "./console-error";
 import { DEFAULT_DETAIL_ITEMS, MAX_DETAIL_ITEMS, paginateSlice } from "./console-kb-paging";
 import {
@@ -31,6 +36,7 @@ import {
   projectPageDetail,
 } from "./console-page";
 import { resolveDescriptor, type ConsoleKbDeps } from "./console-kb-context";
+import { loadPageBacklinks } from "./console-kb-links";
 
 export { DEFAULT_DETAIL_ITEMS, MAX_DETAIL_ITEMS, paginateSlice } from "./console-kb-paging";
 export type { ConsoleKbDeps } from "./console-kb-context";
@@ -102,6 +108,7 @@ export async function getKnowledgeBaseDetail(
 
   const filterPageType = filters.pageType?.trim() || undefined;
   const filterDocType = filters.documentSourceType?.trim() || undefined;
+  const keyword = normalizeKbListKeyword(filters.keyword);
   const pagesByType: Record<string, number> = {};
   for (const t of PAGE_TYPES) pagesByType[t] = 0;
   for (const page of pagesAll) pagesByType[page.type] = (pagesByType[page.type] ?? 0) + 1;
@@ -111,12 +118,24 @@ export async function getKnowledgeBaseDetail(
     const key = doc.sourceType ?? "file";
     documentsBySourceType[key] = (documentsBySourceType[key] ?? 0) + 1;
   }
-  const filteredPages = filterPageType
-    ? pagesAll.filter((page) => page.type === filterPageType)
-    : pagesAll;
-  const filteredDocs = filterDocType
-    ? documentsAll.filter((doc) => (doc.sourceType ?? "file") === filterDocType)
-    : documentsAll;
+  const filteredPages = (
+    filterPageType ? pagesAll.filter((page) => page.type === filterPageType) : pagesAll
+  ).filter((page) =>
+    matchesKbListKeyword(
+      [page.pageId, page.title, page.summary, page.type, PAGE_TYPE_LABELS[page.type]],
+      keyword,
+    ),
+  );
+  const filteredDocs = (
+    filterDocType
+      ? documentsAll.filter((doc) => (doc.sourceType ?? "file") === filterDocType)
+      : documentsAll
+  ).filter((doc) =>
+    matchesKbListKeyword(
+      [doc.docId, doc.sourceName, doc.sourceType, documentSourceTypeLabel(doc.sourceType)],
+      keyword,
+    ),
+  );
 
   const pageSlice = paginateSlice(filteredPages, limitRaw, pageRaw, {
     limit: DEFAULT_DETAIL_ITEMS,
@@ -197,5 +216,7 @@ export async function getKnowledgeBasePageDetail(
     ...(typeof page.kbId === "string" ? { kbId: page.kbId } : {}),
   });
   if (ownerKb !== descriptor.id) throw new ConsoleError(404, "page_not_found");
-  return projectPageDetail(page, descriptor.id, pageId, deps.degraded());
+  const detail = projectPageDetail(page, descriptor.id, pageId, deps.degraded());
+  const backlinks = await loadPageBacklinks(deps, descriptor.id, pageId);
+  return { ...detail, backlinks };
 }

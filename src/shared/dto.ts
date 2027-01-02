@@ -7,13 +7,14 @@
  */
 import type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
 import type { AppliesTo, QueryContext } from "./applicability";
-import type { SlicePaginationDto } from "./kb-dto";
+import type { KnowledgeBaseRelatedPageDto, SlicePaginationDto } from "./kb-dto";
 import type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
 
 export type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
 export type {
   KnowledgeBaseDocumentChunkDto,
   KnowledgeBaseDocumentDetailDto,
+  KnowledgeBaseRelatedPageDto,
   KnowledgeBaseStudyAction,
   KnowledgeBaseStudyCitationDto,
   KnowledgeBaseStudyHistoryTurn,
@@ -243,6 +244,8 @@ export interface KnowledgeBaseDetailDto {
 export interface KnowledgeBaseDetailFilters {
   pageType?: string;
   documentSourceType?: string;
+  /** 页面/文档清单关键词（v0.15.0，FR-87）：多词空格分词 AND，匹配标题/ID/摘要或来源名；不影响全量分类计数。 */
+  keyword?: string;
 }
 
 /** 只读页面详情（/kb/page?kb=&pageId=）：正文截断到 20000 字符，不含 sourcePath。 */
@@ -259,6 +262,8 @@ export interface KnowledgeBasePageDetailDto {
   body: string;
   bodyTruncated: boolean;
   degraded: string[];
+  /** 引用当前页面的同库页面（v0.15.0，FR-86，最多 20 条）；旧 Host 缺省时客户端隐藏该区块。 */
+  backlinks?: KnowledgeBaseRelatedPageDto[];
   /** 页面适用性/有效期元数据（只读展示；旧 Host 可缺省）。 */
   appliesTo?: AppliesTo;
   validFrom?: string;

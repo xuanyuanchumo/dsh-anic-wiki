@@ -105,6 +105,7 @@ describe("ConsoleService knowledge base page detail", () => {
       body: "第一行\n\t第二行 结束",
       bodyTruncated: false,
       degraded: ["host:jobs"],
+      backlinks: [],
     });
     const json = JSON.stringify(dto);
     expect(json).not.toContain("/secret/");

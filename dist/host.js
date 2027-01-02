@@ -609,6 +609,9 @@ const DOCUMENT_SOURCE_LABELS = {
 	offline: "内置离线",
 	pack: "知识包"
 };
+function documentSourceTypeLabel(value) {
+	return DOCUMENT_SOURCE_LABELS[normalizeDocumentSourceType(value)];
+}
 function isDocumentSourceType(value) {
 	return typeof value === "string" && DOCUMENT_SOURCE_TYPES.includes(value);
 }
@@ -684,7 +687,7 @@ const MAX_STUDY_CONTENT_CHARS = 8e3;
 const KB_STUDY_NOTICE = "AI 生成内容，仅供学习参考；请结合原文核验。";
 const KB_ID_RE$2 = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const DOC_ID_RE$3 = /^[a-f0-9]{16}$/;
+const DOC_ID_RE$4 = /^[a-f0-9]{16}$/;
 const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
 const ANSWER_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 function isObj$8(v) {
@@ -790,7 +793,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 		};
 	} else {
 		targetId = typeof raw.docId === "string" ? raw.docId.trim().toLowerCase() : "";
-		if (!DOC_ID_RE$3.test(targetId)) return {
+		if (!DOC_ID_RE$4.test(targetId)) return {
 			ok: false,
 			reason: "invalid_doc_id"
 		};
@@ -9409,10 +9412,23 @@ function isCrossSite(req) {
 	}
 	return false;
 }
+/** 归一关键词：去首尾空白、压缩内部空白、按码点截断到上限；非字符串返回空串。 */
+function normalizeKbListKeyword(raw) {
+	if (typeof raw !== "string") return "";
+	const compact = raw.replace(/\s+/g, " ").trim();
+	return Array.from(compact).slice(0, 120).join("").trim();
+}
+/** 在若干可展示字段中做大小写不敏感的多词 AND 子串匹配；空关键词恒真。 */
+function matchesKbListKeyword(parts, keyword) {
+	const query = normalizeKbListKeyword(keyword).toLowerCase();
+	if (!query) return true;
+	const haystack = parts.filter((part) => part !== null && part !== void 0).map((part) => String(part)).join(" ").toLowerCase();
+	return query.split(" ").every((token) => token.length === 0 || haystack.includes(token));
+}
 // src/host/web-routes-kb.ts
 const DOCUMENT_SOURCE_TYPE_SET = new Set(DOCUMENT_SOURCE_TYPES);
 const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const DOC_ID_RE$2 = /^[a-f0-9]{16}$/;
+const DOC_ID_RE$3 = /^[a-f0-9]{16}$/;
 function parseKbParam(raw, knownKbIds) {
 	const trimmed = raw.trim();
 	let known = BUILTIN_KNOWLEDGE_BASES.map((kb) => kb.id);
@@ -9461,7 +9477,7 @@ async function handleKbReadRoute(ctx) {
 			return;
 		}
 		const docId = (url.searchParams.get("docId") ?? "").trim().toLowerCase();
-		if (!DOC_ID_RE$2.test(docId)) {
+		if (!DOC_ID_RE$3.test(docId)) {
 			sendJson(res, 400, { error: "invalid_doc_id" }, headOnly);
 			return;
 		}
@@ -9506,6 +9522,11 @@ async function handleKbReadRoute(ctx) {
 		const docPage = parseIntParam(url.searchParams.get("docPage"), 1, 9999);
 		const pageType = (url.searchParams.get("pageType") ?? "").trim();
 		const documentSourceType = (url.searchParams.get("docType") ?? "").trim();
+		const rawKeyword = (url.searchParams.get("q") ?? "").trim();
+		if (Array.from(rawKeyword).length > 120) {
+			sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+			return;
+		}
 		if (pageType && !PAGE_TYPE_SET.has(pageType)) {
 			sendJson(res, 400, { error: "invalid_filter" }, headOnly);
 			return;
@@ -9514,10 +9535,12 @@ async function handleKbReadRoute(ctx) {
 			sendJson(res, 400, { error: "invalid_filter" }, headOnly);
 			return;
 		}
-		if (pageType || documentSourceType) {
+		const keyword = normalizeKbListKeyword(rawKeyword);
+		if (pageType || documentSourceType || keyword) {
 			const filters = {
 				...pageType ? { pageType } : {},
-				...documentSourceType ? { documentSourceType } : {}
+				...documentSourceType ? { documentSourceType } : {},
+				...keyword ? { keyword } : {}
 			};
 			sendJson(res, 200, await services.kb(parsedKb.kb, limit, page, docPage, filters), headOnly);
 			return;
@@ -9532,7 +9555,7 @@ async function handleKbReadRoute(ctx) {
 * 质量属性：SEC-06、COMPAT-02、MNT-01。
 */
 const KB_ID_RE$1 = /^[a-z0-9][a-z0-9-]{1,39}$/;
-const DOC_ID_RE$1 = /^[a-z0-9][a-z0-9_-]{2,127}$/;
+const DOC_ID_RE$2 = /^[a-z0-9][a-z0-9_-]{2,127}$/;
 const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const CONTROL_RE$1 = /[\u0000-\u001f\u007f]/;
 function isObj$2(v) {
@@ -9584,7 +9607,7 @@ function validateCompilePreviewRequest(raw) {
 		value.kb = raw.kb.trim();
 	}
 	if (raw.docId !== void 0) {
-		if (!isStr$1(raw.docId) || !DOC_ID_RE$1.test(raw.docId.trim())) return { ok: false };
+		if (!isStr$1(raw.docId) || !DOC_ID_RE$2.test(raw.docId.trim())) return { ok: false };
 		value.docId = raw.docId.trim();
 	}
 	if (raw.chunkIds !== void 0) {
@@ -14777,7 +14800,7 @@ function createProposalPublisher(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.14.0";
+const PLUGIN_VERSION = "0.15.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -15283,6 +15306,158 @@ function resolveDescriptor(deps, kbIdRaw) {
 	if (!descriptor) throw new ConsoleError(400, "unknown_kb");
 	return descriptor;
 }
+// src/shared/wiki-links.ts
+/**
+* Wiki 内链 [[pageId]] / [[pageId|别名]] 的共享解析规则（v0.15.0，FR-86）。
+* 职责：客户端安全渲染与服务端反向链接提取共用同一 pageId 白名单/别名上限，避免双份正则漂移。
+* 边界：纯函数、无 DOM/Node 依赖；不解析 Markdown 其它语法、不访问存储。
+* 失败模式：非法/超长目标返回 null 或忽略，保持纯文本展示。
+* 质量属性：FR-86、SEC-03、MNT-01。
+*/
+const WIKI_LINK_PAGE_ID_RE = /^[a-z0-9][a-z0-9\-_]{0,63}$/;
+new RegExp(`^\\[\\[([a-z0-9][a-z0-9\\-_]{0,63})(?:\\|([^\\]\\r\\n]{0,80}))?\\]\\]$`);
+const WIKI_LINK_GLOBAL_RE = new RegExp(`\\[\\[([a-z0-9][a-z0-9\\-_]{0,63})(?:\\|([^\\]\\r\\n]{0,80}))?\\]\\]`, "g");
+/** 移除围栏代码块与行内代码，避免把代码示例里的 [[...]] 误判为真实知识链接。 */
+function stripCodeSegments(markdown) {
+	return markdown.replace(/\r\n?/g, "\n").replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " ");
+}
+/** 提取正文中全部内链目标（按出现顺序去重），用于反向链接索引。 */
+function extractWikiLinkPageIds(markdown) {
+	if (!markdown) return [];
+	const seen = /* @__PURE__ */ new Set();
+	const ids = [];
+	const text = stripCodeSegments(markdown);
+	WIKI_LINK_GLOBAL_RE.lastIndex = 0;
+	let match;
+	while ((match = WIKI_LINK_GLOBAL_RE.exec(text)) !== null) {
+		const pageId = match[1];
+		if (!pageId || seen.has(pageId)) continue;
+		seen.add(pageId);
+		ids.push(pageId);
+	}
+	return ids;
+}
+// src/shared/document-page-links.ts
+/**
+* 页面来源引用与证据文档的归属匹配规则（v0.15.0，FR-86）。
+* 职责：统一识别页面 frontmatter.sources 中的 `docId#chunk@hash` 锚点与旧式相对来源路径，
+* 使文档详情可反查“引用此文档的页面”，与编译输出的来源格式及 fixture 历史格式兼容。
+* 边界：纯函数、仅字符串规整；不读取文件、不暴露 sourcePath 给客户端。
+* 失败模式：未知/非字符串来源返回 false，绝不因畸形来源抛错。
+* 质量属性：FR-86、SEC-03、MNT-01。
+*/
+const DOC_ID_RE$1 = /^[a-f0-9]{16}$/;
+function normalizeRefPath(raw) {
+	const normalized = raw.trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/^\.\//, "").replace(/^\/+/, "").toLowerCase();
+	return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+}
+function pathRefersToCandidate(source, candidate) {
+	if (!source || !candidate) return false;
+	if (source === candidate) return true;
+	if (!source.includes("/")) return false;
+	if (candidate.endsWith(`/${source}`)) return true;
+	return candidate === source.slice(source.lastIndexOf("/") + 1);
+}
+/** 页面来源条目是否指向指定文档；sourcePath/sourceName 仅参与服务端内部比较。 */
+function sourceRefersToDocument(source, docId, sourcePath, sourceName) {
+	if (typeof source !== "string") return false;
+	const raw = source.trim();
+	if (!raw) return false;
+	const id = docId.trim().toLowerCase();
+	if (DOC_ID_RE$1.test(id)) {
+		const lower = raw.toLowerCase();
+		if (lower === id || lower.startsWith(`${id}#`) || lower.startsWith(`${id}@`)) return true;
+	}
+	const normalizedSource = normalizeRefPath(raw);
+	if (!normalizedSource) return false;
+	if (sourcePath && pathRefersToCandidate(normalizedSource, normalizeRefPath(sourcePath))) return true;
+	if (sourceName && pathRefersToCandidate(normalizedSource, normalizeRefPath(sourceName))) return true;
+	return false;
+}
+/** 页面 sources 列表中任一条目指向该文档即视为引用（容忍旧对象格式但只读取 docId 字段）。 */
+function pageReferencesDocument(sources, docId, sourcePath, sourceName) {
+	if (!Array.isArray(sources)) return false;
+	for (const entry of sources) {
+		if (typeof entry === "string") {
+			if (sourceRefersToDocument(entry, docId, sourcePath, sourceName)) return true;
+			continue;
+		}
+		if (entry !== null && typeof entry === "object") {
+			const legacyId = entry.docId;
+			if (typeof legacyId === "string" && legacyId.trim().toLowerCase() === docId.trim().toLowerCase()) return true;
+		}
+	}
+	return false;
+}
+/** 过滤可安全渲染为内链的 pageId。 */
+function isValidWikiPageId(raw) {
+	return WIKI_LINK_PAGE_ID_RE.test(raw);
+}
+// src/host/console-kb-links.ts
+const MAX_RELATED_PAGES$1 = 20;
+function asRecord(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+async function listOwnedPages(deps, kbId) {
+	let raw = [];
+	try {
+		raw = await deps.wiki.listPages();
+	} catch {
+		return [];
+	}
+	const pages = [];
+	for (const item of raw) {
+		const page = asRecord(item);
+		if (!page) continue;
+		if (pageKnowledgeBaseId({
+			type: typeof page.type === "string" ? page.type : "other",
+			...typeof page.kbId === "string" ? { kbId: page.kbId } : {}
+		}) === kbId) pages.push(page);
+	}
+	return pages;
+}
+function projectRelatedPage(page) {
+	const pageId = typeof page.pageId === "string" ? page.pageId.trim() : "";
+	if (!isValidWikiPageId(pageId)) return null;
+	return {
+		pageId,
+		title: clipText(typeof page.title === "string" ? page.title : "", 200) || pageId,
+		type: asPageType(page.type)
+	};
+}
+function sortAndLimit(pages) {
+	return pages.sort((a, b) => a.pageId.localeCompare(b.pageId)).slice(0, MAX_RELATED_PAGES$1);
+}
+/** 反查引用指定文档的同库页面（支持 docId#chunk 锚点与历史相对来源路径）。 */
+async function loadDocumentRelatedPages(deps, kbId, docId, sourcePath, sourceName) {
+	const pages = await listOwnedPages(deps, kbId);
+	const related = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const page of pages) {
+		if (!pageReferencesDocument(page.sources, docId, sourcePath, sourceName)) continue;
+		const item = projectRelatedPage(page);
+		if (!item || seen.has(item.pageId)) continue;
+		seen.add(item.pageId);
+		related.push(item);
+	}
+	return sortAndLimit(related);
+}
+/** 反查正文 `[[pageId]]` 指向当前页面的同库页面（排除自引用与代码片段）。 */
+async function loadPageBacklinks(deps, kbId, targetPageId) {
+	const pages = await listOwnedPages(deps, kbId);
+	const related = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const page of pages) {
+		const sourceId = typeof page.pageId === "string" ? page.pageId.trim() : "";
+		if (!sourceId || sourceId === targetPageId) continue;
+		if (!extractWikiLinkPageIds(typeof page.body === "string" ? page.body : "").includes(targetPageId)) continue;
+		const item = projectRelatedPage(page);
+		if (!item || seen.has(item.pageId)) continue;
+		seen.add(item.pageId);
+		related.push(item);
+	}
+	return sortAndLimit(related);
+}
 // src/host/console-kb-documents.ts
 const MAX_DOC_CHUNK_CHARS = 6e3;
 const MAX_FOCUS_CHUNK_ID = 999999999;
@@ -15338,6 +15513,7 @@ async function getKnowledgeBaseDocumentDetail(deps, kbIdRaw, docIdRaw, pageRaw =
 	const totalChars = chunksAll.reduce((sum, chunk) => sum + Array.from(chunk.content).length, 0);
 	const sourceType = normalizeDocumentSourceType(doc.sourceType);
 	const chunks = slice.items;
+	const relatedPages = await loadDocumentRelatedPages(deps, descriptor.id, docId, doc.sourcePath, doc.sourceName);
 	return {
 		kbId: descriptor.id,
 		docId,
@@ -15351,6 +15527,7 @@ async function getKnowledgeBaseDocumentDetail(deps, kbIdRaw, docIdRaw, pageRaw =
 		chunks,
 		pagination: slice.pagination,
 		degraded: Array.from(new Set(deps.degraded())),
+		relatedPages,
 		...focusChunkIdRaw !== void 0 ? { focusChunkId: focusChunkIdRaw } : {}
 	};
 }
@@ -15401,6 +15578,7 @@ async function getKnowledgeBaseDetail(deps, kbIdRaw, limitRaw, pageRaw = 1, docP
 	})).filter((doc) => doc.docId !== "").sort((a, b) => a.importedAt < b.importedAt ? 1 : a.importedAt > b.importedAt ? -1 : a.docId.localeCompare(b.docId));
 	const filterPageType = filters.pageType?.trim() || void 0;
 	const filterDocType = filters.documentSourceType?.trim() || void 0;
+	const keyword = normalizeKbListKeyword(filters.keyword);
 	const pagesByType = {};
 	for (const t of PAGE_TYPES$2) pagesByType[t] = 0;
 	for (const page of pagesAll) pagesByType[page.type] = (pagesByType[page.type] ?? 0) + 1;
@@ -15410,8 +15588,19 @@ async function getKnowledgeBaseDetail(deps, kbIdRaw, limitRaw, pageRaw = 1, docP
 		const key = doc.sourceType ?? "file";
 		documentsBySourceType[key] = (documentsBySourceType[key] ?? 0) + 1;
 	}
-	const filteredPages = filterPageType ? pagesAll.filter((page) => page.type === filterPageType) : pagesAll;
-	const filteredDocs = filterDocType ? documentsAll.filter((doc) => (doc.sourceType ?? "file") === filterDocType) : documentsAll;
+	const filteredPages = (filterPageType ? pagesAll.filter((page) => page.type === filterPageType) : pagesAll).filter((page) => matchesKbListKeyword([
+		page.pageId,
+		page.title,
+		page.summary,
+		page.type,
+		PAGE_TYPE_LABELS[page.type]
+	], keyword));
+	const filteredDocs = (filterDocType ? documentsAll.filter((doc) => (doc.sourceType ?? "file") === filterDocType) : documentsAll).filter((doc) => matchesKbListKeyword([
+		doc.docId,
+		doc.sourceName,
+		doc.sourceType,
+		documentSourceTypeLabel(doc.sourceType)
+	], keyword));
 	const pageSlice = paginateSlice(filteredPages, limitRaw, pageRaw, {
 		limit: 20,
 		maxLimit: 50
@@ -15477,7 +15666,12 @@ async function getKnowledgeBasePageDetail(deps, kbIdRaw, pageIdRaw) {
 		type: typeof page.type === "string" ? page.type : "other",
 		...typeof page.kbId === "string" ? { kbId: page.kbId } : {}
 	}) !== descriptor.id) throw new ConsoleError(404, "page_not_found");
-	return projectPageDetail(page, descriptor.id, pageId, deps.degraded());
+	const detail = projectPageDetail(page, descriptor.id, pageId, deps.degraded());
+	const backlinks = await loadPageBacklinks(deps, descriptor.id, pageId);
+	return {
+		...detail,
+		backlinks
+	};
 }
 // src/host/console-study.ts
 const MAX_CONTEXT_CHARS = 8e3;

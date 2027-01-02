@@ -71,6 +71,7 @@ export function kbDetailQueryParams(
     ...(docPage !== undefined ? { docPage } : {}),
     ...(filters?.pageType ? { pageType: filters.pageType } : {}),
     ...(filters?.documentSourceType ? { docType: filters.documentSourceType } : {}),
+    ...(filters?.keyword ? { q: filters.keyword } : {}),
   };
 }
 
