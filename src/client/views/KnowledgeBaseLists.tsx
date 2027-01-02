@@ -8,9 +8,10 @@ import panel from "./console-panel.module.css";
 import lists from "./console-lists.module.css";
 import chrome from "./chrome.module.css";
 import kbPanel from "./kb-panel.module.css";
-import type { KnowledgeBaseDetailDto, SlicePaginationDto } from "../../shared/dto";
+import type { KnowledgeBaseDetailDto } from "../../shared/dto";
 import { documentSourceTypeLabel } from "../../shared/document-source";
 import { Icon } from "./Icon";
+import { Pager } from "./Pager";
 import { PAGE_TYPE_LABELS } from "./kb-view-meta";
 import { formatLocalTime } from "../workbench-utils";
 
@@ -24,42 +25,6 @@ export interface KnowledgeBaseListsProps {
   onDocPageChange?: ((page: number) => void) | undefined;
   loading: boolean;
   limit: number;
-}
-
-function Pager(props: {
-  label: string;
-  pagination: SlicePaginationDto | undefined;
-  unit: string;
-  loading: boolean;
-  onChange?: ((page: number) => void) | undefined;
-}) {
-  const { label, pagination, unit, loading, onChange } = props;
-  if (!pagination || !onChange) return null;
-  return (
-    <div className={kbPanel.pager} role="group" aria-label={label}>
-      <button
-        type="button"
-        className={chrome.button}
-        disabled={!pagination.hasPrev || loading}
-        aria-label={`${label}上一页`}
-        onClick={() => onChange(pagination.page - 1)}
-      >
-        <span>上一页</span>
-      </button>
-      <span className={kbPanel.pagerInfo}>
-        第 {pagination.page} / {pagination.totalPages} 页 · 共 {pagination.total} {unit}
-      </span>
-      <button
-        type="button"
-        className={chrome.button}
-        disabled={!pagination.hasNext || loading}
-        aria-label={`${label}下一页`}
-        onClick={() => onChange(pagination.page + 1)}
-      >
-        <span>下一页</span>
-      </button>
-    </div>
-  );
 }
 
 export function KnowledgeBaseLists(props: KnowledgeBaseListsProps) {
@@ -88,12 +53,14 @@ export function KnowledgeBaseLists(props: KnowledgeBaseListsProps) {
           <div className={lists.subHead}>
             <h4 className={lists.subTitle}>页面清单</h4>
             <span className={styles.subtle}>
-              显示 {active.pages.length} / {active.kb.pages}
+              显示 {active.pages.length} / {pagination?.pages.total ?? active.kb.pages}
             </span>
           </div>
           {active.pages.length === 0 ? (
             <div className={lists.emptySmall}>
-              该知识库暂无 Wiki 页面。通过编译或提案审批后，页面会出现在这里。
+              {active.kb.pages > 0
+                ? "当前筛选条件下暂无 Wiki 页面。"
+                : "该知识库暂无 Wiki 页面。通过编译或提案审批后，页面会出现在这里。"}
             </div>
           ) : (
             <ul className={lists.list}>
@@ -150,12 +117,14 @@ export function KnowledgeBaseLists(props: KnowledgeBaseListsProps) {
           <div className={lists.subHead}>
             <h4 className={lists.subTitle}>文档清单</h4>
             <span className={styles.subtle}>
-              显示 {active.documents.length} / {active.kb.documents}
+              显示 {active.documents.length} / {pagination?.documents.total ?? active.kb.documents}
             </span>
           </div>
           {active.documents.length === 0 ? (
             <div className={lists.emptySmall}>
-              该知识库暂无证据文档。可通过 awiki_import 或宿主导入流程补充资料。
+              {active.kb.documents > 0
+                ? "当前筛选条件下暂无证据文档。"
+                : "该知识库暂无证据文档。可通过 awiki_import 或宿主导入流程补充资料。"}
             </div>
           ) : (
             <ul className={lists.list}>

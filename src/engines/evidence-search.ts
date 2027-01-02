@@ -22,6 +22,8 @@ export interface EvidenceSearchSources {
 
 export interface EvidenceSearchOptions {
   topK?: number;
+  /** 结果偏移（0 起始）；用于 UI 检索分页，默认 0 时保持既有 TopK 行为。 */
+  offset?: number;
   docId?: string;
   mode?: "auto" | "lexical" | "hybrid";
   /** 限定知识库范围；undefined 或空数组表示全部知识库（空数组在低层索引表示无结果）。 */
@@ -129,6 +131,12 @@ export async function searchEvidenceHybrid(
   options: EvidenceSearchOptions = {},
 ): Promise<{ dto: SearchResultDto; degraded: boolean }> {
   const topK = Math.max(1, Math.min(options.topK ?? 5, 10));
+  const offset = Math.max(
+    0,
+    typeof options.offset === "number" && Number.isFinite(options.offset)
+      ? Math.floor(options.offset)
+      : 0,
+  );
   const mode = options.mode ?? "auto";
   // 对外契约统一：空数组与 undefined 均表示全部知识库；低层索引仍保持“空数组=无结果”。
   const kbIds = options.kbIds !== undefined && options.kbIds.length > 0 ? options.kbIds : undefined;
@@ -142,8 +150,10 @@ export async function searchEvidenceHybrid(
     mode === "hybrid" || (mode === "auto" && sources.config.evidence.vector.enabled);
   const lane = sources.vectorLane;
   const laneUsable = vectorRequested && lane !== undefined && lane.kind !== "none";
-  const hybridLimit = Math.min(50, Math.max(topK + 1, topK * 2));
-  const lexicalLimit = laneUsable ? hybridLimit : topK + 1;
+  const windowBase = offset + topK;
+  // 索引层最多返回 100 条（SEARCH_TOP_K_LIMIT）：分页窗口按 offset+topK 扩张并保留 +1 截断探针。
+  const hybridLimit = Math.min(100, Math.max(windowBase + 1, windowBase * 2));
+  const lexicalLimit = laneUsable ? hybridLimit : Math.min(100, windowBase + 1);
   const hits =
     terms.length === 0
       ? []
@@ -162,10 +172,10 @@ export async function searchEvidenceHybrid(
       const degradedReasons = ["vector"];
       const items = await enrichSourceMeta(
         sources,
-        hits.slice(0, topK).map((h) => toDto(h, terms, h.score)),
+        hits.slice(offset, offset + topK).map((h) => toDto(h, terms, h.score)),
       );
       return {
-        dto: { items, truncated: hits.length > topK, degradedReasons },
+        dto: { items, truncated: hits.length > offset + topK, degradedReasons },
         degraded: true,
       };
     }
@@ -223,10 +233,10 @@ export async function searchEvidenceHybrid(
     const degradedReasons = vectorFailed ? ["vector"] : [];
     const items = await enrichSourceMeta(
       sources,
-      hits.slice(0, topK).map((h) => toDto(h, terms, h.score)),
+      hits.slice(offset, offset + topK).map((h) => toDto(h, terms, h.score)),
     );
     return {
-      dto: { items, truncated: hits.length > topK, degradedReasons },
+      dto: { items, truncated: hits.length > offset + topK, degradedReasons },
       degraded: degradedReasons.length > 0,
     };
   }
@@ -236,14 +246,15 @@ export async function searchEvidenceHybrid(
     const id = `${v.docId}#${v.chunkId}`;
     vecMap.set(id, Math.max(vecMap.get(id) ?? Number.NEGATIVE_INFINITY, v.score));
   }
-  const fused = rrfFuse([
+  const fusedAll = rrfFuse([
     { name: "lexical", weight: 1, candidates: lexCandidates },
     {
       name: "vector",
       weight: 0.8,
       candidates: Array.from(vecMap, ([id, score]) => ({ id, score })),
     },
-  ]).slice(0, topK);
+  ]);
+  const fused = fusedAll.slice(offset, offset + topK);
 
   const items: SearchItemDto[] = [];
   for (const f of fused) {
@@ -273,7 +284,7 @@ export async function searchEvidenceHybrid(
   return {
     dto: {
       items: await enrichSourceMeta(sources, items),
-      truncated: hits.length > topK || vectorHits.length >= hybridLimit,
+      truncated: fusedAll.length > offset + topK,
       degradedReasons: [],
     },
     degraded: false,

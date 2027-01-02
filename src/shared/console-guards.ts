@@ -18,6 +18,7 @@ import type {
 
 export { isHealthOverviewDto } from "./health-guards";
 import { isDocumentSourceType } from "./document-source";
+import { isKbClassificationShape, isKbFlowShape } from "./kb-flow-guards";
 import {
   FEEDBACK_KINDS,
   KB_CAPTURE_MODES,
@@ -81,6 +82,10 @@ export function isKnowledgeBaseDetailDto(v: unknown): v is KnowledgeBaseDetailDt
       return false;
     }
   }
+  if (v.classification !== undefined && !isKbClassificationShape(v.classification)) {
+    return false;
+  }
+  if (v.flow !== undefined && !isKbFlowShape(v.flow)) return false;
   const pagesOk = v.pages.every(
     (p) =>
       isObj(p) &&

@@ -1,0 +1,189 @@
+.filters {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 11px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+}
+.filterRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.filterLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  margin-right: 2px;
+}
+.chipButton {
+  appearance: none;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-base, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2328);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+@media (hover: hover) {
+  .chipButton:hover {
+    background: var(--dsw-alias-interactive-bg-hover, #eaeef2);
+  }
+}
+.chipButton:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, #0969da);
+  outline-offset: 1px;
+}
+.chipActive {
+  background: var(--dsw-alias-state-business-primary, #0969da);
+  border-color: var(--dsw-alias-state-business-primary, #0969da);
+  color: #ffffff;
+}
+.flow {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 12px;
+  background: linear-gradient(
+    135deg,
+    var(--dsw-alias-bg-layer-1, #f6f8fa),
+    var(--dsw-alias-bg-base, #ffffff)
+  );
+}
+.flowHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.flowTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  min-width: 0;
+}
+.stageHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.stageNum {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--dsw-alias-state-business-primary, #0969da);
+  flex: none;
+}
+.stageCount {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  font-variant-numeric: tabular-nums;
+}
+.stageDesc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  overflow-wrap: anywhere;
+}
+.stageActions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.guide {
+  border-top: 0.5px dashed var(--dsw-alias-border-l2, #d0d7de);
+  padding-top: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+.guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.guideList {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+  line-height: 1.55;
+}
+.guide code {
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+}
+.subSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 11px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  min-width: 0;
+}
+.subHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.subTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.itemTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .stages {
+    grid-template-columns: 1fr;
+  }
+}

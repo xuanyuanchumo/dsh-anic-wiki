@@ -29,18 +29,19 @@ import type { FileGuard } from "../stores/file-guard";
 import {
   buildPageFromFiles,
   firstSummary,
-  isGeneratedLegacyIndex,
+  isLocalizedPageFile,
+  localizedPageStem,
   pageIdFromFile,
   pageIdFromFileName,
   pageToMarkdown,
   TYPE_DIRS,
   unknownFrontmatter,
 } from "./vault-page-format";
+import { mergeIndexMarkdown, renderIndexLines } from "./vault-index-format";
+import { buildPageFileIndex, MAX_PAGE_FILE_READ_BYTES } from "./vault-file-index";
 
 export { buildPageFromFiles, pageToMarkdown };
 
-const INDEX_START = "<!-- anic-wiki:index:start -->";
-const INDEX_END = "<!-- anic-wiki:index:end -->";
 /** chancelu 四层布局的日记目录为 chronicle/daily，旧布局为 chronicle/<date>.md。 */
 const CHRONICLE_ROOT_DIR = path.posix.dirname(CHRONICLE_DIR);
 
@@ -48,6 +49,8 @@ export class VaultFsStore implements WikiStore {
   readonly kind = "fs" as const;
   private writeChain: Promise<void> = Promise.resolve();
   private readonly rawDir: string;
+  /** pageId → 实际页面文件路径索引（支持中文文件名懒扫描）；写入/枚举后增量维护。 */
+  private fileIndex: Map<string, string> | null = null;
 
   constructor(
     readonly vaultDir: string,
@@ -96,7 +99,40 @@ export class VaultFsStore implements WikiStore {
       const raw = await this.guard.readTextIfExists(file, { maxBytes: MAX_PAGE_BYTES * 4 });
       if (raw !== undefined) return { file, raw };
     }
-    return {};
+    // 中文文件名（title 派生）不在 pageId 候选路径内：懒建 pageId→文件索引并按需读取。
+    let index = this.fileIndex;
+    if (!index) {
+      index = await this.buildFileIndex();
+      this.fileIndex = index;
+    }
+    const mapped = index.get(pageId);
+    if (!mapped) return {};
+    const raw = await this.guard.readTextIfExists(mapped, { maxBytes: MAX_PAGE_BYTES * 4 });
+    if (raw !== undefined) return { file: mapped, raw };
+    // 索引指向的文件被外部同步/迁移删除时重建一次，避免读到陈旧映射。
+    const rebuilt = await this.buildFileIndex();
+    this.fileIndex = rebuilt;
+    const remapped = rebuilt.get(pageId);
+    if (!remapped) return {};
+    const retryRaw = await this.guard.readTextIfExists(remapped, { maxBytes: MAX_PAGE_BYTES * 4 });
+    return retryRaw === undefined ? {} : { file: remapped, raw: retryRaw };
+  }
+
+  /** 判断候选页面路径是否已存在（含超限/符号链接等不可读占用，保守视为已占用避免覆盖）。 */
+  private async pagePathOccupied(file: string): Promise<boolean> {
+    try {
+      return (
+        (await this.guard.readTextIfExists(file, { maxBytes: MAX_PAGE_BYTES * 4 })) !== undefined
+      );
+    } catch {
+      return true;
+    }
+  }
+
+  private async buildFileIndex(): Promise<Map<string, string>> {
+    return buildPageFileIndex(await this.pageFiles(), (file) =>
+      this.guard.readTextIfExists(file, { maxBytes: MAX_PAGE_FILE_READ_BYTES }),
+    );
   }
 
   private async pageFiles(): Promise<string[]> {
@@ -131,6 +167,7 @@ export class VaultFsStore implements WikiStore {
    */
   async listPageSources(): Promise<PageSourceRecord[]> {
     const out: PageSourceRecord[] = [];
+    const fileIndex = new Map<string, string>();
     for (const file of await this.pageFiles()) {
       let raw: string | undefined;
       try {
@@ -142,9 +179,16 @@ export class VaultFsStore implements WikiStore {
       const data = parseFrontmatter(raw).data;
       const pageId = pageIdFromFile(file, data);
       if (pageId === "index") continue;
-      const filePageId = pageIdFromFileName(file);
-      out.push({ page: buildPageFromFiles(pageId, raw), raw, filePageId });
+      if (!fileIndex.has(pageId)) fileIndex.set(pageId, file);
+      // 中文文件名以 frontmatter pageId 为逻辑 ID，不参与 ASCII 文件名推导一致性比对。
+      const filePageId = isLocalizedPageFile(file) ? undefined : pageIdFromFileName(file);
+      out.push({
+        page: buildPageFromFiles(pageId, raw),
+        raw,
+        ...(filePageId !== undefined ? { filePageId } : {}),
+      });
     }
+    this.fileIndex = fileIndex;
     return out.sort((a, b) =>
       a.page.pageId < b.page.pageId
         ? -1
@@ -190,35 +234,10 @@ export class VaultFsStore implements WikiStore {
     return this.enqueue(() => this.writeIndexUnlocked(content));
   }
 
-  private renderIndexLines(pages: PageRecord[]): string[] {
-    return pages.map((p) => {
-      const title = sanitizeInlineText(p.title, 120) || p.pageId;
-      return `- [[${p.pageId}]] ${title} (${p.type})`;
-    });
-  }
-
   private async rebuildIndexUnlocked(): Promise<void> {
     const pages = await this.listPages();
-    const lines = this.renderIndexLines(pages);
-    const managed = [INDEX_START, "## Anic Wiki Index", "", ...lines, "", INDEX_END].join("\n");
     const existing = await this.readIndex();
-    if (existing === undefined || existing.trim() === "") {
-      await this.writeIndexUnlocked(["# Anic Wiki Index", "", ...lines, ""].join("\n"));
-      return;
-    }
-    const start = existing.indexOf(INDEX_START);
-    const end = existing.indexOf(INDEX_END);
-    if (start !== -1 && end > start) {
-      const next = `${existing.slice(0, start)}${managed}${existing.slice(end + INDEX_END.length)}`;
-      await this.writeIndexUnlocked(next);
-      return;
-    }
-    if (isGeneratedLegacyIndex(existing)) {
-      await this.writeIndexUnlocked(["# Anic Wiki Index", "", ...lines, ""].join("\n"));
-      return;
-    }
-    const sep = existing.endsWith("\n") ? "\n" : "\n\n";
-    await this.writeIndexUnlocked(`${existing}${sep}${managed}\n`);
+    await this.writeIndexUnlocked(mergeIndexMarkdown(existing, renderIndexLines(pages)));
   }
 
   /** 重建 index.md：已有上游手工内容保留，仅追加/替换受管标记区块；索引失败不回滚页面。 */
@@ -280,8 +299,9 @@ export class VaultFsStore implements WikiStore {
     if (Buffer.byteLength(markdown, "utf8") > MAX_PAGE_BYTES) {
       throw new DomainError("AW_WRITE_TOO_LARGE", "页面超过 256 KiB 上限", "拆分页面或片段");
     }
-    const file = found.file ?? this.targetFileForNew(target, page.type);
+    const file = found.file ?? (await this.chooseNewPageFile(target, page.type, page.title));
     await this.guard.atomicWrite(file, markdown, { maxBytes: MAX_PAGE_BYTES });
+    if (this.fileIndex) this.fileIndex.set(target, file);
     try {
       await this.rebuildIndexUnlocked();
     } catch {
@@ -289,14 +309,31 @@ export class VaultFsStore implements WikiStore {
     }
     return { pageId: target, sha256: sha256Hex(markdown) };
   }
-  private targetFileForNew(pageId: string, type: PageRecord["type"]): string {
+  private async chooseNewPageFile(
+    pageId: string,
+    type: PageRecord["type"],
+    title: string,
+  ): Promise<string> {
     const dailyStem = dailyFileStem(pageId);
     if (dailyStem !== undefined) {
       return this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), dailyStem);
     }
     const dir = TYPE_DIRS[type];
-    if (dir) return this.guard.resolvePagePath(path.join(this.vaultDir, dir), pageId);
-    return this.guard.resolvePagePath(this.vaultDir, pageId);
+    const baseDir = dir ? path.join(this.vaultDir, dir) : this.vaultDir;
+    const stem = localizedPageStem(title, pageId);
+    if (stem === pageId) return this.guard.resolvePagePath(baseDir, pageId);
+    const candidate = this.guard.resolveVaultNotePath(baseDir, stem);
+    if (!(await this.pagePathOccupied(candidate))) return candidate;
+    // 标题同名冲突：追加逻辑 pageId 前缀短码；仍冲突则递增序号，保证不覆盖其他页面。
+    const suffixBase = `${Array.from(stem).slice(0, 48).join("").replace(/-+$/g, "")}-${pageId.slice(0, 16)}`;
+    for (let n = 1; n <= 20; n += 1) {
+      const suffix = n === 1 ? suffixBase : `${suffixBase}-${n}`;
+      const next = this.guard.resolveVaultNotePath(baseDir, suffix);
+      if (!(await this.pagePathOccupied(next))) return next;
+    }
+    const asciiFallback = this.guard.resolvePagePath(baseDir, pageId);
+    if (!(await this.pagePathOccupied(asciiFallback))) return asciiFallback;
+    throw new DomainError("AW_WRITE_CONFLICT", "页面文件名冲突过多", "清理或重命名冲突文件后重试");
   }
 
   /** 记录导入原文元数据指针（raw/<docId>.json），供可追溯重建与快照校验。 */

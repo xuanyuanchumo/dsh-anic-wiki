@@ -52,11 +52,39 @@ function asType(v: unknown): PageRecord["type"] {
     : "other";
 }
 
+/** 文件名/标题是否包含 CJK 统一表意文字；用于中文文件名判定与 lint 文件名一致性豁免。 */
+export function hasCjkText(value: string): boolean {
+  return /[\u3400-\u9fff\uf900-\ufaff]/u.test(value);
+}
+
+/** 是否中文（本地化）页面文件名：含 CJK 时逻辑 ID 以 frontmatter pageId 为准，不做 ASCII 推导比对。 */
+export function isLocalizedPageFile(file: string): boolean {
+  return hasCjkText(path.basename(file, ".md"));
+}
+
+/**
+ * 由页面标题生成中文文件名主干（逻辑 pageId 仍保持 ASCII kebab-case 作为链接/索引稳定 ID）。
+ * 标题不含 CJK 或清洗后为空时回退 pageId，兼容历史 ASCII 文件与英文标题页面。
+ */
+export function localizedPageStem(title: string, pageId: string): string {
+  const normalized = title.normalize("NFC");
+  let cleaned = "";
+  for (const ch of normalized) {
+    if (/[\p{L}\p{N}_-]/u.test(ch)) cleaned += ch;
+    else cleaned += "-";
+  }
+  cleaned = cleaned.replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+  if (!cleaned || !hasCjkText(cleaned)) return pageId;
+  const chars = Array.from(cleaned).slice(0, 60).join("").replace(/-+$/g, "");
+  return chars || pageId;
+}
+
 /** 仅由文件名推导的页面 ID（不读取 frontmatter，用于检测 pageId 与文件名不一致）。 */
 export function pageIdFromFileName(file: string): string {
   const base = path.basename(file, ".md");
   if (base === "index") return "index";
   if (isDailyFileStem(base)) return `daily-${base}`;
+  if (hasCjkText(base)) return "page";
   return (
     base
       .toLowerCase()

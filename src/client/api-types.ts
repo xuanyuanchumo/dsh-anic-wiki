@@ -9,6 +9,7 @@ import type {
   FeedbackResultDto,
   HealthOverviewDto,
   KnowledgeBaseDetailDto,
+  KnowledgeBaseDetailFilters,
   KnowledgeBaseDocumentDetailDto,
   KnowledgeBasePageDetailDto,
   KnowledgeBaseStudyRequestDto,
@@ -47,15 +48,27 @@ export interface UiApi {
     signal?: AbortSignal,
     kb?: string,
     sourceType?: DocumentSourceType,
+    page?: number,
   ): Promise<SearchResultDto>;
-  recall(limit: number, signal?: AbortSignal): Promise<RecallTraceDto>;
-  proposals(limit: number, signal?: AbortSignal): Promise<ProposalDto>;
+  recall(
+    limit: number,
+    signal?: AbortSignal,
+    page?: number,
+    filters?: { route?: string; kb?: string },
+  ): Promise<RecallTraceDto>;
+  proposals(
+    limit: number,
+    signal?: AbortSignal,
+    page?: number,
+    filters?: { status?: string; kind?: string; kb?: string },
+  ): Promise<ProposalDto>;
   kb(
     kbId: string,
     limit: number,
     signal?: AbortSignal,
     page?: number,
     docPage?: number,
+    filters?: KnowledgeBaseDetailFilters,
   ): Promise<KnowledgeBaseDetailDto>;
   kbPage(kbId: string, pageId: string, signal?: AbortSignal): Promise<KnowledgeBasePageDetailDto>;
   kbDocument(
@@ -83,7 +96,12 @@ export interface UiApi {
   proposalDetail(proposalId: string, signal?: AbortSignal): Promise<ProposalDetailDto>;
   packs(signal?: AbortSignal): Promise<PacksDto>;
   managePack(input: PackActionRequestDto, signal?: AbortSignal): Promise<PacksDto>;
-  compileOverview(kbId?: string, signal?: AbortSignal): Promise<CompileOverviewDto>;
+  compileOverview(
+    kbId?: string,
+    signal?: AbortSignal,
+    page?: number,
+    limit?: number,
+  ): Promise<CompileOverviewDto>;
   compilePreview(input: CompilePreviewRequestDto, signal?: AbortSignal): Promise<CompilePreviewDto>;
   maintenance(signal?: AbortSignal): Promise<MaintenanceDto>;
   runMaintenance(action: MaintenanceAction, signal?: AbortSignal): Promise<MaintenanceRunDto>;

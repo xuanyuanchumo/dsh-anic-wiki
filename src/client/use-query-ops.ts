@@ -1,18 +1,17 @@
 /**
- * 工作台查询域 Hook：检索、召回追踪与提案列表的状态、范围过滤、上限热更新与懒加载。
- * 职责：同源只读 API 调用、AbortController 取消过期请求、上限收缩/自定义知识库移除时重跑检索。
- * 边界：不渲染 UI、不访问 DOM；状态由 useWorkbench 组合，不访问文件/存储、不发起模型调用。
+ * 工作台查询域 Hook：组合检索、召回追踪与提案列表（v0.14.0 检索域拆至 use-search-query）。
+ * 职责：召回/提案的服务端分页与筛选、AbortController 取消过期请求、跨视图联动。
+ * 边界：不渲染 UI、不访问 DOM；不访问文件/存储、不发起模型调用。
  * 失败模式：错误归一为 {code, fix}，保留上次成功数据；卸载/重建调用 cancelQueries 中止在途请求。
- * 质量属性：FR-28、SEC-06、REL-05、MNT-01、PERF-03。
+ * 质量属性：FR-28、FR-84、SEC-06、REL-05、MNT-01、PERF-03。
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiApi } from "./api";
-import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto } from "../shared/dto";
-import { MAX_QUERY_CHARS } from "../contracts/constants";
-import { isDocumentSourceType } from "../shared/document-source";
+import type { ProposalDto, RecallTraceDto, StatusDto } from "../shared/dto";
 import type { ErrorInfo } from "./views/ErrorBox";
 import type { WorkbenchTabId } from "./views/WorkbenchChrome";
 import { cancelController, isAbort, toErrorInfo } from "./workbench-utils";
+import { useSearchQuery } from "./use-search-query";
 
 export interface UseQueryOpsOptions {
   api: UiApi;
@@ -25,45 +24,59 @@ export interface UseQueryOpsOptions {
 
 export function useQueryOps(opts: UseQueryOpsOptions) {
   const { api, aliveRef, maxResults, tab, setTab, status } = opts;
-  const [query, setQuery] = useState("");
-  const [searchLimit, setSearchLimit] = useState(() => Math.min(5, maxResults));
-  const [kbFilter, setKbFilter] = useState("all");
-  const [sourceTypeFilter, setSourceTypeFilter] = useState("all");
-  const [lastQuery, setLastQuery] = useState("");
-  const [searchResult, setSearchResult] = useState<SearchResultDto | null>(null);
-  const [searchErr, setSearchErr] = useState<ErrorInfo | null>(null);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const searchAbort = useRef<AbortController | null>(null);
-  /** 上次成功结果对应的检索范围（kb|sourceType），用于切换范围后阻止展示带新标签的陈旧结果。 */
-  const searchResultScopeRef = useRef("all|all");
+  const search = useSearchQuery({
+    api,
+    aliveRef,
+    maxResults,
+    setTab,
+    kbs: status?.knowledgeBases,
+  });
 
   const [recall, setRecall] = useState<RecallTraceDto | null>(null);
   const [recallErr, setRecallErr] = useState<ErrorInfo | null>(null);
   const [recallLoading, setRecallLoading] = useState(false);
   const [recallLimit, setRecallLimit] = useState(5);
-  const [routeFilter, setRouteFilter] = useState("all");
-  const [recallKbFilter, setRecallKbFilter] = useState("all");
+  const [recallPage, setRecallPage] = useState(1);
+  const [routeFilter, setRouteFilterState] = useState("all");
+  const [recallKbFilter, setRecallKbFilterState] = useState("all");
   const recallAbort = useRef<AbortController | null>(null);
 
   const [proposals, setProposals] = useState<ProposalDto | null>(null);
   const [proposalErr, setProposalErr] = useState<ErrorInfo | null>(null);
   const [proposalLoading, setProposalLoading] = useState(false);
   const [proposalLimit, setProposalLimit] = useState(20);
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [kindFilter, setKindFilter] = useState("all");
-  const [proposalKbFilter, setProposalKbFilter] = useState("all");
+  const [proposalPage, setProposalPage] = useState(1);
+  const [statusFilter, setStatusFilterState] = useState("all");
+  const [kindFilter, setKindFilterState] = useState("all");
+  const [proposalKbFilter, setProposalKbFilterState] = useState("all");
   const proposalAbort = useRef<AbortController | null>(null);
 
   const loadRecall = useCallback(
-    async (limit: number = recallLimit) => {
+    async (
+      limit: number = recallLimit,
+      page: number = recallPage,
+      route: string = routeFilter,
+      kb: string = recallKbFilter,
+    ) => {
       cancelController(recallAbort);
       const ac = new AbortController();
       recallAbort.current = ac;
       setRecallLoading(true);
       try {
-        const dto = await api.recall(limit, ac.signal);
+        const filters =
+          route !== "all" || kb !== "all"
+            ? {
+                ...(route !== "all" ? { route } : {}),
+                ...(kb !== "all" ? { kb } : {}),
+              }
+            : undefined;
+        const dto =
+          page > 1 || filters
+            ? await api.recall(limit, ac.signal, page, filters)
+            : await api.recall(limit, ac.signal);
         if (ac.signal.aborted || !aliveRef.current) return;
         setRecall(dto);
+        setRecallPage(dto.pagination?.page ?? 1);
         setRecallErr(null);
       } catch (err) {
         if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
@@ -75,19 +88,37 @@ export function useQueryOps(opts: UseQueryOpsOptions) {
         }
       }
     },
-    [api, recallLimit, aliveRef],
+    [api, recallLimit, recallPage, routeFilter, recallKbFilter, aliveRef],
   );
 
   const loadProposals = useCallback(
-    async (limit: number = proposalLimit) => {
+    async (
+      limit: number = proposalLimit,
+      page: number = proposalPage,
+      status: string = statusFilter,
+      kind: string = kindFilter,
+      kb: string = proposalKbFilter,
+    ) => {
       cancelController(proposalAbort);
       const ac = new AbortController();
       proposalAbort.current = ac;
       setProposalLoading(true);
       try {
-        const dto = await api.proposals(limit, ac.signal);
+        const filters =
+          status !== "all" || kind !== "all" || kb !== "all"
+            ? {
+                ...(status !== "all" ? { status } : {}),
+                ...(kind !== "all" ? { kind } : {}),
+                ...(kb !== "all" ? { kb } : {}),
+              }
+            : undefined;
+        const dto =
+          page > 1 || filters
+            ? await api.proposals(limit, ac.signal, page, filters)
+            : await api.proposals(limit, ac.signal);
         if (ac.signal.aborted || !aliveRef.current) return;
         setProposals(dto);
+        setProposalPage(dto.pagination?.page ?? 1);
         setProposalErr(null);
       } catch (err) {
         if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
@@ -99,7 +130,7 @@ export function useQueryOps(opts: UseQueryOpsOptions) {
         }
       }
     },
-    [api, proposalLimit, aliveRef],
+    [api, proposalLimit, proposalPage, statusFilter, kindFilter, proposalKbFilter, aliveRef],
   );
 
   // 懒加载：召回/提案仅在首次切到对应页签且无数据、无在途请求、无错误时触发
@@ -108,176 +139,121 @@ export function useQueryOps(opts: UseQueryOpsOptions) {
     if (tab === "proposals" && proposals === null && !proposalLoading && !proposalErr) {
       void loadProposals();
     }
-    // 依赖中仅放触发所需状态，函数引用变化由内部参数约束范围
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, recall, recallLoading, recallErr, proposals, proposalLoading, proposalErr]);
 
-  const runSearch = (
-    e?: FormEvent,
-    overrides?: { query?: string; limit?: number; kb?: string; sourceType?: string },
-  ): Promise<void> => {
-    e?.preventDefault();
-    const raw = overrides?.query ?? query;
-    const q = raw.trim();
-    const scope = overrides?.kb ?? kbFilter;
-    const kb = scope !== "all" ? scope : undefined;
-    const sourceScope = overrides?.sourceType ?? sourceTypeFilter;
-    const sourceType = isDocumentSourceType(sourceScope) ? sourceScope : undefined;
-    const reject = (text: string, fix: string): Promise<void> => {
-      cancelController(searchAbort);
-      setSearchLoading(false);
-      setSearchErr({ code: "AW_BAD_REQUEST", text, fix });
-      setSearchResult(null);
-      searchResultScopeRef.current = "";
-      setLastQuery("");
-      return Promise.resolve();
-    };
-    if (!q) return reject("请输入检索词", "输入 1–500 字符的关键词后点击搜索");
-    if (Array.from(q).length > MAX_QUERY_CHARS) {
-      return reject(`检索词超过 ${MAX_QUERY_CHARS} 字符`, "缩短关键词后重试");
-    }
-    const limit = Math.max(1, Math.min(overrides?.limit ?? searchLimit, maxResults));
-    cancelController(searchAbort);
-    const ac = new AbortController();
-    searchAbort.current = ac;
-    setSearchLoading(true);
-    setSearchErr(null);
-    if (q !== lastQuery) setLastQuery(q);
-    const scopeKey = `${scope}|${sourceScope}`;
-    if (q !== lastQuery || scopeKey !== searchResultScopeRef.current) setSearchResult(null);
-    return api
-      .search(q, limit, ac.signal, kb, sourceType)
-      .then((dto) => {
-        if (!ac.signal.aborted && aliveRef.current) {
-          searchResultScopeRef.current = scopeKey;
-          setSearchResult(dto);
-        }
-      })
-      .catch((err: unknown) => {
-        if (isAbort(err) || ac.signal.aborted || !aliveRef.current) return;
-        setSearchErr(toErrorInfo(err));
-      })
-      .finally(() => {
-        if (searchAbort.current === ac) {
-          searchAbort.current = null;
-          if (aliveRef.current) setSearchLoading(false);
-        }
-      });
-  };
-
-  // 检索上限随配置热更新收缩时，同步上限并按当前上限重跑已有/在途检索
-  useEffect(() => {
-    const clamped = Math.max(1, Math.min(searchLimit, maxResults));
-    if (clamped === searchLimit) return;
-    setSearchLimit(clamped);
-    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
-      void runSearch(undefined, { query: lastQuery, limit: clamped });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [maxResults]);
-
-  const changeSearchLimit = (next: number): void => {
-    const clamped = Math.max(1, Math.min(next, maxResults));
-    setSearchLimit(clamped);
-    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
-      void runSearch(undefined, { query: lastQuery, limit: clamped });
-    }
-  };
-
-  const changeKbFilter = (next: string): void => {
-    setKbFilter(next);
-    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
-      void runSearch(undefined, { query: lastQuery, limit: searchLimit, kb: next });
-    }
-  };
-
-  const changeSourceTypeFilter = (next: string): void => {
-    setSourceTypeFilter(next);
-    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
-      void runSearch(undefined, { query: lastQuery, limit: searchLimit, sourceType: next });
-    }
-  };
-
-  /** 从状态页知识库卡片直达检索页并带入该知识库范围。 */
-  const searchInKb = (kbId: string): void => {
-    setTab("search");
-    changeKbFilter(kbId);
-  };
-
-  // 状态刷新发现当前所选自定义知识库已被移除时：检索范围自动回退到“全部”并重跑检索，
-  // 召回/提案的陈旧知识库筛选同步回退到“全部”，避免下拉框停在已不存在的选项上。
+  // 状态刷新发现当前所选自定义知识库已被移除时：召回/提案范围回退到“全部”并重跑。
   useEffect(() => {
     const kbs = status?.knowledgeBases;
     if (!kbs) return;
     const exists = (id: string): boolean => kbs.some((kb) => kb.id === id);
-    if (kbFilter !== "all" && !exists(kbFilter)) {
-      setKbFilter("all");
-      if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
-        void runSearch(undefined, { query: lastQuery, limit: searchLimit, kb: "all" });
+    if (recallKbFilter !== "all" && !exists(recallKbFilter)) {
+      setRecallKbFilterState("all");
+      if (recall !== null) void loadRecall(recallLimit, 1, routeFilter, "all");
+    }
+    if (proposalKbFilter !== "all" && !exists(proposalKbFilter)) {
+      setProposalKbFilterState("all");
+      if (proposals !== null) {
+        void loadProposals(proposalLimit, 1, statusFilter, kindFilter, "all");
       }
     }
-    if (recallKbFilter !== "all" && !exists(recallKbFilter)) setRecallKbFilter("all");
-    if (proposalKbFilter !== "all" && !exists(proposalKbFilter)) setProposalKbFilter("all");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, kbFilter, recallKbFilter, proposalKbFilter]);
+  }, [status, recallKbFilter, proposalKbFilter]);
 
   const changeRecallLimit = (next: number): void => {
     setRecallLimit(next);
-    void loadRecall(next);
+    setRecallPage(1);
+    void loadRecall(next, 1, routeFilter, recallKbFilter);
+  };
+  const changeRecallPage = (next: number): void => {
+    const page = Math.max(1, Math.floor(next));
+    setRecallPage(page);
+    void loadRecall(recallLimit, page, routeFilter, recallKbFilter);
+  };
+  const setRouteFilter = (next: string): void => {
+    setRouteFilterState(next);
+    setRecallPage(1);
+    if (recall !== null || recallErr !== null || recallLoading) {
+      void loadRecall(recallLimit, 1, next, recallKbFilter);
+    }
+  };
+  const setRecallKbFilter = (next: string): void => {
+    setRecallKbFilterState(next);
+    setRecallPage(1);
+    if (recall !== null || recallErr !== null || recallLoading) {
+      void loadRecall(recallLimit, 1, routeFilter, next);
+    }
   };
 
   const changeProposalLimit = (next: number): void => {
     setProposalLimit(next);
-    void loadProposals(next);
+    setProposalPage(1);
+    void loadProposals(next, 1, statusFilter, kindFilter, proposalKbFilter);
+  };
+  const changeProposalPage = (next: number): void => {
+    const page = Math.max(1, Math.floor(next));
+    setProposalPage(page);
+    void loadProposals(proposalLimit, page, statusFilter, kindFilter, proposalKbFilter);
+  };
+  const setStatusFilter = (next: string): void => {
+    setStatusFilterState(next);
+    setProposalPage(1);
+    if (proposals !== null || proposalErr !== null || proposalLoading) {
+      void loadProposals(proposalLimit, 1, next, kindFilter, proposalKbFilter);
+    }
+  };
+  const setKindFilter = (next: string): void => {
+    setKindFilterState(next);
+    setProposalPage(1);
+    if (proposals !== null || proposalErr !== null || proposalLoading) {
+      void loadProposals(proposalLimit, 1, statusFilter, next, proposalKbFilter);
+    }
+  };
+  const setProposalKbFilter = (next: string): void => {
+    setProposalKbFilterState(next);
+    setProposalPage(1);
+    if (proposals !== null || proposalErr !== null || proposalLoading) {
+      void loadProposals(proposalLimit, 1, statusFilter, kindFilter, next);
+    }
   };
 
   const cancelQueries = useCallback(() => {
-    cancelController(searchAbort);
+    search.cancelSearch();
     cancelController(recallAbort);
     cancelController(proposalAbort);
-  }, []);
+  }, [search.cancelSearch]);
 
   return {
-    query,
-    setQuery,
-    searchLimit,
-    lastQuery,
-    searchResult,
-    searchErr,
-    searchLoading,
-    maxResults,
-    kbFilter,
-    changeKbFilter,
-    sourceTypeFilter,
-    changeSourceTypeFilter,
-    searchInKb,
-    runSearch,
-    changeSearchLimit,
-    retrySearch: () => void runSearch(undefined, { query: lastQuery || query, limit: searchLimit }),
+    ...search,
     recall,
     recallErr,
     recallLoading,
     recallLimit,
+    recallPage,
     loadRecall,
     changeRecallLimit,
+    changeRecallPage,
     routeFilter,
     setRouteFilter,
     recallKbFilter,
     setRecallKbFilter,
-    retryRecall: () => void loadRecall(),
+    retryRecall: () => void loadRecall(recallLimit, recallPage, routeFilter, recallKbFilter),
     proposals,
     proposalErr,
     proposalLoading,
     proposalLimit,
+    proposalPage,
     loadProposals,
     changeProposalLimit,
+    changeProposalPage,
     statusFilter,
     setStatusFilter,
     kindFilter,
     setKindFilter,
     proposalKbFilter,
     setProposalKbFilter,
-    retryProposals: () => void loadProposals(),
+    retryProposals: () =>
+      void loadProposals(proposalLimit, proposalPage, statusFilter, kindFilter, proposalKbFilter),
     cancelQueries,
   };
 }

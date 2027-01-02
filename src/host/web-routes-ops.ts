@@ -15,13 +15,14 @@ import type {
 } from "../shared/ops-dto";
 import type { MaintenanceDto, MaintenanceRunDto } from "../shared/maintenance-dto";
 import { isValidProposalIdParam } from "../shared/ops-dto";
+import { parseIntParam } from "../shared/ui-api";
 import { UiOpError } from "./ops-errors";
 
 export interface OpsRouteServices {
   proposalDetail?(proposalId: string): Promise<ProposalDetailDto>;
   packs?(): Promise<PacksDto>;
   managePack?(body: unknown): Promise<PacksDto>;
-  compileOverview?(kb?: string): Promise<CompileOverviewDto>;
+  compileOverview?(kb?: string, page?: number, limit?: number): Promise<CompileOverviewDto>;
   compilePreview?(body: unknown): Promise<CompilePreviewDto>;
   maintenance?(): Promise<MaintenanceDto>;
   runMaintenance?(body: unknown): Promise<MaintenanceRunDto>;
@@ -80,7 +81,15 @@ export async function handleOpsGetRoute(args: {
     return true;
   }
   const kbRaw = (url.searchParams.get("kb") ?? "").trim();
-  sendJson(res, 200, await services.compileOverview(kbRaw || undefined), headOnly);
+  const pageParam = url.searchParams.get("page");
+  const limitParam = url.searchParams.get("limit");
+  if (pageParam === null && limitParam === null) {
+    sendJson(res, 200, await services.compileOverview(kbRaw || undefined), headOnly);
+    return true;
+  }
+  const page = parseIntParam(pageParam, 1, 9999);
+  const limit = parseIntParam(limitParam, 20, 60);
+  sendJson(res, 200, await services.compileOverview(kbRaw || undefined, page, limit), headOnly);
   return true;
 }
 

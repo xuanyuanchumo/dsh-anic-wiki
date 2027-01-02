@@ -150,6 +150,31 @@ export class FileGuard {
     return target;
   }
 
+  /**
+   * 校验本地化（中文）页面文件名主干并返回 vault 内绝对路径。
+   * 仅允许 Unicode 字母/数字/下划线/短横，禁止路径分隔、点段、控制字符与 Windows 保留设备名。
+   */
+  resolveVaultNotePath(vaultDir: string, stem: string): string {
+    const length = Array.from(stem).length;
+    if (
+      typeof stem !== "string" ||
+      length === 0 ||
+      length > 80 ||
+      !/^[\p{L}\p{N}_-]+$/u.test(stem) ||
+      stem.startsWith("-") ||
+      stem.endsWith("-")
+    ) {
+      throw denied("本地化页面文件名非法");
+    }
+    if (isWindowsReservedName(`${stem}.md`)) {
+      throw denied("页面文件名命中操作系统保留设备名");
+    }
+    const dir = path.resolve(vaultDir);
+    const target = path.resolve(dir, `${stem}.md`);
+    if (!this.isInside(target, dir)) throw denied("页面路径越界");
+    return target;
+  }
+
   async ensureDir(dir: string): Promise<void> {
     const abs = path.resolve(dir);
     this.assertWritable(abs);

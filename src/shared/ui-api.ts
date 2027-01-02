@@ -14,7 +14,7 @@ import {
 } from "../contracts/constants";
 import { UI_ROUTES } from "./dto";
 import type { ProposalDto, RecallTraceDto, SearchResultDto, StatusDto, UiRoute } from "./dto";
-import { isKbSummary } from "./console-guards";
+import { isKbSummary, isSlicePaginationDto } from "./console-guards";
 import { isNum, isObj, isStr, isStrArray } from "./guards-core";
 
 export {
@@ -36,10 +36,54 @@ const PROPOSAL_KINDS = new Set(["chronicle", "page", "repair"]);
 const PROPOSAL_STATUSES = new Set(["pending", "committed", "denied", "expired"]);
 const EVIDENCE_BACKENDS = new Set(["sqlite-fts5", "memory", "unavailable"]);
 const VAULT_MODES = new Set(["fs", "memory", "unavailable"]);
+const PAGE_TYPES = new Set([
+  "entity",
+  "concept",
+  "comparison",
+  "skill",
+  "project",
+  "daily",
+  "query",
+  "other",
+]);
+
+function isSearchPagination(v: unknown): boolean {
+  return (
+    isObj(v) &&
+    isNum(v.page) &&
+    Number.isInteger(v.page) &&
+    v.page >= 1 &&
+    isNum(v.pageSize) &&
+    Number.isInteger(v.pageSize) &&
+    v.pageSize >= 1 &&
+    typeof v.hasPrev === "boolean" &&
+    typeof v.hasNext === "boolean"
+  );
+}
 
 export function isSearchResultDto(v: unknown): v is SearchResultDto {
   if (!isObj(v) || !Array.isArray(v.items) || typeof v.truncated !== "boolean") return false;
   if (!isStrArray(v.degradedReasons)) return false;
+  if (v.wikiTotal !== undefined && (!isNum(v.wikiTotal) || v.wikiTotal < 0)) return false;
+  if (v.pagination !== undefined && !isSearchPagination(v.pagination)) return false;
+  if (v.wikiItems !== undefined) {
+    if (!Array.isArray(v.wikiItems)) return false;
+    if (
+      !v.wikiItems.every(
+        (it) =>
+          isObj(it) &&
+          isStr(it.pageId) &&
+          isStr(it.title) &&
+          isStr(it.type) &&
+          PAGE_TYPES.has(it.type) &&
+          isStr(it.summary) &&
+          isNum(it.score) &&
+          (it.kbId === undefined || isStr(it.kbId)),
+      )
+    ) {
+      return false;
+    }
+  }
   return v.items.every(
     (it) =>
       isObj(it) &&
@@ -74,7 +118,21 @@ function isRecallTraceItem(v: unknown): v is RecallTraceDto["items"][number] {
     (planes === undefined || planes === null || (isStr(planes) && DROPPED_PLANES.has(planes))) &&
     typeof v.degraded === "boolean" &&
     isStr(v.createdAt) &&
-    (v.kbScope === undefined || isStrArray(v.kbScope))
+    (v.kbScope === undefined || isStrArray(v.kbScope)) &&
+    (v.injectedPages === undefined ||
+      (Array.isArray(v.injectedPages) &&
+        v.injectedPages.every(
+          (p) => isObj(p) && isStr(p.pageId) && (p.kbId === undefined || isStr(p.kbId)),
+        ))) &&
+    (v.injectedEvidence === undefined ||
+      (Array.isArray(v.injectedEvidence) &&
+        v.injectedEvidence.every(
+          (e) =>
+            isObj(e) &&
+            isStr(e.docId) &&
+            isNum(e.chunkId) &&
+            (e.kbId === undefined || isStr(e.kbId)),
+        )))
   );
 }
 
@@ -127,12 +185,14 @@ export function isStatusDto(v: unknown): v is StatusDto {
 
 export function isRecallTraceDto(v: unknown): v is RecallTraceDto {
   if (!isObj(v) || !Array.isArray(v.items)) return false;
+  if (v.pagination !== undefined && !isSlicePaginationDto(v.pagination)) return false;
   return v.items.every(isRecallTraceItem);
 }
 
 export function isProposalDto(v: unknown): v is ProposalDto {
   if (!isObj(v) || !Array.isArray(v.items) || typeof v.truncated !== "boolean") return false;
   if (!isStrArray(v.degraded)) return false;
+  if (v.pagination !== undefined && !isSlicePaginationDto(v.pagination)) return false;
   return v.items.every((it) => {
     if (!isObj(it)) return false;
     return (

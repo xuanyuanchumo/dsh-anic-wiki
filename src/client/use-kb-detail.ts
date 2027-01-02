@@ -26,6 +26,9 @@ export function useKbDetail(opts: UseKbDetailOptions) {
   const [kbLimit, setKbLimit] = useState(20);
   const [kbPage, setKbPage] = useState(1);
   const [kbDocPage, setKbDocPage] = useState(1);
+  /** 分类筛选（v0.14.0）：按页面类型 / 文档来源类型过滤服务端分页；all 表示不过滤。 */
+  const [kbPageType, setKbPageTypeState] = useState("all");
+  const [kbDocType, setKbDocTypeState] = useState("all");
   const [kbDetail, setKbDetail] = useState<KnowledgeBaseDetailDto | null>(null);
   const [kbErr, setKbErr] = useState<ErrorInfo | null>(null);
   const [kbLoading, setKbLoading] = useState(false);
@@ -40,13 +43,29 @@ export function useKbDetail(opts: UseKbDetailOptions) {
   } = useKbStudy({ api, aliveRef });
 
   const loadKbDetail = useCallback(
-    async (kbId: string = selectedKbId, limit: number = kbLimit, page = 1, docPage = 1) => {
+    async (
+      kbId: string = selectedKbId,
+      limit: number = kbLimit,
+      page = 1,
+      docPage = 1,
+      pageType: string = kbPageType,
+      docType: string = kbDocType,
+    ) => {
       cancelController(kbAbort);
       const ac = new AbortController();
       kbAbort.current = ac;
       setKbLoading(true);
       try {
-        const dto = await api.kb(kbId, limit, ac.signal, page, docPage);
+        const filters =
+          pageType !== "all" || docType !== "all"
+            ? {
+                ...(pageType !== "all" ? { pageType } : {}),
+                ...(docType !== "all" ? { documentSourceType: docType } : {}),
+              }
+            : undefined;
+        const dto = filters
+          ? await api.kb(kbId, limit, ac.signal, page, docPage, filters)
+          : await api.kb(kbId, limit, ac.signal, page, docPage);
         if (ac.signal.aborted || !aliveRef.current) return;
         setKbDetail(dto);
         setKbPage(dto.pagination?.pages.page ?? page);
@@ -62,7 +81,7 @@ export function useKbDetail(opts: UseKbDetailOptions) {
         }
       }
     },
-    [api, aliveRef, selectedKbId, kbLimit],
+    [api, aliveRef, selectedKbId, kbLimit, kbPageType, kbDocType],
   );
 
   const ensureKb = (kbId: string): void => {
@@ -73,7 +92,9 @@ export function useKbDetail(opts: UseKbDetailOptions) {
       setKbErr(null);
       setKbPage(1);
       setKbDocPage(1);
-      void loadKbDetail(kbId, kbLimit, 1, 1);
+      setKbPageTypeState("all");
+      setKbDocTypeState("all");
+      void loadKbDetail(kbId, kbLimit, 1, 1, "all", "all");
     }
   };
   const reader = useKbReader({ api, aliveRef, kbId: selectedKbId, ensureKb, resetStudy });
@@ -82,9 +103,9 @@ export function useKbDetail(opts: UseKbDetailOptions) {
   // 懒加载：切到知识库页且当前库无匹配详情、无在途请求、无错误时加载
   useEffect(() => {
     if (tab === "kb" && !kbLoading && !kbErr && kbDetail?.kb.id !== selectedKbId) {
-      void loadKbDetail(selectedKbId, kbLimit, 1, 1);
+      void loadKbDetail(selectedKbId, kbLimit, 1, 1, kbPageType, kbDocType);
     }
-  }, [tab, kbLoading, kbErr, kbDetail, selectedKbId, kbLimit, loadKbDetail]);
+  }, [tab, kbLoading, kbErr, kbDetail, selectedKbId, kbLimit, kbPageType, kbDocType, loadKbDetail]);
 
   // 状态刷新后发现所选知识库已下线：回退默认写入库（不可用则第一项）
   useEffect(() => {
@@ -99,6 +120,8 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setKbErr(null);
     setKbPage(1);
     setKbDocPage(1);
+    setKbPageTypeState("all");
+    setKbDocTypeState("all");
     closePage();
     closeDoc();
     resetStudy();
@@ -111,10 +134,12 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setKbErr(null);
     setKbPage(1);
     setKbDocPage(1);
+    setKbPageTypeState("all");
+    setKbDocTypeState("all");
     closePage();
     closeDoc();
     resetStudy();
-    void loadKbDetail(kbId, kbLimit, 1, 1);
+    void loadKbDetail(kbId, kbLimit, 1, 1, "all", "all");
   };
 
   const changeKbLimit = (next: number): void => {
@@ -122,21 +147,33 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     setKbLimit(clamped);
     setKbPage(1);
     setKbDocPage(1);
-    void loadKbDetail(selectedKbId, clamped, 1, 1);
+    void loadKbDetail(selectedKbId, clamped, 1, 1, kbPageType, kbDocType);
   };
 
   const changeKbPage = (next: number): void => {
     const page = Math.max(1, Math.floor(next));
     if (page === kbPage && kbDetail?.pagination?.pages.page === page) return;
     setKbPage(page);
-    void loadKbDetail(selectedKbId, kbLimit, page, kbDocPage);
+    void loadKbDetail(selectedKbId, kbLimit, page, kbDocPage, kbPageType, kbDocType);
   };
 
   const changeKbDocPage = (next: number): void => {
     const page = Math.max(1, Math.floor(next));
     if (page === kbDocPage && kbDetail?.pagination?.documents.page === page) return;
     setKbDocPage(page);
-    void loadKbDetail(selectedKbId, kbLimit, kbPage, page);
+    void loadKbDetail(selectedKbId, kbLimit, kbPage, page, kbPageType, kbDocType);
+  };
+
+  const changeKbPageType = (next: string): void => {
+    setKbPageTypeState(next);
+    setKbPage(1);
+    void loadKbDetail(selectedKbId, kbLimit, 1, kbDocPage, next, kbDocType);
+  };
+
+  const changeKbDocType = (next: string): void => {
+    setKbDocTypeState(next);
+    setKbDocPage(1);
+    void loadKbDetail(selectedKbId, kbLimit, kbPage, 1, kbPageType, next);
   };
 
   /** 打开独立知识库页并定位到指定知识库。 */
@@ -149,11 +186,13 @@ export function useKbDetail(opts: UseKbDetailOptions) {
       setKbErr(null);
       setKbPage(1);
       setKbDocPage(1);
+      setKbPageTypeState("all");
+      setKbDocTypeState("all");
       closePage();
       closeDoc();
       resetStudy();
     } else if (kbDetail === null && !kbLoading && !kbErr) {
-      void loadKbDetail(target, kbLimit, 1, 1);
+      void loadKbDetail(target, kbLimit, 1, 1, kbPageType, kbDocType);
     }
   };
 
@@ -171,13 +210,18 @@ export function useKbDetail(opts: UseKbDetailOptions) {
     kbLimit,
     kbPage,
     kbDocPage,
+    kbPageType,
+    kbDocType,
     changeKbPage,
     changeKbDocPage,
+    changeKbPageType,
+    changeKbDocType,
     loadKbDetail,
     selectKb,
     changeKbLimit,
     openKbPage,
-    retryKb: () => void loadKbDetail(selectedKbId, kbLimit, kbPage, kbDocPage),
+    retryKb: () =>
+      void loadKbDetail(selectedKbId, kbLimit, kbPage, kbDocPage, kbPageType, kbDocType),
     cancelKb,
     ...reader,
     closeDocument: () => {

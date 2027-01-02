@@ -47,6 +47,13 @@ import {
 import { validateKnowledgeBaseStudyRequest } from "../shared/kb-study";
 import type { UiApi, UiFetcher } from "./api-types";
 import { mapHttpError, UiApiError } from "./api-errors";
+import {
+  compileOverviewQueryParams,
+  kbDetailQueryParams,
+  proposalQueryParams,
+  recallQueryParams,
+  searchQueryParams,
+} from "./api-query";
 
 export { UiApiError } from "./api-errors";
 export type { UiApi, UiFetcher } from "./api-types";
@@ -187,24 +194,21 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
   return {
     prefix: safePrefix,
     status: (signal) => get("status", {}, isStatusDto, signal),
-    search: (query, limit, signal, kb, sourceType) =>
+    search: (query, limit, signal, kb, sourceType, page) =>
       get(
         "search",
-        { q: query, limit, ...(kb ? { kb } : {}), ...(sourceType ? { sourceType } : {}) },
+        searchQueryParams(query, limit, kb, sourceType, page),
         isSearchResultDto,
         signal,
       ),
-    recall: (limit, signal) => get("recall", { limit }, isRecallTraceDto, signal),
-    proposals: (limit, signal) => get("proposals", { limit }, isProposalDto, signal),
-    kb: (kbId, limit, signal, page, docPage) =>
+    recall: (limit, signal, page, filters) =>
+      get("recall", recallQueryParams(limit, page, filters), isRecallTraceDto, signal),
+    proposals: (limit, signal, page, filters) =>
+      get("proposals", proposalQueryParams(limit, page, filters), isProposalDto, signal),
+    kb: (kbId, limit, signal, page, docPage, filters) =>
       get(
         "kb",
-        {
-          kb: kbId,
-          limit,
-          ...(page !== undefined ? { page } : {}),
-          ...(docPage !== undefined ? { docPage } : {}),
-        },
+        kbDetailQueryParams(kbId, limit, page, docPage, filters),
         isKnowledgeBaseDetailDto,
         signal,
       ),
@@ -286,8 +290,13 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
       }
       return postSub("/packs", parsed.value, isPacksDto, signal);
     },
-    compileOverview: (kbId, signal) =>
-      getSub("/compile", kbId ? { kb: kbId } : {}, isCompileOverviewDto, signal),
+    compileOverview: (kbId, signal, page, limit) =>
+      getSub(
+        "/compile",
+        compileOverviewQueryParams(kbId, page, limit),
+        isCompileOverviewDto,
+        signal,
+      ),
     compilePreview: (input, signal) => {
       const parsed = validateCompilePreviewRequest(input);
       if (!parsed.ok || !parsed.value) {

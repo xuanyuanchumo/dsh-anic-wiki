@@ -7,6 +7,7 @@
  */
 import { isBool, isNum, isObj, isStr, isStrArray, onlyKeys } from "./dto-primitives";
 import type { CompilePreviewDto, ValidationResult } from "./compile-preview-validate";
+import type { SlicePaginationDto } from "./kb-dto";
 
 export { validateCompilePreviewRequest } from "./compile-preview-validate";
 export type {
@@ -119,6 +120,8 @@ export interface CompileOverviewDto {
   recentProposals: CompileRecentProposalDto[];
   errorBookOpen: number;
   degraded: string[];
+  /** 来源文档分页元数据（v0.14.0；旧 Host 缺省时隐藏分页控件）。 */
+  pagination?: SlicePaginationDto;
 }
 
 export function isValidProposalIdParam(raw: string): boolean {
@@ -209,6 +212,20 @@ export function isCompileOverviewDto(v: unknown): v is CompileOverviewDto {
     if (!isStr(d.sourceType) || !isNum(d.chunkCount)) return false;
   }
   if (!Array.isArray(v.recentProposals)) return false;
+  if (v.pagination !== undefined) {
+    const p = v.pagination;
+    if (
+      !isObj(p) ||
+      !isNum(p.page) ||
+      !isNum(p.pageSize) ||
+      !isNum(p.total) ||
+      !isNum(p.totalPages) ||
+      !isBool(p.hasPrev) ||
+      !isBool(p.hasNext)
+    ) {
+      return false;
+    }
+  }
   return v.recentProposals.every(
     (p) =>
       isObj(p) &&

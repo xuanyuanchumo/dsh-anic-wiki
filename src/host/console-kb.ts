@@ -4,35 +4,25 @@
  * 边界：不访问宿主配置/网络；不触达 Vault 写入；错误统一抛 ConsoleError。
  * 质量属性：FR-29、FR-39、FR-40、SEC-03、REL-05、MNT-01。
  */
-import type { AnicWikiConfig } from "../contracts/config";
-import type { DocumentSourceType, LexicalIndex, StoredDocument } from "../contracts/ports";
 import type {
   KnowledgeBaseDetailDto,
-  KnowledgeBaseDocumentChunkDto,
-  KnowledgeBaseDocumentDetailDto,
+  KnowledgeBaseDetailFilters,
   KnowledgeBaseDocumentItemDto,
   KnowledgeBasePageDetailDto,
   KnowledgeBasePageItemDto,
 } from "../shared/dto";
-import { DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE, MAX_DOCUMENT_CHUNK_PAGE_SIZE } from "../shared/kb-study";
 import {
   buildKnowledgeBaseSummaries,
   documentKnowledgeBaseId,
   normalizeKnowledgeBaseId,
   pageKnowledgeBaseId,
-  type KnowledgeBaseDescriptor,
 } from "../shared/knowledge-bases";
-import { describeDocumentSource, normalizeDocumentSourceType } from "../shared/document-source";
+import { DOCUMENT_SOURCE_TYPES, normalizeDocumentSourceType } from "../shared/document-source";
+import { PAGE_TYPES } from "../shared/page-types";
 import { ConsoleError } from "./console-error";
-import {
-  clampInt,
-  DEFAULT_DETAIL_ITEMS,
-  MAX_DETAIL_ITEMS,
-  paginateSlice,
-} from "./console-kb-paging";
+import { DEFAULT_DETAIL_ITEMS, MAX_DETAIL_ITEMS, paginateSlice } from "./console-kb-paging";
 import {
   asPageType,
-  clipBody,
   clipText,
   MAX_NAME_CHARS,
   MAX_SUMMARY_CHARS,
@@ -40,36 +30,14 @@ import {
   PAGE_ID_RE,
   projectPageDetail,
 } from "./console-page";
-import type { WikiStoreLike } from "./status-types";
+import { resolveDescriptor, type ConsoleKbDeps } from "./console-kb-context";
 
 export { DEFAULT_DETAIL_ITEMS, MAX_DETAIL_ITEMS, paginateSlice } from "./console-kb-paging";
-
-const MAX_DOC_CHUNK_CHARS = 6000;
-const DOC_ID_RE = /^[a-f0-9]{16}$/;
-
-export interface ConsoleKbDeps {
-  config: AnicWikiConfig;
-  descriptors: () => readonly KnowledgeBaseDescriptor[];
-  index: Pick<LexicalIndex, "listDocuments"> &
-    Partial<Pick<LexicalIndex, "getDocument" | "listChunks" | "getChunk">>;
-  wiki: WikiStoreLike;
-  degraded: () => string[];
-}
-
-const MAX_FOCUS_CHUNK_ID = 999_999_999;
-
-function resolveDescriptor(deps: ConsoleKbDeps, kbIdRaw: unknown): KnowledgeBaseDescriptor {
-  let descriptors: readonly KnowledgeBaseDescriptor[] = [];
-  try {
-    descriptors = deps.descriptors();
-  } catch {
-    /* 回退未知知识库 */
-  }
-  const kbId = normalizeKnowledgeBaseId(kbIdRaw);
-  const descriptor = kbId ? descriptors.find((kb) => kb.id === kbId) : undefined;
-  if (!descriptor) throw new ConsoleError(400, "unknown_kb");
-  return descriptor;
-}
+export type { ConsoleKbDeps } from "./console-kb-context";
+export {
+  getKnowledgeBaseDocumentDetail,
+  loadKnowledgeBaseDocumentText,
+} from "./console-kb-documents";
 
 export async function getKnowledgeBaseDetail(
   deps: ConsoleKbDeps,
@@ -77,6 +45,7 @@ export async function getKnowledgeBaseDetail(
   limitRaw: number,
   pageRaw: number = 1,
   docPageRaw: number = 1,
+  filters: KnowledgeBaseDetailFilters = {},
 ): Promise<KnowledgeBaseDetailDto> {
   const descriptor = resolveDescriptor(deps, kbIdRaw);
   const [docList, pageList] = await Promise.all([
@@ -131,17 +100,47 @@ export async function getKnowledgeBaseDetail(
           : a.docId.localeCompare(b.docId),
     );
 
-  const pageSlice = paginateSlice(pagesAll, limitRaw, pageRaw, {
+  const filterPageType = filters.pageType?.trim() || undefined;
+  const filterDocType = filters.documentSourceType?.trim() || undefined;
+  const pagesByType: Record<string, number> = {};
+  for (const t of PAGE_TYPES) pagesByType[t] = 0;
+  for (const page of pagesAll) pagesByType[page.type] = (pagesByType[page.type] ?? 0) + 1;
+  const documentsBySourceType: Record<string, number> = {};
+  for (const t of DOCUMENT_SOURCE_TYPES) documentsBySourceType[t] = 0;
+  for (const doc of documentsAll) {
+    const key = doc.sourceType ?? "file";
+    documentsBySourceType[key] = (documentsBySourceType[key] ?? 0) + 1;
+  }
+  const filteredPages = filterPageType
+    ? pagesAll.filter((page) => page.type === filterPageType)
+    : pagesAll;
+  const filteredDocs = filterDocType
+    ? documentsAll.filter((doc) => (doc.sourceType ?? "file") === filterDocType)
+    : documentsAll;
+
+  const pageSlice = paginateSlice(filteredPages, limitRaw, pageRaw, {
     limit: DEFAULT_DETAIL_ITEMS,
     maxLimit: MAX_DETAIL_ITEMS,
   });
-  const docSlice = paginateSlice(documentsAll, limitRaw, docPageRaw, {
+  const docSlice = paginateSlice(filteredDocs, limitRaw, docPageRaw, {
     limit: DEFAULT_DETAIL_ITEMS,
     maxLimit: MAX_DETAIL_ITEMS,
   });
   const configuredDefault = normalizeKnowledgeBaseId(deps.config.knowledgeBases.defaultWrite);
   const scope = deps.config.knowledgeBases.recallScope ?? [];
   const recallScopeAll = scope.length === 0;
+  let proposalCounts = { pending: 0, total: 0 };
+  if (deps.proposalStats) {
+    try {
+      const stats = await deps.proposalStats(descriptor.id);
+      proposalCounts = {
+        pending: Math.max(0, Math.floor(stats.pending)),
+        total: Math.max(0, Math.floor(stats.total)),
+      };
+    } catch {
+      /* 汇总降级：不影响知识库详情读取 */
+    }
+  }
   return {
     kb: summary,
     isDefaultWrite: configuredDefault === descriptor.id,
@@ -150,9 +149,17 @@ export async function getKnowledgeBaseDetail(
     pages: pageSlice.items,
     documents: docSlice.items,
     truncated:
-      pagesAll.length > pageSlice.pagination.pageSize ||
-      documentsAll.length > docSlice.pagination.pageSize,
+      filteredPages.length > pageSlice.pagination.pageSize ||
+      filteredDocs.length > docSlice.pagination.pageSize,
     pagination: { pages: pageSlice.pagination, documents: docSlice.pagination },
+    classification: { pagesByType, documentsBySourceType },
+    flow: {
+      documents: docsInKb.length,
+      chunks: docsInKb.reduce((sum, doc) => sum + Math.max(0, Math.floor(doc.chunkCount)), 0),
+      pages: pagesInKb.length,
+      pendingProposals: proposalCounts.pending,
+      totalProposals: proposalCounts.total,
+    },
     degraded: Array.from(new Set(deps.degraded())),
   };
 }
@@ -191,141 +198,4 @@ export async function getKnowledgeBasePageDetail(
   });
   if (ownerKb !== descriptor.id) throw new ConsoleError(404, "page_not_found");
   return projectPageDetail(page, descriptor.id, pageId, deps.degraded());
-}
-
-async function loadOwnedDocument(
-  deps: ConsoleKbDeps,
-  kbIdRaw: unknown,
-  docIdRaw: unknown,
-): Promise<{ descriptor: KnowledgeBaseDescriptor; doc: StoredDocument; docId: string }> {
-  const descriptor = resolveDescriptor(deps, kbIdRaw);
-  const docId = typeof docIdRaw === "string" ? docIdRaw.trim().toLowerCase() : "";
-  if (!DOC_ID_RE.test(docId)) throw new ConsoleError(400, "invalid_doc_id");
-  if (typeof deps.index.getDocument !== "function") {
-    throw new ConsoleError(503, "unavailable");
-  }
-  let doc: StoredDocument | undefined;
-  try {
-    doc = await deps.index.getDocument(docId);
-  } catch {
-    throw new ConsoleError(503, "unavailable");
-  }
-  if (!doc || documentKnowledgeBaseId(doc) !== descriptor.id) {
-    throw new ConsoleError(404, "document_not_found");
-  }
-  return { descriptor, doc, docId };
-}
-
-async function listDocumentChunks(
-  deps: ConsoleKbDeps,
-  docId: string,
-): Promise<Array<{ chunkId: number; ordinal: number; headingPath: string; content: string }>> {
-  if (typeof deps.index.listChunks !== "function") {
-    throw new ConsoleError(503, "unavailable");
-  }
-  let chunks: Awaited<ReturnType<NonNullable<LexicalIndex["listChunks"]>>>;
-  try {
-    chunks = await deps.index.listChunks(docId);
-  } catch {
-    throw new ConsoleError(503, "unavailable");
-  }
-  return [...chunks]
-    .sort((a, b) => a.ordinal - b.ordinal || a.chunkId - b.chunkId)
-    .map((chunk) => ({
-      chunkId: Math.max(0, Math.floor(chunk.chunkId)),
-      ordinal: Math.max(0, Math.floor(chunk.ordinal)),
-      headingPath: clipText(chunk.headingPath, 300),
-      content: clipBody(chunk.content, MAX_DOC_CHUNK_CHARS).text,
-    }));
-}
-
-export async function getKnowledgeBaseDocumentDetail(
-  deps: ConsoleKbDeps,
-  kbIdRaw: unknown,
-  docIdRaw: unknown,
-  pageRaw: number = 1,
-  limitRaw: number = DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
-  focusChunkIdRaw?: unknown,
-): Promise<KnowledgeBaseDocumentDetailDto> {
-  const { descriptor, doc, docId } = await loadOwnedDocument(deps, kbIdRaw, docIdRaw);
-  const chunksAll = await listDocumentChunks(deps, docId);
-  let resolvedPage = pageRaw;
-  if (focusChunkIdRaw !== undefined) {
-    if (
-      typeof focusChunkIdRaw !== "number" ||
-      !Number.isInteger(focusChunkIdRaw) ||
-      focusChunkIdRaw < 0 ||
-      focusChunkIdRaw > MAX_FOCUS_CHUNK_ID
-    ) {
-      throw new ConsoleError(400, "invalid_chunk_id");
-    }
-    const index = chunksAll.findIndex((chunk) => chunk.chunkId === focusChunkIdRaw);
-    if (index < 0) throw new ConsoleError(404, "chunk_not_found");
-    const pageSize = clampInt(
-      limitRaw,
-      DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
-      1,
-      MAX_DOCUMENT_CHUNK_PAGE_SIZE,
-    );
-    resolvedPage = Math.floor(index / pageSize) + 1;
-  }
-  const slice = paginateSlice(chunksAll, limitRaw, resolvedPage, {
-    limit: DEFAULT_DOCUMENT_CHUNK_PAGE_SIZE,
-    maxLimit: MAX_DOCUMENT_CHUNK_PAGE_SIZE,
-  });
-  const totalChars = chunksAll.reduce((sum, chunk) => sum + Array.from(chunk.content).length, 0);
-  const sourceType: DocumentSourceType = normalizeDocumentSourceType(doc.sourceType);
-  const chunks: KnowledgeBaseDocumentChunkDto[] = slice.items;
-  return {
-    kbId: descriptor.id,
-    docId,
-    title:
-      clipText(doc.sourceMeta?.pageTitle, MAX_TITLE_CHARS) ||
-      clipText(doc.sourceName, MAX_NAME_CHARS) ||
-      "未命名文档",
-    sourceName: clipText(doc.sourceName, MAX_NAME_CHARS) || "未命名文档",
-    sourceType,
-    sourceLabel: describeDocumentSource(doc.sourceType, doc.sourceMeta),
-    importedAt: clipText(doc.importedAt, 64),
-    chunkCount: chunksAll.length,
-    totalChars,
-    chunks,
-    pagination: slice.pagination,
-    degraded: Array.from(new Set(deps.degraded())),
-    ...(focusChunkIdRaw !== undefined ? { focusChunkId: focusChunkIdRaw as number } : {}),
-  };
-}
-
-/** 学习辅助用：读取文档标题、拼接正文与分块列表（不带 sourcePath，不截断由上层控制）。 */
-export async function loadKnowledgeBaseDocumentText(
-  deps: ConsoleKbDeps,
-  kbIdRaw: unknown,
-  docIdRaw: unknown,
-): Promise<{
-  kbId: string;
-  docId: string;
-  title: string;
-  text: string;
-  sections: Array<{ chunkId: number; headingPath: string; content: string }>;
-}> {
-  const { descriptor, doc, docId } = await loadOwnedDocument(deps, kbIdRaw, docIdRaw);
-  const chunks = await listDocumentChunks(deps, docId);
-  const title =
-    clipText(doc.sourceMeta?.pageTitle, MAX_TITLE_CHARS) ||
-    clipText(doc.sourceName, MAX_NAME_CHARS) ||
-    "未命名文档";
-  const text = chunks
-    .map((chunk) => `${chunk.headingPath ? `## ${chunk.headingPath}\n` : ""}${chunk.content}`)
-    .join("\n\n");
-  return {
-    kbId: descriptor.id,
-    docId,
-    title,
-    text,
-    sections: chunks.map((chunk) => ({
-      chunkId: chunk.chunkId,
-      headingPath: chunk.headingPath,
-      content: chunk.content,
-    })),
-  };
 }

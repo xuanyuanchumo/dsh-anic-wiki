@@ -37,17 +37,16 @@ import { createLlmAdapter } from "./llm-adapter";
 import { createWebFetcher } from "./web-adapter";
 import { createObservabilityRuntime } from "./observability-runtime";
 import { createProposalPublisher } from "./publisher";
-import { createSessionReviewService } from "./session-review-service";
 import { createStatusProvider } from "./status";
 import { createConsoleService } from "./console-service";
-import { createRuntimeOps } from "./ops-runtime";
-import { createMaintenanceService } from "./maintenance-service";
+import { buildRuntimeOps, buildSessionReview } from "./runtime-ops-wrapper";
 import { createHealthLoader } from "./console-health";
 import { probeWorkspaceBaseline } from "./workspace-baseline-probe";
 import { createStorageRuntime } from "./storage-runtime";
 import { createVectorLaneSlot } from "./vector-lane-runtime";
 import { createSnapshotImportHook } from "./import-hook";
 import { createWorkspaceResolver } from "./session-workspace";
+import { createProposalStats } from "./runtime-proposal-stats";
 import {
   createRuntimeCleanup,
   RuntimeLifecycle,
@@ -57,9 +56,7 @@ import { defaultSaveSessionRecord, hostVersion } from "./session-records";
 import { PLUGIN_VERSION } from "../version";
 import type { ToolRuntime } from "../tools/types";
 import type { RuntimeHandle, RuntimeOptions } from "./runtime-types";
-
 export type { RuntimeHandle, RuntimeOptions } from "./runtime-types";
-
 export async function createRuntime(
   ctx: unknown,
   rawConfig: unknown,
@@ -127,7 +124,6 @@ export async function createRuntime(
       );
     });
     cleanupParts.errorBook = errorBook;
-
     // 观测：volatile 开关即时启停；disabled 时不落盘并清理观测目录
     const observability = createObservabilityRuntime({
       dir: paths.observabilityDir,
@@ -209,7 +205,6 @@ export async function createRuntime(
       jobs,
     });
     cleanupParts.worker = worker;
-    const uiState = () => runtimeUiState(probe, cfg);
     const toolStats = { registered: 0, failed: 0 };
     // status 先于 session 创建；用 ref 承接，wiring 读取时再解引用。
     let sessionRef: SessionIntegration | undefined;
@@ -221,7 +216,7 @@ export async function createRuntime(
       wiki,
       proposals,
       recall,
-      ui: uiState,
+      ui: () => runtimeUiState(probe, cfg),
       hostVersion: () => hostVersion(ctx),
       tools: () => ({ ...toolStats }),
       knowledgeBases: kbDescriptors,
@@ -249,9 +244,9 @@ export async function createRuntime(
       llm,
       now,
       logger,
+      proposalStats: createProposalStats(proposals),
     });
-    const srOpts = { ctx, config: cfg, now, wiki, proposals, logger };
-    const sessionReview = createSessionReviewService(srOpts);
+    const sessionReview = buildSessionReview(ctx, cfg, now, wiki, proposals, logger);
     const runtime: ToolRuntime = {
       version: PLUGIN_VERSION,
       config: cfg,
@@ -276,7 +271,6 @@ export async function createRuntime(
       storage,
       publishProposal,
     };
-    const saveRecord = options.saveSessionRecord ?? defaultSaveSessionRecord;
     const session = new SessionIntegration({
       version: PLUGIN_VERSION,
       config: cfg,
@@ -291,7 +285,7 @@ export async function createRuntime(
       degraded: degradedNow,
       vaultAvailable: () => wiki.kind === "fs",
       proposalCount: () => proposals.pendingCount(),
-      saveSessionRecord: saveRecord,
+      saveSessionRecord: options.saveSessionRecord ?? defaultSaveSessionRecord,
     });
     cleanupParts.session = session;
     sessionRef = session;
@@ -301,22 +295,19 @@ export async function createRuntime(
     disposers.push(registerRuntimeTools(ctx, runtime, cfg, logger, lifecycle, toolStats, degraded));
     disposers.push(registerRuntimeCommands(ctx, runtime, logger));
     wireRuntimeHooks(ctx, session, logger, disposers);
-    const ops = createRuntimeOps({
+    const ops = buildRuntimeOps({
       index,
       wiki,
       proposals,
       compiler,
       errorBook,
       storage,
-      maintenance: createMaintenanceService({
-        storage,
-        now,
-        warn: (m) => logger.warn?.(m),
-      }),
+      maintenanceStorage: storage,
       kbDescriptors,
       cfg,
       now,
       degraded: degradedNow,
+      ...(logger.warn ? { warn: (m: string) => logger.warn?.(m) } : {}),
     });
     const uiDisposer = mountRuntimeUiRoutes({
       ctx,
@@ -326,7 +317,16 @@ export async function createRuntime(
       knownKbIds: () => kbDescriptors().map((kb) => kb.id),
       status,
       maxSearchResults: () => cfg.ui.maxSearchResults,
-      recall,
+      recall: {
+        searchEvidence: (query, opts) => recall.searchEvidence(query, opts),
+        searchWiki: (query, opts) =>
+          recall.searchWiki(query, {
+            topK: opts.topK,
+            ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
+            ...(opts.kbIds && opts.kbIds.length > 0 ? { kbIds: opts.kbIds } : {}),
+          }),
+        listTraces: (limit, offset) => recall.listTraces(limit, offset),
+      },
       proposals,
       consoleService,
       ops,

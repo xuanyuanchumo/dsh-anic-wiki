@@ -4,7 +4,7 @@
  * 失败模式：概览/预览失败显示错误框；旧 Host 缺接口时降级提示不阻塞其他页签。
  * 质量属性：FR-58、SEC-06、REL-05、COMPAT-02。
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import ops from "./ops.module.css";
@@ -15,6 +15,7 @@ import type {
 } from "../../shared/ops-dto";
 import { PROPOSAL_STATUS_LABELS, labelOf } from "./format";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { CompileOverviewSection } from "./CompileOverviewSection";
 import { buildCompilePreviewInput } from "./compile-preview-form";
 import { CompilePreviewResultView } from "./CompilePreviewResultView";
 import { PAGE_TYPE_LABELS, PAGE_TYPES } from "../../shared/page-types";
@@ -34,6 +35,12 @@ export interface CompilePanelProps {
   onPreview: (input: CompilePreviewRequestDto) => void;
   onClearPreview: () => void;
   onOpenProposal?: (proposalId: string) => void;
+  /** 来源文档分页（v0.14.0；旧 Host 缺省 pagination 时隐藏分页）。 */
+  onPageChange?: (page: number) => void;
+  /** 跨视图联动：打开来源文档 / 当前知识库 / 该库全部提案（v0.14.0）。 */
+  onOpenDocument?: (kbId: string, docId: string) => void;
+  onOpenKb?: (kbId: string) => void;
+  onOpenProposals?: (kbId: string) => void;
 }
 
 export function CompilePanel(props: CompilePanelProps) {
@@ -52,6 +59,10 @@ export function CompilePanel(props: CompilePanelProps) {
     onPreview,
     onClearPreview,
     onOpenProposal,
+    onPageChange,
+    onOpenDocument,
+    onOpenKb,
+    onOpenProposals,
   } = props;
   const [docId, setDocId] = useState("");
   const [chunkIds, setChunkIds] = useState("");
@@ -62,17 +73,28 @@ export function CompilePanel(props: CompilePanelProps) {
   const [aliases, setAliases] = useState("");
   const [related, setRelated] = useState("");
   const [localErr, setLocalErr] = useState<string | null>(null);
+  const lastPagedPageRef = useRef<number | undefined>(undefined);
 
-  // 切换知识库或概览刷新后来源文档已被移除/停用时，清空失效选择，避免把旧 docId 发往 Host。
+  // 切换知识库时清空旧选择，避免把其它库的 docId 发往 Host。
   useEffect(() => {
     setDocId("");
     setChunkIds("");
     setLocalErr(null);
+    lastPagedPageRef.current = undefined;
   }, [kb]);
 
+  // 同页刷新且来源文档消失时清空失效选择；仅因翻页离开当前页时保留已选来源，
+  // 避免分页场景下选中文档后翻页查看文档列表时丢失选择。
   useEffect(() => {
+    const page = overview?.pagination?.page;
+    const pagedAway =
+      page !== undefined &&
+      lastPagedPageRef.current !== undefined &&
+      page !== lastPagedPageRef.current;
+    if (overview?.pagination) lastPagedPageRef.current = page;
     if (!docId || !overview) return;
     if (overview.documents.some((doc) => doc.docId === docId)) return;
+    if (pagedAway) return;
     setDocId("");
     setChunkIds("");
   }, [overview, docId]);
@@ -137,55 +159,19 @@ export function CompilePanel(props: CompilePanelProps) {
           {overview.degraded.length > 0 ? (
             <div className={styles.banner}>编译降级：{overview.degraded.join("、")}</div>
           ) : null}
-          <section className={ops.section} aria-label="编译概览">
-            <div className={ops.sectionHead}>
-              <h3 className={ops.sectionTitle}>编译概览 · {overview.kbId}</h3>
-              <span className={ops.actions}>
-                <span className={styles.badge}>
-                  LLM 增强：{overview.llmEnabled ? "已启用" : "未启用"}
-                </span>
-                <span
-                  className={`${styles.badge}${overview.errorBookOpen > 0 ? ` ${styles.badgeWarn}` : ""}`}
-                >
-                  错题本待处理 {overview.errorBookOpen}
-                </span>
-              </span>
-            </div>
-            <div className={ops.meta}>
-              来源文档 {overview.documents.length} 篇{overview.truncated ? "（已截断展示）" : ""}。
-              预览不会调用 LLM、不写错题本、不保存提案；正式编译写入请通过 awiki_compile
-              工具并走宿主审批。
-            </div>
-            {overview.documents.length > 0 ? (
-              <ul className={styles.list}>
-                {overview.documents.map((doc) => (
-                  <li key={doc.docId} className={ops.row}>
-                    <div className={ops.rowHead}>
-                      <span>{doc.title}</span>
-                      <span className={ops.actions}>
-                        <span className={styles.badge}>{doc.sourceType}</span>
-                        <span className={styles.badge}>{doc.chunkCount} 片段</span>
-                        <button
-                          type="button"
-                          className={chrome.button}
-                          onClick={() => {
-                            setDocId(doc.docId);
-                            setChunkIds("");
-                            setLocalErr(null);
-                          }}
-                        >
-                          选为来源
-                        </button>
-                      </span>
-                    </div>
-                    <div className={ops.meta}>文档 ID：{doc.docId}</div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className={styles.empty}>当前知识库暂无来源文档，可使用仅摘要预览。</div>
-            )}
-          </section>
+          <CompileOverviewSection
+            overview={overview}
+            loading={loading}
+            onPickDoc={(nextDocId) => {
+              setDocId(nextDocId);
+              setChunkIds("");
+              setLocalErr(null);
+            }}
+            {...(onPageChange ? { onPageChange } : {})}
+            {...(onOpenDocument ? { onOpenDocument } : {})}
+            {...(onOpenKb ? { onOpenKb } : {})}
+            {...(onOpenProposals ? { onOpenProposals } : {})}
+          />
           {overview.recentProposals.length > 0 ? (
             <section className={ops.section} aria-label="最近编译提案">
               <h3 className={ops.sectionTitle}>最近编译提案</h3>
@@ -244,6 +230,9 @@ export function CompilePanel(props: CompilePanelProps) {
             来源文档
             <select value={docId} onChange={(e) => setDocId(e.target.value)}>
               <option value="">（仅使用摘要）</option>
+              {docId && !(overview?.documents ?? []).some((doc) => doc.docId === docId) ? (
+                <option value={docId}>已选来源文档（{docId}）</option>
+              ) : null}
               {(overview?.documents ?? []).map((doc) => (
                 <option key={doc.docId} value={doc.docId}>
                   {doc.title}（{doc.chunkCount} 片段）
