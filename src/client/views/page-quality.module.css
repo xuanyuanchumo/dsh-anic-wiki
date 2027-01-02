@@ -74,3 +74,10 @@
   line-height: 1.55;
   color: var(--dsw-alias-label-secondary, #57606a);
 }
+.fixHint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  overflow-wrap: anywhere;
+}

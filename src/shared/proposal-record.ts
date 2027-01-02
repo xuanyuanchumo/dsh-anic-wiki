@@ -130,11 +130,15 @@ export function parseProposalRecord(raw: unknown, proposalId: string): ProposalR
   if (p.archived !== undefined && typeof p.archived !== "boolean") {
     return fail("patch.archived 非法");
   }
+  if (p.replaceSources !== undefined && typeof p.replaceSources !== "boolean") {
+    return fail("patch.replaceSources 非法");
+  }
   let appliesTo: AppliesTo | undefined;
   if (p.appliesTo !== undefined) {
     const validated = validateAppliesTo(p.appliesTo);
     if (!validated.ok) return fail("patch.appliesTo 非法");
-    appliesTo = validated.value;
+    // 空对象/空字段是“清空适用范围”的显式标记，必须在投影中保留，不能退化成 undefined（沿用旧值）。
+    appliesTo = validated.value ?? {};
   }
   const patch: PagePatch = {
     operation: p.operation as PagePatch["operation"],
@@ -145,6 +149,7 @@ export function parseProposalRecord(raw: unknown, proposalId: string): ProposalR
     summary: p.summary,
     body: p.body,
     sources: [...p.sources],
+    ...(typeof p.replaceSources === "boolean" ? { replaceSources: p.replaceSources } : {}),
     ...(patchKbId !== undefined ? { kbId: patchKbId } : {}),
     ...(appliesTo !== undefined ? { appliesTo } : {}),
     ...(validFrom !== undefined ? { validFrom } : {}),

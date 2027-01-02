@@ -16,6 +16,7 @@ import {
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
 import { mergeApplicabilityFields } from "../shared/applicability";
+import { resolvePatchedSources } from "../shared/page-patch";
 import { pageToMarkdown } from "./vault-fs-store";
 
 export class MemoryWikiStore implements WikiStore {
@@ -92,7 +93,7 @@ export class MemoryWikiStore implements WikiStore {
       tags: patch.tags.length ? patch.tags : (current?.tags ?? []),
       summary: patch.summary || current?.summary || "",
       body,
-      sources: Array.from(new Set([...(current?.sources ?? []), ...patch.sources])),
+      sources: resolvePatchedSources(patch, current),
       updated: nowIso,
       contentHash: sha256Hex(body),
       ...mergeApplicabilityFields(patch, current),

@@ -2,7 +2,7 @@
 title: ADR-017 Wiki 双向引用、清单统一关键词过滤与错误恢复
 doc_id: adr-017
 status: accepted
-version: 0.17.0
+version: 0.18.0
 updated: 2027-01-02
 owner: architecture
 source_of_truth:

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 第十八轮（v0.17.0）FR-90 前端只读 UI：页面质量诊断卡片（等级/四维得分/薄弱维度/改进建议）、
+ * 第十八轮（v0.18.0）FR-90 前端只读 UI：页面质量诊断卡片（等级/四维得分/薄弱维度/改进建议）、
  * 归档页与旧 Host 缺省 quality 时整块隐藏、无写入控件。
  */
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -17,7 +17,7 @@ import type {
 afterEach(() => cleanup());
 
 const statusDto: StatusDto = {
-  version: "0.17.0",
+  version: "0.18.0",
   host: {
     version: "0.3.0",
     caps: { available: 13, total: 13, missing: [] },
@@ -142,6 +142,11 @@ describe("round 18 page quality read-only UI", () => {
     expect(within(card).getByText("连通性 5/15")).toBeTruthy();
     expect(within(card).getByText("补充章节：Related Pages、Related Sources")).toBeTruthy();
     expect(within(card).getByText("再补充 1 条可追溯来源以获得完整可追溯分")).toBeTruthy();
+    expect(
+      within(card).getByText(
+        "可在对话中调用 awiki_lifecycle（action=update）修订对应字段，经审批后生效。",
+      ),
+    ).toBeTruthy();
     expect(within(card).queryAllByRole("button")).toHaveLength(0);
     expect(panel.textContent).not.toContain("提交审批");
 

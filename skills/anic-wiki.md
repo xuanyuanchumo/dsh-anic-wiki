@@ -12,7 +12,7 @@ whenToUse: 用户询问操作步骤、排查、配置、评审、最佳实践、
 - **证据不足时**：若检索无命中或结果与适用版本/环境不符，明确说明缺少本地依据；需要时再扩大 `kb` 范围或换关键词检索，不要把未验证内容当作事实。
 - **写入与编译**：`awiki_memory_save` 与 `awiki_compile` 只创建提案，由宿主审批后提交；未获批准返回 `NOT_APPROVED` 时如实告知用户，不要重复硬试。
 - **待审提案**：用 `awiki_proposal` 列出待审提案；传 `proposalId` 时经宿主审批重放提交（保持乐观锁与幂等，不能绕过审批）。
-- **页面生命周期**：停用/软删除页面用 `awiki_lifecycle` 的 `action: "archive"`（不参与检索、召回与质量统计，文件保留可恢复）；恢复用 `action: "restore"`；修订标题/摘要/类型/标签/别名/正文用 `action: "update"`（正文以 `content` 整段替换）。修订前先用 `awiki_read(pageId)` 查看质量诊断与改进建议（`quality.weak`/`quality.hints`）再 `update`，改进后质量分会随健康统计同步刷新；全部经提案审批与乐观锁提交；已归档页面会被 `awiki_memory_save` 拒绝追加、也不能直接 `update`，需先 `restore`。
+- **页面生命周期**：停用/软删除页面用 `awiki_lifecycle` 的 `action: "archive"`（不参与检索、召回与质量统计，文件保留可恢复）；恢复用 `action: "restore"`；修订用 `action: "update"`：标题/摘要/类型/标签/别名/正文（`content` 整段替换）之外，还可用 `sources`（整组替换可追溯来源，`[]` 清空）、`appliesTo`（`{language, versionRange, environment}`，`{}` 清空）、`validFrom`/`validUntil`（ISO 时间，空字符串清除）、`supersededBy`（同库替代页 pageId，空字符串解除取代）、`refreshUpdated: true`（确认内容仍有效并刷新 `updated`）。修订前先用 `awiki_read(pageId)` 查看质量诊断与改进建议（`quality.weak`/`quality.hints`），逐条对应字段修复（缺来源→`sources`、缺适用性→`appliesTo`、过期→`validUntil`、陈旧→复核后 `refreshUpdated`、缺章节/双链→`content`），再 `update` 并审批；完成后重新 `awiki_read(pageId)` 复核分数与建议是否消失；全部经提案审批与乐观锁提交；已归档页面会被 `awiki_memory_save` 拒绝追加、也不能直接 `update`，需先 `restore`。
 - **健康与质量治理**：用 `awiki_status` 查看能力探测、降级项与索引计数；`awiki_lint` 检查页面结构、质量分与自动修复提案（默认只读，`fix: true` 才生成低风险修复提案，优先最低质量缺章节页面）；`awiki_feedback` 记录只追加反馈。技能页质量完整性包含 Procedure/Verification 与适用性声明，新增技能页优先用 `awiki_compile(type: "skill")`。
 - **存储与知识包**：需要导入知识包、重建索引、提交/同步、备份或迁移时用 `awiki_storage`；涉及写操作前先确认用户意图。
 - 本文件只做路由提示，精确参数以工具定义为准。
