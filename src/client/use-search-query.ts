@@ -10,6 +10,7 @@ import type { UiApi } from "./api";
 import type { SearchResultDto } from "../shared/dto";
 import { MAX_QUERY_CHARS } from "../contracts/constants";
 import { isDocumentSourceType } from "../shared/document-source";
+import { isPageType } from "../shared/page-types";
 import type { ErrorInfo } from "./views/ErrorBox";
 import type { WorkbenchTabId } from "./views/WorkbenchChrome";
 import { cancelController, isAbort, toErrorInfo } from "./workbench-utils";
@@ -28,14 +29,15 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
   const [searchLimit, setSearchLimit] = useState(() => Math.min(5, maxResults));
   const [kbFilter, setKbFilter] = useState("all");
   const [sourceTypeFilter, setSourceTypeFilter] = useState("all");
+  const [pageTypeFilter, setPageTypeFilter] = useState("all");
   const [lastQuery, setLastQuery] = useState("");
   const [searchPage, setSearchPage] = useState(1);
   const [searchResult, setSearchResult] = useState<SearchResultDto | null>(null);
   const [searchErr, setSearchErr] = useState<ErrorInfo | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const searchAbort = useRef<AbortController | null>(null);
-  /** 上次成功结果对应的检索范围（kb|sourceType），用于切换范围后阻止展示带新标签的陈旧结果。 */
-  const searchResultScopeRef = useRef("all|all");
+  /** 上次成功结果对应的检索范围（kb|sourceType|pageType），用于切换范围后阻止展示带新标签的陈旧结果。 */
+  const searchResultScopeRef = useRef("all|all|all");
 
   const runSearch = (
     e?: FormEvent,
@@ -44,6 +46,7 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
       limit?: number;
       kb?: string;
       sourceType?: string;
+      pageType?: string;
       page?: number;
     },
   ): Promise<void> => {
@@ -54,6 +57,8 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
     const kb = scope !== "all" ? scope : undefined;
     const sourceScope = overrides?.sourceType ?? sourceTypeFilter;
     const sourceType = isDocumentSourceType(sourceScope) ? sourceScope : undefined;
+    const pageScope = overrides?.pageType ?? pageTypeFilter;
+    const pageType = isPageType(pageScope) ? pageScope : undefined;
     const page = Math.max(1, Math.floor(overrides?.page ?? 1));
     const reject = (text: string, fix: string): Promise<void> => {
       cancelController(searchAbort);
@@ -76,12 +81,12 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
     setSearchLoading(true);
     setSearchErr(null);
     if (q !== lastQuery) setLastQuery(q);
-    const scopeKey = `${scope}|${sourceScope}`;
+    const scopeKey = `${scope}|${sourceScope}|${pageScope}`;
     if (q !== lastQuery || scopeKey !== searchResultScopeRef.current) setSearchResult(null);
     const request =
       page > 1
-        ? api.search(q, limit, ac.signal, kb, sourceType, page)
-        : api.search(q, limit, ac.signal, kb, sourceType);
+        ? api.search(q, limit, ac.signal, kb, sourceType, page, pageType)
+        : api.search(q, limit, ac.signal, kb, sourceType, undefined, pageType);
     return request
       .then((dto) => {
         if (!ac.signal.aborted && aliveRef.current) {
@@ -140,6 +145,18 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
     }
   };
 
+  const changePageTypeFilter = (next: string): void => {
+    setPageTypeFilter(next);
+    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
+      void runSearch(undefined, {
+        query: lastQuery,
+        limit: searchLimit,
+        pageType: next,
+        page: 1,
+      });
+    }
+  };
+
   const changeSearchPage = (next: number): void => {
     const page = Math.max(1, Math.floor(next));
     if (!lastQuery || page === searchPage) return;
@@ -189,6 +206,8 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
     changeKbFilter,
     sourceTypeFilter,
     changeSourceTypeFilter,
+    pageTypeFilter,
+    changePageTypeFilter,
     searchPage,
     changeSearchPage,
     searchInKb,

@@ -13,8 +13,15 @@ import {
   UI_MAX_SEARCH_RESULTS,
 } from "../contracts/constants";
 import { isDocumentSourceType } from "../shared/document-source";
+import { normalizeIsoTimestamp, parseVersion, sanitizeQueryContext } from "../shared/applicability";
+import { isPageType } from "../shared/page-types";
 import { parseIntParam } from "../shared/ui-api";
-import type { ProposalDto, RecallTraceDto, SearchResultDto } from "../shared/dto";
+import type {
+  ProposalDto,
+  RecallTraceDto,
+  SearchResultDto,
+  SearchWikiFilters,
+} from "../shared/dto";
 
 export interface QueryRouteServices {
   search(
@@ -23,6 +30,7 @@ export interface QueryRouteServices {
     kb?: string,
     sourceType?: DocumentSourceType,
     page?: number,
+    filters?: SearchWikiFilters,
   ): Promise<SearchResultDto>;
   recall(
     limit: number,
@@ -50,6 +58,46 @@ type SendJson = (
 const RECALL_ROUTES = new Set(["evidence", "wiki", "both", "none"]);
 const PROPOSAL_STATUSES = new Set(["pending", "committed", "denied", "expired"]);
 const PROPOSAL_KINDS = new Set(["chronicle", "page", "repair"]);
+
+/** 解析统一检索的 Wiki 过滤（v0.19.0）：pageType/asOf/language/version/environment；任一非法整体拒绝。 */
+function parseWikiSearchFilters(url: URL): { filters?: SearchWikiFilters; invalid?: boolean } {
+  const rawPageType = (url.searchParams.get("pageType") ?? "").trim().toLowerCase();
+  if (rawPageType && rawPageType !== "all" && !isPageType(rawPageType)) return { invalid: true };
+  const pageType =
+    rawPageType && rawPageType !== "all" && isPageType(rawPageType) ? rawPageType : undefined;
+  const rawAsOf = (url.searchParams.get("asOf") ?? "").trim();
+  const asOf = rawAsOf ? normalizeIsoTimestamp(rawAsOf) : undefined;
+  if (rawAsOf && !asOf) return { invalid: true };
+  const rawLanguage = (url.searchParams.get("language") ?? "").trim();
+  const rawVersion = (url.searchParams.get("version") ?? "").trim();
+  const rawEnvironment = (url.searchParams.get("environment") ?? "").trim();
+  if (
+    rawLanguage.length > 32 ||
+    rawVersion.length > 32 ||
+    rawEnvironment.length > 32 ||
+    (rawVersion !== "" && !parseVersion(rawVersion))
+  ) {
+    return { invalid: true };
+  }
+  const queryContext = sanitizeQueryContext({
+    ...(rawLanguage ? { language: rawLanguage } : {}),
+    ...(rawVersion ? { version: rawVersion } : {}),
+    ...(rawEnvironment ? { environment: rawEnvironment } : {}),
+  });
+  if (
+    (rawLanguage && !queryContext.language) ||
+    (rawVersion && !queryContext.version) ||
+    (rawEnvironment && !queryContext.environment)
+  ) {
+    return { invalid: true };
+  }
+  const filters: SearchWikiFilters = {
+    ...(pageType ? { pageType } : {}),
+    ...(asOf ? { asOf } : {}),
+    ...(Object.keys(queryContext).length > 0 ? { queryContext } : {}),
+  };
+  return Object.keys(filters).length > 0 ? { filters } : {};
+}
 
 async function handleSearch(
   url: URL,
@@ -81,16 +129,22 @@ async function handleSearch(
   }
   const sourceType =
     rawSourceType && rawSourceType !== "all" ? (rawSourceType as DocumentSourceType) : undefined;
+  const { filters, invalid } = parseWikiSearchFilters(url);
+  if (invalid) {
+    sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+    return true;
+  }
   const pageParam = url.searchParams.get("page");
   const page = parseIntParam(pageParam, 1, 9999);
-  sendJson(
-    res,
-    200,
+  const result =
     pageParam === null
-      ? await services.search(rawQ, limit, parsedKb.kb, sourceType)
-      : await services.search(rawQ, limit, parsedKb.kb, sourceType, page),
-    headOnly,
-  );
+      ? filters
+        ? await services.search(rawQ, limit, parsedKb.kb, sourceType, undefined, filters)
+        : await services.search(rawQ, limit, parsedKb.kb, sourceType)
+      : filters
+        ? await services.search(rawQ, limit, parsedKb.kb, sourceType, page, filters)
+        : await services.search(rawQ, limit, parsedKb.kb, sourceType, page);
+  sendJson(res, 200, result, headOnly);
   return true;
 }
 

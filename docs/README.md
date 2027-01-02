@@ -2,7 +2,7 @@
 title: 文档中心
 doc_id: docs-index
 status: current
-version: 0.18.0
+version: 0.19.0
 updated: 2027-01-02
 owner: research
 source_of_truth:
@@ -14,7 +14,8 @@ derived_from: []
 
 > 本目录是 `dsh-anic-wiki` 研究卷与开发文档集的唯一入口。阅读顺序：**研究（为什么这么设计）→ 需求（做什么/验收标准）→ 总体设计 → 详细设计（含数学模型）→ 开发指南 → 测试计划 → 发布流程 → 决策记录**。
 >
-> **当前版本 0.18.0（文档集 0.18.0 / 包版本 0.18.0，第十九轮：生命周期元数据修复与诊断可执行闭环）**——在 v0.17.0 基础上补齐「诊断→修复」最后一公里：① **FR-91 诊断可执行修复**：`awiki_lifecycle(action=update)` 新增 `sources`（整组替换、≤20 条 ×160 字符、去重保序、仅接受证据/会话/页面三类可追溯引用，`[]` 清空）、`appliesTo`（整组替换并规范化，`{}` 清空）、`validFrom`/`validUntil`（ISO 转 UTC、空串清除、合并后校验先后顺序）、`supersededBy`（同库/存在/非自身/未归档/沿链无环校验，`""` 解除取代，解决 restore 提示「需先解除取代关系」但无工具可解除的死端）与 `refreshUpdated: true`（确认内容仍有效并刷新 `updated`，可单独使用）；`update` 响应追加 `updatedFields[]`，非法参数统一 `AW_BAD_REQUEST` 且不落盘。② **存储与提案兼容**：`PagePatch.replaceSources?: boolean` + 共享纯函数 `resolvePatchedSources`（显式替换才整组覆盖并允许删除/清空来源，否则维持旧并集语义），Vault/内存两存储共用；`parseProposalRecord` 校验/投影 `replaceSources` 并保留空 `appliesTo: {}` 清空标记；校验逻辑拆至 `lifecycle-fields.ts`、Schema 拆至 `lifecycle-schema.ts`，`lifecycle.ts` 保持 ≤350 行；工具仍 13 个、无新增配置键/权限/存储 schema/宿主上界。③ **UI/UX 与技能路由**：`PageQualityCard` 有建议时追加只读修复指引（无按钮/写入控件、窄屏换行不溢出）；`skills/anic-wiki.md` 增加「缺来源→sources、缺适用性→appliesTo、过期→validUntil、陈旧→refreshUpdated、缺章节/双链→content」映射与修复后再次 `awiki_read(pageId)` 复核。④ **闭环**：检索 → `awiki_read(pageId)` 诊断 → 按建议 `awiki_lifecycle(update)` 修复元数据/正文 → 审批 + 乐观锁提交并刷新 `updated` → 再次读取复核四维分数与建议消失；归档/恢复/取代/解除取代全生命周期可逆。⑤ **测试与文档**：新增 `tests/unit/round19-lifecycle-remediation.test.ts`（6 项）、`tests/integration/round19-remediation-flow.test.ts`（1 项），更新 `tests/client/round18-quality-ui.test.tsx` 指引断言与版本/fixture 断言；新增 ADR-020、FR-91、UC-47、追溯矩阵 §23、数学模型 §26、核心算法 §10.27、数据与存储设计 §31、宿主契约 §35、开发指南 §31、测试计划 §21.19、宿主冒烟记录 §2.53、发布检查清单 §22、发布记录与 CHANGELOG `[0.18.0]`；文档集 43 manifest / 42 markdown。验证基线见 [宿主冒烟记录 §2.53](05-测试/宿主冒烟记录.md)，发布闭环见 [发布记录](06-发布/发布记录.md)。已发布 v0.18.0：PR #83 合入 main `8da2e75`，annotated tag `v0.18.0`（`6fcaba22`）与 [GitHub Release v0.18.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.18.0) 已发布三资产（`dsh-anic-wiki-0.18.0.tgz` 469,010 B / `dsh-anic-wiki.starter-1.2.0.tar.gz` 16,605 B / `SHA256SUMS` 194 B），`main` CI run 53287298398 success，全新隔离 `sb-verify` profile 直装 `github:xuanyuanchumo/dsh-anic-wiki#v0.18.0` 成功（host.js SHA-256 与仓库一致）；完整证据见发布记录 v0.18.0 与宿主冒烟记录 §2.53。详见 [ADR-020](07-决策/ADR-020-生命周期元数据修复与诊断可执行闭环.md)。
+> **当前版本 0.19.0（文档集 0.19.0 / 包版本 0.19.0，第二十轮：统一检索过滤与适用性闭环）**——在 v0.18.0 基础上打通统一检索「过滤 → 适用性判定 → 前端提示」闭环：① **FR-92 统一检索过滤（工具与引擎）**：`awiki_search` 新增可选 `pageType`（`PAGE_TYPES` 枚举，仅作用于 Wiki 页面命中）、`asOf`（ISO 时点硬过滤未生效/已失效/被取代页面）、`language`/`version`/`environment`（显式查询上下文，版本/环境不匹配仅软降权并标注）；新增共享 `src/tools/wiki-search-filters.ts#parseWikiSearchFilters` 统一 `awiki_search`（`pageType`）与 `awiki_memory_search`（`type`）的类型/asOf/版本/上下文校验口径，非法统一 `AW_BAD_REQUEST`；`RecallEngine.searchWiki` 新增 `pageType` 过滤（知识库范围裁剪后、评分/分页前执行，`total` 为过滤后数量）；页面命中对象新增 `kbId`/`appliesTo`/`applicabilityMismatch`/`applicabilityReasons`，响应回显 `pageType`/`asOf`/`queryContext`/`ineligiblePageIds`，文本追加「适用性提示」与「查询上下文」，`includePages=false` 保持旧形状。② **Web 与 DTO 契约**：`GET /search` 新增可选 `pageType`/`asOf`/`language`/`version`/`environment`（任一非法 400 `invalid_filter`，无过滤保持旧调用形态兼容）；`runtime-ui`/`runtime` 透传过滤并保留上下文、失效页面清单与适用性字段；`SearchWikiItemDto`/`SearchResultDto` 新增可选字段并纳入 `isSearchResultDto` 守卫；旧 Host 缺省合法。③ **前端 UI/UX**：`SearchPanel` 新增「页面类型」下拉与空态/结果摘要范围提示，`useSearchQuery` 新增 `pageTypeFilter`/`changePageTypeFilter`（切换重跑、范围键纳入 `pageType` 防陈旧结果、`api.search` 透传），`SearchWikiHits` 展示「查询上下文」与命中页「适用性提示」原因列表；只读、无新增 CSS/写入控件。④ **兼容与安全**：工具仍 13 个，无新增配置键/权限/存储 schema/宿主上界；过滤只读内存快照、无网络/LLM；非法过滤前置拒绝且不回显超长原文。⑤ **测试与文档**：新增 `tests/unit/round20-search-filters.test.ts`（3 项）、`tests/integration/round20-search-flow.test.ts`（1 项）、`tests/client/round20-search-ui.test.tsx`（1 项），版本/fixture 断言升至 0.19.0；新增 ADR-021、FR-92、UC-48、追溯矩阵 §24、数学模型 §27、核心算法 §10.28、数据与存储设计 §32、宿主契约 §36、开发指南 §32、测试计划 §21.20、宿主冒烟记录 §2.54、发布检查清单 §23、发布记录与 CHANGELOG `[0.19.0]`；文档集 44 manifest / 43 markdown。验证基线见 [宿主冒烟记录 §2.54](05-测试/宿主冒烟记录.md)，发布闭环见 [发布记录](06-发布/发布记录.md)。详见 [ADR-021](07-决策/ADR-021-统一检索过滤与适用性闭环.md)。
+> **历史版本 0.18.0（文档集 0.18.0 / 包版本 0.18.0，第十九轮：生命周期元数据修复与诊断可执行闭环）**——在 v0.17.0 基础上补齐「诊断→修复」最后一公里：① **FR-91 诊断可执行修复**：`awiki_lifecycle(action=update)` 新增 `sources`（整组替换、≤20 条 ×160 字符、去重保序、仅接受证据/会话/页面三类可追溯引用，`[]` 清空）、`appliesTo`（整组替换并规范化，`{}` 清空）、`validFrom`/`validUntil`（ISO 转 UTC、空串清除、合并后校验先后顺序）、`supersededBy`（同库/存在/非自身/未归档/沿链无环校验，`""` 解除取代，解决 restore 提示「需先解除取代关系」但无工具可解除的死端）与 `refreshUpdated: true`（确认内容仍有效并刷新 `updated`，可单独使用）；`update` 响应追加 `updatedFields[]`，非法参数统一 `AW_BAD_REQUEST` 且不落盘。② **存储与提案兼容**：`PagePatch.replaceSources?: boolean` + 共享纯函数 `resolvePatchedSources`（显式替换才整组覆盖并允许删除/清空来源，否则维持旧并集语义），Vault/内存两存储共用；`parseProposalRecord` 校验/投影 `replaceSources` 并保留空 `appliesTo: {}` 清空标记；校验逻辑拆至 `lifecycle-fields.ts`、Schema 拆至 `lifecycle-schema.ts`，`lifecycle.ts` 保持 ≤350 行；工具仍 13 个、无新增配置键/权限/存储 schema/宿主上界。③ **UI/UX 与技能路由**：`PageQualityCard` 有建议时追加只读修复指引（无按钮/写入控件、窄屏换行不溢出）；`skills/anic-wiki.md` 增加「缺来源→sources、缺适用性→appliesTo、过期→validUntil、陈旧→refreshUpdated、缺章节/双链→content」映射与修复后再次 `awiki_read(pageId)` 复核。④ **闭环**：检索 → `awiki_read(pageId)` 诊断 → 按建议 `awiki_lifecycle(update)` 修复元数据/正文 → 审批 + 乐观锁提交并刷新 `updated` → 再次读取复核四维分数与建议消失；归档/恢复/取代/解除取代全生命周期可逆。⑤ **测试与文档**：新增 `tests/unit/round19-lifecycle-remediation.test.ts`（6 项）、`tests/integration/round19-remediation-flow.test.ts`（1 项），更新 `tests/client/round18-quality-ui.test.tsx` 指引断言与版本/fixture 断言；新增 ADR-020、FR-91、UC-47、追溯矩阵 §23、数学模型 §26、核心算法 §10.27、数据与存储设计 §31、宿主契约 §35、开发指南 §31、测试计划 §21.19、宿主冒烟记录 §2.53、发布检查清单 §22、发布记录与 CHANGELOG `[0.18.0]`；文档集 43 manifest / 42 markdown。验证基线见 [宿主冒烟记录 §2.53](05-测试/宿主冒烟记录.md)，发布闭环见 [发布记录](06-发布/发布记录.md)。已发布 v0.18.0：PR #83 合入 main `8da2e75`，annotated tag `v0.18.0`（`6fcaba22`）与 [GitHub Release v0.18.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.18.0) 已发布三资产（`dsh-anic-wiki-0.18.0.tgz` 469,010 B / `dsh-anic-wiki.starter-1.2.0.tar.gz` 16,605 B / `SHA256SUMS` 194 B），`main` CI run 53287298398 success，全新隔离 `sb-verify` profile 直装 `github:xuanyuanchumo/dsh-anic-wiki#v0.18.0` 成功（host.js SHA-256 与仓库一致）；完整证据见发布记录 v0.18.0 与宿主冒烟记录 §2.53。详见 [ADR-020](07-决策/ADR-020-生命周期元数据修复与诊断可执行闭环.md)。
 > **历史版本 0.17.0（文档集 0.17.0 / 包版本 0.17.0，第十八轮：页面质量诊断与可追溯修复闭环）**——在 v0.16.0 基础上补齐「读页面正文 → 质量诊断 → 审批修复」闭环：① **FR-90 页面读取**：`awiki_read` 新增 `pageId` 模式（与 `docId` 二选一，同时传/都不传 `AW_BAD_REQUEST`；缺页/越界 `AW_NOT_FOUND`），默认 8000 字符、上限 20000 字符窗口（`offset/length/truncated/nextOffset`），返回页面元数据、正文窗口与四维质量诊断 `quality{score,grade,weak,dimensions[4],hints≤8}`；归档页仍可只读但不输出 `quality` 并提示 `awiki_lifecycle(action=restore)`；`docId` 证据读取（1–2400 字符）行为完全不变；工具总数仍 13、无新增配置键/权限/宿主上界。② **单页质量诊断引擎**：新增 `src/engines/quality-diagnosis.ts#buildPageQualityDiagnosis`，复用 `engines/quality.ts` 导出的 `computePageDimensions`/`buildQualityLinkIndex`/`gradeOf`/`weakDimensions` 等原语，与健康 `buildKnowledgeQualityReport` 同库活跃页口径完全一致（分数/等级/薄弱维度一致）；修复建议覆盖 completeness（missing_title/missing_summary/body_too_short/body_brief/missing_sections/missing_skill_sections/missing_applicability/empty_sections）、traceability（no_trace/single_trace）、freshness（expired/missing_updated/stale_90/stale_half_year/stale_year/invalid_now）、connectivity（no_outlinks/no_inlinks），确定性顺序、上限 8 条；归档/被取代/缺失返回 null。③ **只读投影与前端 UI/UX**：`GET /kb/page` 新增可选 `quality`（`src/host/console-page-quality.ts` 归一化 + `listPages` 异常 fail-soft，`ConsoleKbDeps.now` 确定性时钟）；守卫拆分为叶子模块 `src/shared/page-quality-guard.ts#isPageQualityDto`（console-guards 保持 349 行）；新增 `PageQualityCard.tsx` + `page-quality.module.css` 只读卡片展示「C 级 · 58/100」、薄弱维度、四维得分与改进建议，无按钮/写入控件、旧 Host/归档页自动隐藏、窄屏 flex-wrap 不溢出；`KnowledgeBasePageViewer.tsx` 343 行。④ **闭环**：检索命中 → `awiki_read(pageId)` 读正文与诊断 → `awiki_lifecycle(update)` 经提案审批修复 → 健康质量统计与页面诊断同步刷新；`skills/anic-wiki.md` 路由更新。⑤ **测试与文档**：新增 `tests/unit/round18-page-quality.test.ts`（6 项）、`tests/integration/round18-quality-flow.test.ts`（1 项）、`tests/client/round18-quality-ui.test.tsx`（1 项），更新 `tests/unit/kb-page-detail.test.ts` 精确 DTO 期望与版本/fixture 断言；新增 ADR-019、FR-90、UC-46、追溯矩阵 §22、数学模型 §25、核心算法 §10.26、数据与存储设计 §30、宿主契约 §34、开发指南 §30、测试计划 §21.18、宿主冒烟记录 §2.52、发布检查清单 §21、发布记录与 CHANGELOG `[0.17.0]`；文档集 42 manifest / 41 markdown。验证基线：`pnpm run verify` **18/18 全绿**；测试 **154 文件通过 + 2 跳过（156 文件）/ 734 项通过 + 2 跳过（736 项）**；覆盖率 Stmts 93.80% / Branch 84.22% / Funcs 97.58% / Lines 96.33%；构建产物沙箱 **39/39**、隔离真实 DSH `0.4.0-rc.2` **47/47**、无头 Chrome 真机 **47/47**（宿主冒烟记录 §2.52）。已发布 v0.17.0：PR #81 合入 main `acff634`，annotated tag `v0.17.0`（`af8a49c2`）与 [GitHub Release v0.17.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.17.0) 已发布三资产（`dsh-anic-wiki-0.17.0.tgz` 463,683 B / `dsh-anic-wiki.starter-1.2.0.tar.gz` 16,605 B / `SHA256SUMS` 194 B），`main` CI run 53281320904 success，全新隔离 `sb-verify` profile 直装 `github:xuanyuanchumo/dsh-anic-wiki#v0.17.0` 成功（host.js SHA-256 与仓库一致）；完整证据见发布记录 v0.17.0 与宿主冒烟记录 §2.52。详见 [ADR-019](07-决策/ADR-019-页面质量诊断与可追溯修复闭环.md)。
 > **历史版本 0.16.0（文档集 0.16.0 / 包版本 0.16.0，第十七轮：知识页面生命周期与统一检索页面命中）**——在 v0.15.0 基础上打通知识库「增删改查」与检索全流程闭环：① **知识页面生命周期（FR-88）**：新增可选 `archived` 布尔字段贯穿 `PageRecord`/`PagePatch`/`ApplicabilityFields`/frontmatter（`FM_ORDER` 位于 `supersededBy` 之后，仅严格 `true` 生效，编译校验拒绝非布尔，未知 frontmatter 白名单自动排除）；`evaluateEligibility` 对归档页优先返回 `{ eligible: false, reason: "archived" }`，`mergeApplicabilityFields` 采用 tri-state；健康巡检（基线受影响页/标签/缺失适用性/过期候选）、质量统计、会话复盘相似页候选与检索/召回页面命中全链路排除归档页，`awiki_lint(fix)` 对归档页返回 `no_auto_fix`，`awiki_memory_save` 对归档页返回 `AW_BAD_REQUEST` 并提示 restore；新增工具 `awiki_lifecycle`（`action=archive\|restore\|update`，工具总数 13）：archive/restore 幂等（`status:"noop", deduplicated:true`），update 支持 `title/summary/type/tags/aliases/content` 至少一项且拒绝归档页，`content` ≤64000 字符、清洗后非空、页面体积 ≤`MAX_PAGE_BYTES-2048`；提案 `origin:"lifecycle"`、`originRef:"lifecycle:<action>:<pageId>:<digest>"`、`baseSha256=existing.sha256`，经 `publishProposal` 两阶段审批，已提交按 `originRef` 软去重、pending 去重返回 `NOT_APPROVED`。② **统一检索页面命中（FR-89）**：`awiki_search` 新增 `includePages`（默认 `true`），同源调用 `searchWiki`（`topK=min(3,topK)`、`temporalOn:true`、透传 `kbIds/nowMs`）返回 `pages[{pageId,title,type,summary,score}]`、`pagesTotal`、`pagesTruncated`，`text` 追加「相关 Wiki 页面」区；`includePages=false` 时完全省略上述键，继承多库范围、时间治理与归档排除，与 Web `/search` 口径一致。③ **只读 UI/UX 与结构**：页面阅读器显示「已归档」chip 与归档提示条，抽取 `PageCopyRefButton.tsx` 提供「复制引用/已复制引用/复制失败，请重试」（复制 `[[pageId]]`，状态按 pageId 派生），列表项显示「已归档」徽标（`.badgeArchived` 主题 warn 令牌），提案详情显示「将归档（软删除，可恢复）」/「将恢复为活跃页面」；`KnowledgeBasePageViewer.tsx` 保持 ≤350 行；无新增配置键/权限，`engines.dsh` 仅下界无上界，旧 Host/旧页面/旧客户端全部 fail-soft。④ **测试与文档**：新增 `tests/unit/round17-lifecycle.test.ts`（6 项）、`tests/integration/round17-lifecycle-flow.test.ts`（1 项）、`tests/client/round17-lifecycle-ui.test.tsx`（1 项），更新 13 工具计数与版本/fixture 断言；新增 ADR-018、FR-88/FR-89、UC-44/UC-45、追溯矩阵 §21、数学模型 §24、核心算法 §10.25、数据与存储设计 §29、宿主契约 §33、开发指南 §29、测试计划 §21.17、宿主冒烟记录 §2.51、发布检查清单 §20、发布记录与 CHANGELOG `[0.16.0]`；文档集 41 manifest / 40 markdown。验证基线：`pnpm run verify` **18/18** 全绿、测试 151 文件通过 + 2 跳过（153 文件）/ 726 项通过 + 2 跳过（728 项）、覆盖率 Stmts 93.85% / Branch 84.02% / Funcs 97.49% / Lines 96.41%。已发布 v0.16.0：PR #79 合入 main `a8a88f1`，annotated tag `v0.16.0`（`1e60b141`）与 [GitHub Release v0.16.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.16.0) 已发布三资产（`dsh-anic-wiki-0.16.0.tgz` 456,057 B / `dsh-anic-wiki.starter-1.2.0.tar.gz` 16,605 B / `SHA256SUMS` 194 B），`main` CI run 53278663815 success，全新隔离 `sb-verify` profile 直装 `github:xuanyuanchumo/dsh-anic-wiki#v0.16.0` 成功；完整证据见发布记录与宿主冒烟记录 §2.51。详见 [ADR-018](07-决策/ADR-018-知识页面生命周期与统一检索页面命中.md)。
 > **历史版本 0.15.0（文档集 0.15.0 / 包版本 0.15.0，第十六轮：Wiki 双向引用、清单统一关键词过滤与错误恢复）**——在 v0.14.0 基础上继续打通知识库阅读→导航→清单定位与错误恢复闭环：① **Wiki 内链与页面↔文档双向引用（FR-86）**：共享 `wiki-links.ts`/`document-page-links.ts` 统一 `[[pageId|别名]]` 解析（忽略围栏/行内代码、ASCII pageId 白名单、别名 ≤80 码点）与文档来源匹配（`docId#chunk`/`docId@hash`/旧 `{docId}` 对象/相对路径后缀）；`MarkdownLite` 新增 `onWikiLinkClick`（合法内链才渲染安全按钮，无回调显示纯文本，大纲取别名）；`GET /kb/page` 新增可选 `backlinks`、`GET /kb/document` 新增可选 `relatedPages`（仅 `{pageId,title,type}` 白名单、同库、按 pageId 排序、上限 20、不泄漏 `sourcePath`，`listPages` 异常 fail-soft 空数组），阅读器渲染反向链接/关联页面并透传 `onOpenPage` 与正文/片段内链，旧 Host 缺字段自动隐藏。② **页面/文档清单统一关键词过滤（FR-87）**：`GET /kb` 新增 `q`（上限 120 码点，超长 400 `invalid_filter`，空白视为无过滤），共享 `kb-list-filter.ts` 实现空白压缩/码点截断与多词空白分词 AND、大小写不敏感子串匹配，页面匹配 pageId/title/summary/type/中文类型，文档匹配 docId/sourceName/sourceType/中文来源标签；与 `pageType/docType` 叠加后页面/文档清单各自独立分页，`pagination.*.total` 与 `truncated` 基于过滤后结果，`classification`/`flow` 保持全量；新增 `KnowledgeBaseListFilter`（旧 Host 无 `pagination` 自动隐藏，`maxLength=120`、筛选/清除/当前条件提示），`use-kb-detail` 新增 `kbKeyword/changeKbKeyword` 并在切库/回退/重置清空、翻页/分类/上限/重试/刷新全部透传（`use-workbench.ts#refreshAll` 同步）。③ **错误恢复与结构/UI 优化**：`ensureKb`/`openKbPage` 对同一知识库详情为空且非加载中（含旧 `kbErr`）清错重试，修复跨视图入口被旧错误态锁死；`SearchWikiHits` key 改为 `${pageKb ?? "unknown"}|${pageId}` 避免跨库重复；从 `KnowledgeBasePanel` 拆出 `KnowledgeBaseOverview.tsx`（面板保持 ≤350 行），Host 拆出 `console-kb-links.ts`，新增共享纯函数 3 个模块；`flow.module.css` 增加 `.listFilterInput/.listFilterHint`（focus-visible 焦点环、响应式换行），`kb-reader.module.css` 增加 `.mdWikiLink`；无新增配置键/权限/工具，`engines.dsh` 仅下界无上界。④ **测试与文档**：新增 `tests/unit/round16-kb-links.test.ts`（9 项）与 `tests/client/round16-links-filter.test.tsx`（6 项），更新 `kb-page-detail` 兼容断言与 `round15-api` 的 `q` 编码断言；新增 ADR-017、FR-86/FR-87、UC-42/UC-43、追溯矩阵 §20、数学模型 §23、核心算法 §10.24、数据与存储设计 §28、宿主契约 §32、开发指南 §28、测试计划 §21.16、宿主冒烟记录 §2.50、发布检查清单 §19、发布记录与 CHANGELOG `[0.15.0]`；文档集 40 manifest / 39 markdown。验证基线：`pnpm run verify` **18/18** 全绿、测试 148 文件通过 + 2 跳过（150 文件）/ 718 项通过 + 2 跳过（720 项）、构建产物沙箱探针 **26/26**、隔离真实 DSH `0.4.0-rc.2` 探针 **47/47**、无头 Chrome 真机探针 **47/47**（宿主冒烟记录 §2.50）；已发布 v0.15.0：PR #77 合入 main `eee7ab7`，annotated tag `v0.15.0` 与 [GitHub Release v0.15.0](https://github.com/xuanyuanchumo/dsh-anic-wiki/releases/tag/v0.15.0) 已发布三资产；完整证据见发布记录与宿主冒烟记录 §2.50。详见 [ADR-017](07-决策/ADR-017-Wiki双向引用、清单关键词过滤与错误恢复.md)。
@@ -76,51 +77,52 @@ derived_from: []
 
 | 阶段 | 文档 | 状态 | 版本 |
 | ---- | ---- | ---- | ---- |
-| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-91、NFR、去糟粕清单） | current | 0.18.0 |
-| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-47、金标 fixture） | current | 0.18.0 |
-| 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.18.0 |
-| 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.18.0 |
-| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、设置分区、只读 API 与受控写） | current | 0.18.0 |
-| 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.18.0 |
-| 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.18.0 |
-| 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、18 道门禁、S5 沙箱） | current | 0.18.0 |
-| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api/设置写路由、FR-01..FR-91、UC-14..UC-47、S5-9） | current | 0.18.0 |
-| 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.18.0 |
+| 需求 | [需求规格说明](01-需求/01-需求规格说明.md)（FR-01..FR-92、NFR、去糟粕清单） | current | 0.19.0 |
+| 需求 | [验收用例与场景](01-需求/02-验收用例与场景.md)（UC-01..UC-48、金标 fixture） | current | 0.19.0 |
+| 总体设计 | [总体架构设计](02-总体设计/01-总体架构设计.md)（分层、Client 层、组件、端口、配置、构建流水线、生命周期） | current | 0.19.0 |
+| 总体设计 | [数据与存储设计](02-总体设计/02-数据与存储设计.md)（类型化数据结构、证据库/Vault/提案/队列/Error Book/观测/迁移） | current | 0.19.0 |
+| 详细设计 | [宿主集成与契约设计](03-详细设计/01-宿主集成与契约设计.md)（`dist/host.js` 入口、激活序列与清理、pre-step、context、session、审批、工具、错误码、客户端稳定组件与 entry inject hooks、设置分区、只读 API 与受控写） | current | 0.19.0 |
+| 详细设计 | [核心算法与工具设计](03-详细设计/02-核心算法与工具设计.md)（切块、检索、RRF、预算、捕获、编译校验、脱敏、工具行为） | current | 0.19.0 |
+| 详细设计 | [数学模型与算法规格](03-详细设计/03-数学模型与算法规格.md)（记号、TS 数据结构、公式、不变量、定理、复杂度、数值边界） | current | 0.19.0 |
+| 开发 | [开发指南](04-开发/01-开发指南.md)（TS/Vite+ 仓库结构、`vite.config.ts`、WP-01..WP-10、18 道门禁、S5 沙箱） | current | 0.19.0 |
+| 测试 | [测试计划与用例矩阵](05-测试/01-测试计划与用例矩阵.md)（Vitest 分层、数学不变量/client-bundle/ui-api/设置写路由、FR-01..FR-92、UC-14..UC-48、S5-9） | current | 0.19.0 |
+| 发布 | [发布流程与检查清单](06-发布/01-发布流程与检查清单.md)（双轨版本、`dist/` 发布物、`dsh.client`、pnpm CI、检查清单、回退、NOTICE 模板） | current | 0.19.0 |
 
 ### 1.2 研究卷与决策（设计依据）
 
 | 阶段 | 文档 | 状态 | 版本 |
 | ---- | ---- | ---- | ---- |
-| 入口 | [README.md](../README.md)、[文档中心](README.md) | current | 0.18.0 |
-| 研究 | [01 · 质量属性研究](01-研究/01-质量属性研究.md) | current | 0.18.0 |
-| 研究 | [02 · 参考对标与宿主契约](01-研究/02-参考对标与宿主契约.md) | current | 0.18.0 |
-| 研究 | [03 · 开发与发布工作流规范](01-研究/03-开发与发布工作流规范.md) | current | 0.18.0 |
-| 研究 | [04 · 追溯矩阵与路线图](01-研究/04-追溯矩阵与路线图.md) | current | 0.18.0 |
-| 研究 | [05 · 上游源码解剖与整合方案](01-研究/05-上游源码解剖与整合方案.md) | current | 0.18.0 |
-| 研究 | [06 · 多知识库分型与宿主入口能力差异](01-研究/06-多知识库分型与宿主入口能力差异.md) | current | 0.18.0 |
-| 研究 | [07 · 知识演进与多源治理愿景评估](01-研究/07-知识演进与多源治理愿景评估.md) | current | 0.18.0 |
-| 研究 | [08 · 知识库存储维护与外部仓库形态研究](01-研究/08-知识库存储维护与外部仓库形态研究.md) | current | 0.18.0 |
-| 决策 | [ADR-001 双平面分治与单裁决器](07-决策/ADR-001-双平面分治与单裁决器.md) | current | 0.18.0 |
-| 决策 | [ADR-002 证据存储可插拔与降级可见](07-决策/ADR-002-证据存储可插拔与降级可见.md) | current | 0.18.0 |
-| 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.18.0 |
-| 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.18.0 |
-| 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.18.0 |
-| 决策 | [ADR-006 客户端双入口：会话页签与左侧栏全局面板](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | current | 0.18.0 |
-| 决策 | [ADR-007 多知识库分型与无表情现代前端](07-决策/ADR-007-多知识库分型与无表情现代前端.md) | current | 0.18.0 |
-| 决策 | [ADR-008 受控设置与宿主设置分区](07-决策/ADR-008-受控设置与宿主设置分区.md) | current | 0.18.0 |
-| 决策 | [ADR-009 知识分页学习阅读器与离线知识种子](07-决策/ADR-009-知识分页学习阅读器与离线知识种子.md) | current | 0.18.0 |
-| 决策 | [ADR-010 知识外置为 starter 知识包与可选外部存储形态](07-决策/ADR-010-知识外置与可选外部存储形态.md) | current | 0.18.0 |
-| 决策 | [ADR-011 入库统一清洗、只读运维页面与知识包受控管理](07-决策/ADR-011-入库清洗运维页面与知识包受控管理.md) | current | 0.18.0 |
-| 决策 | [ADR-012 仓库快照对账移除、同步后索引刷新与 anic-wiki 测试知识仓库](07-决策/ADR-012-仓库对账同步刷新与测试知识仓库.md) | current | 0.18.0 |
-| 决策 | [ADR-013 工作台存储维护操作台与持久化维护审计](07-决策/ADR-013-工作台存储维护操作台与维护审计.md) | current | 0.18.0 |
-| 决策 | [ADR-014 技能知识类型、中文知识包与知识质量闭环](07-决策/ADR-014-技能知识类型、中文知识包与知识质量闭环.md) | current | 0.18.0 |
-| 决策 | [ADR-015 技能页知识规范、知识包类型元数据与调用闭环](07-决策/ADR-015-技能页知识规范、知识包类型元数据与调用闭环.md) | current | 0.18.0 |
-| 决策 | [ADR-016 中文 Markdown 文件名与统一知识流转](07-决策/ADR-016-中文文件名与统一知识流转.md) | current | 0.18.0 |
-| 决策 | [ADR-017 Wiki 双向引用、清单关键词过滤与错误恢复](07-决策/ADR-017-Wiki双向引用、清单关键词过滤与错误恢复.md) | current | 0.18.0 |
-| 决策 | [ADR-018 知识页面生命周期与统一检索页面命中](07-决策/ADR-018-知识页面生命周期与统一检索页面命中.md) | current | 0.18.0 |
-| 决策 | [ADR-019 页面质量诊断与可追溯修复闭环](07-决策/ADR-019-页面质量诊断与可追溯修复闭环.md) | current | 0.18.0 |
-| 决策 | [ADR-020 生命周期元数据修复与诊断可执行闭环](07-决策/ADR-020-生命周期元数据修复与诊断可执行闭环.md) | current | 0.18.0 |
-| 发布 | [发布记录](06-发布/发布记录.md) | current | 0.18.0 |
+| 入口 | [README.md](../README.md)、[文档中心](README.md) | current | 0.19.0 |
+| 研究 | [01 · 质量属性研究](01-研究/01-质量属性研究.md) | current | 0.19.0 |
+| 研究 | [02 · 参考对标与宿主契约](01-研究/02-参考对标与宿主契约.md) | current | 0.19.0 |
+| 研究 | [03 · 开发与发布工作流规范](01-研究/03-开发与发布工作流规范.md) | current | 0.19.0 |
+| 研究 | [04 · 追溯矩阵与路线图](01-研究/04-追溯矩阵与路线图.md) | current | 0.19.0 |
+| 研究 | [05 · 上游源码解剖与整合方案](01-研究/05-上游源码解剖与整合方案.md) | current | 0.19.0 |
+| 研究 | [06 · 多知识库分型与宿主入口能力差异](01-研究/06-多知识库分型与宿主入口能力差异.md) | current | 0.19.0 |
+| 研究 | [07 · 知识演进与多源治理愿景评估](01-研究/07-知识演进与多源治理愿景评估.md) | current | 0.19.0 |
+| 研究 | [08 · 知识库存储维护与外部仓库形态研究](01-研究/08-知识库存储维护与外部仓库形态研究.md) | current | 0.19.0 |
+| 决策 | [ADR-001 双平面分治与单裁决器](07-决策/ADR-001-双平面分治与单裁决器.md) | current | 0.19.0 |
+| 决策 | [ADR-002 证据存储可插拔与降级可见](07-决策/ADR-002-证据存储可插拔与降级可见.md) | current | 0.19.0 |
+| 决策 | [ADR-003 可观测性双通道与隐私边界](07-决策/ADR-003-可观测性双通道与隐私边界.md) | current | 0.19.0 |
+| 决策 | [ADR-004 编译写入两阶段审批](07-决策/ADR-004-编译写入两阶段审批.md) | current | 0.19.0 |
+| 决策 | [ADR-005 TypeScript、React 与 Vite+ 统一工具链](07-决策/ADR-005-TypeScript与React工具链.md) | current | 0.19.0 |
+| 决策 | [ADR-006 客户端双入口：会话页签与左侧栏全局面板](07-决策/ADR-006-客户端双入口与左侧栏全局面板.md) | current | 0.19.0 |
+| 决策 | [ADR-007 多知识库分型与无表情现代前端](07-决策/ADR-007-多知识库分型与无表情现代前端.md) | current | 0.19.0 |
+| 决策 | [ADR-008 受控设置与宿主设置分区](07-决策/ADR-008-受控设置与宿主设置分区.md) | current | 0.19.0 |
+| 决策 | [ADR-009 知识分页学习阅读器与离线知识种子](07-决策/ADR-009-知识分页学习阅读器与离线知识种子.md) | current | 0.19.0 |
+| 决策 | [ADR-010 知识外置为 starter 知识包与可选外部存储形态](07-决策/ADR-010-知识外置与可选外部存储形态.md) | current | 0.19.0 |
+| 决策 | [ADR-011 入库统一清洗、只读运维页面与知识包受控管理](07-决策/ADR-011-入库清洗运维页面与知识包受控管理.md) | current | 0.19.0 |
+| 决策 | [ADR-012 仓库快照对账移除、同步后索引刷新与 anic-wiki 测试知识仓库](07-决策/ADR-012-仓库对账同步刷新与测试知识仓库.md) | current | 0.19.0 |
+| 决策 | [ADR-013 工作台存储维护操作台与持久化维护审计](07-决策/ADR-013-工作台存储维护操作台与维护审计.md) | current | 0.19.0 |
+| 决策 | [ADR-014 技能知识类型、中文知识包与知识质量闭环](07-决策/ADR-014-技能知识类型、中文知识包与知识质量闭环.md) | current | 0.19.0 |
+| 决策 | [ADR-015 技能页知识规范、知识包类型元数据与调用闭环](07-决策/ADR-015-技能页知识规范、知识包类型元数据与调用闭环.md) | current | 0.19.0 |
+| 决策 | [ADR-016 中文 Markdown 文件名与统一知识流转](07-决策/ADR-016-中文文件名与统一知识流转.md) | current | 0.19.0 |
+| 决策 | [ADR-017 Wiki 双向引用、清单关键词过滤与错误恢复](07-决策/ADR-017-Wiki双向引用、清单关键词过滤与错误恢复.md) | current | 0.19.0 |
+| 决策 | [ADR-018 知识页面生命周期与统一检索页面命中](07-决策/ADR-018-知识页面生命周期与统一检索页面命中.md) | current | 0.19.0 |
+| 决策 | [ADR-019 页面质量诊断与可追溯修复闭环](07-决策/ADR-019-页面质量诊断与可追溯修复闭环.md) | current | 0.19.0 |
+| 决策 | [ADR-020 生命周期元数据修复与诊断可执行闭环](07-决策/ADR-020-生命周期元数据修复与诊断可执行闭环.md) | current | 0.19.0 |
+| 决策 | [ADR-021 统一检索过滤与适用性闭环](07-决策/ADR-021-统一检索过滤与适用性闭环.md) | current | 0.19.0 |
+| 发布 | [发布记录](06-发布/发布记录.md) | current | 0.19.0 |
 
 > 说明：文档链按阶段组织（`01-研究`、`01-需求`、`02-总体设计`、`03-详细设计`、`04-开发`、`05-测试`、`06-发布`、`07-决策`）。实现期产生的 `宿主冒烟记录.md`、`基准记录.md`、`发布记录.md` 在首次执行时创建并登记到本页与 manifest。研究卷保留不删；实现期设计变更以“新增 ADR + 更新详细设计”方式记录。
 

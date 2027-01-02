@@ -6,15 +6,15 @@
  * 质量属性：FR-13、REL-05。
  */
 import { objectSchema } from "../contracts/tools";
-import { DomainError, okEnvelope } from "../contracts/errors";
+import { okEnvelope } from "../contracts/errors";
 import { extractWikilinks } from "../core/graph";
 import { truncateSafe } from "../core/sanitize";
 import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
-import { normalizeIsoTimestamp, parseVersion, sanitizeQueryContext } from "../shared/applicability";
-import { isPageType, PAGE_TYPE_LABELS, PAGE_TYPES } from "../shared/page-types";
+import { PAGE_TYPE_LABELS, PAGE_TYPES } from "../shared/page-types";
 import { makeTool, type ToolRuntime } from "./types";
 import { asObject, guarded, optBool, optInt, optStr, reqStr } from "./validate";
 import { optToolKb } from "./kb";
+import { parseWikiSearchFilters } from "./wiki-search-filters";
 
 const MEMORY_SEARCH_SCHEMA = objectSchema(
   {
@@ -60,36 +60,7 @@ export function createMemorySearchTool(rt: ToolRuntime) {
         const includeEvidence = optBool(args, "includeEvidence", true);
         const kb = optToolKb(rt.config, optStr(args, "kb", 40));
         const kbIds = kb ? [kb] : undefined;
-        const rawType = optStr(args, "type", 20);
-        if (rawType !== undefined && !isPageType(rawType)) {
-          throw new DomainError(
-            "AW_BAD_REQUEST",
-            `未知页面类型：${rawType}`,
-            `可选值：${PAGE_TYPES.join("、")}`,
-          );
-        }
-        const rawAsOf = optStr(args, "asOf", 40);
-        const asOf = rawAsOf !== undefined ? normalizeIsoTimestamp(rawAsOf) : undefined;
-        if (rawAsOf !== undefined && !asOf) {
-          throw new DomainError(
-            "AW_BAD_REQUEST",
-            "asOf 非合法 ISO 日期/时间",
-            "使用如 2026-01-01 或 2026-01-01T00:00:00Z 的时点",
-          );
-        }
-        const rawVersion = optStr(args, "version", 32);
-        if (rawVersion !== undefined && !parseVersion(rawVersion)) {
-          throw new DomainError(
-            "AW_BAD_REQUEST",
-            "version 非合法数字版本",
-            "使用 17、21.0 或 21.0.1 这类 1–4 段数字版本",
-          );
-        }
-        const queryContext = sanitizeQueryContext({
-          language: optStr(args, "language", 32),
-          version: rawVersion,
-          environment: optStr(args, "environment", 32),
-        });
+        const { pageType: rawType, asOf, queryContext } = parseWikiSearchFilters(args, "type");
         const allPages = await rt.wiki.listPages();
         const pages = rawType ? allPages.filter((p) => p.type === rawType) : allPages;
         const pageById = new Map(pages.map((p) => [p.pageId, p]));

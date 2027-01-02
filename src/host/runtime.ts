@@ -319,12 +319,7 @@ export async function createRuntime(
       maxSearchResults: () => cfg.ui.maxSearchResults,
       recall: {
         searchEvidence: (query, opts) => recall.searchEvidence(query, opts),
-        searchWiki: (query, opts) =>
-          recall.searchWiki(query, {
-            topK: opts.topK,
-            ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
-            ...(opts.kbIds && opts.kbIds.length > 0 ? { kbIds: opts.kbIds } : {}),
-          }),
+        searchWiki: (query, opts) => recall.searchWiki(query, opts),
         listTraces: (limit, offset) => recall.listTraces(limit, offset),
       },
       proposals,

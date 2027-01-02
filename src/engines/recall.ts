@@ -293,6 +293,7 @@ export class RecallEngine {
       nowMs?: number;
       pages?: PageRecord[];
       kbIds?: string[];
+      pageType?: PageRecord["type"];
       asOf?: string;
       queryContext?: QueryContext;
     } = {},
@@ -306,7 +307,8 @@ export class RecallEngine {
     ineligiblePageIds?: string[];
   }> {
     const kbIds = options.kbIds;
-    const pages = inKnowledgeBaseScope(options.pages ?? (await this.deps.wiki.listPages()), kbIds);
+    const scoped = inKnowledgeBaseScope(options.pages ?? (await this.deps.wiki.listPages()), kbIds);
+    const pages = options.pageType ? scoped.filter((p) => p.type === options.pageType) : scoped;
     const res = searchWikiPages({
       query,
       pages,

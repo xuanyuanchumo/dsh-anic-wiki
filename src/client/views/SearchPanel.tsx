@@ -8,15 +8,13 @@ import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import type { SearchResultDto } from "../../shared/dto";
 import type { DocumentSourceType } from "../../shared/document-source";
-import {
-  DOCUMENT_SOURCE_TYPES,
-  describeDocumentSource,
-  documentSourceTypeLabel,
-} from "../../shared/document-source";
+import { describeDocumentSource, documentSourceTypeLabel } from "../../shared/document-source";
 import { MAX_QUERY_CHARS } from "../../contracts/constants";
+import { PAGE_TYPE_LABELS, type PageTypeDto } from "../../shared/page-types";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon } from "./Icon";
 import { Pager } from "./Pager";
+import { SearchScopeFilters } from "./SearchScopeFilters";
 import { SearchWikiHits } from "./SearchWikiHits";
 import { copyToClipboard, highlightParts } from "./format";
 
@@ -38,6 +36,9 @@ export interface SearchPanelProps {
   onKbFilterChange?: (kb: string) => void;
   sourceTypeFilter?: string;
   onSourceTypeFilterChange?: (sourceType: string) => void;
+  /** Wiki 页面类型筛选（v0.19.0；旧 Host 可缺省）。 */
+  pageTypeFilter?: string;
+  onPageTypeFilterChange?: (pageType: string) => void;
   /** 定位到知识库阅读器中的对应文档片段（v0.8.0；旧 Host 结果缺 kbId 或知识库不可用时隐藏入口）。 */
   onOpenSource?: (kbId: string, docId: string, chunkId: number) => void;
   /** 打开 Wiki 页面命中（v0.14.0 统一检索：页面命中直达知识库阅读器）。 */
@@ -72,6 +73,8 @@ export function SearchPanel(props: SearchPanelProps) {
     onKbFilterChange,
     sourceTypeFilter = "all",
     onSourceTypeFilterChange,
+    pageTypeFilter = "all",
+    onPageTypeFilterChange,
     onOpenSource,
     onOpenPage,
     onPageChange,
@@ -92,6 +95,10 @@ export function SearchPanel(props: SearchPanelProps) {
     sourceTypeFilter === "all"
       ? "全部来源"
       : documentSourceTypeLabel(sourceTypeFilter as DocumentSourceType);
+  const activePageTypeLabel =
+    pageTypeFilter === "all"
+      ? "全部类型"
+      : (PAGE_TYPE_LABELS[pageTypeFilter as PageTypeDto] ?? "全部类型");
   const currentResult =
     !loading &&
     result &&
@@ -148,36 +155,15 @@ export function SearchPanel(props: SearchPanelProps) {
             onChange={(e) => onQueryChange(e.target.value)}
           />
         </div>
-        {kbOptions.length > 0 && onKbFilterChange ? (
-          <select
-            className={styles.select}
-            aria-label="知识库范围"
-            value={kbFilter}
-            onChange={(e) => onKbFilterChange(e.target.value)}
-          >
-            <option value="all">全部知识库</option>
-            {kbOptions.map((kb) => (
-              <option key={kb.id} value={kb.id}>
-                {kb.label}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        {onSourceTypeFilterChange ? (
-          <select
-            className={styles.select}
-            aria-label="来源类型"
-            value={sourceTypeFilter}
-            onChange={(e) => onSourceTypeFilterChange(e.target.value)}
-          >
-            <option value="all">全部来源</option>
-            {DOCUMENT_SOURCE_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {documentSourceTypeLabel(type)}
-              </option>
-            ))}
-          </select>
-        ) : null}
+        <SearchScopeFilters
+          kbFilter={kbFilter}
+          kbOptions={kbOptions}
+          {...(onKbFilterChange ? { onKbFilterChange } : {})}
+          sourceTypeFilter={sourceTypeFilter}
+          {...(onSourceTypeFilterChange ? { onSourceTypeFilterChange } : {})}
+          pageTypeFilter={pageTypeFilter}
+          {...(onPageTypeFilterChange ? { onPageTypeFilterChange } : {})}
+        />
         <select
           className={styles.select}
           aria-label="结果上限"
@@ -228,6 +214,7 @@ export function SearchPanel(props: SearchPanelProps) {
           </span>{" "}
           <span>当前知识库范围：{activeKbLabel}。</span>{" "}
           <span>当前来源范围：{activeSourceLabel}。</span>
+          {onPageTypeFilterChange ? <span> 当前页面类型：{activePageTypeLabel}。</span> : null}
         </div>
       ) : null}
       {wikiEnabled && result && !loading ? (
@@ -254,6 +241,7 @@ export function SearchPanel(props: SearchPanelProps) {
               </span>
               <span>知识库范围：{activeKbLabel}</span>
               <span>来源范围：{activeSourceLabel}</span>
+              {onPageTypeFilterChange ? <span>页面类型：{activePageTypeLabel}</span> : null}
             </div>
           ) : null}
           {currentResult.items.length > 0 ? (

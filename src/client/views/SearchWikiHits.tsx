@@ -20,12 +20,20 @@ export interface SearchWikiHitsProps {
 export function SearchWikiHits(props: SearchWikiHitsProps) {
   const { result, wikiItems, wikiEnabled, kbFilter, kbOptions, onOpenPage } = props;
   if (!wikiEnabled || wikiItems.length === 0) return null;
+  const ctx = result.wikiQueryContext;
+  const contextParts = [
+    ctx?.language ? `语言 ${ctx.language}` : "",
+    ctx?.version ? `版本 ${ctx.version}` : "",
+    ctx?.environment ? `环境 ${ctx.environment}` : "",
+    result.wikiAsOf ? `时点 ${result.wikiAsOf}` : "",
+  ].filter(Boolean);
   return (
     <section className={flow.subSection} aria-label="Wiki 页面命中">
       <div className={flow.subHead}>
         <h4 className={flow.subTitle}>Wiki 页面命中</h4>
         <span className={styles.subtle}>
           本页 {wikiItems.length} 条 · 共 {result.wikiTotal ?? wikiItems.length} 条命中
+          {contextParts.length > 0 ? ` · 查询上下文：${contextParts.join(" · ")}` : ""}
         </span>
       </div>
       <ul className={styles.list}>
@@ -55,6 +63,13 @@ export function SearchWikiHits(props: SearchWikiHitsProps) {
                 </span>
               </div>
               {page.summary ? <div className={styles.snippet}>{page.summary}</div> : null}
+              {page.applicabilityMismatch &&
+              page.applicabilityReasons &&
+              page.applicabilityReasons.length > 0 ? (
+                <div className={styles.subtle}>
+                  适用性提示：{page.applicabilityReasons.join("；")}
+                </div>
+              ) : null}
               <div className={styles.subtle}>
                 <span className={styles.mono}>{page.pageId}</span>
                 {pageKb ? ` · 知识库 ${pageKb}` : ""}

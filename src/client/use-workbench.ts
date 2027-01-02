@@ -190,6 +190,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     changeKbFilter: queryOps.changeKbFilter,
     sourceTypeFilter: queryOps.sourceTypeFilter,
     changeSourceTypeFilter: queryOps.changeSourceTypeFilter,
+    pageTypeFilter: queryOps.pageTypeFilter,
+    changePageTypeFilter: queryOps.changePageTypeFilter,
     searchPage: queryOps.searchPage,
     changeSearchPage: queryOps.changeSearchPage,
     searchInKb: queryOps.searchInKb,

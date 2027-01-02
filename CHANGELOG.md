@@ -11,6 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无未发布变更。
 
+## [0.19.0] - 2027-01-02
+
+### Added
+
+- 2027-01-02 第二十轮全方面审计与 v0.19.0 迭代（统一检索过滤与适用性闭环，FR-92，分支 `feature/ANIC-85-round20-unified-search`）：
+  - **审计缺口**：`awiki_memory_search` 已支持 `type`/`asOf`/`language`/`version`/`environment` 并返回 `appliesTo`/`applicabilityMismatch`/`applicabilityReasons`/`queryContext`/`ineligiblePageIds`，但统一检索 `awiki_search` 与 Web `GET /search` 只支持 `kb`/`sourceType`，既不能按页面类型/查询时点/版本上下文筛选与排除失效页面，还把 `searchWikiPages` 已算出的适用性上下文与不匹配提示在投影层丢弃（前端 `SearchWikiHits` 也无法提示版本/环境错配）；同时 `awiki_search` 的页面命中缺少 `kbId`，Web 检索表单缺少页面类型筛选。
+  - **工具扩展（FR-92）**：`awiki_search` 新增可选 `pageType`（`PAGE_TYPES` 枚举，仅作用于 Wiki 页面命中）、`asOf`（ISO 时点，过滤未生效/已失效/被取代页面）、`language`/`version`/`environment`（显式查询上下文，版本不匹配软降权并标注）；新增 `src/tools/wiki-search-filters.ts#parseWikiSearchFilters` 作为 `awiki_search`（`pageType`）与 `awiki_memory_search`（`type`）共用的校验/规范化单一来源，非法类型/asOf/版本统一 `AW_BAD_REQUEST`；`RecallEngine.searchWiki` 新增 `pageType` 过滤（在知识库范围裁剪后、`searchWikiPages` 评分前过滤，`total` 为过滤后数量）；页面命中对象新增 `kbId`/`appliesTo`/`applicabilityMismatch`/`applicabilityReasons`，响应回显 `pageType`/`asOf`/`queryContext`/`ineligiblePageIds`，文本命中追加「适用性提示」与「查询上下文」；`includePages=false` 保持旧形状；工具仍 13 个、无新增配置键/权限/存储 schema/宿主上界。
+  - **Web 与 DTO 契约**：`SearchWikiItemDto` 新增可选 `appliesTo`/`applicabilityMismatch`/`applicabilityReasons`，`SearchResultDto` 新增可选 `wikiQueryContext`/`wikiAsOf`/`wikiIneligiblePageIds`，`isSearchResultDto` 守卫校验新增字段；`GET /search` 新增可选 `pageType`/`asOf`/`language`/`version`/`environment` 参数（复用 `normalizeIsoTimestamp`/`parseVersion`/`sanitizeQueryContext`，任一非法 400 `invalid_filter`），`runtime-ui`/`runtime` 透传过滤并保留上下文/失效页面清单/适用性标记；无过滤参数时保持旧 4 参调用形态兼容。
+  - **前端 UI/UX**：`SearchPanel` 新增「页面类型」下拉筛选与空结果/结果摘要范围提示；`useSearchQuery` 新增 `pageTypeFilter`/`changePageTypeFilter`（切换重跑、范围键纳入 pageType 防陈旧结果、`api.search` 参数透传）；`SearchWikiHits` 在命中区标题显示查询上下文（语言/版本/环境/时点），对不匹配页面显示「适用性提示」原因列表；旧 Host 缺省字段自动隐藏，无新增 CSS/写入控件。
+  - **回归测试**：新增 `tests/unit/round20-search-filters.test.ts`（3 项）、`tests/integration/round20-search-flow.test.ts`（1 项端到端：工具/Web 过滤、适用性标注、asOf 失效清单、非法过滤 400）、`tests/client/round20-search-ui.test.tsx`（1 项）；版本/fixture 断言升至 0.19.0，`skills/anic-wiki.md` 同步检索过滤与适用性提示路由。
+  - **文档与版本**：版本升至 `0.19.0`（package/dsh-plugin/src/version.ts/CHANGELOG/doc-manifest），新增 ADR-021，SRS 新增 FR-92，验收新增 UC-48，追溯矩阵 §24，数学模型 §27，核心算法 §10.28，数据与存储设计 §32，宿主契约 §36，开发指南 §32，测试计划 §21.20，宿主冒烟记录 §2.54，发布检查清单 §23，发布记录 v0.19.0，README/文档中心同步（44 manifest / 43 markdown）；并修正 SRS §3.5 工具面总表为 13 工具（补 `awiki_lifecycle` 行）。
+  - **验证基线（2027-01-02 实测）**：`pnpm run verify` **18/18 通过**；全量测试 **159 文件通过 + 2 跳过（161 文件）/ 746 项通过 + 2 跳过（748 项）**；覆盖率 Stmts 93.84% / Branch 84.30% / Funcs 97.59% / Lines 96.34%；`vp check` 511 文件 0 警/0 错；`check-docs` 44 manifest / 43 markdown；`check-trace` FR-01..FR-92；`check-boundaries` 307 源文件/307 节点；`check-size` 522 文件（新增 `SearchScopeFilters.tsx` 79 行，`SearchPanel.tsx` 315 行、`dto.ts` 350 行、`runtime.ts` 345 行）；`verify-eol` 647 文本；`check-secrets` 445 文件；`rebuild-index` 新基线 `bc9b1a5807cf90a520d1564b7d313ff07e5cdeb829d4e71da1f11aef74f32e6d`（30 fixture 文件）；`measure-schemas` 最大 `awiki_compile` 829 tokens（`awiki_search` 490，预算 1600，13 工具）；`dist/host.js` 835,059 B（gzip 249,659 B，SHA-256 `7561793a3c141826c21baef9d7a5b0f3cd498f590dedf0518c1da1aee8bb141b`）、`dist/host.d.ts` 848 B（SHA-256 `4507bafd79c35f21cad9d1f08b4e0f244b4faebb629d946ea844f3e08d0f66b7`）、`dist/client.js` 301,605 B（gzip 75,648 B / raw 92.0% / gzip 92.3%，预算 327,680 / 81,920 B，已过 90% 告警线，SHA-256 `4668fd94bec42f2b341441972e5836ef1306c8644b59a930e8d083301b5939d1`）。
+  - **探针验证（2027-01-02 实测）**：构建产物沙箱 `%TEMP%\awiki-v20-sandbox.mjs` **53/53**（v19 47 项 + 6 项 FR-92）；隔离真实 DSH `0.4.0-rc.2` `%TEMP%\awiki-v20-real.mjs` **50/50**（version 0.19.0、13 工具、0 failed，+3 项 FR-92）；无头 Chrome 真机 `%TEMP%\awiki-v20-chrome-runner.mjs` / `awiki-v20-chrome.cjs` **49/49**（+2 项 FR-92：API 过滤/上下文/非法 400、检索页签页面类型下拉与「页面类型：技能」摘要；1440×1000 与 480px 无横向溢出、无意外异常）。
+  - **残余风险**：client raw/gzip 使用率 92.0%/92.3%，接近仍低于预算但高于 90% 告警线，后续新增 UI 前需评估预算或拆分组件；过滤参数仅作用于 Wiki 页面命中，证据片段仍由既有 `mode`/`docId`/`kb`/`sourceType` 控制；显式 `language/version/environment/asOf` 仅经工具与 Web API 暴露，前端下拉只提供页面类型筛选与上下文/适用性展示；真实模型凭据缺失下的端到端流式调用仍属既有外部边界。
+  - **发布闭环**：待回填。
+
 ## [0.18.0] - 2027-01-02
 
 ### Added

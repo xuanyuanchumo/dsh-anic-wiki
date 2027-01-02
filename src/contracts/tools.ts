@@ -6,6 +6,7 @@
  * 质量属性：COMPAT-04、MNT-02、FR-27。
  */
 import { DOCUMENT_SOURCE_LABELS, DOCUMENT_SOURCE_TYPES } from "../shared/document-source";
+import { PAGE_TYPES } from "../shared/page-types";
 
 export const TOOL_NAMES = [
   "awiki_search",
@@ -58,6 +59,27 @@ export const SEARCH_SCHEMA = objectSchema(
     includePages: {
       type: "boolean",
       description: "是否同时返回 Wiki 页面命中（默认 true；false 仅证据片段）",
+    },
+    pageType: {
+      type: "string",
+      enum: [...PAGE_TYPES],
+      description: "仅供 Wiki 页面命中：按页面类型筛选（如 skill）",
+    },
+    asOf: {
+      type: "string",
+      description: "仅供 Wiki 页面命中：查询时点（ISO 日期/时间），过滤未生效/已失效/被取代页面",
+    },
+    language: {
+      type: "string",
+      description: "仅供 Wiki 页面命中：显式语言/运行时上下文（缺省从 query 保守推断）",
+    },
+    version: {
+      type: "string",
+      description: "仅供 Wiki 页面命中：显式版本上下文（不匹配仅软降权并标注）",
+    },
+    environment: {
+      type: "string",
+      description: "仅供 Wiki 页面命中：显式环境上下文（如 browser/node/docker）",
     },
   },
   ["query"],

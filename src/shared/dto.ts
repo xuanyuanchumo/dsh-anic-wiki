@@ -54,8 +54,18 @@ export interface SearchWikiItemDto {
   score: number;
   /** 页面归属知识库（Host 归一化推断）；旧 Host 可缺省。 */
   kbId?: string;
+  /** 页面声明的适用性（v0.19.0）；旧 Host 可缺省。 */
+  appliesTo?: AppliesTo;
+  /** 查询上下文与页面 appliesTo 不匹配时的软降权提示（v0.19.0）；旧 Host 可缺省。 */
+  applicabilityMismatch?: boolean;
+  applicabilityReasons?: string[];
 }
-
+/** 统一检索的 Wiki 过滤条件（v0.19.0）：类型、查询时点与显式上下文；仅作用于页面命中。 */
+export interface SearchWikiFilters {
+  pageType?: PageTypeDto;
+  asOf?: string;
+  queryContext?: QueryContext;
+}
 /** 证据检索分页（候选窗口有界，不返回精确总数）：客户端据此显示上一页/下一页。 */
 export interface SearchPaginationDto {
   page: number;
@@ -71,6 +81,11 @@ export interface SearchResultDto {
   /** Wiki 页面命中（v0.14.0 起统一检索返回）；旧 Host 缺省时客户端仅展示证据。 */
   wikiItems?: SearchWikiItemDto[];
   wikiTotal?: number;
+  /** 本次页面命中实际生效的查询上下文/时点（v0.19.0）；旧 Host 可缺省。 */
+  wikiQueryContext?: QueryContext;
+  wikiAsOf?: string;
+  /** 被 as-of/有效期/取代关系硬过滤的页面 ID（v0.19.0）；旧 Host 可缺省。 */
+  wikiIneligiblePageIds?: string[];
   /** 证据结果分页（v0.14.0）；旧 Host 缺省时隐藏分页控件。 */
   pagination?: SearchPaginationDto;
 }
