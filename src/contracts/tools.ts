@@ -63,15 +63,20 @@ export const SEARCH_SCHEMA = objectSchema(
   ["query"],
 );
 
-export const READ_SCHEMA = objectSchema(
-  {
-    docId: { type: "string", description: "文档 ID" },
-    chunkId: { type: "integer", description: "块序号（0-based）" },
-    offset: { type: "integer", description: "块内或文档字符偏移（≥0）" },
-    length: { type: "integer", description: "读取长度（1-2400，默认 1200）" },
+export const READ_SCHEMA = objectSchema({
+  docId: { type: "string", description: "文档 ID（与 pageId 二选一）；读取证据片段" },
+  pageId: {
+    type: "string",
+    description:
+      "Wiki 页面 pageId（与 docId 二选一）；读取页面正文并附带四维质量诊断与修复建议（FR-90）",
   },
-  ["docId"],
-);
+  chunkId: { type: "integer", description: "docId 模式块序号（0-based）" },
+  offset: { type: "integer", description: "块内/文档/页面字符偏移（≥0）" },
+  length: {
+    type: "integer",
+    description: "读取长度（docId 模式 1-2400 默认 1200；pageId 模式 1-20000 默认 8000）",
+  },
+});
 
 export const STATUS_SCHEMA = objectSchema({});
 

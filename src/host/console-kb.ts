@@ -37,6 +37,7 @@ import {
 } from "./console-page";
 import { resolveDescriptor, type ConsoleKbDeps } from "./console-kb-context";
 import { loadPageBacklinks } from "./console-kb-links";
+import { loadPageQuality } from "./console-page-quality";
 
 export { DEFAULT_DETAIL_ITEMS, MAX_DETAIL_ITEMS, paginateSlice } from "./console-kb-paging";
 export type { ConsoleKbDeps } from "./console-kb-context";
@@ -219,5 +220,6 @@ export async function getKnowledgeBasePageDetail(
   if (ownerKb !== descriptor.id) throw new ConsoleError(404, "page_not_found");
   const detail = projectPageDetail(page, descriptor.id, pageId, deps.degraded());
   const backlinks = await loadPageBacklinks(deps, descriptor.id, pageId);
-  return { ...detail, backlinks };
+  const quality = await loadPageQuality(deps, descriptor.id, page);
+  return { ...detail, backlinks, ...(quality ? { quality } : {}) };
 }

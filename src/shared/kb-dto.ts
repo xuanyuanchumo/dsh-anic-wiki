@@ -95,3 +95,31 @@ export interface KnowledgeBaseDocumentDetailDto {
   /** 引用此文档的同库页面（v0.15.0，FR-86，最多 20 条）；旧 Host 缺省时客户端隐藏该区块。 */
   relatedPages?: KnowledgeBaseRelatedPageDto[];
 }
+
+/** 页面质量四维键（v0.17.0 FR-90，与 engines/quality.ts 同序同义）。 */
+export type KnowledgeBaseQualityDimensionDto =
+  | "completeness"
+  | "traceability"
+  | "freshness"
+  | "connectivity";
+
+export interface KnowledgeBasePageQualityDimensionDto {
+  key: KnowledgeBaseQualityDimensionDto;
+  score: number;
+  max: number;
+}
+
+export interface KnowledgeBasePageQualityHintDto {
+  dimension: KnowledgeBaseQualityDimensionDto;
+  code: string;
+  text: string;
+}
+
+/** 单页质量诊断（/kb/page 与 awiki_read 共用，只读确定性；旧 Host 缺省）。 */
+export interface KnowledgeBasePageQualityDto {
+  score: number;
+  grade: "A" | "B" | "C" | "D";
+  weak: KnowledgeBaseQualityDimensionDto[];
+  dimensions: KnowledgeBasePageQualityDimensionDto[];
+  hints: KnowledgeBasePageQualityHintDto[];
+}

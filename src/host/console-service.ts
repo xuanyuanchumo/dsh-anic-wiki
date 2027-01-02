@@ -89,6 +89,7 @@ export class ConsoleService {
       wiki: this.deps.wiki,
       degraded: () => this.deps.degraded(),
       ...(this.deps.proposalStats ? { proposalStats: this.deps.proposalStats } : {}),
+      ...(this.deps.now ? { now: () => this.deps.now!().toISOString() } : {}),
     };
   }
 
