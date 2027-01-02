@@ -3,6 +3,7 @@
  * 边界：仅校验 JSON 形状；不接受额外执行语义，不访问 Node/DOM。
  * 质量属性：FR-31、SEC-06、MNT-01。
  */
+import { isPageQualityDto } from "./page-quality-guard";
 import type {
   FeedbackListDto,
   FeedbackRecordDto,
@@ -150,7 +151,8 @@ export function isKnowledgeBasePageDetailDto(v: unknown): v is KnowledgeBasePage
     isStr(v.body) &&
     typeof v.bodyTruncated === "boolean" &&
     isStrArray(v.degraded) &&
-    (v.archived === undefined || typeof v.archived === "boolean")
+    (v.archived === undefined || typeof v.archived === "boolean") &&
+    (v.quality === undefined || isPageQualityDto(v.quality))
   );
 }
 

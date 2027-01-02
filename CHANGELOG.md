@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无未发布变更。
 
+## [0.17.0] - 2027-01-02
+
+### Added
+
+- 2027-01-02 第十八轮全方面审计与 v0.17.0 迭代（页面读取、单页质量诊断与修复闭环，FR-90，分支 `feature/ANIC-81-round18-page-quality-diagnosis`）：
+  - **页面读取（`awiki_read` 扩展）**：新增 `pageId` 模式（与 `docId` 二选一，同时传/都不传 `AW_BAD_REQUEST`；pageId 非法 400、缺页/偏移越界 `AW_NOT_FOUND`）；默认 8000 字符、上限 20000 字符窗口（`offset/length/truncated/nextOffset`），输出页面元数据 + 正文窗口 + 四维质量诊断 `quality{score,grade,weak,dimensions[4],hints≤8}`；归档页只读可用但不输出 `quality` 并提示 `awiki_lifecycle(action=restore)`；诊断失败 fail-soft 省略 `quality`；`docId` 证据读取行为不变；工具总数仍 13。
+  - **单页质量诊断引擎**：新增 `src/engines/quality-diagnosis.ts#buildPageQualityDiagnosis`；重构 `src/engines/quality.ts` 导出 `QualityScorePage`、`gradeOf`、`sectionContent`、`hasSubstantiveContent`、`isValidTrace`、`weakDimensions`、`buildQualityLinkIndex`、`computePageDimensions`，健康报告与单页诊断共享同源评分原语；同库活跃页集合一致（排除 archived/supersededBy），分数/等级/薄弱维度一致；修复建议按 completeness/traceability/freshness/connectivity 确定性生成（missing_title、missing_summary、body_too_short、body_brief、missing_sections、missing_skill_sections、missing_applicability、empty_sections、no_trace、single_trace、expired、missing_updated、stale_90、stale_half_year、stale_year、invalid_now、no_outlinks、no_inlinks），顺序固定、上限 8 条；归档/被取代/缺失返回 null。
+  - **Host 只读投影与守卫**：`GET /kb/page` 新增可选 `quality`；新增 `src/host/console-page-quality.ts`（`normalizeQualityPage` + `loadPageQuality`，`listPages` 异常/畸形条目 fail-soft）；`ConsoleKbDeps.now` 与 `ConsoleServiceDeps.now` 透传确定性时钟；守卫拆分为叶子模块 `src/shared/page-quality-guard.ts#isPageQualityDto` 并在 `isKnowledgeBasePageDetailDto` 强制校验（`console-guards.ts` 349 行）；共享 DTO 新增于 `shared/kb-dto.ts`（`KnowledgeBasePageQualityDto` 等 4 类型）并经 `shared/dto.ts` 重导出。
+  - **前端只读 UI/UX**：新增 `PageQualityCard.tsx` + `page-quality.module.css`，在 `KnowledgeBasePageViewer`（343 行）渲染质量诊断卡片：等级分数（`C 级 · 58/100`）、薄弱维度、四维得分徽标（薄弱维度主题 warn 令牌高亮）、改进建议列表；无按钮/写入控件，旧 Host/归档页缺省时整块隐藏，窄屏 flex-wrap 不溢出。
+  - **技能路由**：`skills/anic-wiki.md` 更新 `awiki_read(pageId)` 读完整正文并查看质量诊断/建议，修订前先诊断再 `awiki_lifecycle(update)`。
+  - **回归测试**：新增 `tests/unit/round18-page-quality.test.ts`（6 项）、`tests/integration/round18-quality-flow.test.ts`（1 项端到端）、`tests/client/round18-quality-ui.test.tsx`（1 项）；更新 `tests/unit/kb-page-detail.test.ts` 精确 DTO 期望纳入确定性 `quality`（score 45 / D 级）与版本/fixture 断言（`dsh-anic-wiki@0.17.0`）。
+  - **文档与版本**：版本升至 `0.17.0`（package/dsh-plugin/src/version.ts/CHANGELOG/doc-manifest），新增 ADR-019，SRS 新增 FR-90，验收新增 UC-46，追溯矩阵 §22，数学模型 §25，核心算法 §10.26，数据与存储设计 §30，宿主契约 §34，开发指南 §30，测试计划 §21.18，宿主冒烟记录 §2.52，发布检查清单 §21，README/文档中心/doc-manifest 同步（42 manifest / 41 markdown）。
+- **验证基线（最终实测）**：`pnpm run verify` **18/18 道门禁全绿**；测试 **154 文件通过 + 2 跳过（156 文件）/ 734 项通过 + 2 跳过（736 项）**；覆盖率 All files Stmts 93.80% / Branch 84.22% / Funcs 97.58% / Lines 96.33%；`check-docs` 42 manifest / 41 markdown、`check-trace` FR-01..FR-90、`check-boundaries` 302 源文件、`check-size` 512 文件、`verify-eol` 635 文本文件；`dist/host.js` 819,945 B（gzip 245,501 B，SHA-256 `c5940196baa3ae61b6e0441e18c239e52f45c0834474feb5c4d982e543593101`）、`dist/host.d.ts` 848 B、`dist/client.js` 298,991 B（gzip 75,057 B / raw 91.2% / gzip 91.6%，预算内）；构建产物沙箱 **39/39**、隔离真实 DSH `0.4.0-rc.2` **47/47**、无头 Chrome 真机 **47/47**（宿主冒烟记录 §2.52）；fixture `createdBy` 升至 `dsh-anic-wiki@0.17.0` 后 `rebuild-index` 基线刷新为 `1dea4bec4f2a371b050a8c0194bded097fcfe2936ca0d123ce4b2efeafaada23`（30 fixture 文件）。
+- **发布闭环**：待功能分支 PR 合入 `main` 并发布 `v0.17.0` 后回填。
+
+### Changed
+
+- 暂无其它变更。
+
 ## [0.16.0] - 2027-01-02
 
 ### Added

@@ -14,6 +14,8 @@ export interface ConsoleKbDeps {
     Partial<Pick<LexicalIndex, "getDocument" | "listChunks" | "getChunk">>;
   wiki: WikiStoreLike;
   degraded: () => string[];
+  /** 可选时钟（ISO 字符串，质量诊断用）；缺省使用当前时间。 */
+  now?: () => string;
   /** 知识流转汇总：当前知识库提案计数（pending/total）；缺失时 flow 中提案计数为 0。 */
   proposalStats?: (kbId: string) => Promise<{ pending: number; total: number }>;
 }

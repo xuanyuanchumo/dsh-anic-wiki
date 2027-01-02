@@ -17,6 +17,7 @@ import type {
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { formatLocalTime } from "../workbench-utils";
 import { PageCopyRefButton } from "./PageCopyRefButton";
+import { PageQualityCard } from "./PageQualityCard";
 import { PAGE_TYPE_LABELS } from "./kb-view-meta";
 import { MarkdownLite, extractOutline, type CitationClickHandler } from "./MarkdownLite";
 import { StudyAssistant } from "./StudyAssistant";
@@ -167,6 +168,7 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
             <span>{outline.length} 个标题</span>
             <span>{detail.sources.length} 个来源</span>
           </div>
+          {detail.quality ? <PageQualityCard quality={detail.quality} /> : null}
           {detail.tags.length > 0 || detail.aliases.length > 0 || detail.sources.length > 0 ? (
             <div className={kbPanel.pageMetaGroups}>
               {detail.tags.length > 0 ? (

@@ -11,6 +11,22 @@ import { extractWikilinks } from "../core/graph";
 import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
 import { PAGE_BASE_SECTIONS, SKILL_EXTRA_SECTIONS } from "../shared/knowledge-standard";
 
+/** 质量评分所需的最小页面快照（PageRecord 结构兼容；Host/工具归一化后传入）。 */
+export interface QualityScorePage {
+  pageId: string;
+  title?: string;
+  type: PageRecord["type"];
+  summary?: string;
+  body?: string;
+  sources?: string[];
+  appliesTo?: PageRecord["appliesTo"];
+  updated?: string;
+  validUntil?: string;
+  kbId?: string;
+  supersededBy?: string;
+  archived?: boolean;
+}
+
 export const QUALITY_DIMENSIONS = [
   "completeness",
   "traceability",
@@ -56,14 +72,14 @@ const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
 const WIKILINK_REF_RE = /^\[\[[a-z0-9][a-z0-9-_]{0,63}\]\]$/;
 const PLACEHOLDER_RE = /^[-*]\s*(?:（待补充）|\(待补充\)|（无）|\(无\))$/;
 
-function gradeOf(score: number): QualityGrade {
+export function gradeOf(score: number): QualityGrade {
   if (score >= 85) return "A";
   if (score >= 70) return "B";
   if (score >= 55) return "C";
   return "D";
 }
 
-function sectionContent(body: string, heading: string): string | null {
+export function sectionContent(body: string, heading: string): string | null {
   const lines = body.split(/\r?\n/);
   const index = lines.findIndex((line) => line.trim() === heading);
   if (index < 0) return null;
@@ -75,7 +91,7 @@ function sectionContent(body: string, heading: string): string | null {
   return content.join("\n");
 }
 
-function hasSubstantiveContent(section: string | null): boolean {
+export function hasSubstantiveContent(section: string | null): boolean {
   if (section === null) return false;
   return section
     .split(/\r?\n/)
@@ -83,7 +99,7 @@ function hasSubstantiveContent(section: string | null): boolean {
     .some((line) => line !== "" && !PLACEHOLDER_RE.test(line));
 }
 
-function hasApplicability(page: PageRecord): boolean {
+function hasApplicability(page: QualityScorePage): boolean {
   const a = page.appliesTo;
   if (!a || typeof a !== "object") return false;
   return Boolean(
@@ -91,7 +107,7 @@ function hasApplicability(page: PageRecord): boolean {
   );
 }
 
-function completenessScore(page: PageRecord, body: string): number {
+function completenessScore(page: QualityScorePage, body: string): number {
   const titleOk = (page.title ?? "").trim().length > 0;
   const summaryOk = (page.summary ?? "").trim().length > 0;
   if (page.type === "daily" || page.type === "query") {
@@ -129,19 +145,21 @@ function completenessScore(page: PageRecord, body: string): number {
   return score;
 }
 
-function isValidTrace(source: string): boolean {
+export function isValidTrace(source: string): boolean {
   return (
     EVIDENCE_REF_RE.test(source) || SESSION_REF_RE.test(source) || WIKILINK_REF_RE.test(source)
   );
 }
 
-function traceabilityScore(page: PageRecord): number {
-  const valid = new Set((page.sources ?? []).filter(isValidTrace));
+function traceabilityScore(page: QualityScorePage): number {
+  const valid = new Set(
+    (page.sources ?? []).filter((s) => typeof s === "string" && isValidTrace(s)),
+  );
   if (valid.size === 0) return 0;
   return valid.size === 1 ? 15 : 25;
 }
 
-function freshnessScore(page: PageRecord, nowMs: number): number {
+function freshnessScore(page: QualityScorePage, nowMs: number): number {
   if (!Number.isFinite(nowMs)) return 0;
   const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
   if (Number.isFinite(untilMs) && untilMs <= nowMs) return 0;
@@ -164,13 +182,47 @@ function connectivityScore(
   return Math.min(15, (out > 0 ? 5 : 0) + Math.min(10, inbound * 5));
 }
 
-function weakDimensions(scores: Record<QualityDimension, number>): QualityDimension[] {
+export function weakDimensions(scores: Record<QualityDimension, number>): QualityDimension[] {
   return QUALITY_DIMENSIONS.filter((dim) => scores[dim] / QUALITY_DIMENSION_MAX[dim] < 0.6);
+}
+
+/** 基于活跃页面集合构建页内出链与入链计数（与质量报告完全同源）。 */
+export function buildQualityLinkIndex(active: readonly QualityScorePage[]): {
+  outLinks: Map<string, Set<string>>;
+  inCounts: Map<string, number>;
+} {
+  const activeIds = new Set(active.map((p) => p.pageId));
+  const outLinks = new Map<string, Set<string>>();
+  const inCounts = new Map<string, number>();
+  for (const page of active) {
+    const targets = new Set(
+      extractWikilinks(page.body ?? "").filter((id) => id !== page.pageId && activeIds.has(id)),
+    );
+    outLinks.set(page.pageId, targets);
+    for (const target of targets) inCounts.set(target, (inCounts.get(target) ?? 0) + 1);
+  }
+  return { outLinks, inCounts };
+}
+
+/** 计算单页四维得分（质量报告与页面质量诊断共用，避免口径漂移）。 */
+export function computePageDimensions(
+  page: QualityScorePage,
+  outLinks: Map<string, Set<string>>,
+  inCounts: Map<string, number>,
+  nowMs: number,
+): Record<QualityDimension, number> {
+  const body = page.body ?? "";
+  return {
+    completeness: completenessScore(page, body),
+    traceability: traceabilityScore(page),
+    freshness: freshnessScore(page, nowMs),
+    connectivity: connectivityScore(page.pageId, outLinks, inCounts),
+  };
 }
 
 /** 对给定页面快照构建质量报告；自动过滤已取代页面并稳定排序。 */
 export function buildKnowledgeQualityReport(
-  pages: readonly PageRecord[],
+  pages: readonly QualityScorePage[],
   nowIso: string,
 ): KnowledgeQualityReport {
   const active = pages
@@ -199,28 +251,12 @@ export function buildKnowledgeQualityReport(
       lowQuality: [],
     };
   }
-  const activeIds = new Set(active.map((p) => p.pageId));
-  const outLinks = new Map<string, Set<string>>();
-  const inCounts = new Map<string, number>();
-  for (const page of active) {
-    const body = page.body ?? "";
-    const targets = new Set(
-      extractWikilinks(body).filter((id) => id !== page.pageId && activeIds.has(id)),
-    );
-    outLinks.set(page.pageId, targets);
-    for (const target of targets) inCounts.set(target, (inCounts.get(target) ?? 0) + 1);
-  }
+  const { outLinks, inCounts } = buildQualityLinkIndex(active);
   const nowMs = Date.parse(nowIso);
   const allScores: QualityPageScore[] = [];
   let totalScore = 0;
   for (const page of active) {
-    const body = page.body ?? "";
-    const dims: Record<QualityDimension, number> = {
-      completeness: completenessScore(page, body),
-      traceability: traceabilityScore(page),
-      freshness: freshnessScore(page, nowMs),
-      connectivity: connectivityScore(page.pageId, outLinks, inCounts),
-    };
+    const dims = computePageDimensions(page, outLinks, inCounts, nowMs);
     for (const dim of QUALITY_DIMENSIONS) dimensionSums[dim] += dims[dim];
     const score = Math.max(
       0,

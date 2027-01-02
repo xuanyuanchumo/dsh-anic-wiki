@@ -686,7 +686,7 @@ const KB_STUDY_ACTIONS = [
 const MAX_STUDY_CONTENT_CHARS = 8e3;
 const KB_STUDY_NOTICE = "AI 生成内容，仅供学习参考；请结合原文核验。";
 const KB_ID_RE$2 = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const PAGE_ID_RE$7 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$8 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$4 = /^[a-f0-9]{16}$/;
 const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
 const ANSWER_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -787,7 +787,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 	let targetId;
 	if (targetType === "page") {
 		targetId = typeof raw.pageId === "string" ? raw.pageId.trim() : "";
-		if (!PAGE_ID_RE$7.test(targetId)) return {
+		if (!PAGE_ID_RE$8.test(targetId)) return {
 			ok: false,
 			reason: "invalid_page_id"
 		};
@@ -2813,7 +2813,7 @@ const TYPE_DIRS = {
 	project: "projects",
 	query: "queries"
 };
-function asStringArray(v) {
+function asStringArray$1(v) {
 	if (Array.isArray(v)) return v.map((x) => String(x));
 	if (typeof v === "string" && v.trim() !== "") return [v];
 	return [];
@@ -2892,11 +2892,11 @@ function buildPageFromFiles(pageId, raw) {
 		kbId: normalizeKnowledgeBaseId(data.kb) ?? inferLegacyKnowledgeBaseId(type),
 		title,
 		type,
-		aliases: asStringArray(data.aliases),
-		tags: asStringArray(data.tags),
+		aliases: asStringArray$1(data.aliases),
+		tags: asStringArray$1(data.tags),
 		summary: typeof data.summary === "string" && data.summary !== "" ? data.summary : firstSummary(body),
 		body,
-		sources: asStringArray(data.sources),
+		sources: asStringArray$1(data.sources),
 		updated: typeof data.updated === "string" ? data.updated : (/* @__PURE__ */ new Date(0)).toISOString(),
 		contentHash: typeof data.contentHash === "string" ? data.contentHash : sha256Hex(body),
 		sha256: sha256Hex(raw),
@@ -6838,7 +6838,7 @@ function missingRequiredSections(type, body) {
 	return requiredSectionsForType(type).filter((section) => !hasSectionHeading(body ?? "", section));
 }
 // src/engines/compiler-validation-types.ts
-const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$7 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function issue(errorType, pageId, detail) {
 	return {
 		errorType,
@@ -6877,7 +6877,7 @@ function validateApplicabilityFields(fields, pageId, knownIds) {
 	if (fromMs !== void 0 && untilMs !== void 0 && fromMs >= untilMs) issues.push(issue("malformed_ref", pageId, "validFrom 必须早于 validUntil"));
 	if (fields.archived !== void 0 && typeof fields.archived !== "boolean") issues.push(issue("malformed_ref", pageId, "archived 必须为布尔值"));
 	if (fields.supersededBy !== void 0) {
-		if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE$6.test(fields.supersededBy)) issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
+		if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE$7.test(fields.supersededBy)) issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
 		else if (fields.supersededBy === pageId) issues.push(issue("malformed_ref", pageId, "supersededBy 不能指向自身"));
 		else if (knownIds && !knownIds.has(fields.supersededBy)) issues.push(issue("dangling_link", pageId, `supersededBy 目标不存在 ${fields.supersededBy}`));
 	}
@@ -6904,7 +6904,7 @@ function validatePageFrontmatter(input) {
 	const has = (key) => Object.prototype.hasOwnProperty.call(data, key);
 	const rawPageId = data.pageId;
 	if (typeof rawPageId !== "string" || rawPageId.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter 缺少或非法 pageId"));
-	else if (!PAGE_ID_RE$6.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
+	else if (!PAGE_ID_RE$7.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
 	else if (filePageId && rawPageId !== filePageId) issues.push(issue("malformed_ref", pageId, `frontmatter pageId 与文件名推导 ID 不一致（${rawPageId} != ${filePageId}）`));
 	if (has("kb") && normalizeKnowledgeBaseId(data.kb) === void 0) issues.push(issue("malformed_ref", pageId, "frontmatter kb 非法"));
 	if (typeof data.type !== "string" || !PAGE_TYPES$1.includes(data.type)) {
@@ -6933,7 +6933,7 @@ function validatePageFrontmatter(input) {
 async function validatePageDraft(draft, options = {}) {
 	const issues = [];
 	const pageId = draft.pageId;
-	if (!PAGE_ID_RE$6.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
+	if (!PAGE_ID_RE$7.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
 	if (draft.kbId !== void 0 && !KB_ID_PATTERN.test(draft.kbId)) issues.push(issue("malformed_ref", pageId, "kbId 非法"));
 	const known = new Set(options.allPageIds ?? []);
 	known.add(pageId);
@@ -9439,7 +9439,7 @@ function matchesKbListKeyword(parts, keyword) {
 }
 // src/host/web-routes-kb.ts
 const DOCUMENT_SOURCE_TYPE_SET = new Set(DOCUMENT_SOURCE_TYPES);
-const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$3 = /^[a-f0-9]{16}$/;
 function parseKbParam(raw, knownKbIds) {
 	const trimmed = raw.trim();
@@ -9472,7 +9472,7 @@ async function handleKbReadRoute(ctx) {
 			return;
 		}
 		const pageId = (url.searchParams.get("pageId") ?? "").trim();
-		if (!PAGE_ID_RE$5.test(pageId)) {
+		if (!PAGE_ID_RE$6.test(pageId)) {
 			sendJson(res, 400, { error: "invalid_page_id" }, headOnly);
 			return;
 		}
@@ -9568,7 +9568,7 @@ async function handleKbReadRoute(ctx) {
 */
 const KB_ID_RE$1 = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const DOC_ID_RE$2 = /^[a-z0-9][a-z0-9_-]{2,127}$/;
-const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const CONTROL_RE$1 = /[\u0000-\u001f\u007f]/;
 function isObj$2(v) {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -9652,7 +9652,7 @@ function validateCompilePreviewRequest(raw) {
 	if (!isOptionalStringList(raw.relatedPageIds, 5, 64)) return { ok: false };
 	if (raw.relatedPageIds !== void 0) {
 		const ids = raw.relatedPageIds.map((s) => s.trim());
-		if (ids.some((id) => id !== "" && !PAGE_ID_RE$4.test(id))) return { ok: false };
+		if (ids.some((id) => id !== "" && !PAGE_ID_RE$5.test(id))) return { ok: false };
 		value.relatedPageIds = ids.filter(Boolean);
 	}
 	return {
@@ -10997,21 +10997,25 @@ const SEARCH_SCHEMA = objectSchema({
 const READ_SCHEMA = objectSchema({
 	docId: {
 		type: "string",
-		description: "文档 ID"
+		description: "文档 ID（与 pageId 二选一）；读取证据片段"
+	},
+	pageId: {
+		type: "string",
+		description: "Wiki 页面 pageId（与 docId 二选一）；读取页面正文并附带四维质量诊断与修复建议（FR-90）"
 	},
 	chunkId: {
 		type: "integer",
-		description: "块序号（0-based）"
+		description: "docId 模式块序号（0-based）"
 	},
 	offset: {
 		type: "integer",
-		description: "块内或文档字符偏移（≥0）"
+		description: "块内/文档/页面字符偏移（≥0）"
 	},
 	length: {
 		type: "integer",
-		description: "读取长度（1-2400，默认 1200）"
+		description: "读取长度（docId 模式 1-2400 默认 1200；pageId 模式 1-20000 默认 8000）"
 	}
-}, ["docId"]);
+});
 const STATUS_SCHEMA = objectSchema({});
 const STORAGE_SCHEMA = objectSchema({
 	action: {
@@ -11259,62 +11263,464 @@ function createSearchTool(rt) {
 		}, res.degraded);
 	}));
 }
+// src/engines/quality.ts
+const QUALITY_DIMENSIONS = [
+	"completeness",
+	"traceability",
+	"freshness",
+	"connectivity"
+];
+const QUALITY_DIMENSION_MAX = Object.freeze({
+	completeness: 40,
+	traceability: 25,
+	freshness: 20,
+	connectivity: 15
+});
+const DAY_MS$1 = 864e5;
+const EVIDENCE_REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
+const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
+const WIKILINK_REF_RE = /^\[\[[a-z0-9][a-z0-9-_]{0,63}\]\]$/;
+const PLACEHOLDER_RE = /^[-*]\s*(?:（待补充）|\(待补充\)|（无）|\(无\))$/;
+function gradeOf(score) {
+	if (score >= 85) return "A";
+	if (score >= 70) return "B";
+	if (score >= 55) return "C";
+	return "D";
+}
+function sectionContent(body, heading) {
+	const lines = body.split(/\r?\n/);
+	const index = lines.findIndex((line) => line.trim() === heading);
+	if (index < 0) return null;
+	const content = [];
+	for (let i = index + 1; i < lines.length; i += 1) {
+		if (/^##\s+/.test(lines[i].trim())) break;
+		content.push(lines[i]);
+	}
+	return content.join("\n");
+}
+function hasSubstantiveContent(section) {
+	if (section === null) return false;
+	return section.split(/\r?\n/).map((line) => line.trim()).some((line) => line !== "" && !PLACEHOLDER_RE.test(line));
+}
+function hasApplicability(page) {
+	const a = page.appliesTo;
+	if (!a || typeof a !== "object") return false;
+	return Boolean((a.language ?? "").trim() || (a.versionRange ?? "").trim() || (a.environment ?? "").trim());
+}
+function completenessScore(page, body) {
+	const titleOk = (page.title ?? "").trim().length > 0;
+	const summaryOk = (page.summary ?? "").trim().length > 0;
+	if (page.type === "daily" || page.type === "query") {
+		const bodyLen = body.replace(/\s+/g, "").length;
+		return (titleOk ? 10 : 0) + (summaryOk ? 10 : 0) + (bodyLen >= 40 ? 10 : 0) + (bodyLen >= 160 ? 10 : 0);
+	}
+	if (page.type === "skill") {
+		let score = (titleOk ? 4 : 0) + (summaryOk ? 4 : 0);
+		for (const heading of PAGE_BASE_SECTIONS) {
+			const section = sectionContent(body, heading);
+			if (section !== null) score += 1;
+			if (hasSubstantiveContent(section)) score += 1;
+		}
+		for (const heading of SKILL_EXTRA_SECTIONS) {
+			const section = sectionContent(body, heading);
+			if (section !== null) score += 6;
+			if (hasSubstantiveContent(section)) score += 6;
+		}
+		if (hasApplicability(page)) score += 2;
+		return score;
+	}
+	let score = (titleOk ? 5 : 0) + (summaryOk ? 5 : 0);
+	for (const heading of PAGE_BASE_SECTIONS) {
+		const section = sectionContent(body, heading);
+		if (section !== null) score += 5;
+		if (hasSubstantiveContent(section)) score += 5;
+	}
+	return score;
+}
+function isValidTrace(source) {
+	return EVIDENCE_REF_RE.test(source) || SESSION_REF_RE.test(source) || WIKILINK_REF_RE.test(source);
+}
+function traceabilityScore(page) {
+	const valid = new Set((page.sources ?? []).filter((s) => typeof s === "string" && isValidTrace(s)));
+	if (valid.size === 0) return 0;
+	return valid.size === 1 ? 15 : 25;
+}
+function freshnessScore(page, nowMs) {
+	if (!Number.isFinite(nowMs)) return 0;
+	const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
+	if (Number.isFinite(untilMs) && untilMs <= nowMs) return 0;
+	const updatedMs = Date.parse(page.updated ?? "");
+	if (!Number.isFinite(updatedMs)) return 0;
+	const ageDays = Math.max(0, (nowMs - updatedMs) / DAY_MS$1);
+	if (ageDays <= 90) return 20;
+	if (ageDays <= 180) return 12;
+	if (ageDays <= 365) return 6;
+	return 2;
+}
+function connectivityScore(pageId, outLinks, inCounts) {
+	const out = outLinks.get(pageId)?.size ?? 0;
+	const inbound = inCounts.get(pageId) ?? 0;
+	return Math.min(15, (out > 0 ? 5 : 0) + Math.min(10, inbound * 5));
+}
+function weakDimensions(scores) {
+	return QUALITY_DIMENSIONS.filter((dim) => scores[dim] / QUALITY_DIMENSION_MAX[dim] < .6);
+}
+/** 基于活跃页面集合构建页内出链与入链计数（与质量报告完全同源）。 */
+function buildQualityLinkIndex(active) {
+	const activeIds = new Set(active.map((p) => p.pageId));
+	const outLinks = /* @__PURE__ */ new Map();
+	const inCounts = /* @__PURE__ */ new Map();
+	for (const page of active) {
+		const targets = new Set(extractWikilinks(page.body ?? "").filter((id) => id !== page.pageId && activeIds.has(id)));
+		outLinks.set(page.pageId, targets);
+		for (const target of targets) inCounts.set(target, (inCounts.get(target) ?? 0) + 1);
+	}
+	return {
+		outLinks,
+		inCounts
+	};
+}
+/** 计算单页四维得分（质量报告与页面质量诊断共用，避免口径漂移）。 */
+function computePageDimensions(page, outLinks, inCounts, nowMs) {
+	return {
+		completeness: completenessScore(page, page.body ?? ""),
+		traceability: traceabilityScore(page),
+		freshness: freshnessScore(page, nowMs),
+		connectivity: connectivityScore(page.pageId, outLinks, inCounts)
+	};
+}
+/** 对给定页面快照构建质量报告；自动过滤已取代页面并稳定排序。 */
+function buildKnowledgeQualityReport(pages, nowIso) {
+	const active = pages.filter((p) => !p.supersededBy && !p.archived).slice().sort((a, b) => {
+		const ka = `${pageKnowledgeBaseId(a)}\u0000${a.pageId}`;
+		const kb = `${pageKnowledgeBaseId(b)}\u0000${b.pageId}`;
+		return ka < kb ? -1 : ka > kb ? 1 : 0;
+	});
+	const gradeCounts = {
+		A: 0,
+		B: 0,
+		C: 0,
+		D: 0
+	};
+	const dimensionSums = {
+		completeness: 0,
+		traceability: 0,
+		freshness: 0,
+		connectivity: 0
+	};
+	if (active.length === 0) return {
+		pages: 0,
+		averageScore: 0,
+		grade: "none",
+		gradeCounts,
+		lowQualityCount: 0,
+		dimensionAverages: { ...dimensionSums },
+		lowQuality: []
+	};
+	const { outLinks, inCounts } = buildQualityLinkIndex(active);
+	const nowMs = Date.parse(nowIso);
+	const allScores = [];
+	let totalScore = 0;
+	for (const page of active) {
+		const dims = computePageDimensions(page, outLinks, inCounts, nowMs);
+		for (const dim of QUALITY_DIMENSIONS) dimensionSums[dim] += dims[dim];
+		const score = Math.max(0, Math.min(100, QUALITY_DIMENSIONS.reduce((sum, dim) => sum + dims[dim], 0)));
+		const grade = gradeOf(score);
+		gradeCounts[grade] += 1;
+		totalScore += score;
+		allScores.push({
+			kbId: pageKnowledgeBaseId(page),
+			pageId: page.pageId,
+			title: page.title ?? "",
+			type: page.type,
+			score,
+			grade,
+			weak: weakDimensions(dims)
+		});
+	}
+	const averageScore = Math.round(totalScore / active.length);
+	const low = allScores.filter((item) => item.score < 60).sort((a, b) => {
+		if (a.score !== b.score) return a.score - b.score;
+		const ka = `${a.kbId}\u0000${a.pageId}`;
+		const kb = `${b.kbId}\u0000${b.pageId}`;
+		return ka < kb ? -1 : ka > kb ? 1 : 0;
+	});
+	const dimensionAverages = {};
+	for (const dim of QUALITY_DIMENSIONS) dimensionAverages[dim] = Math.round(dimensionSums[dim] / active.length);
+	return {
+		pages: active.length,
+		averageScore,
+		grade: gradeOf(averageScore),
+		gradeCounts,
+		lowQualityCount: low.length,
+		dimensionAverages,
+		lowQuality: low.slice(0, 20).map((item) => ({
+			...item,
+			title: Array.from(item.title).slice(0, 160).join("")
+		}))
+	};
+}
+const DAY_MS = 864e5;
+function completenessHints(page, body) {
+	const hints = [];
+	const push = (code, text) => hints.push({
+		dimension: "completeness",
+		code,
+		text
+	});
+	if ((page.title ?? "").trim().length === 0) push("missing_title", "补充页面标题");
+	if ((page.summary ?? "").trim().length === 0) push("missing_summary", "补充摘要（1–2 句）");
+	const bodyLen = body.replace(/\s+/g, "").length;
+	if (page.type === "daily" || page.type === "query") {
+		if (bodyLen < 40) push("body_too_short", "补充正文要点（至少 40 字符）");
+		else if (bodyLen < 160) push("body_brief", "补充更多背景与步骤（建议 ≥160 字符）");
+		return hints;
+	}
+	const missingBase = [];
+	const missingSkill = [];
+	let emptySections = 0;
+	for (const heading of PAGE_BASE_SECTIONS) {
+		const section = sectionContent(body, heading);
+		if (section === null) missingBase.push(heading.replace(/^##\s+/, ""));
+		else if (!hasSubstantiveContent(section)) emptySections += 1;
+	}
+	if (missingBase.length > 0) push("missing_sections", `补充章节：${missingBase.join("、")}`);
+	if (page.type === "skill") {
+		for (const heading of SKILL_EXTRA_SECTIONS) {
+			const section = sectionContent(body, heading);
+			if (section === null) missingSkill.push(heading.replace(/^##\s+/, ""));
+			else if (!hasSubstantiveContent(section)) emptySections += 1;
+		}
+		if (missingSkill.length > 0) push("missing_skill_sections", `补充技能页必要章节：${missingSkill.join("、")}`);
+		const a = page.appliesTo;
+		if (!Boolean(a && typeof a === "object" && ((a.language ?? "").trim() || (a.versionRange ?? "").trim() || (a.environment ?? "").trim()))) push("missing_applicability", "声明适用范围（appliesTo 的 language / versionRange / environment）");
+	}
+	if (emptySections > 0) push("empty_sections", `为 ${emptySections} 个占位或空章节补充实质内容`);
+	return hints;
+}
+function traceabilityHints(page) {
+	const valid = new Set((page.sources ?? []).filter((s) => typeof s === "string" && isValidTrace(s)));
+	if (valid.size === 0) return [{
+		dimension: "traceability",
+		code: "no_trace",
+		text: "补充至少 1 条可追溯来源（docId#chunkId、session:… 或 [[pageId]]）"
+	}];
+	if (valid.size === 1) return [{
+		dimension: "traceability",
+		code: "single_trace",
+		text: "再补充 1 条可追溯来源以获得完整可追溯分"
+	}];
+	return [];
+}
+function freshnessHints(page, nowMs) {
+	if (!Number.isFinite(nowMs)) return [{
+		dimension: "freshness",
+		code: "invalid_now",
+		text: "时钟无效，无法评估时效性"
+	}];
+	const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
+	if (Number.isFinite(untilMs) && untilMs <= nowMs) return [{
+		dimension: "freshness",
+		code: "expired",
+		text: "页面已过期（validUntil 早于当前时点），请复核有效期并更新内容"
+	}];
+	const updatedMs = Date.parse(page.updated ?? "");
+	if (!Number.isFinite(updatedMs)) return [{
+		dimension: "freshness",
+		code: "missing_updated",
+		text: "补充合法的 updated 更新时间"
+	}];
+	const ageDays = Math.max(0, (nowMs - updatedMs) / DAY_MS);
+	if (ageDays > 365) return [{
+		dimension: "freshness",
+		code: "stale_year",
+		text: "页面超过 365 天未更新，请复核内容时效并刷新 updated"
+	}];
+	if (ageDays > 180) return [{
+		dimension: "freshness",
+		code: "stale_half_year",
+		text: "页面超过 180 天未更新，请复核内容时效并刷新 updated"
+	}];
+	if (ageDays > 90) return [{
+		dimension: "freshness",
+		code: "stale_90",
+		text: "页面超过 90 天未更新，请复核内容时效并刷新 updated"
+	}];
+	return [];
+}
+function connectivityHints(pageId, outLinks, inCounts) {
+	const hints = [];
+	const out = outLinks.get(pageId)?.size ?? 0;
+	const inbound = inCounts.get(pageId) ?? 0;
+	if (out === 0) hints.push({
+		dimension: "connectivity",
+		code: "no_outlinks",
+		text: "在正文添加 [[pageId]] 链接到相关页面"
+	});
+	if (inbound === 0) hints.push({
+		dimension: "connectivity",
+		code: "no_inlinks",
+		text: "让相关页面通过 [[pageId]] 引用本页，提升可发现性"
+	});
+	return hints;
+}
+/**
+* 计算单页质量诊断；pages 应为同知识库的页面快照（含目标页）。
+* 目标页归档、被取代或不在快照中返回 null（与质量统计排除口径一致）。
+*/
+function buildPageQualityDiagnosis(page, pages, nowIso) {
+	if (page.archived === true || (page.supersededBy ?? "").trim() !== "") return null;
+	const active = pages.filter((p) => !p.supersededBy && !p.archived).slice().sort((a, b) => a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0);
+	if (!active.some((p) => p.pageId === page.pageId)) return null;
+	const { outLinks, inCounts } = buildQualityLinkIndex(active);
+	const nowMs = Date.parse(nowIso);
+	const dims = computePageDimensions(page, outLinks, inCounts, nowMs);
+	const score = Math.max(0, Math.min(100, QUALITY_DIMENSIONS.reduce((sum, dim) => sum + dims[dim], 0)));
+	const weak = weakDimensions(dims);
+	const candidates = [
+		...completenessHints(page, page.body ?? ""),
+		...traceabilityHints(page),
+		...freshnessHints(page, nowMs),
+		...connectivityHints(page.pageId, outLinks, inCounts)
+	];
+	return {
+		score,
+		grade: gradeOf(score),
+		weak,
+		dimensions: QUALITY_DIMENSIONS.map((key) => ({
+			key,
+			score: dims[key],
+			max: QUALITY_DIMENSION_MAX[key]
+		})),
+		hints: candidates.slice(0, 8)
+	};
+}
 // src/tools/read.ts
 /**
-* awiki_read：按 docId/chunkId/offset/length 读取证据原文窗口。
-* 职责：chunk 内精确窗口或文档级近似窗口；返回偏移与截断标记。
-* 边界：只读；上限 2400 字符；越界/不存在返回 AW_NOT_FOUND。
-* 失败模式：非法参数 AW_BAD_REQUEST；文档缺失 AW_NOT_FOUND。
-* 质量属性：FR-10、REL-05、SEC-06。
+* awiki_read：读取证据原文窗口（docId）或 Wiki 页面正文与质量诊断（pageId）。
+* 职责：docId 模式按 chunkId/offset/length 读取证据；pageId 模式读取页面全文/窗口 + 四维质量诊断与修复建议。
+* 边界：只读；证据窗口上限 2400 字符，页面窗口上限 20000 字符（默认 8000）；docId/pageId 必须二选一。
+* 失败模式：非法参数 AW_BAD_REQUEST；文档/片段/页面/偏移不存在 AW_NOT_FOUND；诊断失败 fail-soft 省略 quality。
+* 质量属性：FR-10、FR-90、REL-05、SEC-06。
 */
+const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_READ_DEFAULT_CHARS = 8e3;
+const PAGE_READ_MAX_CHARS = 2e4;
+const META_LIST_MAX = 50;
 function createReadTool(rt) {
-	return makeTool("awiki_read", `读取已导入文档的片段正文；可指定 chunkId 在块内偏移读取，默认 ${DEFAULT_READ_CHARS} 字符（上限 ${MAX_READ_CHARS}）。`, READ_SCHEMA, (raw) => guarded(async () => {
+	return makeTool("awiki_read", `读取证据片段或 Wiki 页面：传 docId（可配 chunkId/offset/length，默认 ${DEFAULT_READ_CHARS} 字符、上限 ${MAX_READ_CHARS}）读证据；传 pageId 读页面正文窗口（默认 ${PAGE_READ_DEFAULT_CHARS}、上限 ${PAGE_READ_MAX_CHARS} 字符）并附带四维质量诊断与修复建议（归档/被取代页缺省）。只读。`, READ_SCHEMA, (raw) => guarded(async () => {
 		const args = asObject(raw);
-		const docId = reqStr(args, "docId", 1, 128);
-		const chunkId = optInt(args, "chunkId", 0, 1e6, void 0);
-		const offset = optInt(args, "offset", 0, 1e7, 0) ?? 0;
-		const length = optInt(args, "length", 1, 2400, 1200) ?? 1200;
-		if (!await rt.index.getDocument(docId)) throw new DomainError("AW_NOT_FOUND", `文档不存在：${docId}`, "先 awiki_search 或 awiki_status 确认 docId");
-		let base;
-		let content;
-		let headingPath;
-		let totalLength;
-		if (chunkId !== void 0) {
-			const chunk = await rt.index.getChunk(docId, chunkId);
-			if (!chunk) throw new DomainError("AW_NOT_FOUND", `片段不存在：${docId}#${chunkId}`, "先 awiki_search 确认 chunkId");
-			if (offset >= chunk.content.length && offset > 0) throw new DomainError("AW_NOT_FOUND", `偏移超出块长度：${offset} >= ${chunk.content.length}`, "减小 offset 或读取下一块");
-			base = chunk.start + offset;
-			content = chunk.content.slice(offset, offset + length);
-			headingPath = chunk.headingPath;
-			totalLength = chunk.content.length;
-		} else {
-			const chunks = await rt.index.listChunks(docId);
-			if (chunks.length === 0) throw new DomainError("AW_NOT_FOUND", `文档无片段：${docId}`, "重新导入该文档");
-			const joined = chunks.map((c) => c.content).join("\n");
-			if (offset >= joined.length && offset > 0) throw new DomainError("AW_NOT_FOUND", `偏移超出文档长度：${offset} >= ${joined.length}`, "减小 offset");
-			base = (chunks[0]?.start ?? 0) + offset;
-			content = joined.slice(offset, offset + length);
-			headingPath = chunks[0]?.headingPath ?? "";
-			totalLength = joined.length;
-		}
-		const end = base + content.length;
-		const truncated = content.length === length && offset + length < totalLength;
-		const data = {
-			docId,
-			chunkId: chunkId ?? 0,
-			headingPath,
-			content,
-			offset: base,
-			length: content.length,
-			truncated,
-			...truncated ? { nextOffset: offset + content.length } : {},
-			range: {
-				start: base,
-				end
-			}
-		};
-		return okEnvelope(`[kb:${docId}#${chunkId ?? 0}] ${headingPath || "正文"} (偏移 ${base}..${end}${truncated ? "，已截断" : ""})\n${content}`, data);
+		const docId = optStr(args, "docId", 128);
+		const pageIdRaw = optStr(args, "pageId", 64);
+		if (docId === void 0 === (pageIdRaw === void 0)) throw new DomainError("AW_BAD_REQUEST", "docId 与 pageId 必须二选一", "读取证据片段传 docId；读取 Wiki 页面传 pageId");
+		if (pageIdRaw !== void 0) return readPage(rt, args, pageIdRaw);
+		return readChunk(rt, args, docId);
 	}));
+}
+async function readChunk(rt, args, docId) {
+	const chunkId = optInt(args, "chunkId", 0, 1e6, void 0);
+	const offset = optInt(args, "offset", 0, 1e7, 0) ?? 0;
+	const length = optInt(args, "length", 1, 2400, 1200) ?? 1200;
+	if (!await rt.index.getDocument(docId)) throw new DomainError("AW_NOT_FOUND", `文档不存在：${docId}`, "先 awiki_search 或 awiki_status 确认 docId");
+	let base;
+	let content;
+	let headingPath;
+	let totalLength;
+	if (chunkId !== void 0) {
+		const chunk = await rt.index.getChunk(docId, chunkId);
+		if (!chunk) throw new DomainError("AW_NOT_FOUND", `片段不存在：${docId}#${chunkId}`, "先 awiki_search 确认 chunkId");
+		if (offset >= chunk.content.length && offset > 0) throw new DomainError("AW_NOT_FOUND", `偏移超出块长度：${offset} >= ${chunk.content.length}`, "减小 offset 或读取下一块");
+		base = chunk.start + offset;
+		content = chunk.content.slice(offset, offset + length);
+		headingPath = chunk.headingPath;
+		totalLength = chunk.content.length;
+	} else {
+		const chunks = await rt.index.listChunks(docId);
+		if (chunks.length === 0) throw new DomainError("AW_NOT_FOUND", `文档无片段：${docId}`, "重新导入该文档");
+		const joined = chunks.map((c) => c.content).join("\n");
+		if (offset >= joined.length && offset > 0) throw new DomainError("AW_NOT_FOUND", `偏移超出文档长度：${offset} >= ${joined.length}`, "减小 offset");
+		base = (chunks[0]?.start ?? 0) + offset;
+		content = joined.slice(offset, offset + length);
+		headingPath = chunks[0]?.headingPath ?? "";
+		totalLength = joined.length;
+	}
+	const end = base + content.length;
+	const truncated = content.length === length && offset + length < totalLength;
+	const data = {
+		docId,
+		chunkId: chunkId ?? 0,
+		headingPath,
+		content,
+		offset: base,
+		length: content.length,
+		truncated,
+		...truncated ? { nextOffset: offset + content.length } : {},
+		range: {
+			start: base,
+			end
+		}
+	};
+	return okEnvelope(`[kb:${docId}#${chunkId ?? 0}] ${headingPath || "正文"} (偏移 ${base}..${end}${truncated ? "，已截断" : ""})\n${content}`, data);
+}
+async function loadDiagnosis(rt, page) {
+	if (!page || page.archived === true || page.supersededBy) return void 0;
+	try {
+		const all = await rt.wiki.listPages();
+		const kbId = pageKnowledgeBaseId(page);
+		const sameKb = all.filter((p) => p !== null && typeof p === "object" && pageKnowledgeBaseId(p) === kbId);
+		if (!sameKb.some((p) => p.pageId === page.pageId)) sameKb.push(page);
+		return buildPageQualityDiagnosis(page, sameKb, rt.now().toISOString()) ?? void 0;
+	} catch {
+		return;
+	}
+}
+async function readPage(rt, args, pageIdRaw) {
+	const pageId = pageIdRaw.trim();
+	if (!PAGE_ID_RE$4.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageIdRaw}`, "pageId 为 1–64 位小写字母/数字/连字符/下划线");
+	const page = await rt.wiki.getPage(pageId);
+	if (!page) throw new DomainError("AW_NOT_FOUND", `页面不存在：${pageId}`, "先 awiki_memory_search 或 awiki_search 确认 pageId");
+	const offset = optInt(args, "offset", 0, 1e7, 0) ?? 0;
+	const length = optInt(args, "length", 1, PAGE_READ_MAX_CHARS, PAGE_READ_DEFAULT_CHARS) ?? PAGE_READ_DEFAULT_CHARS;
+	const body = page.body ?? "";
+	if (offset >= body.length && offset > 0) throw new DomainError("AW_NOT_FOUND", `偏移超出页面正文长度：${offset} >= ${body.length}`, "减小 offset");
+	const content = body.slice(offset, offset + length);
+	const truncated = content.length === length && offset + length < body.length;
+	const quality = await loadDiagnosis(rt, page);
+	const kbId = pageKnowledgeBaseId(page);
+	const data = {
+		pageId: page.pageId,
+		kbId,
+		title: page.title,
+		type: page.type,
+		summary: page.summary,
+		tags: page.tags.slice(0, META_LIST_MAX),
+		aliases: page.aliases.slice(0, META_LIST_MAX),
+		sources: page.sources.slice(0, META_LIST_MAX),
+		updated: page.updated,
+		content,
+		offset,
+		length: content.length,
+		truncated,
+		...truncated ? { nextOffset: offset + content.length } : {},
+		...page.appliesTo ? { appliesTo: page.appliesTo } : {},
+		...page.validFrom ? { validFrom: page.validFrom } : {},
+		...page.validUntil ? { validUntil: page.validUntil } : {},
+		...page.supersededBy ? { supersededBy: page.supersededBy } : {},
+		...page.archived === true ? { archived: true } : {},
+		...quality ? { quality } : {}
+	};
+	const lines = [`[page:${page.pageId}] ${page.title}（${page.type}${page.archived === true ? "，已归档" : ""}）`];
+	if (page.summary) lines.push(`摘要：${page.summary}`);
+	if (page.supersededBy) lines.push(`已由 [[${page.supersededBy}]] 取代`);
+	if (page.archived === true) lines.push("本页已归档：不参与检索、召回与质量统计；可用 awiki_lifecycle(action=restore) 恢复。");
+	if (quality) {
+		const weak = quality.weak.length > 0 ? `薄弱维度：${quality.weak.join("、")}` : "四维均衡";
+		const hints = quality.hints.slice(0, 3).map((h) => h.text).join("；");
+		lines.push(`质量：${quality.grade} 级 ${quality.score}/100；${weak}${hints ? `；建议：${hints}` : ""}`);
+	}
+	lines.push(`（正文偏移 ${offset}..${offset + content.length}${truncated ? "，已截断，可用 nextOffset 继续" : ""}）`);
+	lines.push(content);
+	return okEnvelope(lines.join("\n"), data);
 }
 // src/tools/status.ts
 /**
@@ -12094,192 +12500,6 @@ function createExplainTool(rt) {
 			`丢弃：${trace.droppedIds.length ? trace.droppedIds.join(", ") : "无"}`
 		].join("\n"), view);
 	}));
-}
-// src/engines/quality.ts
-const QUALITY_DIMENSIONS = [
-	"completeness",
-	"traceability",
-	"freshness",
-	"connectivity"
-];
-const QUALITY_DIMENSION_MAX = Object.freeze({
-	completeness: 40,
-	traceability: 25,
-	freshness: 20,
-	connectivity: 15
-});
-const DAY_MS = 864e5;
-const EVIDENCE_REF_RE = /^[a-f0-9]{16}#[0-9]+(?:@[a-f0-9]{16})?$/;
-const SESSION_REF_RE = /^session:[a-f0-9]{16}$/;
-const WIKILINK_REF_RE = /^\[\[[a-z0-9][a-z0-9-_]{0,63}\]\]$/;
-const PLACEHOLDER_RE = /^[-*]\s*(?:（待补充）|\(待补充\)|（无）|\(无\))$/;
-function gradeOf(score) {
-	if (score >= 85) return "A";
-	if (score >= 70) return "B";
-	if (score >= 55) return "C";
-	return "D";
-}
-function sectionContent(body, heading) {
-	const lines = body.split(/\r?\n/);
-	const index = lines.findIndex((line) => line.trim() === heading);
-	if (index < 0) return null;
-	const content = [];
-	for (let i = index + 1; i < lines.length; i += 1) {
-		if (/^##\s+/.test(lines[i].trim())) break;
-		content.push(lines[i]);
-	}
-	return content.join("\n");
-}
-function hasSubstantiveContent(section) {
-	if (section === null) return false;
-	return section.split(/\r?\n/).map((line) => line.trim()).some((line) => line !== "" && !PLACEHOLDER_RE.test(line));
-}
-function hasApplicability(page) {
-	const a = page.appliesTo;
-	if (!a || typeof a !== "object") return false;
-	return Boolean((a.language ?? "").trim() || (a.versionRange ?? "").trim() || (a.environment ?? "").trim());
-}
-function completenessScore(page, body) {
-	const titleOk = (page.title ?? "").trim().length > 0;
-	const summaryOk = (page.summary ?? "").trim().length > 0;
-	if (page.type === "daily" || page.type === "query") {
-		const bodyLen = body.replace(/\s+/g, "").length;
-		return (titleOk ? 10 : 0) + (summaryOk ? 10 : 0) + (bodyLen >= 40 ? 10 : 0) + (bodyLen >= 160 ? 10 : 0);
-	}
-	if (page.type === "skill") {
-		let score = (titleOk ? 4 : 0) + (summaryOk ? 4 : 0);
-		for (const heading of PAGE_BASE_SECTIONS) {
-			const section = sectionContent(body, heading);
-			if (section !== null) score += 1;
-			if (hasSubstantiveContent(section)) score += 1;
-		}
-		for (const heading of SKILL_EXTRA_SECTIONS) {
-			const section = sectionContent(body, heading);
-			if (section !== null) score += 6;
-			if (hasSubstantiveContent(section)) score += 6;
-		}
-		if (hasApplicability(page)) score += 2;
-		return score;
-	}
-	let score = (titleOk ? 5 : 0) + (summaryOk ? 5 : 0);
-	for (const heading of PAGE_BASE_SECTIONS) {
-		const section = sectionContent(body, heading);
-		if (section !== null) score += 5;
-		if (hasSubstantiveContent(section)) score += 5;
-	}
-	return score;
-}
-function isValidTrace(source) {
-	return EVIDENCE_REF_RE.test(source) || SESSION_REF_RE.test(source) || WIKILINK_REF_RE.test(source);
-}
-function traceabilityScore(page) {
-	const valid = new Set((page.sources ?? []).filter(isValidTrace));
-	if (valid.size === 0) return 0;
-	return valid.size === 1 ? 15 : 25;
-}
-function freshnessScore(page, nowMs) {
-	if (!Number.isFinite(nowMs)) return 0;
-	const untilMs = page.validUntil ? Date.parse(page.validUntil) : NaN;
-	if (Number.isFinite(untilMs) && untilMs <= nowMs) return 0;
-	const updatedMs = Date.parse(page.updated ?? "");
-	if (!Number.isFinite(updatedMs)) return 0;
-	const ageDays = Math.max(0, (nowMs - updatedMs) / DAY_MS);
-	if (ageDays <= 90) return 20;
-	if (ageDays <= 180) return 12;
-	if (ageDays <= 365) return 6;
-	return 2;
-}
-function connectivityScore(pageId, outLinks, inCounts) {
-	const out = outLinks.get(pageId)?.size ?? 0;
-	const inbound = inCounts.get(pageId) ?? 0;
-	return Math.min(15, (out > 0 ? 5 : 0) + Math.min(10, inbound * 5));
-}
-function weakDimensions(scores) {
-	return QUALITY_DIMENSIONS.filter((dim) => scores[dim] / QUALITY_DIMENSION_MAX[dim] < .6);
-}
-/** 对给定页面快照构建质量报告；自动过滤已取代页面并稳定排序。 */
-function buildKnowledgeQualityReport(pages, nowIso) {
-	const active = pages.filter((p) => !p.supersededBy && !p.archived).slice().sort((a, b) => {
-		const ka = `${pageKnowledgeBaseId(a)}\u0000${a.pageId}`;
-		const kb = `${pageKnowledgeBaseId(b)}\u0000${b.pageId}`;
-		return ka < kb ? -1 : ka > kb ? 1 : 0;
-	});
-	const gradeCounts = {
-		A: 0,
-		B: 0,
-		C: 0,
-		D: 0
-	};
-	const dimensionSums = {
-		completeness: 0,
-		traceability: 0,
-		freshness: 0,
-		connectivity: 0
-	};
-	if (active.length === 0) return {
-		pages: 0,
-		averageScore: 0,
-		grade: "none",
-		gradeCounts,
-		lowQualityCount: 0,
-		dimensionAverages: { ...dimensionSums },
-		lowQuality: []
-	};
-	const activeIds = new Set(active.map((p) => p.pageId));
-	const outLinks = /* @__PURE__ */ new Map();
-	const inCounts = /* @__PURE__ */ new Map();
-	for (const page of active) {
-		const body = page.body ?? "";
-		const targets = new Set(extractWikilinks(body).filter((id) => id !== page.pageId && activeIds.has(id)));
-		outLinks.set(page.pageId, targets);
-		for (const target of targets) inCounts.set(target, (inCounts.get(target) ?? 0) + 1);
-	}
-	const nowMs = Date.parse(nowIso);
-	const allScores = [];
-	let totalScore = 0;
-	for (const page of active) {
-		const dims = {
-			completeness: completenessScore(page, page.body ?? ""),
-			traceability: traceabilityScore(page),
-			freshness: freshnessScore(page, nowMs),
-			connectivity: connectivityScore(page.pageId, outLinks, inCounts)
-		};
-		for (const dim of QUALITY_DIMENSIONS) dimensionSums[dim] += dims[dim];
-		const score = Math.max(0, Math.min(100, QUALITY_DIMENSIONS.reduce((sum, dim) => sum + dims[dim], 0)));
-		const grade = gradeOf(score);
-		gradeCounts[grade] += 1;
-		totalScore += score;
-		allScores.push({
-			kbId: pageKnowledgeBaseId(page),
-			pageId: page.pageId,
-			title: page.title ?? "",
-			type: page.type,
-			score,
-			grade,
-			weak: weakDimensions(dims)
-		});
-	}
-	const averageScore = Math.round(totalScore / active.length);
-	const low = allScores.filter((item) => item.score < 60).sort((a, b) => {
-		if (a.score !== b.score) return a.score - b.score;
-		const ka = `${a.kbId}\u0000${a.pageId}`;
-		const kb = `${b.kbId}\u0000${b.pageId}`;
-		return ka < kb ? -1 : ka > kb ? 1 : 0;
-	});
-	const dimensionAverages = {};
-	for (const dim of QUALITY_DIMENSIONS) dimensionAverages[dim] = Math.round(dimensionSums[dim] / active.length);
-	return {
-		pages: active.length,
-		averageScore,
-		grade: gradeOf(averageScore),
-		gradeCounts,
-		lowQualityCount: low.length,
-		dimensionAverages,
-		lowQuality: low.slice(0, 20).map((item) => ({
-			...item,
-			title: Array.from(item.title).slice(0, 160).join("")
-		}))
-	};
 }
 // src/engines/health.ts
 const MAX_CONFLICT_PAIRS = 10;
@@ -15065,7 +15285,7 @@ function createProposalPublisher(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.16.0";
+const PLUGIN_VERSION = "0.17.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -15661,7 +15881,7 @@ function isValidWikiPageId(raw) {
 }
 // src/host/console-kb-links.ts
 const MAX_RELATED_PAGES$1 = 20;
-function asRecord(value) {
+function asRecord$1(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
 async function listOwnedPages(deps, kbId) {
@@ -15673,7 +15893,7 @@ async function listOwnedPages(deps, kbId) {
 	}
 	const pages = [];
 	for (const item of raw) {
-		const page = asRecord(item);
+		const page = asRecord$1(item);
 		if (!page) continue;
 		if (pageKnowledgeBaseId({
 			type: typeof page.type === "string" ? page.type : "other",
@@ -15723,6 +15943,75 @@ async function loadPageBacklinks(deps, kbId, targetPageId) {
 		related.push(item);
 	}
 	return sortAndLimit(related);
+}
+// src/host/console-page-quality.ts
+function asRecord(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function asStringArray(value) {
+	return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+}
+function asAppliesTo(value) {
+	const src = asRecord(value);
+	if (!src) return void 0;
+	const out = {};
+	for (const key of [
+		"language",
+		"versionRange",
+		"environment"
+	]) if (typeof src[key] === "string" && src[key]) out[key] = src[key];
+	return Object.keys(out).length > 0 ? out : void 0;
+}
+/** 原始页面对象 → 质量评分最小快照；缺 pageId 返回 null。 */
+function normalizeQualityPage(raw) {
+	const page = asRecord(raw);
+	if (!page) return null;
+	const pageId = typeof page.pageId === "string" ? page.pageId.trim() : "";
+	if (!pageId) return null;
+	const type = asPageType(page.type);
+	const kbId = typeof page.kbId === "string" ? page.kbId : void 0;
+	const appliesTo = asAppliesTo(page.appliesTo);
+	return {
+		pageId,
+		title: typeof page.title === "string" ? page.title : "",
+		type,
+		summary: typeof page.summary === "string" ? page.summary : "",
+		body: typeof page.body === "string" ? page.body : "",
+		sources: asStringArray(page.sources),
+		updated: typeof page.updated === "string" ? page.updated : "",
+		...kbId ? { kbId } : {},
+		...appliesTo ? { appliesTo } : {},
+		...typeof page.validUntil === "string" && page.validUntil ? { validUntil: page.validUntil } : {},
+		...typeof page.supersededBy === "string" && page.supersededBy ? { supersededBy: page.supersededBy } : {},
+		...page.archived === true ? { archived: true } : {}
+	};
+}
+function ownerKbOf(page) {
+	return pageKnowledgeBaseId({
+		type: page.type,
+		...page.kbId ? { kbId: page.kbId } : {}
+	});
+}
+/** 为指定知识库页面计算质量诊断；列表不可用或页面不活跃时返回 undefined。 */
+async function loadPageQuality(deps, kbId, rawPage) {
+	const target = normalizeQualityPage(rawPage);
+	if (!target || ownerKbOf(target) !== kbId) return void 0;
+	let rawList;
+	try {
+		rawList = await deps.wiki.listPages();
+	} catch {
+		return;
+	}
+	const pages = [];
+	let hasTarget = false;
+	for (const item of rawList) {
+		const normalized = normalizeQualityPage(item);
+		if (!normalized || ownerKbOf(normalized) !== kbId) continue;
+		if (normalized.pageId === target.pageId) hasTarget = true;
+		pages.push(normalized);
+	}
+	if (!hasTarget) pages.push(target);
+	return buildPageQualityDiagnosis(target, pages, deps.now ? deps.now() : (/* @__PURE__ */ new Date()).toISOString()) ?? void 0;
 }
 // src/host/console-kb-documents.ts
 const MAX_DOC_CHUNK_CHARS = 6e3;
@@ -15935,9 +16224,11 @@ async function getKnowledgeBasePageDetail(deps, kbIdRaw, pageIdRaw) {
 	}) !== descriptor.id) throw new ConsoleError(404, "page_not_found");
 	const detail = projectPageDetail(page, descriptor.id, pageId, deps.degraded());
 	const backlinks = await loadPageBacklinks(deps, descriptor.id, pageId);
+	const quality = await loadPageQuality(deps, descriptor.id, page);
 	return {
 		...detail,
-		backlinks
+		backlinks,
+		...quality ? { quality } : {}
 	};
 }
 // src/host/console-study.ts
@@ -16172,7 +16463,8 @@ var ConsoleService = class {
 			index: this.deps.index,
 			wiki: this.deps.wiki,
 			degraded: () => this.deps.degraded(),
-			...this.deps.proposalStats ? { proposalStats: this.deps.proposalStats } : {}
+			...this.deps.proposalStats ? { proposalStats: this.deps.proposalStats } : {},
+			...this.deps.now ? { now: () => this.deps.now().toISOString() } : {}
 		};
 	}
 	async getKnowledgeBaseDetail(kbIdRaw, limitRaw, pageRaw = 1, docPageRaw = 1, filters = {}) {

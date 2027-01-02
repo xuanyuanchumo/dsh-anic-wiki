@@ -83,6 +83,7 @@ function makeService(
     index: { listDocuments: async () => [] },
     wiki,
     governance: new GovernanceEngine(() => NOW),
+    now: () => NOW,
     degraded: () => ["host:jobs", "host:jobs"],
   });
   return { service, wiki };
@@ -106,6 +107,39 @@ describe("ConsoleService knowledge base page detail", () => {
       bodyTruncated: false,
       degraded: ["host:jobs"],
       backlinks: [],
+      quality: {
+        score: 45,
+        grade: "D",
+        weak: ["completeness", "connectivity"],
+        dimensions: [
+          { key: "completeness", score: 10, max: 40 },
+          { key: "traceability", score: 15, max: 25 },
+          { key: "freshness", score: 20, max: 20 },
+          { key: "connectivity", score: 0, max: 15 },
+        ],
+        hints: [
+          {
+            dimension: "completeness",
+            code: "missing_sections",
+            text: "补充章节：Key Facts、Related Pages、Related Sources",
+          },
+          {
+            dimension: "traceability",
+            code: "single_trace",
+            text: "再补充 1 条可追溯来源以获得完整可追溯分",
+          },
+          {
+            dimension: "connectivity",
+            code: "no_outlinks",
+            text: "在正文添加 [[pageId]] 链接到相关页面",
+          },
+          {
+            dimension: "connectivity",
+            code: "no_inlinks",
+            text: "让相关页面通过 [[pageId]] 引用本页，提升可发现性",
+          },
+        ],
+      },
     });
     const json = JSON.stringify(dto);
     expect(json).not.toContain("/secret/");

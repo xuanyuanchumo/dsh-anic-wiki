@@ -7,13 +7,21 @@
  */
 import type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
 import type { AppliesTo, QueryContext } from "./applicability";
-import type { KnowledgeBaseRelatedPageDto, SlicePaginationDto } from "./kb-dto";
+import type {
+  KnowledgeBasePageQualityDto,
+  KnowledgeBaseRelatedPageDto,
+  SlicePaginationDto,
+} from "./kb-dto";
 import type { DocumentSourceMeta, DocumentSourceType } from "../contracts/ports";
 
 export type { KnowledgeBaseSummaryDto } from "./knowledge-bases";
 export type {
   KnowledgeBaseDocumentChunkDto,
   KnowledgeBaseDocumentDetailDto,
+  KnowledgeBasePageQualityDimensionDto,
+  KnowledgeBasePageQualityDto,
+  KnowledgeBasePageQualityHintDto,
+  KnowledgeBaseQualityDimensionDto,
   KnowledgeBaseRelatedPageDto,
   KnowledgeBaseStudyAction,
   KnowledgeBaseStudyCitationDto,
@@ -273,6 +281,8 @@ export interface KnowledgeBasePageDetailDto {
   supersededBy?: string;
   /** 已归档（软删除，可经 awiki_lifecycle 恢复；v0.16.0 FR-88，旧 Host 可缺省）。 */
   archived?: boolean;
+  /** 单页质量诊断（v0.17.0 FR-90）：与健康质量统计同源；归档/被取代页及旧 Host 缺省。 */
+  quality?: KnowledgeBasePageQualityDto;
 }
 
 // 设置/模型/反馈 DTO 已迁至 shared/settings-dto（控制本文件规模）；此处再导出保持既有导入不变。
