@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 第二十轮（v0.19.0）统一检索前端闭环：页面类型筛选、请求透传、空结果范围提示、
+ * 第二十轮（v0.20.0）统一检索前端闭环：页面类型筛选、请求透传、空结果范围提示、
  * Wiki 命中适用性提示与查询上下文（语言/版本/时点）展示。
  */
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -22,7 +22,7 @@ const generalKb: KnowledgeBaseSummaryDto = {
 };
 
 const statusDto: StatusDto = {
-  version: "0.19.0",
+  version: "0.20.0",
   host: {
     version: "0.3.0-rc.4",
     caps: { available: 12, total: 13, missing: ["sessionRecords"] },

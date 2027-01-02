@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无未发布变更。
 
+## [0.20.0] - 2027-01-02
+
+### Added
+
+- 2027-01-02 第二十一轮全方面审计与 v0.20.0 迭代（检索上下文前端可控闭环，FR-93，分支 `feature/ANIC-86-round21-search-context`）：
+  - **审计缺口**：v0.19.0 虽已在 `awiki_search`、Web `GET /search` 打通 `pageType`/`asOf`/`language`/`version`/`environment`，并在 `SearchWikiHits` 展示 `wikiQueryContext`/`wikiAsOf` 与适用性提示，但工作台检索页没有任何输入入口提交语言/版本/环境/时点，常规 UI 请求永远看不到上下文与软降权提示（能力「死在展示层」）；`invalid_filter` 仅有通用 400 提示；范围键未包含上下文；`workbench.tsx` 349 行贴近 350 行上限；客户端体积已超过 90% 告警线。
+  - **客户端模型与编码（FR-93）**：`src/client/api-types.ts` 新增 `SearchContextFilters { language?; version?; environment?; asOf? }`，`UiApi.search` 尾部新增可选第 8 参数 `context`；新增纯函数 `src/client/search-context.ts`（`normalizeSearchContext` 仅 trim/去空、`searchContextKey` 固定顺序四段键、`hasSearchContext`）；`api-query.ts#searchQueryParams` 尾部可选 `context` 仅追加非空 `language/version/environment/asOf` 查询参数，无上下文请求保持旧 URL 不变；`api.ts` 透传；`api-errors.ts` 将 400 `invalid_filter` 映射为 `AW_BAD_REQUEST` /「检索筛选条件无效」与检查长度/版本号/ISO 时点的修复建议。
+  - **前端 UI/UX 与状态闭环**：新增 `SearchContextFilters.tsx`（`<details>` 折叠区、四个输入 `aria-label="查询上下文-语言/版本/环境/时点"`、`maxLength` 32/32/32/40、已填计数、按需显示「清除上下文」按钮、作用域/软硬过滤提示）；`SearchPanel` 接入折叠区并在 Wiki 命中为空且结果回显上下文时显示「查询上下文：…（仅作用于 Wiki 页面命中）」回退行；`useSearchQuery` 维护上下文草稿（键入不发请求），提交/切范围/翻页采用当前草稿，范围键扩展为 `kb|sourceType|pageType|上下文` 防陈旧结果，`clearSearchContext` 在已有检索/错误/在途时以空上下文从第 1 页重跑；抽出 `SearchTab.tsx` 连接器装配 SearchPanel props（`workbench.tsx` 349→321 行），`flow.module.css` 新增响应式 `.contextField`（复用既有样式/焦点环）。
+  - **兼容、安全与边界**：仍为只读检索，工具仍 13 个，无新增配置键/权限/存储 schema/宿主上界/网络/LLM/运行时依赖；旧 Host 忽略未知查询参数且缺新 DTO 字段时自动隐藏上下文与回退行；客户端只 trim，语义校验由 Host 统一前置拒绝且错误不回显原始输入；零 `innerHTML`；草稿仅在内存态不落盘。
+  - **测试与文档**：新增 `tests/unit/round21-search-context.test.ts`（3 项）、`tests/client/round21-search-context-ui.test.tsx`（2 项）；版本/fixture 断言升至 `0.20.0`；新增 ADR-022、FR-93、UC-49、追溯矩阵 §25、数学模型 §28、核心算法 §10.29、数据与存储设计 §33、宿主契约 §37、开发指南 §33、测试计划 §21.21、宿主冒烟记录 §2.55、发布检查清单 §24、发布记录 v0.20.0、README/文档中心与文档集版本同步（45 manifest / 44 markdown）。
+  - **验证基线**：`vp check` 516 文件 0 告警/0 错误；`pnpm run verify` 18/18 通过；测试 161 文件通过 + 2 跳过（163 文件）/ 751 项通过 + 2 跳过（753 项），覆盖率 Stmts 93.84% / Branch 84.30% / Funcs 97.59% / Lines 96.34%；`rebuild-index` 基线 `eb561c57139b519a…`（30 fixture 文件）；`check-docs` 45 manifest / 44 markdown、`check-trace` FR-01..FR-93（93）与 35 质量 ID、`check-boundaries` 310/310、`check-size` 527 文件、`verify-eol` 653 文本、`check-secrets` 450 文本；`measure-schemas` 13 工具/最大 829 tokens（`awiki_compile`，预算 1600）/系统提示 177 tokens/技能描述 180 tokens；`dist/host.js` 835,059 B（SHA-256 `58ede099a2d9dd95811e2aa1e98c8d5b63d0b02b236ceaf76fd1478d7efa511d`）、`dist/host.d.ts` 848 B（SHA-256 `4507bafd79c35f21cad9d1f08b4e0f244b4faebb629d946ea844f3e08d0f66b7`）、`dist/client.js` 305,115 B / gzip 76,700 B（raw 93.1% / gzip 93.6%，预算 327,680/81,920 B，告警线以上；SHA-256 `e91abbd8e979a254985eda83c0eaa4453798a15af2cd6a967321064a1c635243`）；构建产物沙箱探针 55/55、隔离真实 DSH `0.4.0-rc.2` 探针 51/51、隔离真实 DSH + 无头 Chrome 真机探针 52/52（含 FR-93 输入/回显/trim/非法过滤错误/清除恢复与 480px 无横向溢出）。
+  - **发布闭环**：【待发布闭环回填】
+
 ## [0.19.0] - 2027-01-02
 
 ### Added

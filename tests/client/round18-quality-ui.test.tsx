@@ -17,7 +17,7 @@ import type {
 afterEach(() => cleanup());
 
 const statusDto: StatusDto = {
-  version: "0.19.0",
+  version: "0.20.0",
   host: {
     version: "0.3.0",
     caps: { available: 13, total: 13, missing: [] },

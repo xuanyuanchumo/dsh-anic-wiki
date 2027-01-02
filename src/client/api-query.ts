@@ -3,7 +3,8 @@
  * 职责：把分页/筛选的 UI 调用形态转为 Host 白名单 query 参数；默认值与"未筛选"不发送。
  * 边界：纯函数，无网络/存储访问；参数校验由 Host 路由负责。
  */
-import type { UiApi } from "./api-types";
+import type { SearchContextFilters, UiApi } from "./api-types";
+import { normalizeSearchContext } from "./search-context";
 
 type RecallFilters = NonNullable<Parameters<UiApi["recall"]>[3]>;
 type ProposalFilters = NonNullable<Parameters<UiApi["proposals"]>[3]>;
@@ -16,7 +17,9 @@ export function searchQueryParams(
   sourceType?: string,
   page?: number,
   pageType?: string,
+  context?: SearchContextFilters,
 ): Record<string, string | number | undefined> {
+  const ctx = normalizeSearchContext(context);
   return {
     q: query,
     limit,
@@ -24,6 +27,10 @@ export function searchQueryParams(
     ...(sourceType ? { sourceType } : {}),
     ...(page && page > 1 ? { page } : {}),
     ...(pageType && pageType !== "all" ? { pageType } : {}),
+    ...(ctx.language ? { language: ctx.language } : {}),
+    ...(ctx.version ? { version: ctx.version } : {}),
+    ...(ctx.environment ? { environment: ctx.environment } : {}),
+    ...(ctx.asOf ? { asOf: ctx.asOf } : {}),
   };
 }
 

@@ -202,6 +202,20 @@
   color: var(--dsw-alias-label-secondary, #57606a);
   overflow-wrap: anywhere;
 }
+.contextField {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, #57606a);
+}
+.contextField input {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
 @media (max-width: 640px) {
   .stages {
     grid-template-columns: 1fr;

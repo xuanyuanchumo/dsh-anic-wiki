@@ -25,6 +25,12 @@ export function mapHttpError(status: number, serverError: unknown): UiApiError {
       return new UiApiError("AW_BAD_REQUEST", "文档 ID 无效", "从文档清单重新选择文档");
     if (detail === "invalid_source_type")
       return new UiApiError("AW_BAD_REQUEST", "来源类型无效", "从来源类型筛选项中重新选择");
+    if (detail === "invalid_filter")
+      return new UiApiError(
+        "AW_BAD_REQUEST",
+        "检索筛选条件无效",
+        "检查语言/版本/环境（≤32 字符）、版本号（如 17 或 21.0）与时点格式（ISO 日期/时间）后重试",
+      );
     if (detail === "kb_in_use")
       return new UiApiError(
         "AW_KB_IN_USE",

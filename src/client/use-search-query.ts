@@ -6,8 +6,9 @@
  * 质量属性：FR-28、FR-84、SEC-06、REL-05、MNT-01、PERF-03。
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import type { UiApi } from "./api";
+import type { SearchContextFilters, UiApi } from "./api";
 import type { SearchResultDto } from "../shared/dto";
+import { hasSearchContext, normalizeSearchContext, searchContextKey } from "./search-context";
 import { MAX_QUERY_CHARS } from "../contracts/constants";
 import { isDocumentSourceType } from "../shared/document-source";
 import { isPageType } from "../shared/page-types";
@@ -30,14 +31,15 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
   const [kbFilter, setKbFilter] = useState("all");
   const [sourceTypeFilter, setSourceTypeFilter] = useState("all");
   const [pageTypeFilter, setPageTypeFilter] = useState("all");
+  const [searchContext, setSearchContext] = useState<SearchContextFilters>({});
   const [lastQuery, setLastQuery] = useState("");
   const [searchPage, setSearchPage] = useState(1);
   const [searchResult, setSearchResult] = useState<SearchResultDto | null>(null);
   const [searchErr, setSearchErr] = useState<ErrorInfo | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const searchAbort = useRef<AbortController | null>(null);
-  /** 上次成功结果对应的检索范围（kb|sourceType|pageType），用于切换范围后阻止展示带新标签的陈旧结果。 */
-  const searchResultScopeRef = useRef("all|all|all");
+  /** 上次成功结果对应的检索范围（kb|sourceType|pageType|上下文），用于切换范围后阻止展示陈旧结果。 */
+  const searchResultScopeRef = useRef("all|all|all||||");
 
   const runSearch = (
     e?: FormEvent,
@@ -48,6 +50,7 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
       sourceType?: string;
       pageType?: string;
       page?: number;
+      context?: SearchContextFilters;
     },
   ): Promise<void> => {
     e?.preventDefault();
@@ -59,6 +62,7 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
     const sourceType = isDocumentSourceType(sourceScope) ? sourceScope : undefined;
     const pageScope = overrides?.pageType ?? pageTypeFilter;
     const pageType = isPageType(pageScope) ? pageScope : undefined;
+    const context = normalizeSearchContext(overrides?.context ?? searchContext);
     const page = Math.max(1, Math.floor(overrides?.page ?? 1));
     const reject = (text: string, fix: string): Promise<void> => {
       cancelController(searchAbort);
@@ -81,12 +85,13 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
     setSearchLoading(true);
     setSearchErr(null);
     if (q !== lastQuery) setLastQuery(q);
-    const scopeKey = `${scope}|${sourceScope}|${pageScope}`;
+    const scopeKey = `${scope}|${sourceScope}|${pageScope}|${searchContextKey(context)}`;
     if (q !== lastQuery || scopeKey !== searchResultScopeRef.current) setSearchResult(null);
+    const apiContext = hasSearchContext(context) ? context : undefined;
     const request =
       page > 1
-        ? api.search(q, limit, ac.signal, kb, sourceType, page, pageType)
-        : api.search(q, limit, ac.signal, kb, sourceType, undefined, pageType);
+        ? api.search(q, limit, ac.signal, kb, sourceType, page, pageType, apiContext)
+        : api.search(q, limit, ac.signal, kb, sourceType, undefined, pageType, apiContext);
     return request
       .then((dto) => {
         if (!ac.signal.aborted && aliveRef.current) {
@@ -157,6 +162,25 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
     }
   };
 
+  /** 更新显式适用性上下文草稿；由搜索提交/范围切换/翻页沿用，不在每次键入时发请求。 */
+  const changeSearchContext = (next: SearchContextFilters): void => setSearchContext(next);
+
+  /** 清除全部上下文；已有检索/错误/在途请求时以空上下文从第 1 页重跑。 */
+  const clearSearchContext = (): void => {
+    setSearchContext({});
+    if (lastQuery && (searchResult !== null || searchErr !== null || searchLoading)) {
+      void runSearch(undefined, {
+        query: lastQuery,
+        limit: searchLimit,
+        kb: kbFilter,
+        sourceType: sourceTypeFilter,
+        pageType: pageTypeFilter,
+        page: 1,
+        context: {},
+      });
+    }
+  };
+
   const changeSearchPage = (next: number): void => {
     const page = Math.max(1, Math.floor(next));
     if (!lastQuery || page === searchPage) return;
@@ -208,6 +232,9 @@ export function useSearchQuery(opts: UseSearchQueryOptions) {
     changeSourceTypeFilter,
     pageTypeFilter,
     changePageTypeFilter,
+    searchContext,
+    changeSearchContext,
+    clearSearchContext,
     searchPage,
     changeSearchPage,
     searchInKb,
