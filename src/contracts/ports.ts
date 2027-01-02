@@ -161,6 +161,8 @@ export interface PagePatch {
   summary: string;
   body: string;
   sources: string[];
+  /** true=以 patch.sources 整组替换现有来源（生命周期编辑/清空）；缺省/ false=与现有来源并集（编译/追加向后兼容）。 */
+  replaceSources?: boolean;
   /** 目标知识库；缺省保留现有页面归属，新页面按类型推断。 */
   kbId?: string;
   /** 适用范围；提案/更新未提供时沿用现有页面值。 */

@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无未发布变更。
 
+## [0.18.0] - 2027-01-02
+
+### Added
+
+- 2027-01-02 第十九轮全方面审计与 v0.18.0 迭代（诊断可执行修复：生命周期元数据受控编辑，FR-91，分支 `feature/ANIC-83-round19-remediation-fields`）：
+  - **审计缺口**：v0.17.0 的 `awiki_read(pageId)` 已输出四维质量诊断与 18 类修复建议，但 `awiki_lifecycle(update)` 只支持 title/summary/type/tags/aliases/content：`no_trace/single_trace` 无法补来源（commit 对 sources 永远并集，不能删/清空）、`missing_applicability` 无法写 `appliesTo`、`expired` 无法改 `validUntil`、`stale_*` 缺少仅确认时效的入口、`restore` 提示「需先解除取代关系」却无任何工具可设置/解除 `supersededBy`（死端）。
+  - **`awiki_lifecycle(update)` 扩展（FR-91）**：新增可选 `sources`（整组替换，≤20 条 ×160 字符，去重保序，仅接受 `docId#chunkId[@hash16]`/`session:<16hex>`/`[[pageId]]`，`[]` 清空）、`appliesTo`（整组替换，复用 `validateAppliesTo` 规范化，`{}` 清空）、`validFrom`/`validUntil`（`normalizeIsoTimestamp` 转 UTC ISO，空串清除，合并后校验 `validFrom < validUntil`）、`supersededBy`（同库存在/非自身/未归档/沿链无环校验，`""` 解除）、`refreshUpdated: true`（确认内容仍有效并刷新 `updated`，可单独使用）；非法参数一律 `AW_BAD_REQUEST` 且不落盘；`action=update` 成功响应追加 `updatedFields[]`（按 title→summary→type→tags→aliases→content→sources→appliesTo→validFrom→validUntil→supersededBy→refreshUpdated）。
+  - **存储与提案兼容**：`PagePatch.replaceSources?: boolean`；新增共享纯函数 `src/shared/page-patch.ts#resolvePatchedSources`（replaceSources=true 整组替换去重，否则维持旧并集），`VaultFsStore`/`MemoryWikiStore` 共用；`parseProposalRecord` 校验/投影 `replaceSources` 并在空 `appliesTo` 时保留 `{}` 清空标记；校验/patch 应用拆至 `src/tools/lifecycle-fields.ts`、Schema 拆至 `src/tools/lifecycle-schema.ts`（`lifecycle.ts` 保持 ≤350 行）；工具仍 13 个，无新增配置键/权限/存储 schema/宿主上界。
+  - **前端与技能**：`PageQualityCard` 在有建议时追加只读修复指引「可在对话中调用 awiki_lifecycle（action=update）修订对应字段，经审批后生效。」（`page-quality.module.css` 新增 `.fixHint`，无按钮/写入控件）；`skills/anic-wiki.md` 增加建议→字段映射（缺来源→sources、缺适用性→appliesTo、过期→validUntil、陈旧→refreshUpdated、缺章节/双链→content）与修复后 `awiki_read(pageId)` 复核。
+  - **回归测试**：新增 `tests/unit/round19-lifecycle-remediation.test.ts`（6 项：来源清单、appliesTo/时间/顺序/refreshUpdated、supersededBy 同库/归档/环/解除、resolvePatchedSources、提案记录 round-trip、MemoryWikiStore 替换清空与 updated 刷新）、`tests/integration/round19-remediation-flow.test.ts`（1 项端到端：弱技能页诊断→跨年 stale_year→非法参数拒绝→一次 update 修复后建议消失/分数提升→仅 refreshUpdated→显式清空→取代后只读无诊断→环拒绝→解除恢复）、`tests/client/round18-quality-ui.test.tsx` 追加修复指引断言；版本/fixture 断言升至 0.18.0。
+  - **文档与版本**：版本升至 `0.18.0`（package/dsh-plugin/src/version.ts/CHANGELOG/doc-manifest），新增 ADR-020，SRS 新增 FR-91，验收新增 UC-47，追溯矩阵 §23，数学模型 §26，核心算法 §10.27，数据与存储设计 §31，宿主契约 §35，开发指南 §31，测试计划 §21.19，宿主冒烟记录 §2.53，发布检查清单 §22，README/文档中心/doc-manifest 同步（43 manifest / 42 markdown）。
+- **验证基线（最终实测）**：`pnpm run verify` **18/18 全绿**；测试 **156 文件通过 + 2 跳过（158 文件）/ 741 项通过 + 2 跳过（743 项）**；覆盖率 Stmts 93.84% / Branch 84.29% / Funcs 97.58% / Lines 96.33%；`check-docs` 43 manifest / 42 markdown；`check-trace` FR-01..FR-91（55 quality IDs）；`check-boundaries` 305 源文件/305 图节点；`check-size` 517 文件；`verify-eol` 641 文本文件；`check-secrets` 443 文件；`vp check` 506 文件 0 警告/0 错误；`rebuild-index` 基线 `d9c6b3e0ecab82c461c0f03dc6431b49ceb83f6b713f99d133a235e4282f7086`（30 fixture 文件）；`measure-schemas` 最大工具 schema 829 tokens（预算 1600，13 工具）；构建产物沙箱 **47/47**、隔离真实 DSH `0.4.0-rc.2` **47/47**、无头 Chrome 真机 **47/47**（宿主冒烟记录 §2.53）。
+- **发布闭环**：待功能分支 PR 合入 `main` 并发布 `v0.18.0` 后回填。
+
+### Changed
+
+- 暂无其它变更。
+
 ## [0.17.0] - 2027-01-02
 
 ### Added

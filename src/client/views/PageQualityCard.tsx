@@ -41,11 +41,16 @@ export function PageQualityCard({ quality }: { quality: KnowledgeBasePageQuality
         ))}
       </div>
       {quality.hints.length > 0 ? (
-        <ul className={q.hints} aria-label="改进建议">
-          {quality.hints.map((hint, index) => (
-            <li key={`${hint.code}-${index}`}>{hint.text}</li>
-          ))}
-        </ul>
+        <>
+          <ul className={q.hints} aria-label="改进建议">
+            {quality.hints.map((hint, index) => (
+              <li key={`${hint.code}-${index}`}>{hint.text}</li>
+            ))}
+          </ul>
+          <p className={q.fixHint}>
+            可在对话中调用 awiki_lifecycle（action=update）修订对应字段，经审批后生效。
+          </p>
+        </>
       ) : null}
     </section>
   );

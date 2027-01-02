@@ -686,7 +686,7 @@ const KB_STUDY_ACTIONS = [
 const MAX_STUDY_CONTENT_CHARS = 8e3;
 const KB_STUDY_NOTICE = "AI 生成内容，仅供学习参考；请结合原文核验。";
 const KB_ID_RE$2 = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const PAGE_ID_RE$8 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$9 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$4 = /^[a-f0-9]{16}$/;
 const CONTROL_RE$3 = /[\u0000-\u001f\u007f]/;
 const ANSWER_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -787,7 +787,7 @@ function validateKnowledgeBaseStudyRequest(raw) {
 	let targetId;
 	if (targetType === "page") {
 		targetId = typeof raw.pageId === "string" ? raw.pageId.trim() : "";
-		if (!PAGE_ID_RE$8.test(targetId)) return {
+		if (!PAGE_ID_RE$9.test(targetId)) return {
 			ok: false,
 			reason: "invalid_page_id"
 		};
@@ -2782,6 +2782,11 @@ function isApplicabilityMissing(appliesTo) {
 	if (!appliesTo) return true;
 	return !appliesTo.language && !appliesTo.versionRange && !appliesTo.environment;
 }
+// src/shared/page-patch.ts
+function resolvePatchedSources(patch, current) {
+	if (patch.replaceSources === true) return Array.from(new Set(patch.sources));
+	return Array.from(/* @__PURE__ */ new Set([...current?.sources ?? [], ...patch.sources]));
+}
 // src/adapters/vault-page-format.ts
 /**
 * Vault 页面格式辅助：frontmatter 序列化/解析、页面记录构造、类型目录与遗留索引识别。
@@ -3155,7 +3160,7 @@ var VaultFsStore = class {
 			if (current) throw new DomainError("AW_WRITE_CONFLICT", "目标页面已存在，与新建提案冲突", "重新读取页面后提交新提案");
 		} else if (!current || current.sha256 !== proposal.baseSha256) throw new DomainError("AW_WRITE_CONFLICT", "页面版本已变化，baseSha256 不匹配", "重新读取页面后提交新提案");
 		const patch = proposal.patch;
-		const mergedSources = Array.from(/* @__PURE__ */ new Set([...current?.sources ?? [], ...patch.sources]));
+		const mergedSources = resolvePatchedSources(patch, current);
 		const body = patch.operation === "append" && current ? `${current.body.replace(/\n*$/, "")}\n\n${patch.body.trim()}\n` : `${patch.body.trim()}\n`;
 		const page = {
 			pageId: target,
@@ -6838,7 +6843,7 @@ function missingRequiredSections(type, body) {
 	return requiredSectionsForType(type).filter((section) => !hasSectionHeading(body ?? "", section));
 }
 // src/engines/compiler-validation-types.ts
-const PAGE_ID_RE$7 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$8 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function issue(errorType, pageId, detail) {
 	return {
 		errorType,
@@ -6877,7 +6882,7 @@ function validateApplicabilityFields(fields, pageId, knownIds) {
 	if (fromMs !== void 0 && untilMs !== void 0 && fromMs >= untilMs) issues.push(issue("malformed_ref", pageId, "validFrom 必须早于 validUntil"));
 	if (fields.archived !== void 0 && typeof fields.archived !== "boolean") issues.push(issue("malformed_ref", pageId, "archived 必须为布尔值"));
 	if (fields.supersededBy !== void 0) {
-		if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE$7.test(fields.supersededBy)) issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
+		if (typeof fields.supersededBy !== "string" || !PAGE_ID_RE$8.test(fields.supersededBy)) issues.push(issue("malformed_ref", pageId, "supersededBy 非合法页面 ID"));
 		else if (fields.supersededBy === pageId) issues.push(issue("malformed_ref", pageId, "supersededBy 不能指向自身"));
 		else if (knownIds && !knownIds.has(fields.supersededBy)) issues.push(issue("dangling_link", pageId, `supersededBy 目标不存在 ${fields.supersededBy}`));
 	}
@@ -6904,7 +6909,7 @@ function validatePageFrontmatter(input) {
 	const has = (key) => Object.prototype.hasOwnProperty.call(data, key);
 	const rawPageId = data.pageId;
 	if (typeof rawPageId !== "string" || rawPageId.trim() === "") issues.push(issue("incomplete_page", pageId, "frontmatter 缺少或非法 pageId"));
-	else if (!PAGE_ID_RE$7.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
+	else if (!PAGE_ID_RE$8.test(rawPageId)) issues.push(issue("malformed_ref", pageId, "frontmatter pageId 非 kebab-case"));
 	else if (filePageId && rawPageId !== filePageId) issues.push(issue("malformed_ref", pageId, `frontmatter pageId 与文件名推导 ID 不一致（${rawPageId} != ${filePageId}）`));
 	if (has("kb") && normalizeKnowledgeBaseId(data.kb) === void 0) issues.push(issue("malformed_ref", pageId, "frontmatter kb 非法"));
 	if (typeof data.type !== "string" || !PAGE_TYPES$1.includes(data.type)) {
@@ -6933,7 +6938,7 @@ function validatePageFrontmatter(input) {
 async function validatePageDraft(draft, options = {}) {
 	const issues = [];
 	const pageId = draft.pageId;
-	if (!PAGE_ID_RE$7.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
+	if (!PAGE_ID_RE$8.test(pageId)) issues.push(issue("malformed_ref", pageId, "pageId 非 kebab-case"));
 	if (draft.kbId !== void 0 && !KB_ID_PATTERN.test(draft.kbId)) issues.push(issue("malformed_ref", pageId, "kbId 非法"));
 	const known = new Set(options.allPageIds ?? []);
 	known.add(pageId);
@@ -9439,7 +9444,7 @@ function matchesKbListKeyword(parts, keyword) {
 }
 // src/host/web-routes-kb.ts
 const DOCUMENT_SOURCE_TYPE_SET = new Set(DOCUMENT_SOURCE_TYPES);
-const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$7 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$3 = /^[a-f0-9]{16}$/;
 function parseKbParam(raw, knownKbIds) {
 	const trimmed = raw.trim();
@@ -9472,7 +9477,7 @@ async function handleKbReadRoute(ctx) {
 			return;
 		}
 		const pageId = (url.searchParams.get("pageId") ?? "").trim();
-		if (!PAGE_ID_RE$6.test(pageId)) {
+		if (!PAGE_ID_RE$7.test(pageId)) {
 			sendJson(res, 400, { error: "invalid_page_id" }, headOnly);
 			return;
 		}
@@ -9568,7 +9573,7 @@ async function handleKbReadRoute(ctx) {
 */
 const KB_ID_RE$1 = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const DOC_ID_RE$2 = /^[a-z0-9][a-z0-9_-]{2,127}$/;
-const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$6 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const CONTROL_RE$1 = /[\u0000-\u001f\u007f]/;
 function isObj$2(v) {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -9652,7 +9657,7 @@ function validateCompilePreviewRequest(raw) {
 	if (!isOptionalStringList(raw.relatedPageIds, 5, 64)) return { ok: false };
 	if (raw.relatedPageIds !== void 0) {
 		const ids = raw.relatedPageIds.map((s) => s.trim());
-		if (ids.some((id) => id !== "" && !PAGE_ID_RE$5.test(id))) return { ok: false };
+		if (ids.some((id) => id !== "" && !PAGE_ID_RE$6.test(id))) return { ok: false };
 		value.relatedPageIds = ids.filter(Boolean);
 	}
 	return {
@@ -11603,7 +11608,7 @@ function buildPageQualityDiagnosis(page, pages, nowIso) {
 * 失败模式：非法参数 AW_BAD_REQUEST；文档/片段/页面/偏移不存在 AW_NOT_FOUND；诊断失败 fail-soft 省略 quality。
 * 质量属性：FR-10、FR-90、REL-05、SEC-06。
 */
-const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$5 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const PAGE_READ_DEFAULT_CHARS = 8e3;
 const PAGE_READ_MAX_CHARS = 2e4;
 const META_LIST_MAX = 50;
@@ -11676,7 +11681,7 @@ async function loadDiagnosis(rt, page) {
 }
 async function readPage(rt, args, pageIdRaw) {
 	const pageId = pageIdRaw.trim();
-	if (!PAGE_ID_RE$4.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageIdRaw}`, "pageId 为 1–64 位小写字母/数字/连字符/下划线");
+	if (!PAGE_ID_RE$5.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageIdRaw}`, "pageId 为 1–64 位小写字母/数字/连字符/下划线");
 	const page = await rt.wiki.getPage(pageId);
 	if (!page) throw new DomainError("AW_NOT_FOUND", `页面不存在：${pageId}`, "先 awiki_memory_search 或 awiki_search 确认 pageId");
 	const offset = optInt(args, "offset", 0, 1e7, 0) ?? 0;
@@ -12332,7 +12337,7 @@ const MEMORY_SAVE_SCHEMA = objectSchema({
 		description: "目标知识库 ID（缺省使用 defaultWrite；旧编年史仅在同库时续写）"
 	}
 }, ["content"]);
-const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 function createMemorySaveTool(rt) {
 	return makeTool("awiki_memory_save", "把用户确认的决策/事实保存为 Wiki 提案：默认追加到当日编年史（按知识库隔离，general 保持 daily-YYYY-MM-DD），或追加到指定已有页面；必须经审批才会提交。", MEMORY_SAVE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = asObject(raw);
@@ -12383,7 +12388,7 @@ function createMemorySaveTool(rt) {
 		} else {
 			const pageId = optStr(args, "pageId", 64);
 			if (!pageId) throw new DomainError("AW_BAD_REQUEST", "target=page 时必须提供 pageId", "提供已存在的 pageId 或改用 target=chronicle");
-			if (!PAGE_ID_RE$3.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageId}`, "使用 kebab-case 页面 ID");
+			if (!PAGE_ID_RE$4.test(pageId)) throw new DomainError("AW_BAD_REQUEST", `pageId 非法：${pageId}`, "使用 kebab-case 页面 ID");
 			targetPageId = pageId;
 			existingRecord = await rt.wiki.getPage(pageId);
 			if (!existingRecord) throw new DomainError("AW_BAD_REQUEST", `页面不存在：${pageId}`, "先用 awiki_compile 创建页面，或改用 target=chronicle");
@@ -13592,7 +13597,7 @@ function createStorageTool(rt) {
 * 边界：不访问存储/时钟/日志；不抛异常，以结果对象返回失败原因。
 * 质量属性：FR-58、FR-66、SEC-04、SEC-06、MNT-01。
 */
-const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const PAGE_ID_RE$3 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const KB_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const SHA256_RE$1 = /^[a-f0-9]{64}$/;
 const KINDS = /* @__PURE__ */ new Set([
@@ -13652,7 +13657,7 @@ function parseProposalRecord(raw, proposalId) {
 	if (typeof raw.status !== "string" || !STATUSES.has(raw.status)) return fail("status 非法");
 	if (typeof raw.kind !== "string" || !KINDS.has(raw.kind)) return fail("kind 非法");
 	if (typeof raw.origin !== "string" || !ORIGINS.has(raw.origin)) return fail("origin 非法");
-	if (typeof raw.targetPageId !== "string" || !PAGE_ID_RE$2.test(raw.targetPageId)) return fail("targetPageId 非法");
+	if (typeof raw.targetPageId !== "string" || !PAGE_ID_RE$3.test(raw.targetPageId)) return fail("targetPageId 非法");
 	if (raw.baseSha256 !== null && (typeof raw.baseSha256 !== "string" || !SHA256_RE$1.test(raw.baseSha256))) return fail("baseSha256 非法");
 	if (!isStringArray(raw.sources)) return fail("sources 非法");
 	if (!isBoundedString(raw.summary, 0, 8e3)) return fail("summary 非法");
@@ -13681,11 +13686,12 @@ function parseProposalRecord(raw, proposalId) {
 	const supersededBy = parseOptionalString(p, "supersededBy", 64);
 	if (supersededBy !== void 0 && typeof supersededBy !== "string") return supersededBy;
 	if (p.archived !== void 0 && typeof p.archived !== "boolean") return fail("patch.archived 非法");
+	if (p.replaceSources !== void 0 && typeof p.replaceSources !== "boolean") return fail("patch.replaceSources 非法");
 	let appliesTo;
 	if (p.appliesTo !== void 0) {
 		const validated = validateAppliesTo(p.appliesTo);
 		if (!validated.ok) return fail("patch.appliesTo 非法");
-		appliesTo = validated.value;
+		appliesTo = validated.value ?? {};
 	}
 	const patch = {
 		operation: p.operation,
@@ -13696,6 +13702,7 @@ function parseProposalRecord(raw, proposalId) {
 		summary: p.summary,
 		body: p.body,
 		sources: [...p.sources],
+		...typeof p.replaceSources === "boolean" ? { replaceSources: p.replaceSources } : {},
 		...patchKbId !== void 0 ? { kbId: patchKbId } : {},
 		...appliesTo !== void 0 ? { appliesTo } : {},
 		...validFrom !== void 0 ? { validFrom } : {},
@@ -13834,16 +13841,121 @@ function createProposalTool(rt) {
 		return failEnvelope("NOT_APPROVED", `提案 ${rec.proposalId} 尚未获批，保持待审状态。`, "在宿主审批界面通过该提案，或在具备审批上下文的会话中重试 awiki_proposal", resultData(rec, "pending", false));
 	}));
 }
-// src/tools/lifecycle.ts
+// src/tools/lifecycle-fields.ts
 /**
-* awiki_lifecycle：知识页面生命周期管理（归档/恢复/编辑），全部经提案审批与乐观锁提交。
-* 职责：校验 action/pageId/字段 → 基于现有页面构造全量 update patch → 保存并走宿主审批。
-* 边界：绝不绕过审批直接写 Vault；不删除页面文件（归档=软删除，可恢复）；update 不改 kbId。
-* 失败模式：非法参数 AW_BAD_REQUEST；已归档页面拒绝 update；审批拒绝 NOT_APPROVED 保留 pending。
-* 质量属性：FR-88、SEC-04、REL-06、MNT-01。
+* awiki_lifecycle(update) 元数据修复字段校验与 patch 写入（FR-91，v0.18.0）。
+* 职责：解析 sources（整组替换/清空）、appliesTo（规范化/清空）、validFrom/validUntil（ISO 规范化/顺序校验）、
+*       supersededBy（同库存在性/归档/取代环校验/解除）与 refreshUpdated（确认时效），就地写入 patch。
+* 边界：纯参数校验与补丁构造；不写存储、不提交提案、不发起审批；不做内容清洗（由 lifecycle 主流程负责）。
+* 失败模式：任何非法参数抛 AW_BAD_REQUEST（错误消息不回显超长原文），由主流程统一转错误信封。
+* 质量属性：FR-91、SEC-04、REL-06、MNT-01。
 */
-const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
-const CONTENT_MAX_CHARS = 64e3;
+const PAGE_ID_RE$2 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+function bad(message, hint) {
+	return new DomainError("AW_BAD_REQUEST", message, hint);
+}
+/** 校验并规范化来源清单：0–20 条、去首尾空白、去重保序，每条必须是可追溯引用（证据/会话/页面）。 */
+function normalizeLifecycleSources(raw) {
+	if (!Array.isArray(raw)) throw bad("sources 必须为字符串数组", "传入可追溯引用数组（docId#chunkId[@hash16]、session:<16位哈希> 或 [[pageId]]），传 [] 清空来源");
+	if (raw.length > 20) throw bad(`sources 最多 20 条`, "精简来源清单后重试（仅保留关键可追溯引用）");
+	const out = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const item of raw) {
+		if (typeof item !== "string") throw bad("sources 必须为字符串数组", "传入字符串引用数组，如 [\"aaaaaaaaaaaaaaaa#0\",\"[[peer-page]]\"]");
+		const trimmed = item.trim();
+		if (!trimmed || trimmed.length > 160 || !isValidTrace(trimmed)) throw bad(`sources 含非法或过长引用：${trimmed.slice(0, 48) || "（空）"}`, "仅支持 docId#chunkId[@hash16]、session:<16位哈希> 或 [[pageId]]，每条 ≤160 字符");
+		if (!seen.has(trimmed)) {
+			seen.add(trimmed);
+			out.push(trimmed);
+		}
+	}
+	return out;
+}
+function parseTimestampField(raw, key) {
+	if (typeof raw !== "string") throw bad(`${key} 必须为 ISO 日期/时间字符串`, "例：2027-12-31 或 2027-12-31T00:00:00Z；传空字符串清除");
+	const trimmed = raw.trim();
+	if (!trimmed) return "";
+	if (trimmed.length > 40) throw bad(`${key} 过长`, "使用 ISO 日期（YYYY-MM-DD）或时间戳（≤40 字符），传空字符串清除");
+	const normalized = normalizeIsoTimestamp(trimmed);
+	if (!normalized) throw bad(`${key} 非合法 ISO 日期/时间：${trimmed.slice(0, 40)}`, "例：2027-12-31 或 2027-12-31T00:00:00Z；传空字符串清除");
+	return normalized;
+}
+/** 校验 supersededBy：同库存在、未归档的其它页面；沿取代链检测环；空字符串表示解除取代。 */
+async function resolveLifecycleSupersedeTarget(raw, existing, kbId, loadPages) {
+	if (typeof raw !== "string") throw bad("supersededBy 必须为字符串", "传同库替代页面 ID，或传空字符串解除取代关系");
+	const targetId = raw.trim();
+	if (!targetId) return "";
+	if (!PAGE_ID_RE$2.test(targetId)) throw bad(`supersededBy 非法：${targetId.slice(0, 64)}`, "传 kebab-case 页面 ID，或传空字符串解除取代关系");
+	if (targetId === existing.pageId) throw bad("supersededBy 不能指向自身", "选择同库内的其它替代页面");
+	const pages = await loadPages();
+	const byId = new Map(pages.map((page) => [page.pageId, page]));
+	const target = byId.get(targetId);
+	if (!target) throw bad(`supersededBy 目标页面不存在：${targetId}`, "先用 awiki_memory_search 确认同库替代页面 ID");
+	if (pageKnowledgeBaseId(target) !== kbId) throw bad(`supersededBy 只能指向同库页面（${kbId}）`, "选择当前知识库内的替代页面");
+	if (target.archived === true) throw bad(`supersededBy 不能指向已归档页面：${targetId}`, "选择未归档的替代页面，或先恢复目标页");
+	const visited = /* @__PURE__ */ new Set([targetId]);
+	let cursor = target;
+	while (cursor?.supersededBy) {
+		const nextId = cursor.supersededBy;
+		if (nextId === existing.pageId) throw bad("supersededBy 会形成取代环", "沿替代链检查，确保不会回到当前页面");
+		if (visited.has(nextId)) break;
+		visited.add(nextId);
+		cursor = byId.get(nextId);
+	}
+	return targetId;
+}
+async function applyLifecycleMetadata(args, existing, patch, kbId, loadPages) {
+	const fields = [];
+	if (args.sources !== void 0) {
+		patch.sources = normalizeLifecycleSources(args.sources);
+		patch.replaceSources = true;
+		fields.push("sources");
+	}
+	if (args.appliesTo !== void 0) {
+		const raw = args.appliesTo;
+		if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw bad("appliesTo 必须为对象（可含 language/versionRange/environment）", "传 { language, versionRange, environment } 之一或组合；传 {} 清空适用范围");
+		const checked = validateAppliesTo(raw);
+		if (!checked.ok) throw bad(`appliesTo 非法：${checked.errors[0] ?? "字段不合法"}`, "仅支持 language/versionRange/environment（各 ≤64 字符），传 {} 清空适用范围");
+		patch.appliesTo = checked.value ?? {};
+		fields.push("appliesTo");
+	}
+	if (args.validFrom !== void 0) {
+		patch.validFrom = parseTimestampField(args.validFrom, "validFrom");
+		fields.push("validFrom");
+	}
+	if (args.validUntil !== void 0) {
+		patch.validUntil = parseTimestampField(args.validUntil, "validUntil");
+		fields.push("validUntil");
+	}
+	if (args.validFrom !== void 0 || args.validUntil !== void 0) {
+		const from = patch.validFrom !== void 0 ? patch.validFrom : existing.validFrom;
+		const until = patch.validUntil !== void 0 ? patch.validUntil : existing.validUntil;
+		if (from && until) {
+			const fromMs = Date.parse(from);
+			const untilMs = Date.parse(until);
+			if (Number.isFinite(fromMs) && Number.isFinite(untilMs) && fromMs >= untilMs) throw bad("validFrom 必须早于 validUntil", "调整起止时间，或传空字符串清除其中一项");
+		}
+	}
+	if (args.supersededBy !== void 0) {
+		patch.supersededBy = await resolveLifecycleSupersedeTarget(args.supersededBy, existing, kbId, loadPages);
+		fields.push("supersededBy");
+	}
+	if (args.refreshUpdated !== void 0) {
+		if (typeof args.refreshUpdated !== "boolean") throw bad("refreshUpdated 必须为布尔值", "传 true 确认内容仍有效并刷新 updated 更新时间");
+		if (args.refreshUpdated) fields.push("refreshUpdated");
+	}
+	return {
+		changed: fields.length > 0,
+		fields
+	};
+}
+// src/tools/lifecycle-schema.ts
+/**
+* awiki_lifecycle 工具 JSON Schema 与描述（FR-88 + FR-91，v0.18.0）。
+* 边界：仅声明参数契约；校验与业务逻辑在 lifecycle-fields / lifecycle。
+*/
+const CONTENT_MAX_CHARS$1 = 64e3;
+const LIFECYCLE_DESCRIPTION = "管理知识页面生命周期：action=archive 归档（软删除，可恢复，不参与检索/召回/质量统计）、restore 恢复、update 更新标题/摘要/类型/标签/别名/正文/来源/适用范围/有效期/取代关系或确认时效；全部经提案审批与乐观锁提交。";
 const LIFECYCLE_SCHEMA = objectSchema({
 	action: {
 		type: "string",
@@ -13883,9 +13995,58 @@ const LIFECYCLE_SCHEMA = objectSchema({
 	},
 	content: {
 		type: "string",
-		description: `update 可选：替换正文内容（≤${CONTENT_MAX_CHARS} 字符；未提供则保留原正文）`
+		description: `update 可选：替换正文内容（≤${CONTENT_MAX_CHARS$1} 字符；未提供则保留原正文）`
+	},
+	sources: {
+		type: "array",
+		items: { type: "string" },
+		description: "update 可选：整组替换可追溯来源（≤20 条；仅支持 docId#chunkId[@hash16]、session:<16位哈希>、[[pageId]]，每条 ≤160 字符；空数组清空；未提供保留原来源）"
+	},
+	appliesTo: {
+		type: "object",
+		description: "update 可选：整组替换适用范围（language/versionRange/environment 至少一项；传 {} 清空；未提供保留原值）",
+		properties: {
+			language: {
+				type: "string",
+				description: "适用语言（≤64 字符，规范化小写，如 java/typescript/node/python）"
+			},
+			versionRange: {
+				type: "string",
+				description: "SemVer 版本范围（≤64 字符，如 >=18 <21）"
+			},
+			environment: {
+				type: "string",
+				description: "适用环境（≤64 字符，如 browser/node/docker）"
+			}
+		}
+	},
+	validFrom: {
+		type: "string",
+		description: "update 可选：生效起始时点（ISO 日期/时间，规范化为 UTC ISO；空字符串清除；未提供保留原值）"
+	},
+	validUntil: {
+		type: "string",
+		description: "update 可选：失效时点（ISO 日期/时间，须晚于 validFrom；空字符串清除；未提供保留原值）"
+	},
+	supersededBy: {
+		type: "string",
+		description: "update 可选：同库替代页面 pageId（设置后本页视为被取代，不参与检索/质量统计；不能指向自身、跨库、已归档页或形成取代环；空字符串解除；未提供保留原值）"
+	},
+	refreshUpdated: {
+		type: "boolean",
+		description: "update 可选：true 表示已复核内容仍有效并刷新 updated 时间戳（可单独使用）；false/未提供不产生变更"
 	}
 }, ["action", "pageId"]);
+// src/tools/lifecycle.ts
+/**
+* awiki_lifecycle：知识页面生命周期管理（归档/恢复/编辑），全部经提案审批与乐观锁提交。
+* 职责：校验 action/pageId/字段 → 基于现有页面构造全量 update patch → 保存并走宿主审批。
+* 边界：绝不绕过审批直接写 Vault；不删除页面文件（归档=软删除，可恢复）；update 不改 kbId。
+* 失败模式：非法参数 AW_BAD_REQUEST；已归档页面拒绝 update；审批拒绝 NOT_APPROVED 保留 pending。
+* 质量属性：FR-88、SEC-04、REL-06、MNT-01。
+*/
+const PAGE_ID_RE$1 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+const CONTENT_MAX_CHARS = 64e3;
 function labelList(raw, key) {
 	if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) throw new DomainError("AW_BAD_REQUEST", `${key} 必须为字符串数组`, `传入 ${key} 的字符串数组，如 ["a","b"]`);
 	return cleanLabels(raw, 20);
@@ -13911,7 +14072,7 @@ function summarize(content, max) {
 	return truncateSafe(content.replace(/\s+/g, " "), max, "…");
 }
 function createLifecycleTool(rt) {
-	return makeTool("awiki_lifecycle", "管理知识页面生命周期：action=archive 归档（软删除，可恢复，不参与检索/召回/质量统计）、restore 恢复、update 更新标题/摘要/类型/标签/别名/正文；全部经提案审批与乐观锁提交。", LIFECYCLE_SCHEMA, (raw, exec) => guarded(async () => {
+	return makeTool("awiki_lifecycle", LIFECYCLE_DESCRIPTION, LIFECYCLE_SCHEMA, (raw, exec) => guarded(async () => {
 		const args = asObject(raw);
 		const action = reqStr(args, "action", 1, 16);
 		if (action !== "archive" && action !== "restore" && action !== "update") throw new DomainError("AW_BAD_REQUEST", "action 只能为 archive、restore 或 update", "改用合法 action 后重试");
@@ -13923,6 +14084,7 @@ function createLifecycleTool(rt) {
 		const now = rt.now();
 		const nowIso = now.toISOString();
 		const patch = basePatch(existing, kbId);
+		const updatedFields = [];
 		if (action === "archive") {
 			if (existing.archived === true) return okEnvelope(`页面 ${pageId} 已处于归档状态，无需重复归档。`, {
 				committed: true,
@@ -13954,25 +14116,30 @@ function createLifecycleTool(rt) {
 				if (!title) throw new DomainError("AW_BAD_REQUEST", "title 清洗后为空", "提供包含有效文字的标题");
 				patch.title = title;
 				changed = true;
+				updatedFields.push("title");
 			}
 			const summaryRaw = optStr(args, "summary", 2e3);
 			if (summaryRaw !== void 0) {
 				patch.summary = summarize(cleanKnowledgeText(redact(sanitizeUntrusted(summaryRaw))).text, 300) || summarize(cleanKnowledgeText(patch.body).text, 300);
 				changed = true;
+				updatedFields.push("summary");
 			}
 			const typeRaw = optStr(args, "type", 32);
 			if (typeRaw !== void 0) {
 				if (!isPageType(typeRaw)) throw new DomainError("AW_BAD_REQUEST", `未知页面类型 ${typeRaw}`, `type 只能为 ${PAGE_TYPES$2.join("/")}`);
 				patch.type = typeRaw;
 				changed = true;
+				updatedFields.push("type");
 			}
 			if (args.tags !== void 0) {
 				patch.tags = labelList(args.tags, "tags");
 				changed = true;
+				updatedFields.push("tags");
 			}
 			if (args.aliases !== void 0) {
 				patch.aliases = labelList(args.aliases, "aliases");
 				changed = true;
+				updatedFields.push("aliases");
 			}
 			const contentRaw = optStr(args, "content", CONTENT_MAX_CHARS);
 			if (contentRaw !== void 0) {
@@ -13981,8 +14148,14 @@ function createLifecycleTool(rt) {
 				if (Buffer.byteLength(cleaned, "utf8") > 260096) throw new DomainError("AW_BAD_REQUEST", `content 超过页面体积上限（${MAX_PAGE_BYTES} 字节内需保留元数据空间）`, "精简正文后重试");
 				patch.body = cleaned;
 				changed = true;
+				updatedFields.push("content");
 			}
-			if (!changed) throw new DomainError("AW_BAD_REQUEST", "update 未提供任何可更新字段", "至少提供 title/summary/type/tags/aliases/content 之一");
+			const meta = await applyLifecycleMetadata(args, existing, patch, kbId, () => rt.wiki.listPages());
+			if (meta.changed) {
+				changed = true;
+				updatedFields.push(...meta.fields);
+			}
+			if (!changed) throw new DomainError("AW_BAD_REQUEST", "update 未提供任何可更新字段", "至少提供 title/summary/type/tags/aliases/content/sources/appliesTo/validFrom/validUntil/supersededBy 之一或 refreshUpdated=true");
 		}
 		const digest = sha256Hex(`${action}|${pageId}|${existing.sha256}|${JSON.stringify(patch)}`).slice(0, 16);
 		const proposalId = `p-${sha256Hex(`${digest}|${nowIso}`).slice(0, 16)}`;
@@ -13994,7 +14167,7 @@ function createLifecycleTool(rt) {
 			kbId,
 			baseSha256: existing.sha256,
 			patch,
-			sources: [...existing.sources],
+			sources: patch.replaceSources === true ? [...patch.sources] : [...existing.sources],
 			summary: summaryText,
 			origin: "lifecycle",
 			originRef: `lifecycle:${action}:${pageId}:${digest}`,
@@ -14033,6 +14206,7 @@ function createLifecycleTool(rt) {
 				kbId,
 				action,
 				archived: action === "archive" ? true : action === "restore" ? false : void 0,
+				...action === "update" ? { updatedFields } : {},
 				status: pub.status,
 				sha256: pub.sha256
 			});
@@ -15285,7 +15459,7 @@ function createProposalPublisher(deps) {
 }
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.17.0";
+const PLUGIN_VERSION = "0.18.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {

@@ -25,6 +25,7 @@ import {
   pageKnowledgeBaseId,
 } from "../shared/knowledge-bases";
 import { mergeApplicabilityFields } from "../shared/applicability";
+import { resolvePatchedSources } from "../shared/page-patch";
 import type { FileGuard } from "../stores/file-guard";
 import {
   buildPageFromFiles,
@@ -272,7 +273,7 @@ export class VaultFsStore implements WikiStore {
       );
     }
     const patch: PagePatch = proposal.patch;
-    const mergedSources = Array.from(new Set([...(current?.sources ?? []), ...patch.sources]));
+    const mergedSources = resolvePatchedSources(patch, current);
     const body =
       patch.operation === "append" && current
         ? `${current.body.replace(/\n*$/, "")}\n\n${patch.body.trim()}\n`
