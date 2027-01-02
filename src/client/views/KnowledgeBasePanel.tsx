@@ -24,8 +24,9 @@ import { Icon } from "./Icon";
 import { KnowledgeBaseLists } from "./KnowledgeBaseLists";
 import { KnowledgeBaseDocumentViewer } from "./KnowledgeBaseDocumentViewer";
 import { KnowledgeBasePageViewer } from "./KnowledgeBasePageViewer";
-import { KB_ICONS } from "./kb-view-meta";
 import { KnowledgeBaseHero } from "./KnowledgeBaseHero";
+import { KnowledgeBaseSelector } from "./KnowledgeBaseSelector";
+import { KnowledgeBaseFlow, KnowledgeClassificationFilters } from "./KnowledgeBaseFlow";
 
 export interface KnowledgeBasePanelProps {
   idPrefix?: string;
@@ -68,6 +69,15 @@ export interface KnowledgeBasePanelProps {
   focusChunkId?: number | null;
   /** 点击页面正文/来源/学习辅助中的引用锚点时定位同库原文片段。 */
   onOpenCitation?: (docId: string, chunkId: number) => void;
+  /** 分类筛选（v0.14.0）：页面类型 / 文档来源类型，all 表示不过滤；旧 Host 无 classification 时隐藏。 */
+  pageType?: string;
+  docType?: string;
+  onPageTypeChange?: (pageType: string) => void;
+  onDocTypeChange?: (docType: string) => void;
+  /** 知识流转阶段入口（v0.14.0）：跳转召回/编译/提案视图并带入当前知识库。 */
+  onOpenRecall?: (kbId: string) => void;
+  onOpenCompile?: (kbId: string) => void;
+  onOpenProposals?: (kbId: string) => void;
 }
 
 export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
@@ -110,6 +120,13 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
     onStudy,
     focusChunkId = null,
     onOpenCitation,
+    pageType = "all",
+    docType = "all",
+    onPageTypeChange,
+    onDocTypeChange,
+    onOpenRecall,
+    onOpenCompile,
+    onOpenProposals,
   } = props;
   const kbs: KnowledgeBaseSummaryDto[] =
     status?.knowledgeBases && status.knowledgeBases.length > 0
@@ -161,48 +178,12 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
         onLimitChange={onLimitChange}
       />
 
-      <div className={panel.kbSelector} role="group" aria-label="知识库列表">
-        {kbs.map((kb) => {
-          const selected = kb.id === selectedKbId;
-          const isDefault = kbConfig?.defaultWrite === kb.id;
-          const inScope =
-            kbConfig !== undefined &&
-            (kbConfig.recallScope.length === 0 || kbConfig.recallScope.includes(kb.id));
-          return (
-            <button
-              key={kb.id}
-              type="button"
-              aria-pressed={selected}
-              className={selected ? `${panel.kbTile} ${panel.kbTileActive}` : panel.kbTile}
-              onClick={() => onSelectKb(kb.id)}
-              data-kb-id={kb.id}
-            >
-              <span className={panel.kbTileHead}>
-                <span className={panel.kbTileIcon} aria-hidden="true">
-                  <Icon name={KB_ICONS[kb.kind] ?? "kb"} size={15} />
-                </span>
-                <span className={panel.kbTileTitle}>{kb.label}</span>
-              </span>
-              <span className={panel.kbTileMeta}>
-                {KNOWLEDGE_BASE_KIND_LABELS[kb.kind]} · {kb.id}
-                {kb.builtin ? "" : " · 扩展"}
-              </span>
-              <span className={panel.kbTileCounts}>
-                <span>{kb.documents} 文档</span>
-                <span>{kb.pages} 页面</span>
-                <span>{kb.captureMode === "proposal" ? "提案式捕获" : "仅手动"}</span>
-              </span>
-              {isDefault || inScope ? (
-                <span className={panel.badgeRow}>
-                  {isDefault ? <span className={panel.badgeStrong}>默认写入</span> : null}
-                  {inScope ? <span className={panel.badge}>召回范围</span> : null}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
+      <KnowledgeBaseSelector
+        kbs={kbs}
+        selectedKbId={selectedKbId}
+        kbConfig={kbConfig}
+        onSelectKb={onSelectKb}
+      />
       {err ? (
         <div className={panel.errorWrap}>
           <ErrorBox err={err} onRetry={onRetry} />
@@ -283,6 +264,21 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
             </div>
           </div>
 
+          <KnowledgeBaseFlow
+            active={active}
+            onSearchKb={onSearchKb}
+            {...(onOpenRecall ? { onOpenRecall } : {})}
+            {...(onOpenCompile ? { onOpenCompile } : {})}
+            {...(onOpenProposals ? { onOpenProposals } : {})}
+          />
+
+          <KnowledgeClassificationFilters
+            active={active}
+            pageType={pageType}
+            docType={docType}
+            {...(onPageTypeChange ? { onPageTypeChange } : {})}
+            {...(onDocTypeChange ? { onDocTypeChange } : {})}
+          />
           <KnowledgeBaseLists
             active={active}
             limit={limit}

@@ -17,11 +17,42 @@ export interface ProposalDetailProps {
   loading: boolean;
   onRetry: () => void;
   onClose: () => void;
+  kbOptions?: ReadonlyArray<{ id: string; label: string }>;
+  /** 跨视图联动：打开目标页 / 打开知识库 / 检索目标标题 / 定位来源原文（v0.14.0）。 */
+  onOpenPage?: (kbId: string, pageId: string) => void;
+  onOpenKb?: (kbId: string) => void;
+  onSearchTitle?: (title: string, kbId?: string) => void;
+  onOpenSource?: (kbId: string, docId: string, chunkId: number) => void;
+}
+
+function parseSourceRef(raw: string): { docId: string; chunkId: number } | null {
+  const m = /\[kb:([^#\]]+)#(\d+)(?:@[^\]]+)?\]/.exec(raw) ?? /^([^#@\s]+)#(\d+)/.exec(raw);
+  if (!m) return null;
+  const chunkId = Number(m[2]);
+  if (!Number.isInteger(chunkId) || chunkId < 0) return null;
+  return { docId: m[1]!, chunkId };
 }
 
 export function ProposalDetail(props: ProposalDetailProps) {
-  const { proposalId, detail, err, loading, onRetry, onClose } = props;
+  const {
+    proposalId,
+    detail,
+    err,
+    loading,
+    onRetry,
+    onClose,
+    kbOptions = [],
+    onOpenPage,
+    onOpenKb,
+    onSearchTitle,
+    onOpenSource,
+  } = props;
   if (!proposalId) return null;
+  const detailKb = detail?.kbId ?? detail?.patch.kbId;
+  const kbValid = Boolean(
+    detailKb && (kbOptions.length === 0 || kbOptions.some((kb) => kb.id === detailKb)),
+  );
+  const linkKb = kbValid ? detailKb : undefined;
   return (
     <section className={ops.section} aria-label="提案详情" data-proposal-detail={proposalId}>
       <div className={ops.sectionHead}>
@@ -49,6 +80,37 @@ export function ProposalDetail(props: ProposalDetailProps) {
             目标页 {detail.targetPageId} · 目标页{detail.targetPageExists ? "已存在" : "不存在"} ·
             patch 操作 {detail.patch.operation}
           </div>
+          {onOpenPage || onOpenKb || onSearchTitle ? (
+            <div className={ops.actions} role="group" aria-label="提案跨视图联动">
+              {detail.targetPageExists && linkKb && onOpenPage ? (
+                <button
+                  type="button"
+                  className={chrome.smallButton}
+                  onClick={() => onOpenPage(linkKb, detail.targetPageId)}
+                >
+                  打开目标页
+                </button>
+              ) : null}
+              {linkKb && onOpenKb ? (
+                <button
+                  type="button"
+                  className={chrome.smallButton}
+                  onClick={() => onOpenKb(linkKb)}
+                >
+                  打开知识库
+                </button>
+              ) : null}
+              {onSearchTitle ? (
+                <button
+                  type="button"
+                  className={chrome.smallButton}
+                  onClick={() => onSearchTitle(detail.patch.title, linkKb)}
+                >
+                  按标题检索
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className={ops.meta}>
             创建 {detail.createdAt} · 过期 {detail.expiresAt} ·{" "}
             {detail.expired ? "已过期" : `剩余 ${detail.daysRemaining} 天`}
@@ -102,11 +164,24 @@ export function ProposalDetail(props: ProposalDetailProps) {
           {detail.sources.length > 0 ? (
             <div className={styles.sources}>
               <span className={styles.subtle}>引用来源：</span>
-              {detail.sources.map((s) => (
-                <span key={s} className={styles.chip}>
-                  {s}
-                </span>
-              ))}
+              {detail.sources.map((s) => {
+                const parsed = parseSourceRef(s);
+                return parsed && linkKb && onOpenSource ? (
+                  <button
+                    key={s}
+                    type="button"
+                    className={chrome.smallButton}
+                    aria-label={`定位来源 ${parsed.docId}#${parsed.chunkId}`}
+                    onClick={() => onOpenSource(linkKb, parsed.docId, parsed.chunkId)}
+                  >
+                    {s}
+                  </button>
+                ) : (
+                  <span key={s} className={styles.chip}>
+                    {s}
+                  </span>
+                );
+              })}
             </div>
           ) : null}
           {detail.degraded.length > 0 ? (

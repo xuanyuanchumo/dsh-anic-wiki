@@ -7,11 +7,16 @@
 import type { ServerResponse } from "node:http";
 import type {
   KnowledgeBaseDetailDto,
+  KnowledgeBaseDetailFilters,
   KnowledgeBaseDocumentDetailDto,
   KnowledgeBasePageDetailDto,
 } from "../shared/dto";
 import { BUILTIN_KNOWLEDGE_BASES, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
+import { DOCUMENT_SOURCE_TYPES } from "../shared/document-source";
+import { PAGE_TYPE_SET } from "../shared/page-types";
 import { parseIntParam } from "../shared/ui-api";
+
+const DOCUMENT_SOURCE_TYPE_SET: ReadonlySet<string> = new Set(DOCUMENT_SOURCE_TYPES);
 
 export interface KbReadServices {
   /** 单知识库详情（分页页面/文档清单，不暴露本地路径）；缺失时返回 503。 */
@@ -20,6 +25,7 @@ export interface KbReadServices {
     limit: number,
     page?: number,
     docPage?: number,
+    filters?: KnowledgeBaseDetailFilters,
   ): Promise<KnowledgeBaseDetailDto>;
   /** 单页只读正文（/kb/page?kb=&pageId=）；缺失时返回 503。 */
   kbPage?(kbId: string, pageId: string): Promise<KnowledgeBasePageDetailDto>;
@@ -145,6 +151,24 @@ export async function handleKbReadRoute(ctx: KbRouteContext): Promise<void> {
     const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
     const page = parseIntParam(url.searchParams.get("page"), 1, 9999);
     const docPage = parseIntParam(url.searchParams.get("docPage"), 1, 9999);
+    const pageType = (url.searchParams.get("pageType") ?? "").trim();
+    const documentSourceType = (url.searchParams.get("docType") ?? "").trim();
+    if (pageType && !PAGE_TYPE_SET.has(pageType)) {
+      sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+      return;
+    }
+    if (documentSourceType && !DOCUMENT_SOURCE_TYPE_SET.has(documentSourceType)) {
+      sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+      return;
+    }
+    if (pageType || documentSourceType) {
+      const filters: KnowledgeBaseDetailFilters = {
+        ...(pageType ? { pageType } : {}),
+        ...(documentSourceType ? { documentSourceType } : {}),
+      };
+      sendJson(res, 200, await services.kb(parsedKb.kb, limit, page, docPage, filters), headOnly);
+      return;
+    }
     sendJson(res, 200, await services.kb(parsedKb.kb, limit, page, docPage), headOnly);
   }
 }

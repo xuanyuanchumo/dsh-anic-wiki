@@ -6,22 +6,13 @@
  * 质量属性：SEC-01/03、OBS-05、COMPAT-02、EXT-03、FR-28、FR-31、FR-41。
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import {
-  MAX_QUERY_CHARS,
-  ROUTE_PREFIX,
-  UI_MAX_PROPOSALS,
-  UI_MAX_RECALL_TRACES,
-  UI_MAX_SEARCH_RESULTS,
-} from "../contracts/constants";
+import { ROUTE_PREFIX } from "../contracts/constants";
 import type {
   FeedbackListDto,
   FeedbackResultDto,
   HealthOverviewDto,
   KnowledgeBaseStudyResultDto,
   ModelSwitchResultDto,
-  ProposalDto,
-  RecallTraceDto,
-  SearchResultDto,
   SettingsDto,
   StatusDto,
 } from "../shared/dto";
@@ -32,26 +23,17 @@ import {
   WRITE_REQUEST_HEADER_VALUE,
 } from "../shared/settings";
 import { BUILTIN_KNOWLEDGE_BASES, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
-import { isDocumentSourceType } from "../shared/document-source";
-import type { DocumentSourceType } from "../contracts/ports";
 import { header, readJsonBody } from "./web-body";
 import { createRequestAbort, isCrossSite, sendJson } from "./web-http";
 import { handleKbReadRoute, type KbReadServices } from "./web-routes-kb";
 import { handleOpsGetRoute, handleOpsPostRoute, type OpsRouteServices } from "./web-routes-ops";
+import { handleQueryGetRoute, type QueryRouteServices } from "./web-routes-query";
 import { KNOWN_ERROR_STATUS, errorCode, mapErrorStatus } from "./web-errors";
 
 export { isCrossSite } from "./web-http";
 
-export interface UiDataServices extends KbReadServices, OpsRouteServices {
+export interface UiDataServices extends KbReadServices, OpsRouteServices, QueryRouteServices {
   status(): Promise<StatusDto>;
-  search(
-    query: string,
-    limit: number,
-    kb?: string,
-    sourceType?: DocumentSourceType,
-  ): Promise<SearchResultDto>;
-  recall(limit: number): Promise<RecallTraceDto>;
-  proposals(limit: number): Promise<ProposalDto>;
   /** 学习辅助（POST /kb/study）：按需调用插件生效模型（默认只读跟随宿主），只读不落盘；缺失时返回 503 llm_unavailable。 */
   kbStudy?(body: unknown, signal?: AbortSignal): Promise<KnowledgeBaseStudyResultDto>;
   /** 健康巡检只读总览（/health?kb=，缺省/all=全部）；缺失时返回 503 health_unavailable。 */
@@ -237,46 +219,21 @@ export function createUiHandler(
     }
     try {
       if (await handleOpsGetRoute({ sub, url, headOnly, res, services, sendJson })) return;
+      if (
+        await handleQueryGetRoute({
+          sub,
+          url,
+          headOnly,
+          res,
+          services,
+          parseKnownKb,
+          sendJson,
+        })
+      ) {
+        return;
+      }
       if (sub === "/status") {
         sendJson(res, 200, await services.status(), headOnly);
-        return;
-      }
-      if (sub === "/search") {
-        const rawQ = (url.searchParams.get("q") ?? "").trim();
-        if (!rawQ) {
-          sendJson(res, 400, { error: "missing_q" }, headOnly);
-          return;
-        }
-        if (Array.from(rawQ).length > MAX_QUERY_CHARS) {
-          sendJson(res, 400, { error: "q_too_long" }, headOnly);
-          return;
-        }
-        const limit = parseIntParam(url.searchParams.get("limit"), 5, UI_MAX_SEARCH_RESULTS);
-        const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
-        if (parsedKb.invalid) {
-          sendJson(res, 400, { error: "unknown_kb" }, headOnly);
-          return;
-        }
-        const rawSourceType = (url.searchParams.get("sourceType") ?? "").trim().toLowerCase();
-        if (rawSourceType && rawSourceType !== "all" && !isDocumentSourceType(rawSourceType)) {
-          sendJson(res, 400, { error: "invalid_source_type" }, headOnly);
-          return;
-        }
-        const sourceType =
-          rawSourceType && rawSourceType !== "all"
-            ? (rawSourceType as DocumentSourceType)
-            : undefined;
-        sendJson(res, 200, await services.search(rawQ, limit, parsedKb.kb, sourceType), headOnly);
-        return;
-      }
-      if (sub === "/recall") {
-        const limit = parseIntParam(url.searchParams.get("limit"), 5, UI_MAX_RECALL_TRACES);
-        sendJson(res, 200, await services.recall(limit), headOnly);
-        return;
-      }
-      if (sub === "/proposals") {
-        const limit = parseIntParam(url.searchParams.get("limit"), 20, UI_MAX_PROPOSALS);
-        sendJson(res, 200, await services.proposals(limit), headOnly);
         return;
       }
       if (sub === "/health") {

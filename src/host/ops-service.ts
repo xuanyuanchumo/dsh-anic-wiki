@@ -20,8 +20,10 @@ import { UiOpError } from "./ops-errors";
 import { cleanKnowledgeText } from "../core/knowledge-clean";
 import { sanitizeInlineText, sanitizeUntrusted, truncateSafe } from "../core/sanitize";
 import { documentKnowledgeBaseId, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
-import { isProposalExpired, parseProposalRecord, proposalKbId } from "../shared/proposal-record";
+import { parseProposalRecord, proposalKbId } from "../shared/proposal-record";
 import { normalizeDocumentSourceType } from "../shared/document-source";
+import { paginateSlice } from "./console-kb-paging";
+import { clipChars, projectProposal } from "./ops-proposal-projection";
 import {
   PROPOSAL_ID_RE,
   validateCompilePreviewRequest,
@@ -61,21 +63,14 @@ export interface OpsUiServices {
   proposalDetail(proposalId: string): Promise<ProposalDetailDto>;
   packs(): Promise<PacksDto>;
   managePack(body: unknown): Promise<PacksDto>;
-  compileOverview(kbRaw?: string): Promise<CompileOverviewDto>;
+  compileOverview(kbRaw?: string, pageRaw?: number, limitRaw?: number): Promise<CompileOverviewDto>;
   compilePreview(body: unknown): Promise<CompilePreviewDto>;
   maintenance?(): Promise<MaintenanceDto>;
   runMaintenance?(body: unknown): Promise<MaintenanceRunDto>;
 }
 
-const BODY_PREVIEW_CHARS = 12_000;
 const COMPILE_OVERVIEW_DOCS_MAX = 60;
 const COMPILE_RECENT_MAX = 5;
-
-function clipChars(text: string, max: number): { text: string; truncated: boolean } {
-  const chars = Array.from(text);
-  if (chars.length <= max) return { text, truncated: false };
-  return { text: `${chars.slice(0, max).join("")}\n…`, truncated: true };
-}
 
 function safeLabel(raw: unknown, max = 120): string {
   return sanitizeInlineText(typeof raw === "string" ? raw : "", max);
@@ -108,65 +103,6 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
   const kbOfProposal = (p: ProposalRecord): string => {
     const patch = (p as Partial<ProposalRecord>).patch;
     return patch ? proposalKbId(p) : (p.kbId ?? "general");
-  };
-
-  const projectProposal = async (rec: ProposalRecord): Promise<ProposalDetailDto> => {
-    const nowMs = deps.now().getTime();
-    const expiresMs = Date.parse(rec.expiresAt);
-    const pending = rec.status === "pending";
-    const expired = rec.status === "expired" || (pending && isProposalExpired(rec, nowMs));
-    const daysRemaining =
-      pending && Number.isFinite(expiresMs)
-        ? Math.max(0, Math.ceil((expiresMs - nowMs) / 86_400_000))
-        : 0;
-    const cleanedBody = cleanKnowledgeText(rec.patch.body).text;
-    const body = clipChars(cleanedBody, BODY_PREVIEW_CHARS);
-    let targetPageExists = false;
-    try {
-      targetPageExists = deps.pageExists
-        ? await deps.pageExists(rec.targetPageId)
-        : Boolean(await deps.wiki.getPage(rec.targetPageId));
-    } catch {
-      targetPageExists = false;
-    }
-    const patch = rec.patch;
-    const kbId = patch.kbId ?? rec.kbId;
-    return {
-      proposalId: rec.proposalId,
-      kind: rec.kind,
-      status: rec.status,
-      origin: rec.origin,
-      targetPageId: rec.targetPageId,
-      ...(kbId ? { kbId } : {}),
-      summary: truncateSafe(
-        sanitizeUntrusted(cleanKnowledgeText(rec.summary).text).replace(/\s+/g, " "),
-        300,
-        "…",
-      ),
-      createdAt: rec.createdAt,
-      expiresAt: rec.expiresAt,
-      expired,
-      daysRemaining,
-      baseSha256: rec.baseSha256,
-      sources: rec.sources.slice(0, 20).map((s) => s.slice(0, 160)),
-      targetPageExists,
-      patch: {
-        operation: patch.operation,
-        title: truncateSafe(sanitizeUntrusted(patch.title), 160, "…"),
-        type: patch.type,
-        summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(patch.summary).text), 300, "…"),
-        bodyPreview: body.text,
-        bodyTruncated: body.truncated,
-        tags: patch.tags.slice(0, 20).map((t) => t.slice(0, 80)),
-        aliases: patch.aliases.slice(0, 20).map((a) => a.slice(0, 80)),
-        sources: patch.sources.slice(0, 20).map((s) => s.slice(0, 160)),
-        ...(kbId ? { kbId } : {}),
-        ...(patch.validFrom ? { validFrom: patch.validFrom.slice(0, 64) } : {}),
-        ...(patch.validUntil ? { validUntil: patch.validUntil.slice(0, 64) } : {}),
-        ...(patch.supersededBy ? { supersededBy: patch.supersededBy.slice(0, 64) } : {}),
-      },
-      degraded: deps.degraded(),
-    };
   };
 
   const compilePreview = async (input: CompilePreviewRequestDto): Promise<CompilePreviewDto> => {
@@ -219,7 +155,7 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
     const rec = result.proposal;
     let draft: CompilePreviewDto["draft"] = null;
     if (rec) {
-      const body = clipChars(cleanKnowledgeText(rec.patch.body).text, BODY_PREVIEW_CHARS);
+      const body = clipChars(cleanKnowledgeText(rec.patch.body).text, 12_000);
       draft = {
         pageId: rec.targetPageId,
         title: safeLabel(rec.patch.title, 120),
@@ -264,7 +200,15 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
           400,
         );
       }
-      return projectProposal(parsed.record);
+      return projectProposal(
+        {
+          now: deps.now,
+          degraded: deps.degraded,
+          wiki: deps.wiki,
+          ...(deps.pageExists ? { pageExists: deps.pageExists } : {}),
+        },
+        parsed.record,
+      );
     },
     packs: () => deps.storage.packsSnapshot(),
     async managePack(body: unknown): Promise<PacksDto> {
@@ -279,7 +223,11 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
       }
       return deps.storage.managePack(parsed.value.action, parsed.value.packId);
     },
-    async compileOverview(kbRaw?: string): Promise<CompileOverviewDto> {
+    async compileOverview(
+      kbRaw?: string,
+      pageRaw?: number,
+      limitRaw?: number,
+    ): Promise<CompileOverviewDto> {
       const kbId = resolveKb(kbRaw);
       const docs = (await deps.index.listDocuments())
         .filter((doc) => documentKnowledgeBaseId(doc) === kbId)
@@ -307,11 +255,16 @@ export function createOpsServices(deps: OpsServiceDeps): OpsUiServices {
           summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(p.summary).text), 160, "…"),
           createdAt: p.createdAt,
         }));
+      const docSlice = paginateSlice(docs, limitRaw ?? COMPILE_OVERVIEW_DOCS_MAX, pageRaw ?? 1, {
+        limit: COMPILE_OVERVIEW_DOCS_MAX,
+        maxLimit: COMPILE_OVERVIEW_DOCS_MAX,
+      });
       return {
         kbId,
         llmEnabled: Boolean(deps.llmEnabled()),
-        documents: docs.slice(0, COMPILE_OVERVIEW_DOCS_MAX),
-        truncated: docs.length > COMPILE_OVERVIEW_DOCS_MAX,
+        documents: docSlice.items,
+        truncated: docSlice.pagination.total > docSlice.items.length,
+        pagination: docSlice.pagination,
         recentProposals,
         errorBookOpen: deps.errorBook.openCount(),
         degraded: deps.degraded(),

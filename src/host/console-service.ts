@@ -13,6 +13,7 @@ import type {
   FeedbackResultDto,
   HealthOverviewDto,
   KnowledgeBaseDetailDto,
+  KnowledgeBaseDetailFilters,
   KnowledgeBaseDocumentDetailDto,
   KnowledgeBasePageDetailDto,
   KnowledgeBaseStudyResultDto,
@@ -61,6 +62,8 @@ export interface ConsoleServiceDeps {
   restartRequired?: () => string[];
   /** 学习辅助宿主模型适配器；缺失时 /kb/study 返回 503 llm_unavailable。 */
   llm?: LlmTextCompleter;
+  /** 知识库流转汇总：待审/全部提案计数（按 kb）；缺失时 flow 提案计数为 0。 */
+  proposalStats?: (kbId: string) => Promise<{ pending: number; total: number }>;
   now?: () => Date;
   logger?: HostLogger;
 }
@@ -85,6 +88,7 @@ export class ConsoleService {
       index: this.deps.index,
       wiki: this.deps.wiki,
       degraded: () => this.deps.degraded(),
+      ...(this.deps.proposalStats ? { proposalStats: this.deps.proposalStats } : {}),
     };
   }
 
@@ -93,8 +97,9 @@ export class ConsoleService {
     limitRaw: number,
     pageRaw: number = 1,
     docPageRaw: number = 1,
+    filters: KnowledgeBaseDetailFilters = {},
   ): Promise<KnowledgeBaseDetailDto> {
-    return getKnowledgeBaseDetail(this.kbDeps(), kbIdRaw, limitRaw, pageRaw, docPageRaw);
+    return getKnowledgeBaseDetail(this.kbDeps(), kbIdRaw, limitRaw, pageRaw, docPageRaw, filters);
   }
 
   async getKnowledgeBasePageDetail(

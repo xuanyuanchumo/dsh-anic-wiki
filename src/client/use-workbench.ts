@@ -127,6 +127,8 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
           kbState.kbLimit,
           kbState.kbPage,
           kbState.kbDocPage,
+          kbState.kbPageType,
+          kbState.kbDocType,
         ),
       );
       if (kbState.selectedPageId) tasks.push(kbState.reloadPage());
@@ -148,7 +150,11 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
       (queryOps.searchResult !== null || queryOps.searchErr !== null || queryOps.searchLoading)
     ) {
       tasks.push(
-        queryOps.runSearch(undefined, { query: queryOps.lastQuery, limit: queryOps.searchLimit }),
+        queryOps.runSearch(undefined, {
+          query: queryOps.lastQuery,
+          limit: queryOps.searchLimit,
+          page: queryOps.searchPage,
+        }),
       );
     }
     try {
@@ -183,7 +189,10 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     changeKbFilter: queryOps.changeKbFilter,
     sourceTypeFilter: queryOps.sourceTypeFilter,
     changeSourceTypeFilter: queryOps.changeSourceTypeFilter,
+    searchPage: queryOps.searchPage,
+    changeSearchPage: queryOps.changeSearchPage,
     searchInKb: queryOps.searchInKb,
+    searchFor: queryOps.searchFor,
     runSearch: queryOps.runSearch,
     changeSearchLimit: queryOps.changeSearchLimit,
     settingsData: consoleState.settingsData,
@@ -203,7 +212,9 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     recallErr: queryOps.recallErr,
     recallLoading: queryOps.recallLoading,
     recallLimit: queryOps.recallLimit,
+    recallPage: queryOps.recallPage,
     changeRecallLimit: queryOps.changeRecallLimit,
+    changeRecallPage: queryOps.changeRecallPage,
     routeFilter: queryOps.routeFilter,
     setRouteFilter: queryOps.setRouteFilter,
     recallKbFilter: queryOps.recallKbFilter,
@@ -213,7 +224,9 @@ export function useWorkbench(props: WorkbenchDataProps = {}) {
     proposalErr: queryOps.proposalErr,
     proposalLoading: queryOps.proposalLoading,
     proposalLimit: queryOps.proposalLimit,
+    proposalPage: queryOps.proposalPage,
     changeProposalLimit: queryOps.changeProposalLimit,
+    changeProposalPage: queryOps.changeProposalPage,
     statusFilter: queryOps.statusFilter,
     setStatusFilter: queryOps.setStatusFilter,
     kindFilter: queryOps.kindFilter,

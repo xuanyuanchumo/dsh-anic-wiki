@@ -8,6 +8,7 @@ import chrome from "./chrome.module.css";
 import type { ProposalDto } from "../../shared/dto";
 import type { ProposalDetailDto } from "../../shared/ops-dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { Pager } from "./Pager";
 import { ProposalDetail } from "./ProposalDetail";
 import { PROPOSAL_KIND_LABELS, PROPOSAL_STATUS_LABELS, labelOf } from "./format";
 
@@ -34,6 +35,13 @@ export interface ProposalsPanelProps {
   onOpenDetail?: (proposalId: string) => void;
   onCloseDetail?: () => void;
   onRetryDetail?: () => void;
+  /** 服务端分页翻页（v0.14.0；旧 Host 缺省 pagination 时隐藏分页）。 */
+  onPageChange?: (page: number) => void;
+  /** 提案详情跨视图联动（v0.14.0）：目标页/知识库/标题检索/来源原文。 */
+  onOpenPage?: (kbId: string, pageId: string) => void;
+  onOpenKb?: (kbId: string) => void;
+  onSearchTitle?: (title: string, kbId?: string) => void;
+  onOpenSource?: (kbId: string, docId: string, chunkId: number) => void;
 }
 
 export function ProposalsPanel(props: ProposalsPanelProps) {
@@ -60,9 +68,16 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
     onOpenDetail,
     onCloseDetail,
     onRetryDetail,
+    onPageChange,
+    onOpenPage,
+    onOpenKb,
+    onSearchTitle,
+    onOpenSource,
   } = props;
   const all = proposals?.items ?? [];
+  const pagination = proposals?.pagination;
   const pendingCount = all.filter((p) => p.status === "pending").length;
+  const filtersActive = statusFilter !== "all" || kindFilter !== "all" || kbFilter !== "all";
   const items = all.filter(
     (p) =>
       (statusFilter === "all" || p.status === statusFilter) &&
@@ -147,7 +162,11 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
           aria-pressed={statusFilter === "pending"}
           onClick={() => onStatusFilterChange(statusFilter === "pending" ? "all" : "pending")}
         >
-          仅看待审（{pendingCount}）
+          {pagination
+            ? statusFilter === "pending"
+              ? `仅看待审（${pagination.total}）`
+              : `本页待审（${pendingCount}）`
+            : `仅看待审（${pendingCount}）`}
         </button>
         <button type="button" className={chrome.button} onClick={onRetry} disabled={loading}>
           {loading ? "加载中…" : "刷新提案"}
@@ -160,6 +179,11 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
         loading={detailLoading}
         onRetry={onRetryDetail ?? onRetry}
         onClose={onCloseDetail ?? (() => undefined)}
+        kbOptions={kbOptions}
+        {...(onOpenPage ? { onOpenPage } : {})}
+        {...(onOpenKb ? { onOpenKb } : {})}
+        {...(onSearchTitle ? { onSearchTitle } : {})}
+        {...(onOpenSource ? { onOpenSource } : {})}
       />
       {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}
       {proposals && proposals.degraded.length > 0 ? (
@@ -167,7 +191,9 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
       ) : null}
       {loading && all.length === 0 ? <div className={styles.empty}>加载提案…</div> : null}
       {!loading && proposals && all.length === 0 && !err ? (
-        <div className={styles.empty}>暂无提案。</div>
+        <div className={styles.empty}>
+          {filtersActive ? "没有符合筛选条件的提案。" : "暂无提案。"}
+        </div>
       ) : null}
       {proposals && all.length > 0 && items.length === 0 ? (
         <div className={styles.empty}>没有符合筛选条件的提案。</div>
@@ -175,7 +201,10 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
       {items.length > 0 ? (
         <>
           <div className={styles.subtle} aria-live="polite">
-            显示 {items.length} / {all.length} 条提案
+            显示本页 {items.length} 条提案
+            {pagination
+              ? ` · 共 ${pagination.total} 条（第 ${pagination.page}/${pagination.totalPages} 页）`
+              : ` / 已取 ${all.length} 条`}
           </div>
           <ul className={styles.list}>
             {items.map((p) => (
@@ -221,7 +250,13 @@ export function ProposalsPanel(props: ProposalsPanelProps) {
           </ul>
         </>
       ) : null}
-      {!loading && proposals?.truncated ? (
+      <Pager
+        label="提案列表分页"
+        pagination={pagination}
+        loading={loading}
+        onChange={onPageChange}
+      />
+      {!loading && proposals?.truncated && !pagination ? (
         <div className={styles.subtle}>仅显示前 {proposals.items.length} 条提案。</div>
       ) : null}
     </div>

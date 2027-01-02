@@ -37,10 +37,33 @@ export interface SearchItemDto {
   kbId?: string;
 }
 
+export interface SearchWikiItemDto {
+  pageId: string;
+  title: string;
+  type: PageTypeDto;
+  summary: string;
+  score: number;
+  /** 页面归属知识库（Host 归一化推断）；旧 Host 可缺省。 */
+  kbId?: string;
+}
+
+/** 证据检索分页（候选窗口有界，不返回精确总数）：客户端据此显示上一页/下一页。 */
+export interface SearchPaginationDto {
+  page: number;
+  pageSize: number;
+  hasPrev: boolean;
+  hasNext: boolean;
+}
+
 export interface SearchResultDto {
   items: SearchItemDto[];
   truncated: boolean;
   degradedReasons: string[];
+  /** Wiki 页面命中（v0.14.0 起统一检索返回）；旧 Host 缺省时客户端仅展示证据。 */
+  wikiItems?: SearchWikiItemDto[];
+  wikiTotal?: number;
+  /** 证据结果分页（v0.14.0）；旧 Host 缺省时隐藏分页控件。 */
+  pagination?: SearchPaginationDto;
 }
 
 export interface RecallTraceItem {
@@ -65,10 +88,16 @@ export interface RecallTraceItem {
   applicabilityNotes?: Array<{ pageId: string; reasons: string[] }>;
   /** 因 supersededBy/有效期/as-of 被硬过滤的页面 ID。 */
   ineligiblePageIds?: string[];
+  /** 本次实际注入的页面元数据（v0.14.0；仅 ID + 归属知识库，不含正文）。 */
+  injectedPages?: Array<{ pageId: string; kbId?: string }>;
+  /** 本次实际注入的证据片段元数据（v0.14.0；仅 docId/chunkId + 归属知识库，不含正文）。 */
+  injectedEvidence?: Array<{ docId: string; chunkId: number; kbId?: string }>;
 }
 
 export interface RecallTraceDto {
   items: RecallTraceItem[];
+  /** 服务端分页元数据（v0.14.0；旧 Host 缺省时隐藏分页控件）。 */
+  pagination?: SlicePaginationDto;
 }
 
 export interface ProposalItemDto {
@@ -88,6 +117,8 @@ export interface ProposalDto {
   items: ProposalItemDto[];
   truncated: boolean;
   degraded: string[];
+  /** 服务端分页元数据（v0.14.0；旧 Host 缺省时隐藏分页控件）。 */
+  pagination?: SlicePaginationDto;
 }
 
 import type { StorageStatusDto } from "./storage-dto";
@@ -193,6 +224,25 @@ export interface KnowledgeBaseDetailDto {
     pages: SlicePaginationDto;
     documents: SlicePaginationDto;
   };
+  /** 分类计数（v0.14.0）：按页面类型与文档来源类型统计当前知识库全量条目。 */
+  classification?: {
+    pagesByType: Record<string, number>;
+    documentsBySourceType: Record<string, number>;
+  };
+  /** 知识流转阶段汇总（v0.14.0）：入库文档/片段、编译页面、待审提案等计数与阶段状态。 */
+  flow?: {
+    documents: number;
+    chunks: number;
+    pages: number;
+    pendingProposals: number;
+    totalProposals: number;
+  };
+}
+
+/** 知识库详情分类筛选参数（v0.14.0；缺省表示不过滤）。 */
+export interface KnowledgeBaseDetailFilters {
+  pageType?: string;
+  documentSourceType?: string;
 }
 
 /** 只读页面详情（/kb/page?kb=&pageId=）：正文截断到 20000 字符，不含 sourcePath。 */

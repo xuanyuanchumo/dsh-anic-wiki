@@ -16,6 +16,8 @@ import {
 import { MAX_QUERY_CHARS } from "../../contracts/constants";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon } from "./Icon";
+import { Pager } from "./Pager";
+import { SearchWikiHits } from "./SearchWikiHits";
 import { copyToClipboard, highlightParts } from "./format";
 
 export interface SearchPanelProps {
@@ -38,6 +40,10 @@ export interface SearchPanelProps {
   onSourceTypeFilterChange?: (sourceType: string) => void;
   /** 定位到知识库阅读器中的对应文档片段（v0.8.0；旧 Host 结果缺 kbId 或知识库不可用时隐藏入口）。 */
   onOpenSource?: (kbId: string, docId: string, chunkId: number) => void;
+  /** 打开 Wiki 页面命中（v0.14.0 统一检索：页面命中直达知识库阅读器）。 */
+  onOpenPage?: (kbId: string, pageId: string) => void;
+  /** 证据结果翻页（v0.14.0；旧 Host 缺省 pagination 时隐藏分页）。 */
+  onPageChange?: (page: number) => void;
 }
 
 function limitOptions(maxResults: number, current: number): number[] {
@@ -67,6 +73,8 @@ export function SearchPanel(props: SearchPanelProps) {
     sourceTypeFilter = "all",
     onSourceTypeFilterChange,
     onOpenSource,
+    onOpenPage,
+    onPageChange,
   } = props;
   const [copyState, setCopyState] = useState<{
     key: string;
@@ -84,7 +92,19 @@ export function SearchPanel(props: SearchPanelProps) {
     sourceTypeFilter === "all"
       ? "全部来源"
       : documentSourceTypeLabel(sourceTypeFilter as DocumentSourceType);
-  const currentResult = !loading && result && result.items.length > 0 ? result : null;
+  const currentResult =
+    !loading &&
+    result &&
+    (result.items.length > 0 ||
+      (result.wikiItems?.length ?? 0) > 0 ||
+      result.pagination !== undefined)
+      ? result
+      : null;
+  const wikiItems = !loading && result?.wikiItems ? result.wikiItems : [];
+  const wikiEnabled = result?.wikiItems !== undefined;
+  const emptyCurrentPage = Boolean(
+    result?.pagination?.hasPrev && result.items.length === 0 && wikiItems.length === 0,
+  );
   // 按当前结果对象与查询词派生反馈，不再用 effect 重置：避免异步剪贴板写入与结果到达后的
   // 被动 effect 竞态把刚出现的「已复制」清空，同时迟到解决的旧复制不会污染新结果。
   const activeCopy =
@@ -197,75 +217,109 @@ export function SearchPanel(props: SearchPanelProps) {
       {!loading && result && result.degradedReasons.length > 0 ? (
         <div className={styles.banner}>降级原因：{result.degradedReasons.join("、")}</div>
       ) : null}
-      {!loading && result && result.items.length === 0 ? (
+      {!loading && result && result.items.length === 0 && wikiItems.length === 0 ? (
         <div className={styles.empty}>
-          <span>没有匹配的证据片段。</span> <span>当前知识库范围：{activeKbLabel}。</span>{" "}
+          <span>
+            {emptyCurrentPage
+              ? "本页没有匹配结果，可返回上一页。"
+              : wikiEnabled
+                ? "没有匹配的页面或证据片段。"
+                : "没有匹配的证据片段。"}
+          </span>{" "}
+          <span>当前知识库范围：{activeKbLabel}。</span>{" "}
           <span>当前来源范围：{activeSourceLabel}。</span>
         </div>
       ) : null}
+      {wikiEnabled && result && !loading ? (
+        <SearchWikiHits
+          result={result}
+          wikiItems={wikiItems}
+          wikiEnabled={wikiEnabled}
+          kbFilter={kbFilter}
+          kbOptions={kbOptions}
+          {...(onOpenPage ? { onOpenPage } : {})}
+        />
+      ) : null}
+      {wikiEnabled && result && !loading && wikiItems.length === 0 && result.items.length > 0 ? (
+        <div className={styles.subtle}>Wiki 页面命中 0 条；以下为证据片段结果。</div>
+      ) : null}
       {currentResult ? (
         <>
-          <div className={styles.resultSummary} aria-live="polite">
-            <span>返回 {currentResult.items.length} 条结果</span>
-            <span>知识库范围：{activeKbLabel}</span>
-            <span>来源范围：{activeSourceLabel}</span>
-          </div>
-          <ul className={styles.list}>
-            {currentResult.items.map((it) => {
-              const key = `${it.docId}#${it.chunkId}`;
-              const ref = `[kb:${it.docId}#${it.chunkId}]`;
-              const parts = highlightParts(it.snippet, explainQuery);
-              const sourceKbId =
-                it.kbId && onOpenSource && kbOptions.some((kb) => kb.id === it.kbId)
-                  ? it.kbId
-                  : null;
-              return (
-                <li key={key} className={styles.item}>
-                  <div className={styles.itemHead}>
-                    <span className={styles.mono}>{ref}</span>
-                    <span className={styles.itemActions}>
-                      <span className={styles.badge}>score {it.score.toFixed(3)}</span>
-                      {sourceKbId ? (
+          {currentResult.items.length > 0 ? (
+            <div className={styles.resultSummary} aria-live="polite">
+              <span>
+                {wikiEnabled
+                  ? `返回 ${currentResult.items.length} 条证据结果 · 页面命中 ${wikiItems.length} 条`
+                  : `返回 ${currentResult.items.length} 条结果`}
+              </span>
+              <span>知识库范围：{activeKbLabel}</span>
+              <span>来源范围：{activeSourceLabel}</span>
+            </div>
+          ) : null}
+          {currentResult.items.length > 0 ? (
+            <ul className={styles.list}>
+              {currentResult.items.map((it) => {
+                const key = `${it.docId}#${it.chunkId}`;
+                const ref = `[kb:${it.docId}#${it.chunkId}]`;
+                const parts = highlightParts(it.snippet, explainQuery);
+                const sourceKbId =
+                  it.kbId && onOpenSource && kbOptions.some((kb) => kb.id === it.kbId)
+                    ? it.kbId
+                    : null;
+                return (
+                  <li key={key} className={styles.item}>
+                    <div className={styles.itemHead}>
+                      <span className={styles.mono}>{ref}</span>
+                      <span className={styles.itemActions}>
+                        <span className={styles.badge}>score {it.score.toFixed(3)}</span>
+                        {sourceKbId ? (
+                          <button
+                            type="button"
+                            className={chrome.smallButton}
+                            aria-label={`定位原文 ${ref}`}
+                            title="在知识库阅读器中打开对应文档片段"
+                            onClick={() => onOpenSource?.(sourceKbId, it.docId, it.chunkId)}
+                          >
+                            定位原文
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className={chrome.smallButton}
-                          aria-label={`定位原文 ${ref}`}
-                          title="在知识库阅读器中打开对应文档片段"
-                          onClick={() => onOpenSource?.(sourceKbId, it.docId, it.chunkId)}
+                          aria-label={`复制引用 ${ref}`}
+                          onClick={() => void copyRef(key, ref, currentResult, explainQuery)}
                         >
-                          定位原文
+                          {activeCopy?.key === key
+                            ? activeCopy.ok
+                              ? "已复制"
+                              : "复制失败"
+                            : "复制引用"}
                         </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className={chrome.smallButton}
-                        aria-label={`复制引用 ${ref}`}
-                        onClick={() => void copyRef(key, ref, currentResult, explainQuery)}
-                      >
-                        {activeCopy?.key === key
-                          ? activeCopy.ok
-                            ? "已复制"
-                            : "复制失败"
-                          : "复制引用"}
-                      </button>
-                    </span>
-                  </div>
-                  <div className={styles.subtle}>
-                    {it.headingPath || "正文"} · 偏移 {it.offsets.start}–{it.offsets.end} · 来源：
-                    {describeDocumentSource(it.sourceType, it.sourceMeta)}
-                  </div>
-                  <div className={styles.snippet}>
-                    {parts.map((p, i) =>
-                      p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>,
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                      </span>
+                    </div>
+                    <div className={styles.subtle}>
+                      {it.headingPath || "正文"} · 偏移 {it.offsets.start}–{it.offsets.end} · 来源：
+                      {describeDocumentSource(it.sourceType, it.sourceMeta)}
+                    </div>
+                    <div className={styles.snippet}>
+                      {parts.map((p, i) =>
+                        p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>,
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          <Pager
+            label="检索证据分页"
+            pagination={currentResult.pagination}
+            loading={loading}
+            onChange={onPageChange}
+          />
         </>
       ) : null}
-      {!loading && result?.truncated ? (
+      {!loading && result?.truncated && !result.pagination ? (
         <div className={styles.subtle}>仅显示前 {currentResult?.items.length ?? 0} 条结果。</div>
       ) : null}
     </div>

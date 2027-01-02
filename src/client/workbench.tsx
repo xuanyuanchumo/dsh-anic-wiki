@@ -197,6 +197,23 @@ export function Workbench(props: WorkbenchProps = {}) {
             onStudy={wb.studyKnowledge}
             focusChunkId={wb.focusChunkId}
             onOpenCitation={wb.openCitationInKb}
+            pageType={wb.kbPageType}
+            docType={wb.kbDocType}
+            onPageTypeChange={wb.changeKbPageType}
+            onDocTypeChange={wb.changeKbDocType}
+            onOpenRecall={(kbId) => {
+              onTabChange("recall", "programmatic");
+              wb.setRecallKbFilter(kbId);
+            }}
+            onOpenCompile={(kbId) => {
+              onTabChange("compile", "programmatic");
+              if (kbId !== wb.compileKb) wb.changeCompileKb(kbId);
+              else void wb.loadCompileOverview(kbId, 1);
+            }}
+            onOpenProposals={(kbId) => {
+              onTabChange("proposals", "programmatic");
+              wb.setProposalKbFilter(kbId);
+            }}
           />
         ) : null}
         {wb.tab === "search" ? (
@@ -219,6 +236,8 @@ export function Workbench(props: WorkbenchProps = {}) {
             sourceTypeFilter={wb.sourceTypeFilter}
             onSourceTypeFilterChange={wb.changeSourceTypeFilter}
             onOpenSource={wb.openDocumentInKb}
+            onOpenPage={wb.openPageInKb}
+            onPageChange={wb.changeSearchPage}
           />
         ) : null}
         {wb.tab === "recall" ? (
@@ -236,6 +255,9 @@ export function Workbench(props: WorkbenchProps = {}) {
             kbOptions={kbOptions}
             onKbFilterChange={wb.setRecallKbFilter}
             onRetry={wb.retryRecall}
+            onPageChange={wb.changeRecallPage}
+            onOpenPage={wb.openPageInKb}
+            onOpenSource={wb.openDocumentInKb}
           />
         ) : null}
         {wb.tab === "proposals" ? (
@@ -262,6 +284,11 @@ export function Workbench(props: WorkbenchProps = {}) {
             onOpenDetail={(id) => void wb.openProposalDetail(id)}
             onCloseDetail={wb.closeProposalDetail}
             onRetryDetail={wb.retryProposalDetail}
+            onPageChange={wb.changeProposalPage}
+            onOpenPage={wb.openPageInKb}
+            onOpenKb={wb.openKbPage}
+            onSearchTitle={(title, kbId) => wb.searchFor(title, kbId)}
+            onOpenSource={wb.openDocumentInKb}
           />
         ) : null}
         {wb.tab === "compile" ? (
@@ -282,6 +309,13 @@ export function Workbench(props: WorkbenchProps = {}) {
             onOpenProposal={(id) => {
               onTabChange("proposals", "programmatic");
               void wb.openProposalDetail(id);
+            }}
+            onPageChange={wb.changeCompilePage}
+            onOpenDocument={wb.openDocumentInKb}
+            onOpenKb={wb.openKbPage}
+            onOpenProposals={(kbId) => {
+              onTabChange("proposals", "programmatic");
+              wb.setProposalKbFilter(kbId);
             }}
           />
         ) : null}

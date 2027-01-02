@@ -15,6 +15,7 @@ import { buildAdjacency, graphDiffusion } from "../core/graph";
 import { isTemporalQuery, temporalScore } from "../core/temporal";
 import { isProceduralQuery } from "../core/query-intent";
 import { rrfFuse } from "../core/rrf";
+import { pageKnowledgeBaseId } from "../shared/knowledge-bases";
 import {
   evaluateApplicability,
   evaluateEligibility,
@@ -30,6 +31,8 @@ export interface WikiSearchItem {
   score: number;
   type: string;
   summary: string;
+  /** 页面归属知识库（归一化推断）；供 UI 直达知识库阅读器。 */
+  kbId?: string;
   /** 页面声明的适用性（若存在）；供工具/前端展示与治理。 */
   appliesTo?: AppliesTo;
   /** 查询上下文与页面 appliesTo 不匹配时的软降权标记。 */
@@ -49,6 +52,8 @@ export interface WikiSearchOptions {
   query: string;
   pages: PageRecord[];
   topK: number;
+  /** 结果偏移（0 起始）；用于 UI 统一检索分页，默认 0。 */
+  offset?: number;
   temporalOn?: boolean;
   evidenceMeta?: Array<{ id: string; score: number }>;
   nowMs?: number;
@@ -77,6 +82,12 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
   const nq = normalizeQuery(options.query);
   const terms = queryTerms(nq.normalized);
   const topK = Math.max(0, Math.floor(options.topK));
+  const offset = Math.max(
+    0,
+    typeof options.offset === "number" && Number.isFinite(options.offset)
+      ? Math.floor(options.offset)
+      : 0,
+  );
   if (pages.length === 0 || terms.length === 0 || topK === 0) {
     return { items, candidates, lines, total: 0 };
   }
@@ -198,7 +209,7 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
       };
     })
     .sort((a, b) => b.score - a.score || a.order - b.order);
-  const fused = adjusted.slice(0, topK);
+  const fused = adjusted.slice(offset, offset + topK);
   for (const item of fused) {
     const page = pageById.get(item.id);
     if (!page) continue;
@@ -225,6 +236,7 @@ export function searchWikiPages(options: WikiSearchOptions): WikiSearchResult {
       score: item.score,
       type: page.type,
       summary: page.summary,
+      kbId: pageKnowledgeBaseId(page),
       ...(page.appliesTo ? { appliesTo: page.appliesTo } : {}),
       ...(item.mismatch ? { applicabilityMismatch: true, applicabilityReasons: item.reasons } : {}),
     });

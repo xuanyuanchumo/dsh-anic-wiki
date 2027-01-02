@@ -7,6 +7,7 @@ import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import type { RecallTraceDto } from "../../shared/dto";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
+import { Pager } from "./Pager";
 import { ROUTE_LABELS, labelOf } from "./format";
 
 export interface RecallPanelProps {
@@ -23,6 +24,12 @@ export interface RecallPanelProps {
   kbOptions?: ReadonlyArray<{ id: string; label: string }>;
   onKbFilterChange?: (kb: string) => void;
   onRetry: () => void;
+  /** 服务端分页翻页（v0.14.0；旧 Host 缺省 pagination 时隐藏分页）。 */
+  onPageChange?: (page: number) => void;
+  /** 注入页面直达知识库阅读器（v0.14.0 跨视图闭环）。 */
+  onOpenPage?: (kbId: string, pageId: string) => void;
+  /** 注入证据片段直达文档原文（v0.14.0 跨视图闭环）。 */
+  onOpenSource?: (kbId: string, docId: string, chunkId: number) => void;
 }
 
 export function RecallPanel(props: RecallPanelProps) {
@@ -40,8 +47,14 @@ export function RecallPanel(props: RecallPanelProps) {
     kbOptions = [],
     onKbFilterChange,
     onRetry,
+    onPageChange,
+    onOpenPage,
+    onOpenSource,
   } = props;
   const all = recall?.items ?? [];
+  const pagination = recall?.pagination;
+  const kbExists = (kbId: string): boolean =>
+    kbOptions.length === 0 || kbOptions.some((kb) => kb.id === kbId);
   const items = all.filter(
     (it) =>
       (routeFilter === "all" || it.route === routeFilter) &&
@@ -115,7 +128,11 @@ export function RecallPanel(props: RecallPanelProps) {
       {err ? <ErrorBox err={err} onRetry={onRetry} /> : null}
       {loading && all.length === 0 ? <div className={styles.empty}>加载召回记录…</div> : null}
       {!loading && recall && all.length === 0 && !err ? (
-        <div className={styles.empty}>暂无召回记录。</div>
+        <div className={styles.empty}>
+          {routeFilter !== "all" || kbFilter !== "all"
+            ? "没有符合筛选条件的召回记录。"
+            : "暂无召回记录。"}
+        </div>
       ) : null}
       {recall && all.length > 0 && items.length === 0 ? (
         <div className={styles.empty}>没有符合筛选条件的召回记录。</div>
@@ -123,7 +140,9 @@ export function RecallPanel(props: RecallPanelProps) {
       {items.length > 0 ? (
         <>
           <div className={styles.subtle} aria-live="polite">
-            显示 {items.length} / {all.length} 条召回记录
+            {pagination
+              ? `显示本页 ${items.length} 条召回记录 · 共 ${pagination.total} 条（第 ${pagination.page}/${pagination.totalPages} 页）`
+              : `显示 ${items.length} / ${all.length} 条召回记录`}
           </div>
           <ul className={styles.list}>
             {items.map((tr) => (
@@ -175,6 +194,57 @@ export function RecallPanel(props: RecallPanelProps) {
                   {tr.droppedIds.length > 0 ? (
                     <div className={styles.mono}>丢弃 ID：{tr.droppedIds.join("、")}</div>
                   ) : null}
+                  {tr.injectedPages && tr.injectedPages.length > 0 ? (
+                    <div className={styles.sources}>
+                      <span className={styles.subtle}>注入页面：</span>
+                      {tr.injectedPages.map((page) => {
+                        const kbId = page.kbId ?? (kbFilter !== "all" ? kbFilter : undefined);
+                        const canOpen =
+                          kbId !== undefined && onOpenPage !== undefined && kbExists(kbId);
+                        return canOpen ? (
+                          <button
+                            key={page.pageId}
+                            type="button"
+                            className={chrome.smallButton}
+                            aria-label={`查看注入页面 ${page.pageId}`}
+                            onClick={() => onOpenPage(kbId, page.pageId)}
+                          >
+                            {page.pageId}
+                          </button>
+                        ) : (
+                          <span key={page.pageId} className={styles.chip}>
+                            {page.pageId}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                  {tr.injectedEvidence && tr.injectedEvidence.length > 0 ? (
+                    <div className={styles.sources}>
+                      <span className={styles.subtle}>注入证据：</span>
+                      {tr.injectedEvidence.map((ev) => {
+                        const key = `${ev.docId}#${ev.chunkId}`;
+                        const kbId = ev.kbId ?? (kbFilter !== "all" ? kbFilter : undefined);
+                        const canOpen =
+                          kbId !== undefined && onOpenSource !== undefined && kbExists(kbId);
+                        return canOpen ? (
+                          <button
+                            key={key}
+                            type="button"
+                            className={chrome.smallButton}
+                            aria-label={`定位注入证据 ${key}`}
+                            onClick={() => onOpenSource(kbId, ev.docId, ev.chunkId)}
+                          >
+                            {ev.docId.slice(0, 8)}…#{ev.chunkId}
+                          </button>
+                        ) : (
+                          <span key={key} className={styles.chip}>
+                            {key}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                   {tr.ineligiblePageIds && tr.ineligiblePageIds.length > 0 ? (
                     <div className={styles.mono}>硬过滤页面：{tr.ineligiblePageIds.join("、")}</div>
                   ) : null}
@@ -193,6 +263,12 @@ export function RecallPanel(props: RecallPanelProps) {
           </ul>
         </>
       ) : null}
+      <Pager
+        label="召回记录分页"
+        pagination={pagination}
+        loading={loading}
+        onChange={onPageChange}
+      />
     </div>
   );
 }

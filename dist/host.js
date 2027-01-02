@@ -2812,11 +2812,33 @@ function asStringArray(v) {
 function asType(v) {
 	return PAGE_TYPES$2.includes(String(v)) ? v : "other";
 }
+/** 文件名/标题是否包含 CJK 统一表意文字；用于中文文件名判定与 lint 文件名一致性豁免。 */
+function hasCjkText(value) {
+	return /[\u3400-\u9fff\uf900-\ufaff]/u.test(value);
+}
+/** 是否中文（本地化）页面文件名：含 CJK 时逻辑 ID 以 frontmatter pageId 为准，不做 ASCII 推导比对。 */
+function isLocalizedPageFile(file) {
+	return hasCjkText(path.basename(file, ".md"));
+}
+/**
+* 由页面标题生成中文文件名主干（逻辑 pageId 仍保持 ASCII kebab-case 作为链接/索引稳定 ID）。
+* 标题不含 CJK 或清洗后为空时回退 pageId，兼容历史 ASCII 文件与英文标题页面。
+*/
+function localizedPageStem(title, pageId) {
+	const normalized = title.normalize("NFC");
+	let cleaned = "";
+	for (const ch of normalized) if (/[\p{L}\p{N}_-]/u.test(ch)) cleaned += ch;
+	else cleaned += "-";
+	cleaned = cleaned.replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+	if (!cleaned || !hasCjkText(cleaned)) return pageId;
+	return Array.from(cleaned).slice(0, 60).join("").replace(/-+$/g, "") || pageId;
+}
 /** 仅由文件名推导的页面 ID（不读取 frontmatter，用于检测 pageId 与文件名不一致）。 */
 function pageIdFromFileName(file) {
 	const base = path.basename(file, ".md");
 	if (base === "index") return "index";
 	if (isDailyFileStem(base)) return `daily-${base}`;
+	if (hasCjkText(base)) return "page";
 	return base.toLowerCase().replace(/[^a-z0-9-_]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "page";
 }
 function pageIdFromFile(file, data) {
@@ -2888,6 +2910,64 @@ function isGeneratedLegacyIndex(text) {
 		return /^- \[\[[^\]]+\]\].*$/.test(line);
 	});
 }
+// src/adapters/vault-index-format.ts
+const INDEX_START = "<!-- anic-wiki:index:start -->";
+const INDEX_END = "<!-- anic-wiki:index:end -->";
+function renderIndexLines(pages) {
+	return pages.map((p) => {
+		const title = sanitizeInlineText(p.title, 120) || p.pageId;
+		return `- [[${p.pageId}]] ${title} (${p.type})`;
+	});
+}
+function mergeIndexMarkdown(existing, lines) {
+	const managed = [
+		INDEX_START,
+		"## Anic Wiki Index",
+		"",
+		...lines,
+		"",
+		INDEX_END
+	].join("\n");
+	if (existing === void 0 || existing.trim() === "") return [
+		"# Anic Wiki Index",
+		"",
+		...lines,
+		""
+	].join("\n");
+	const start = existing.indexOf(INDEX_START);
+	const end = existing.indexOf(INDEX_END);
+	if (start !== -1 && end > start) return `${existing.slice(0, start)}${managed}${existing.slice(end + 28)}`;
+	if (isGeneratedLegacyIndex(existing)) return [
+		"# Anic Wiki Index",
+		"",
+		...lines,
+		""
+	].join("\n");
+	return `${existing}${existing.endsWith("\n") ? "\n" : "\n\n"}${managed}\n`;
+}
+// src/adapters/vault-file-index.ts
+/**
+* Vault 页面文件索引构建（v0.14.0 从 vault-fs-store 拆分）。
+* 职责：从候选页面文件读取 frontmatter 推导 pageId 并建立 pageId→路径映射（首个胜出）。
+* 边界：纯读取，不写文件；读取失败/超限文件静默跳过。
+*/
+async function buildPageFileIndex(files, readText) {
+	const index = /* @__PURE__ */ new Map();
+	for (const file of files) {
+		let raw;
+		try {
+			raw = await readText(file);
+		} catch {
+			continue;
+		}
+		if (raw === void 0) continue;
+		const pageId = pageIdFromFile(file, parseFrontmatter(raw).data);
+		if (pageId === "index" || index.has(pageId)) continue;
+		index.set(pageId, file);
+	}
+	return index;
+}
+const MAX_PAGE_FILE_READ_BYTES = MAX_PAGE_BYTES * 4;
 // src/adapters/vault-fs-store.ts
 /**
 * Vault 文件存储（Markdown + frontmatter，原子写 + 乐观锁 + 进程内串行）。
@@ -2896,8 +2976,6 @@ function isGeneratedLegacyIndex(text) {
 * 失败模式：baseSha256 不匹配抛 AW_WRITE_CONFLICT；超限抛 AW_WRITE_TOO_LARGE；索引重建失败不回滚已落盘页面。
 * 质量属性：UP-06、UP-07、REL-03、REL-06、SEC-04。
 */
-const INDEX_START = "<!-- anic-wiki:index:start -->";
-const INDEX_END = "<!-- anic-wiki:index:end -->";
 /** chancelu 四层布局的日记目录为 chronicle/daily，旧布局为 chronicle/<date>.md。 */
 const CHRONICLE_ROOT_DIR = path.posix.dirname(CHRONICLE_DIR);
 var VaultFsStore = class {
@@ -2906,6 +2984,8 @@ var VaultFsStore = class {
 	kind = "fs";
 	writeChain = Promise.resolve();
 	rawDir;
+	/** pageId → 实际页面文件路径索引（支持中文文件名懒扫描）；写入/枚举后增量维护。 */
+	fileIndex = null;
 	constructor(vaultDir, guard, options = {}) {
 		this.vaultDir = vaultDir;
 		this.guard = guard;
@@ -2936,7 +3016,38 @@ var VaultFsStore = class {
 				raw
 			};
 		}
-		return {};
+		let index = this.fileIndex;
+		if (!index) {
+			index = await this.buildFileIndex();
+			this.fileIndex = index;
+		}
+		const mapped = index.get(pageId);
+		if (!mapped) return {};
+		const raw = await this.guard.readTextIfExists(mapped, { maxBytes: MAX_PAGE_BYTES * 4 });
+		if (raw !== void 0) return {
+			file: mapped,
+			raw
+		};
+		const rebuilt = await this.buildFileIndex();
+		this.fileIndex = rebuilt;
+		const remapped = rebuilt.get(pageId);
+		if (!remapped) return {};
+		const retryRaw = await this.guard.readTextIfExists(remapped, { maxBytes: MAX_PAGE_BYTES * 4 });
+		return retryRaw === void 0 ? {} : {
+			file: remapped,
+			raw: retryRaw
+		};
+	}
+	/** 判断候选页面路径是否已存在（含超限/符号链接等不可读占用，保守视为已占用避免覆盖）。 */
+	async pagePathOccupied(file) {
+		try {
+			return await this.guard.readTextIfExists(file, { maxBytes: MAX_PAGE_BYTES * 4 }) !== void 0;
+		} catch {
+			return true;
+		}
+	}
+	async buildFileIndex() {
+		return buildPageFileIndex(await this.pageFiles(), (file) => this.guard.readTextIfExists(file, { maxBytes: MAX_PAGE_FILE_READ_BYTES }));
 	}
 	async pageFiles() {
 		const out = [];
@@ -2967,6 +3078,7 @@ var VaultFsStore = class {
 	*/
 	async listPageSources() {
 		const out = [];
+		const fileIndex = /* @__PURE__ */ new Map();
 		for (const file of await this.pageFiles()) {
 			let raw;
 			try {
@@ -2977,13 +3089,15 @@ var VaultFsStore = class {
 			if (raw === void 0) continue;
 			const pageId = pageIdFromFile(file, parseFrontmatter(raw).data);
 			if (pageId === "index") continue;
-			const filePageId = pageIdFromFileName(file);
+			if (!fileIndex.has(pageId)) fileIndex.set(pageId, file);
+			const filePageId = isLocalizedPageFile(file) ? void 0 : pageIdFromFileName(file);
 			out.push({
 				page: buildPageFromFiles(pageId, raw),
 				raw,
-				filePageId
+				...filePageId !== void 0 ? { filePageId } : {}
 			});
 		}
+		this.fileIndex = fileIndex;
 		return out.sort((a, b) => a.page.pageId < b.page.pageId ? -1 : a.page.pageId > b.page.pageId ? 1 : (a.filePageId ?? "").localeCompare(b.filePageId ?? ""));
 	}
 	async listPages() {
@@ -3009,51 +3123,10 @@ var VaultFsStore = class {
 	async writeIndex(content) {
 		return this.enqueue(() => this.writeIndexUnlocked(content));
 	}
-	renderIndexLines(pages) {
-		return pages.map((p) => {
-			const title = sanitizeInlineText(p.title, 120) || p.pageId;
-			return `- [[${p.pageId}]] ${title} (${p.type})`;
-		});
-	}
 	async rebuildIndexUnlocked() {
 		const pages = await this.listPages();
-		const lines = this.renderIndexLines(pages);
-		const managed = [
-			INDEX_START,
-			"## Anic Wiki Index",
-			"",
-			...lines,
-			"",
-			INDEX_END
-		].join("\n");
 		const existing = await this.readIndex();
-		if (existing === void 0 || existing.trim() === "") {
-			await this.writeIndexUnlocked([
-				"# Anic Wiki Index",
-				"",
-				...lines,
-				""
-			].join("\n"));
-			return;
-		}
-		const start = existing.indexOf(INDEX_START);
-		const end = existing.indexOf(INDEX_END);
-		if (start !== -1 && end > start) {
-			const next = `${existing.slice(0, start)}${managed}${existing.slice(end + 28)}`;
-			await this.writeIndexUnlocked(next);
-			return;
-		}
-		if (isGeneratedLegacyIndex(existing)) {
-			await this.writeIndexUnlocked([
-				"# Anic Wiki Index",
-				"",
-				...lines,
-				""
-			].join("\n"));
-			return;
-		}
-		const sep = existing.endsWith("\n") ? "\n" : "\n\n";
-		await this.writeIndexUnlocked(`${existing}${sep}${managed}\n`);
+		await this.writeIndexUnlocked(mergeIndexMarkdown(existing, renderIndexLines(pages)));
 	}
 	/** 重建 index.md：已有上游手工内容保留，仅追加/替换受管标记区块；索引失败不回滚页面。 */
 	async rebuildIndex() {
@@ -3088,8 +3161,9 @@ var VaultFsStore = class {
 		};
 		const markdown = pageToMarkdown(page, body, found.raw === void 0 ? {} : unknownFrontmatter(found.raw));
 		if (Buffer.byteLength(markdown, "utf8") > 262144) throw new DomainError("AW_WRITE_TOO_LARGE", "页面超过 256 KiB 上限", "拆分页面或片段");
-		const file = found.file ?? this.targetFileForNew(target, page.type);
+		const file = found.file ?? await this.chooseNewPageFile(target, page.type, page.title);
 		await this.guard.atomicWrite(file, markdown, { maxBytes: MAX_PAGE_BYTES });
+		if (this.fileIndex) this.fileIndex.set(target, file);
 		try {
 			await this.rebuildIndexUnlocked();
 		} catch {}
@@ -3098,12 +3172,24 @@ var VaultFsStore = class {
 			sha256: sha256Hex(markdown)
 		};
 	}
-	targetFileForNew(pageId, type) {
+	async chooseNewPageFile(pageId, type, title) {
 		const dailyStem = dailyFileStem(pageId);
 		if (dailyStem !== void 0) return this.guard.resolvePagePath(path.join(this.vaultDir, CHRONICLE_DIR), dailyStem);
 		const dir = TYPE_DIRS[type];
-		if (dir) return this.guard.resolvePagePath(path.join(this.vaultDir, dir), pageId);
-		return this.guard.resolvePagePath(this.vaultDir, pageId);
+		const baseDir = dir ? path.join(this.vaultDir, dir) : this.vaultDir;
+		const stem = localizedPageStem(title, pageId);
+		if (stem === pageId) return this.guard.resolvePagePath(baseDir, pageId);
+		const candidate = this.guard.resolveVaultNotePath(baseDir, stem);
+		if (!await this.pagePathOccupied(candidate)) return candidate;
+		const suffixBase = `${Array.from(stem).slice(0, 48).join("").replace(/-+$/g, "")}-${pageId.slice(0, 16)}`;
+		for (let n = 1; n <= 20; n += 1) {
+			const suffix = n === 1 ? suffixBase : `${suffixBase}-${n}`;
+			const next = this.guard.resolveVaultNotePath(baseDir, suffix);
+			if (!await this.pagePathOccupied(next)) return next;
+		}
+		const asciiFallback = this.guard.resolvePagePath(baseDir, pageId);
+		if (!await this.pagePathOccupied(asciiFallback)) return asciiFallback;
+		throw new DomainError("AW_WRITE_CONFLICT", "页面文件名冲突过多", "清理或重命名冲突文件后重试");
 	}
 	/** 记录导入原文元数据指针（raw/<docId>.json），供可追溯重建与快照校验。 */
 	async writeRawPointer(docId, meta) {
@@ -4088,6 +4174,7 @@ async function enrichSourceMeta(sources, items) {
 }
 async function searchEvidenceHybrid(sources, query, options = {}) {
 	const topK = Math.max(1, Math.min(options.topK ?? 5, 10));
+	const offset = Math.max(0, typeof options.offset === "number" && Number.isFinite(options.offset) ? Math.floor(options.offset) : 0);
 	const mode = options.mode ?? "auto";
 	const kbIds = options.kbIds !== void 0 && options.kbIds.length > 0 ? options.kbIds : void 0;
 	const sourceTypes = options.sourceTypes !== void 0 && options.sourceTypes.length > 0 ? options.sourceTypes : void 0;
@@ -4096,8 +4183,9 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 	const vectorRequested = mode === "hybrid" || mode === "auto" && sources.config.evidence.vector.enabled;
 	const lane = sources.vectorLane;
 	const laneUsable = vectorRequested && lane !== void 0 && lane.kind !== "none";
-	const hybridLimit = Math.min(50, Math.max(topK + 1, topK * 2));
-	const lexicalLimit = laneUsable ? hybridLimit : topK + 1;
+	const windowBase = offset + topK;
+	const hybridLimit = Math.min(100, Math.max(windowBase + 1, windowBase * 2));
+	const lexicalLimit = laneUsable ? hybridLimit : Math.min(100, windowBase + 1);
 	const hits = terms.length === 0 ? [] : await sources.index.search({
 		query: nq.normalized,
 		topK: lexicalLimit,
@@ -4110,8 +4198,8 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 	if (vectorRequested) {
 		if (!laneUsable) return {
 			dto: {
-				items: await enrichSourceMeta(sources, hits.slice(0, topK).map((h) => toDto(h, terms, h.score))),
-				truncated: hits.length > topK,
+				items: await enrichSourceMeta(sources, hits.slice(offset, offset + topK).map((h) => toDto(h, terms, h.score))),
+				truncated: hits.length > offset + topK,
 				degradedReasons: ["vector"]
 			},
 			degraded: true
@@ -4149,8 +4237,8 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 		const degradedReasons = vectorFailed ? ["vector"] : [];
 		return {
 			dto: {
-				items: await enrichSourceMeta(sources, hits.slice(0, topK).map((h) => toDto(h, terms, h.score))),
-				truncated: hits.length > topK,
+				items: await enrichSourceMeta(sources, hits.slice(offset, offset + topK).map((h) => toDto(h, terms, h.score))),
+				truncated: hits.length > offset + topK,
 				degradedReasons
 			},
 			degraded: degradedReasons.length > 0
@@ -4161,7 +4249,7 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 		const id = `${v.docId}#${v.chunkId}`;
 		vecMap.set(id, Math.max(vecMap.get(id) ?? Number.NEGATIVE_INFINITY, v.score));
 	}
-	const fused = rrfFuse([{
+	const fusedAll = rrfFuse([{
 		name: "lexical",
 		weight: 1,
 		candidates: lexCandidates
@@ -4172,7 +4260,8 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 			id,
 			score
 		}))
-	}]).slice(0, topK);
+	}]);
+	const fused = fusedAll.slice(offset, offset + topK);
 	const items = [];
 	for (const f of fused) {
 		const hash = f.id.lastIndexOf("#");
@@ -4199,7 +4288,7 @@ async function searchEvidenceHybrid(sources, query, options = {}) {
 	return {
 		dto: {
 			items: await enrichSourceMeta(sources, items),
-			truncated: hits.length > topK || vectorHits.length >= hybridLimit,
+			truncated: fusedAll.length > offset + topK,
 			degradedReasons: []
 		},
 		degraded: false
@@ -4406,6 +4495,7 @@ function searchWikiPages(options) {
 	const nq = normalizeQuery(options.query);
 	const terms = queryTerms(nq.normalized);
 	const topK = Math.max(0, Math.floor(options.topK));
+	const offset = Math.max(0, typeof options.offset === "number" && Number.isFinite(options.offset) ? Math.floor(options.offset) : 0);
 	if (pages.length === 0 || terms.length === 0 || topK === 0) return {
 		items,
 		candidates,
@@ -4520,7 +4610,7 @@ function searchWikiPages(options) {
 			reasons: check.reasons
 		};
 	}).sort((a, b) => b.score - a.score || a.order - b.order);
-	const fused = adjusted.slice(0, topK);
+	const fused = adjusted.slice(offset, offset + topK);
 	for (const item of fused) {
 		const page = pageById.get(item.id);
 		if (!page) continue;
@@ -4546,6 +4636,7 @@ function searchWikiPages(options) {
 			score: item.score,
 			type: page.type,
 			summary: page.summary,
+			kbId: pageKnowledgeBaseId(page),
 			...page.appliesTo ? { appliesTo: page.appliesTo } : {},
 			...item.mismatch ? {
 				applicabilityMismatch: true,
@@ -4563,12 +4654,7 @@ function searchWikiPages(options) {
 		...ineligiblePageIds.length > 0 ? { ineligiblePageIds } : {}
 	};
 }
-// src/engines/recall.ts
-function inKnowledgeBaseScope(pages, kbIds) {
-	if (kbIds === void 0 || kbIds.length === 0) return pages;
-	const allowed = new Set(kbIds);
-	return pages.filter((p) => allowed.has(pageKnowledgeBaseId(p)));
-}
+// src/engines/recall-render.ts
 function renderRecallMessage(plan, linesById, traceId) {
 	const head = [
 		`<anic-wiki-recall form="recall" trace="${sanitizeUntrusted(traceId)}" tokens="${plan.tokens.total}">`,
@@ -4592,6 +4678,43 @@ function renderRecallMessage(plan, linesById, traceId) {
 		...body,
 		"</anic-wiki-recall>"
 	].join("\n");
+}
+function collectInjectedMeta(items, wikiItems, evidenceItems) {
+	const evidenceKb = new Map(evidenceItems.map((item) => [`${item.docId}#${item.chunkId}`, item.kbId]));
+	const wikiKb = new Map(wikiItems.map((item) => [item.pageId, item.kbId]));
+	const injectedPages = items.filter((item) => item.plane === "wiki").map((item) => {
+		const kbId = wikiKb.get(item.id);
+		return kbId ? {
+			pageId: item.id,
+			kbId
+		} : { pageId: item.id };
+	});
+	const injectedEvidence = items.filter((item) => item.plane === "evidence").flatMap((item) => {
+		const hash = item.id.lastIndexOf("#");
+		if (hash <= 0) return [];
+		const docId = item.id.slice(0, hash);
+		const chunkId = Number(item.id.slice(hash + 1));
+		if (!Number.isInteger(chunkId) || chunkId < 0) return [];
+		const kbId = evidenceKb.get(item.id);
+		return [kbId ? {
+			docId,
+			chunkId,
+			kbId
+		} : {
+			docId,
+			chunkId
+		}];
+	});
+	return {
+		...injectedPages.length > 0 ? { injectedPages } : {},
+		...injectedEvidence.length > 0 ? { injectedEvidence } : {}
+	};
+}
+// src/engines/recall.ts
+function inKnowledgeBaseScope(pages, kbIds) {
+	if (kbIds === void 0 || kbIds.length === 0) return pages;
+	const allowed = new Set(kbIds);
+	return pages.filter((p) => allowed.has(pageKnowledgeBaseId(p)));
 }
 const DEFAULT_TRACE_CAPACITY = 20;
 const MAX_TRACE_CAPACITY = 100;
@@ -4619,10 +4742,15 @@ var RecallEngine = class {
 	getTrace(traceId) {
 		return this.traces.get(traceId) ?? null;
 	}
-	listTraces(limit = 5) {
+	listTraces(limit = 5, offset = 0) {
 		const cap = typeof limit === "number" && Number.isFinite(limit) ? Math.floor(limit) : 0;
 		if (cap <= 0) return [];
-		return this.recentOrder.slice(-cap).reverse().map((id) => this.traces.get(id)).filter((t) => t !== void 0).map(({ candidates: _c, budget: _b, ...item }) => item);
+		const start = Math.max(0, typeof offset === "number" && Number.isFinite(offset) ? Math.floor(offset) : 0);
+		return this.recentOrder.slice().reverse().slice(start, start + cap).map((id) => this.traces.get(id)).filter((t) => t !== void 0).map(({ candidates: _c, budget: _b, ...item }) => item);
+	}
+	/** 当前环形缓冲区内的 trace 数量（供 UI 分页 total；不含正文）。 */
+	traceCount() {
+		return this.recentOrder.length;
 	}
 	nextTraceId() {
 		const now = this.deps.now?.() ?? /* @__PURE__ */ new Date();
@@ -4706,6 +4834,7 @@ var RecallEngine = class {
 			reasons: i.applicabilityReasons ?? []
 		}));
 		const traceContext = wikiQueryContext ?? inferQueryContext(input.query);
+		const injected = collectInjectedMeta(plan.items, wikiItems, evidenceItems);
 		const trace = {
 			traceId,
 			sessionHash: input.sessionHash ?? "",
@@ -4722,6 +4851,7 @@ var RecallEngine = class {
 			...Object.keys(traceContext).length > 0 ? { queryContext: traceContext } : {},
 			...applicabilityNotes.length > 0 ? { applicabilityNotes } : {},
 			...wikiIneligible && wikiIneligible.length > 0 ? { ineligiblePageIds: wikiIneligible } : {},
+			...injected,
 			candidates: [...evidenceCandidates.map((c) => ({
 				id: c.id,
 				plane: "evidence",
@@ -4766,7 +4896,8 @@ var RecallEngine = class {
 		const res = searchWikiPages({
 			query,
 			pages: inKnowledgeBaseScope(options.pages ?? await this.deps.wiki.listPages(), kbIds),
-			topK: Math.max(1, Math.min(options.topK ?? this.deps.config.recall.wikiTopK, 10)),
+			topK: Math.max(1, Math.min(options.topK ?? this.deps.config.recall.wikiTopK, 50)),
+			...options.offset !== void 0 ? { offset: options.offset } : {},
 			...options.temporalOn !== void 0 ? { temporalOn: options.temporalOn } : {},
 			...options.evidenceMeta ? { evidenceMeta: options.evidenceMeta } : {},
 			...options.nowMs !== void 0 ? { nowMs: options.nowMs } : {},
@@ -7362,6 +7493,19 @@ var FileGuard = class {
 		if (!this.isInside(target, path.resolve(vaultDir))) throw denied$1("页面路径越界");
 		return target;
 	}
+	/**
+	* 校验本地化（中文）页面文件名主干并返回 vault 内绝对路径。
+	* 仅允许 Unicode 字母/数字/下划线/短横，禁止路径分隔、点段、控制字符与 Windows 保留设备名。
+	*/
+	resolveVaultNotePath(vaultDir, stem) {
+		const length = Array.from(stem).length;
+		if (typeof stem !== "string" || length === 0 || length > 80 || !/^[\p{L}\p{N}_-]+$/u.test(stem) || stem.startsWith("-") || stem.endsWith("-")) throw denied$1("本地化页面文件名非法");
+		if (isWindowsReservedName(`${stem}.md`)) throw denied$1("页面文件名命中操作系统保留设备名");
+		const dir = path.resolve(vaultDir);
+		const target = path.resolve(dir, `${stem}.md`);
+		if (!this.isInside(target, dir)) throw denied$1("页面路径越界");
+		return target;
+	}
 	async ensureDir(dir) {
 		const abs = path.resolve(dir);
 		this.assertWritable(abs);
@@ -8261,6 +8405,32 @@ var SessionIntegration = class {
 		}
 	}
 };
+// src/host/console-kb-paging.ts
+function asPositiveInt(value, fallback) {
+	return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback;
+}
+function clampInt(value, fallback, min, max) {
+	return Math.max(min, Math.min(max, asPositiveInt(value, fallback)));
+}
+/** 通用分页夹取：页码超界夹到末页（total=0 时固定第 1 页）。 */
+function paginateSlice(all, limitRaw, pageRaw, defaults) {
+	const pageSize = clampInt(limitRaw, defaults.limit, 1, defaults.maxLimit);
+	const total = all.length;
+	const totalPages = Math.max(1, Math.ceil(total / pageSize));
+	const page = Math.min(asPositiveInt(pageRaw, 1), totalPages);
+	const start = (page - 1) * pageSize;
+	return {
+		items: all.slice(start, start + pageSize),
+		pagination: {
+			page,
+			pageSize,
+			total,
+			totalPages,
+			hasPrev: page > 1,
+			hasNext: page < totalPages
+		}
+	};
+}
 // src/shared/kb-validation.ts
 /**
 * 自定义知识库的严格写入校验（Host 受控配置与 Client 设置表单共用，L0 纯函数）。
@@ -9240,6 +9410,7 @@ function isCrossSite(req) {
 	return false;
 }
 // src/host/web-routes-kb.ts
+const DOCUMENT_SOURCE_TYPE_SET = new Set(DOCUMENT_SOURCE_TYPES);
 const PAGE_ID_RE$4 = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const DOC_ID_RE$2 = /^[a-f0-9]{16}$/;
 function parseKbParam(raw, knownKbIds) {
@@ -9333,6 +9504,24 @@ async function handleKbReadRoute(ctx) {
 		const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
 		const page = parseIntParam(url.searchParams.get("page"), 1, 9999);
 		const docPage = parseIntParam(url.searchParams.get("docPage"), 1, 9999);
+		const pageType = (url.searchParams.get("pageType") ?? "").trim();
+		const documentSourceType = (url.searchParams.get("docType") ?? "").trim();
+		if (pageType && !PAGE_TYPE_SET.has(pageType)) {
+			sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+			return;
+		}
+		if (documentSourceType && !DOCUMENT_SOURCE_TYPE_SET.has(documentSourceType)) {
+			sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+			return;
+		}
+		if (pageType || documentSourceType) {
+			const filters = {
+				...pageType ? { pageType } : {},
+				...documentSourceType ? { documentSourceType } : {}
+			};
+			sendJson(res, 200, await services.kb(parsedKb.kb, limit, page, docPage, filters), headOnly);
+			return;
+		}
 		sendJson(res, 200, await services.kb(parsedKb.kb, limit, page, docPage), headOnly);
 	}
 }
@@ -9518,7 +9707,15 @@ async function handleOpsGetRoute(args) {
 		return true;
 	}
 	const kbRaw = (url.searchParams.get("kb") ?? "").trim();
-	sendJson(res, 200, await services.compileOverview(kbRaw || void 0), headOnly);
+	const pageParam = url.searchParams.get("page");
+	const limitParam = url.searchParams.get("limit");
+	if (pageParam === null && limitParam === null) {
+		sendJson(res, 200, await services.compileOverview(kbRaw || void 0), headOnly);
+		return true;
+	}
+	const page = parseIntParam(pageParam, 1, 9999);
+	const limit = parseIntParam(limitParam, 20, 60);
+	sendJson(res, 200, await services.compileOverview(kbRaw || void 0, page, limit), headOnly);
 	return true;
 }
 async function handleOpsPostRoute(args) {
@@ -9547,6 +9744,103 @@ async function handleOpsPostRoute(args) {
 		sendJson(res, 200, await services.runMaintenance(body));
 		return true;
 	}
+	return false;
+}
+// src/host/web-routes-query.ts
+const RECALL_ROUTES = /* @__PURE__ */ new Set([
+	"evidence",
+	"wiki",
+	"both",
+	"none"
+]);
+const PROPOSAL_STATUSES = /* @__PURE__ */ new Set([
+	"pending",
+	"committed",
+	"denied",
+	"expired"
+]);
+const PROPOSAL_KINDS = /* @__PURE__ */ new Set([
+	"chronicle",
+	"page",
+	"repair"
+]);
+async function handleSearch(url, headOnly, res, services, parseKnownKb, sendJson) {
+	const rawQ = (url.searchParams.get("q") ?? "").trim();
+	if (!rawQ) {
+		sendJson(res, 400, { error: "missing_q" }, headOnly);
+		return true;
+	}
+	if (Array.from(rawQ).length > 500) {
+		sendJson(res, 400, { error: "q_too_long" }, headOnly);
+		return true;
+	}
+	const limit = parseIntParam(url.searchParams.get("limit"), 5, 10);
+	const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+	if (parsedKb.invalid) {
+		sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+		return true;
+	}
+	const rawSourceType = (url.searchParams.get("sourceType") ?? "").trim().toLowerCase();
+	if (rawSourceType && rawSourceType !== "all" && !isDocumentSourceType(rawSourceType)) {
+		sendJson(res, 400, { error: "invalid_source_type" }, headOnly);
+		return true;
+	}
+	const sourceType = rawSourceType && rawSourceType !== "all" ? rawSourceType : void 0;
+	const pageParam = url.searchParams.get("page");
+	const page = parseIntParam(pageParam, 1, 9999);
+	sendJson(res, 200, pageParam === null ? await services.search(rawQ, limit, parsedKb.kb, sourceType) : await services.search(rawQ, limit, parsedKb.kb, sourceType, page), headOnly);
+	return true;
+}
+async function handleRecall(url, headOnly, res, services, parseKnownKb, sendJson) {
+	const limit = parseIntParam(url.searchParams.get("limit"), 5, 10);
+	const page = parseIntParam(url.searchParams.get("page"), 1, 9999);
+	const rawRoute = (url.searchParams.get("route") ?? "").trim().toLowerCase();
+	if (rawRoute && rawRoute !== "all" && !RECALL_ROUTES.has(rawRoute)) {
+		sendJson(res, 400, { error: "invalid_route" }, headOnly);
+		return true;
+	}
+	const route = rawRoute && rawRoute !== "all" ? rawRoute : void 0;
+	const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+	if (parsedKb.invalid) {
+		sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+		return true;
+	}
+	if (page === 1 && !route && !parsedKb.kb) sendJson(res, 200, await services.recall(limit), headOnly);
+	else sendJson(res, 200, await services.recall(limit, page, route, parsedKb.kb), headOnly);
+	return true;
+}
+async function handleProposals(url, headOnly, res, services, parseKnownKb, sendJson) {
+	const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
+	const page = parseIntParam(url.searchParams.get("page"), 1, 9999);
+	const rawStatus = (url.searchParams.get("status") ?? "").trim().toLowerCase();
+	const rawKind = (url.searchParams.get("kind") ?? "").trim().toLowerCase();
+	if (rawStatus && rawStatus !== "all" && !PROPOSAL_STATUSES.has(rawStatus)) {
+		sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+		return true;
+	}
+	if (rawKind && rawKind !== "all" && !PROPOSAL_KINDS.has(rawKind)) {
+		sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+		return true;
+	}
+	const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
+	if (parsedKb.invalid) {
+		sendJson(res, 400, { error: "unknown_kb" }, headOnly);
+		return true;
+	}
+	const filters = {
+		...rawStatus && rawStatus !== "all" ? { status: rawStatus } : {},
+		...rawKind && rawKind !== "all" ? { kind: rawKind } : {},
+		...parsedKb.kb ? { kb: parsedKb.kb } : {}
+	};
+	if (page === 1 && Object.keys(filters).length === 0) sendJson(res, 200, await services.proposals(limit), headOnly);
+	else sendJson(res, 200, await services.proposals(limit, page, filters), headOnly);
+	return true;
+}
+async function handleQueryGetRoute(args) {
+	const { sub, url, headOnly, res, services, parseKnownKb, sendJson } = args;
+	if (sub === "/search") return handleSearch(url, headOnly, res, services, parseKnownKb, sendJson);
+	if (sub === "/recall") return handleRecall(url, headOnly, res, services, parseKnownKb, sendJson);
+	if (sub === "/proposals") return handleProposals(url, headOnly, res, services, parseKnownKb, sendJson);
 	return false;
 }
 // src/host/web-errors.ts
@@ -9780,43 +10074,17 @@ function createUiHandler(services, enabled = () => true, routePrefix = ROUTE_PRE
 				services,
 				sendJson
 			})) return;
+			if (await handleQueryGetRoute({
+				sub,
+				url,
+				headOnly,
+				res,
+				services,
+				parseKnownKb,
+				sendJson
+			})) return;
 			if (sub === "/status") {
 				sendJson(res, 200, await services.status(), headOnly);
-				return;
-			}
-			if (sub === "/search") {
-				const rawQ = (url.searchParams.get("q") ?? "").trim();
-				if (!rawQ) {
-					sendJson(res, 400, { error: "missing_q" }, headOnly);
-					return;
-				}
-				if (Array.from(rawQ).length > 500) {
-					sendJson(res, 400, { error: "q_too_long" }, headOnly);
-					return;
-				}
-				const limit = parseIntParam(url.searchParams.get("limit"), 5, 10);
-				const parsedKb = parseKnownKb(url.searchParams.get("kb") ?? "");
-				if (parsedKb.invalid) {
-					sendJson(res, 400, { error: "unknown_kb" }, headOnly);
-					return;
-				}
-				const rawSourceType = (url.searchParams.get("sourceType") ?? "").trim().toLowerCase();
-				if (rawSourceType && rawSourceType !== "all" && !isDocumentSourceType(rawSourceType)) {
-					sendJson(res, 400, { error: "invalid_source_type" }, headOnly);
-					return;
-				}
-				const sourceType = rawSourceType && rawSourceType !== "all" ? rawSourceType : void 0;
-				sendJson(res, 200, await services.search(rawQ, limit, parsedKb.kb, sourceType), headOnly);
-				return;
-			}
-			if (sub === "/recall") {
-				const limit = parseIntParam(url.searchParams.get("limit"), 5, 10);
-				sendJson(res, 200, await services.recall(limit), headOnly);
-				return;
-			}
-			if (sub === "/proposals") {
-				const limit = parseIntParam(url.searchParams.get("limit"), 20, 50);
-				sendJson(res, 200, await services.proposals(limit), headOnly);
 				return;
 			}
 			if (sub === "/health") {
@@ -9911,9 +10179,18 @@ function mountReadonlyUiRoutes(opts) {
 * 运行期 Web UI 路由挂载装配：把只读查询与受控设置服务注入同源 HTTP 路由。
 * 职责：webServer 存在时挂载 /api/anic-wiki/*，返回清理函数；缺失时静默跳过。
 * 边界：不直接实现路由读写逻辑（见 web-routes.ts / console-service.ts）。
-* 失败模式：webServer 缺失或挂载抛错只记录告警，不阻塞插件激活。
-* 质量属性：FR-28、FR-31、COMPAT-02、REL-05、MNT-01。
+* 分页：召回/提案/检索/编译文档均通过 query 参数 page/limit 与过滤条件动态切片。
+* 失败模式：webServer 缺失或挂载抛错只记录告警，不阻塞插件激活；Wiki 统一检索失败降级为空。
+* 质量属性：FR-28、FR-31、FR-84、FR-85、COMPAT-02、REL-05、MNT-01。
 */
+const MAX_UI_PAGE = 9999;
+function clampPage(value) {
+	return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.min(MAX_UI_PAGE, Math.floor(value)) : 1;
+}
+function proposalKbId$1(p) {
+	const rec = p;
+	return rec.kbId ?? rec.patch?.kbId ?? "general";
+}
 /** 挂载只读 + 受控写 UI 路由；返回 disposer 或 undefined（无 webServer/未挂载）。 */
 function mountRuntimeUiRoutes(deps) {
 	let webServer;
@@ -9925,24 +10202,75 @@ function mountRuntimeUiRoutes(deps) {
 	if (!webServer) return void 0;
 	const services = {
 		status: () => deps.status(),
-		search: async (query, limit, kb, sourceType) => {
-			return (await deps.recall.searchEvidence(query, {
-				topK: Math.min(limit, deps.maxSearchResults()),
+		search: async (query, limit, kb, sourceType, pageRaw) => {
+			const pageSize = Math.max(1, Math.min(limit, deps.maxSearchResults()));
+			const page = clampPage(pageRaw);
+			const offset = (page - 1) * pageSize;
+			const [evidence, wiki] = await Promise.all([deps.recall.searchEvidence(query, {
+				topK: pageSize,
+				offset,
 				mode: "auto",
 				...kb ? { kbIds: [kb] } : {},
 				...sourceType ? { sourceTypes: [sourceType] } : {}
-			})).dto;
-		},
-		recall: async (limit) => ({ items: deps.recall.listTraces(Math.max(1, Math.min(limit, 10))) }),
-		proposals: async (limit) => {
-			const all = await deps.proposals.listAll();
+			}), deps.recall.searchWiki ? deps.recall.searchWiki(query, {
+				topK: pageSize,
+				offset,
+				...kb ? { kbIds: [kb] } : {}
+			}).catch(() => null) : Promise.resolve(null)]);
+			const wikiItems = wiki ? wiki.items.map((item) => {
+				const kbId = item.kbId ?? kb;
+				return {
+					pageId: item.pageId,
+					title: item.title,
+					type: isPageType(item.type) ? item.type : "other",
+					summary: item.summary,
+					score: item.score,
+					...kbId ? { kbId } : {}
+				};
+			}) : void 0;
 			return {
-				items: await deps.proposals.metadataForUi(limit, all),
-				truncated: all.length > limit,
-				degraded: []
+				...evidence.dto,
+				...wikiItems ? {
+					wikiItems,
+					wikiTotal: wiki?.total ?? wikiItems.length
+				} : {},
+				pagination: {
+					page,
+					pageSize,
+					hasPrev: page > 1,
+					hasNext: Boolean(evidence.dto.truncated) || Boolean(wiki && offset + wiki.items.length < wiki.total)
+				}
 			};
 		},
-		kb: (kbId, limit, page, docPage) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit, page, docPage),
+		recall: async (limit, pageRaw, route, kb) => {
+			const routeFilter = route === "evidence" || route === "wiki" || route === "both" || route === "none" ? route : void 0;
+			const slice = paginateSlice(deps.recall.listTraces(100, 0).filter((trace) => {
+				if (routeFilter && trace.route !== routeFilter) return false;
+				if (!kb) return true;
+				return trace.kbScope && trace.kbScope.length > 0 ? trace.kbScope.includes(kb) : kb === "general";
+			}), limit, pageRaw, {
+				limit: 5,
+				maxLimit: 10
+			});
+			return {
+				items: slice.items,
+				pagination: slice.pagination
+			};
+		},
+		proposals: async (limit, pageRaw, filters) => {
+			const slice = paginateSlice((await deps.proposals.listAll()).filter((item) => (!filters?.status || item.status === filters.status) && (!filters?.kind || item.kind === filters.kind) && (!filters?.kb || proposalKbId$1(item) === filters.kb)), limit, pageRaw, {
+				limit: 20,
+				maxLimit: 50
+			});
+			const items = await deps.proposals.metadataForUi(slice.pagination.pageSize, slice.items);
+			return {
+				items,
+				truncated: slice.pagination.total > items.length,
+				degraded: [],
+				pagination: slice.pagination
+			};
+		},
+		kb: (kbId, limit, page, docPage, filters) => deps.consoleService.getKnowledgeBaseDetail(kbId, limit, page, docPage, filters),
 		kbPage: (kbId, pageId) => deps.consoleService.getKnowledgeBasePageDetail(kbId, pageId),
 		kbDocument: (kbId, docId, page, limit, chunkId) => deps.consoleService.getKnowledgeBaseDocumentDetail(kbId, docId, page, limit, chunkId),
 		kbStudy: (body, signal) => deps.consoleService.studyKnowledgeBasePage(body, signal),
@@ -14447,337 +14775,9 @@ function createProposalPublisher(deps) {
 		}
 	};
 }
-// src/engines/session-review-proposal.ts
-const MAX_RELATED_PAGES = 3;
-function safeInline(raw, maxChars) {
-	return sanitizeInlineText(cleanSessionExperienceText(raw, { maxChars: maxChars + 16 }).text, maxChars).replace(/^(#{1,6})\s*/, (m) => m.replaceAll("#", "＃")).replace(/\[\[/g, "[ [").replace(/\]\]/g, "] ]");
-}
-function sameApplies(a, b) {
-	return (a?.language ?? "") === (b?.language ?? "") && (a?.versionRange ?? "") === (b?.versionRange ?? "") && (a?.environment ?? "") === (b?.environment ?? "");
-}
-function suggestAction(candidate, pageId, existingPages, existingProposals) {
-	const originRef = `session_review:${candidate.candidateId}`;
-	const prior = existingProposals.find((p) => p.originRef === originRef && (p.status === "pending" || p.status === "committed"));
-	if (prior) return {
-		action: "IGNORE",
-		relatedPageIds: [prior.targetPageId],
-		detail: `同源提案 ${prior.proposalId} 已存在（${prior.status}）`,
-		dedupe: true,
-		dedupeReason: "duplicate_pending_or_committed"
-	};
-	const existing = existingPages.find((p) => p.pageId === pageId);
-	if (existing) {
-		const sources = candidate.evidenceSessionIds.map((id) => `session:${id}`);
-		if (existing.sources.length === sources.length && sources.every((src) => existing.sources.includes(src)) && sameApplies(existing.appliesTo, candidate.applicability)) return {
-			action: "IGNORE",
-			relatedPageIds: [existing.pageId],
-			detail: `页面 ${existing.pageId} 已存在且来源/适用性一致`,
-			dedupe: true,
-			dedupeReason: "already_covered"
-		};
-		return {
-			action: "UPDATE",
-			relatedPageIds: [],
-			detail: `已存在同 ID 页面 ${existing.pageId}，建议人工复核后更新`,
-			dedupe: false
-		};
-	}
-	const candidateTerms = reviewTerms(candidate.problem);
-	const similar = existingPages.filter((p) => !p.supersededBy && pageKnowledgeBaseId(p) === "experience" && p.pageId !== pageId && p.appliesTo?.language === candidate.applicability.language).map((p) => {
-		const terms = reviewTerms(`${p.title} ${p.summary}`);
-		let shared = 0;
-		for (const term of terms) if (candidateTerms.has(term)) shared += 1;
-		return {
-			pageId: p.pageId,
-			shared
-		};
-	}).filter((x) => x.shared >= 2).sort((a, b) => b.shared - a.shared || (a.pageId < b.pageId ? -1 : 1)).slice(0, MAX_RELATED_PAGES);
-	if (similar.length > 0) {
-		const ids = similar.map((s) => s.pageId);
-		return {
-			action: "MERGE",
-			relatedPageIds: ids,
-			detail: `与已有经验页 ${ids.join("、")} 主题相近，建议审核合并`,
-			dedupe: false
-		};
-	}
-	return {
-		action: "NEW",
-		relatedPageIds: [],
-		detail: "未发现同源或相近经验页",
-		dedupe: false
-	};
-}
-function buildBody(candidate, sources, relatedPageIds, suggestion) {
-	const problem = safeInline(candidate.problem, 260);
-	const solution = safeInline(candidate.solution, 520);
-	const app = candidate.applicability;
-	const appLines = [
-		`- language: ${app.language}`,
-		...app.versionRange ? [`- versionRange: ${app.versionRange}`] : [],
-		...app.environment ? [`- environment: ${app.environment}`] : []
-	];
-	const relatedLines = relatedPageIds.length > 0 ? relatedPageIds.map((id) => `- [[${id}]]`) : ["- 暂无相关页面"];
-	return [
-		"## Problem",
-		problem,
-		"",
-		"## Solution",
-		solution,
-		"",
-		"## Key Facts",
-		`- 问题：${safeInline(problem, 120)}`,
-		`- 方案：${safeInline(solution, 160)}`,
-		`- 置信度：${candidate.confidence}（基于 ${candidate.sessionCount} 个已结束会话的确定性交叉引用，相似度 ${candidate.similarity.toFixed(3)}）`,
-		`- 审核建议：${suggestion.action}（${suggestion.detail}）`,
-		`- 会话证据：${sources.join("、")}`,
-		"",
-		"## Applicability",
-		...appLines,
-		"",
-		"## Related Pages",
-		...relatedLines,
-		"",
-		"## Related Sources",
-		...sources.map((src) => `- ${src}`),
-		""
-	].join("\n");
-}
-/** 构建会话复盘提案草稿；返回顺序与输入候选一致（去重跳过由调用方按 dedupe 处理）。 */
-function buildSessionReviewProposals(input) {
-	const drafts = [];
-	for (const candidate of input.candidates) {
-		if (validateReviewCandidate(candidate)) continue;
-		const pageId = `exp-${candidate.candidateId}`;
-		const suggestion = suggestAction(candidate, pageId, input.existingPages, input.existingProposals);
-		const sources = candidate.evidenceSessionIds.map((id) => `session:${id}`);
-		const problem = safeInline(candidate.problem, 260);
-		const solution = safeInline(candidate.solution, 520);
-		if (!problem || !solution) continue;
-		const title = safeInline(`会话复盘：${problem}`, 72);
-		const body = buildBody({
-			...candidate,
-			problem,
-			solution
-		}, sources, suggestion.relatedPageIds, suggestion);
-		const tags = ["session-review", candidate.applicability.language].filter((tag, i, arr) => Boolean(tag) && arr.indexOf(tag) === i);
-		const summary = safeInline(`会话复盘（${candidate.confidence}，建议 ${suggestion.action}）：${problem}`, 200);
-		const proposal = {
-			proposalId: `p-${sha256Hex(`session_review|${candidate.candidateId}|${input.nowIso}`).slice(0, 16)}`,
-			kind: "page",
-			targetPageId: pageId,
-			baseSha256: null,
-			patch: {
-				operation: "create",
-				kbId: "experience",
-				title,
-				type: "concept",
-				aliases: [],
-				tags,
-				summary,
-				body,
-				sources,
-				appliesTo: candidate.applicability
-			},
-			sources,
-			summary,
-			origin: "session_review",
-			originRef: `session_review:${candidate.candidateId}`,
-			status: "pending",
-			createdAt: input.nowIso,
-			expiresAt: input.expiresAt,
-			kbId: "experience"
-		};
-		drafts.push({
-			candidate,
-			proposal,
-			suggestion: suggestion.action,
-			relatedPageIds: suggestion.relatedPageIds,
-			suggestionDetail: suggestion.detail,
-			dedupe: suggestion.dedupe,
-			...suggestion.dedupeReason ? { dedupeReason: suggestion.dedupeReason } : {}
-		});
-	}
-	return drafts;
-}
-// src/host/session-review-service.ts
-const MAX_EVENT_TEXT_CHARS = 1600;
-const MAX_REJECTED_OUTPUT = 20;
-function workspaceKey(dir) {
-	const normalized = path.resolve(dir.trim());
-	return process.platform === "win32" ? normalized.toLowerCase() : normalized;
-}
-function clampWindow(raw) {
-	if (raw === void 0 || !Number.isFinite(raw)) return 3;
-	return Math.max(2, Math.min(20, Math.floor(raw)));
-}
-function classifySession(record, scopeKey) {
-	if (!record || typeof record !== "object") return void 0;
-	const rec = record;
-	if (rec.live === true || rec.persisted === false) return void 0;
-	const id = rec.header?.id;
-	const createdAt = rec.header?.createdAt;
-	const origin = typeof rec.header?.origin === "string" ? rec.header.origin : "";
-	const depth = rec.header?.delegationDepth;
-	if (typeof id !== "string" || !id || typeof createdAt !== "number" || !Number.isFinite(createdAt)) return;
-	const originLower = origin.toLowerCase();
-	if (originLower === "subagent" || originLower === "side") return void 0;
-	if (typeof depth === "number" && Number.isFinite(depth) && depth > 0) return void 0;
-	const cwd = rec.header?.cwd;
-	if (scopeKey && typeof cwd === "string" && cwd.trim() !== "") {
-		if (workspaceKey(cwd) !== scopeKey) return "workspace_mismatch";
-	}
-	return {
-		id,
-		createdAt
-	};
-}
-function toEvents(docs) {
-	if (!Array.isArray(docs)) return [];
-	const rows = docs.filter((doc) => Boolean(doc && typeof doc === "object")).slice().sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0));
-	const events = [];
-	for (const doc of rows) {
-		const type = doc.type;
-		const role = type === "user/message" ? "user" : type === "assistant/message" ? "assistant" : null;
-		if (!role) continue;
-		const raw = typeof doc.text === "string" ? doc.text.trim() : "";
-		if (!raw) continue;
-		events.push({
-			role,
-			text: truncateSafe(raw, MAX_EVENT_TEXT_CHARS, "…")
-		});
-	}
-	return events.slice(-14);
-}
-/** 构造会话复盘服务；任何宿主能力缺失都转为显式 degraded 结果，不影响插件其余功能。 */
-function createSessionReviewService(deps) {
-	const { config, now, wiki, proposals, logger } = deps;
-	return { async generate(opts = {}) {
-		const sessionWindow = clampWindow(opts.sessionWindow);
-		const degradedReasons = ["deterministic_only"];
-		if (config.compilation.llm.enabled) degradedReasons.push("llm_unavailable");
-		const scopeKey = typeof opts.workspaceDir === "string" && opts.workspaceDir.trim() !== "" ? workspaceKey(opts.workspaceDir) : void 0;
-		const base = {
-			available: false,
-			degradedReasons,
-			sessionWindow,
-			workspaceScoped: scopeKey !== void 0,
-			sessionsExcludedByWorkspace: 0,
-			sessionsScanned: 0,
-			sessionsUsed: 0,
-			turnsConsidered: 0,
-			items: [],
-			skipped: [],
-			rejected: [],
-			rejectedTotal: 0
-		};
-		const service = getService(deps.ctx, "sessionQuery");
-		if (typeof service?.listSessions !== "function" || typeof service?.filterEvents !== "function") {
-			degradedReasons.push("host_session_query_missing");
-			return base;
-		}
-		base.available = true;
-		let rawSessions;
-		try {
-			rawSessions = await service.listSessions();
-		} catch (err) {
-			degradedReasons.push("session_list_failed");
-			logger?.warn?.(`anic-wiki: sessionQuery.listSessions 失败：${err instanceof Error ? err.message : String(err)}`);
-			return base;
-		}
-		if (!Array.isArray(rawSessions)) {
-			degradedReasons.push("session_list_invalid");
-			return base;
-		}
-		const eligible = [];
-		for (const record of rawSessions) {
-			const classified = classifySession(record, scopeKey);
-			if (classified === "workspace_mismatch") base.sessionsExcludedByWorkspace += 1;
-			else if (classified) eligible.push(classified);
-		}
-		eligible.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-		base.sessionsScanned = eligible.length;
-		const selected = eligible.slice(0, sessionWindow);
-		const digests = [];
-		let readFailed = false;
-		for (const session of selected) {
-			let docs;
-			try {
-				docs = await service.filterEvents(session.id, [{
-					kind: "type",
-					values: ["user/message", "assistant/message"]
-				}, {
-					kind: "surface",
-					values: ["current"]
-				}]);
-			} catch {
-				readFailed = true;
-				continue;
-			}
-			const events = toEvents(docs);
-			if (events.length === 0) continue;
-			digests.push({
-				sessionIdHash: sha256Hex(`session:${session.id}`).slice(0, 16),
-				createdAt: session.createdAt,
-				events
-			});
-		}
-		if (readFailed) degradedReasons.push("session_read_failed");
-		base.sessionsUsed = digests.length;
-		if (digests.length < 2) {
-			degradedReasons.push("insufficient_sessions");
-			return base;
-		}
-		const built = buildReviewCandidates(digests, { maxCandidates: opts.maxCandidates ?? 3 });
-		base.turnsConsidered = built.turnsConsidered;
-		base.rejected = built.rejected.slice(0, MAX_REJECTED_OUTPUT);
-		base.rejectedTotal = built.rejected.length;
-		if (built.candidates.length === 0) {
-			degradedReasons.push("no_candidates");
-			return base;
-		}
-		let existingPages = [];
-		let existingProposals = [];
-		try {
-			existingPages = await wiki.listPages();
-		} catch {
-			degradedReasons.push("pages_unavailable");
-		}
-		try {
-			existingProposals = await proposals.listAll();
-		} catch {
-			degradedReasons.push("proposals_unavailable");
-		}
-		const nowDate = now();
-		const nowIso = nowDate.toISOString();
-		const expiresAt = proposalExpiresAt(nowDate, config.governance.proposalRetentionDays);
-		const drafts = buildSessionReviewProposals({
-			candidates: built.candidates,
-			existingPages,
-			existingProposals,
-			nowIso,
-			expiresAt
-		});
-		for (const draft of drafts) if (draft.dedupe) base.skipped.push({
-			candidateId: draft.candidate.candidateId,
-			pageId: draft.proposal.targetPageId,
-			suggestion: draft.suggestion,
-			reason: draft.dedupeReason ?? "duplicate",
-			detail: draft.suggestionDetail
-		});
-		else base.items.push({
-			candidate: draft.candidate,
-			proposal: draft.proposal,
-			suggestion: draft.suggestion,
-			relatedPageIds: draft.relatedPageIds,
-			suggestionDetail: draft.suggestionDetail
-		});
-		return base;
-	} };
-}
 // src/version.ts
 /** 插件版本单一来源（脚本 sync-version 会校验与 package.json 一致）。 */
-const PLUGIN_VERSION = "0.13.0";
+const PLUGIN_VERSION = "0.14.0";
 const PLUGIN_NAME = "dsh-anic-wiki";
 // src/host/status.ts
 function createStatusProvider(deps) {
@@ -15272,36 +15272,7 @@ function projectPageDetail(page, kbId, requestedPageId, degraded) {
 		...supersededBy ? { supersededBy } : {}
 	};
 }
-// src/host/console-kb-paging.ts
-function asPositiveInt(value, fallback) {
-	return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback;
-}
-function clampInt(value, fallback, min, max) {
-	return Math.max(min, Math.min(max, asPositiveInt(value, fallback)));
-}
-/** 通用分页夹取：页码超界夹到末页（total=0 时固定第 1 页）。 */
-function paginateSlice(all, limitRaw, pageRaw, defaults) {
-	const pageSize = clampInt(limitRaw, defaults.limit, 1, defaults.maxLimit);
-	const total = all.length;
-	const totalPages = Math.max(1, Math.ceil(total / pageSize));
-	const page = Math.min(asPositiveInt(pageRaw, 1), totalPages);
-	const start = (page - 1) * pageSize;
-	return {
-		items: all.slice(start, start + pageSize),
-		pagination: {
-			page,
-			pageSize,
-			total,
-			totalPages,
-			hasPrev: page > 1,
-			hasNext: page < totalPages
-		}
-	};
-}
-// src/host/console-kb.ts
-const MAX_DOC_CHUNK_CHARS = 6e3;
-const DOC_ID_RE = /^[a-f0-9]{16}$/;
-const MAX_FOCUS_CHUNK_ID = 999999999;
+// src/host/console-kb-context.ts
 function resolveDescriptor(deps, kbIdRaw) {
 	let descriptors = [];
 	try {
@@ -15312,77 +15283,10 @@ function resolveDescriptor(deps, kbIdRaw) {
 	if (!descriptor) throw new ConsoleError(400, "unknown_kb");
 	return descriptor;
 }
-async function getKnowledgeBaseDetail(deps, kbIdRaw, limitRaw, pageRaw = 1, docPageRaw = 1) {
-	const descriptor = resolveDescriptor(deps, kbIdRaw);
-	const [docList, pageList] = await Promise.all([deps.index.listDocuments().catch(() => []), deps.wiki.listPages().catch(() => [])]);
-	const docsInKb = docList.filter((doc) => documentKnowledgeBaseId(doc) === descriptor.id);
-	const pagesInKb = pageList.map((page) => page).filter((page) => pageKnowledgeBaseId({
-		type: typeof page.type === "string" ? page.type : "other",
-		...typeof page.kbId === "string" ? { kbId: page.kbId } : {}
-	}) === descriptor.id);
-	const summaries = buildKnowledgeBaseSummaries(deps.descriptors(), { [descriptor.id]: docsInKb.length }, { [descriptor.id]: pagesInKb.length });
-	const summary = summaries.find((item) => item.id === descriptor.id) ?? summaries[0];
-	if (!summary) throw new ConsoleError(400, "unknown_kb");
-	const pagesAll = pagesInKb.map((page) => ({
-		pageId: clipText(page.pageId, 200),
-		title: clipText(page.title, 200) || clipText(page.pageId, 200),
-		type: asPageType(page.type),
-		summary: clipText(page.summary, 300),
-		updated: clipText(page.updated, 64),
-		sources: Array.isArray(page.sources) ? Math.min(page.sources.length, 9999) : 0
-	})).filter((page) => page.pageId !== "").sort((a, b) => a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.pageId.localeCompare(b.pageId));
-	const documentsAll = docsInKb.map((doc) => ({
-		docId: clipText(doc.docId, 200),
-		sourceName: clipText(doc.sourceName, 200) || "未命名文档",
-		chunkCount: Math.max(0, Math.floor(doc.chunkCount)),
-		importedAt: clipText(doc.importedAt, 64),
-		sourceType: normalizeDocumentSourceType(doc.sourceType)
-	})).filter((doc) => doc.docId !== "").sort((a, b) => a.importedAt < b.importedAt ? 1 : a.importedAt > b.importedAt ? -1 : a.docId.localeCompare(b.docId));
-	const pageSlice = paginateSlice(pagesAll, limitRaw, pageRaw, {
-		limit: 20,
-		maxLimit: 50
-	});
-	const docSlice = paginateSlice(documentsAll, limitRaw, docPageRaw, {
-		limit: 20,
-		maxLimit: 50
-	});
-	const configuredDefault = normalizeKnowledgeBaseId(deps.config.knowledgeBases.defaultWrite);
-	const scope = deps.config.knowledgeBases.recallScope ?? [];
-	const recallScopeAll = scope.length === 0;
-	return {
-		kb: summary,
-		isDefaultWrite: configuredDefault === descriptor.id,
-		inRecallScope: recallScopeAll || scope.includes(descriptor.id),
-		recallScopeAll,
-		pages: pageSlice.items,
-		documents: docSlice.items,
-		truncated: pagesAll.length > pageSlice.pagination.pageSize || documentsAll.length > docSlice.pagination.pageSize,
-		pagination: {
-			pages: pageSlice.pagination,
-			documents: docSlice.pagination
-		},
-		degraded: Array.from(new Set(deps.degraded()))
-	};
-}
-async function getKnowledgeBasePageDetail(deps, kbIdRaw, pageIdRaw) {
-	const descriptor = resolveDescriptor(deps, kbIdRaw);
-	const pageId = typeof pageIdRaw === "string" ? pageIdRaw.trim() : "";
-	if (!PAGE_ID_RE.test(pageId)) throw new ConsoleError(400, "invalid_page_id");
-	let raw;
-	try {
-		if (typeof deps.wiki.getPage === "function") raw = await deps.wiki.getPage(pageId);
-		else raw = (await deps.wiki.listPages()).find((item) => item !== null && typeof item === "object" && item.pageId === pageId);
-	} catch {
-		throw new ConsoleError(503, "unavailable");
-	}
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConsoleError(404, "page_not_found");
-	const page = raw;
-	if (pageKnowledgeBaseId({
-		type: typeof page.type === "string" ? page.type : "other",
-		...typeof page.kbId === "string" ? { kbId: page.kbId } : {}
-	}) !== descriptor.id) throw new ConsoleError(404, "page_not_found");
-	return projectPageDetail(page, descriptor.id, pageId, deps.degraded());
-}
+// src/host/console-kb-documents.ts
+const MAX_DOC_CHUNK_CHARS = 6e3;
+const MAX_FOCUS_CHUNK_ID = 999999999;
+const DOC_ID_RE = /^[a-f0-9]{16}$/;
 async function loadOwnedDocument(deps, kbIdRaw, docIdRaw) {
 	const descriptor = resolveDescriptor(deps, kbIdRaw);
 	const docId = typeof docIdRaw === "string" ? docIdRaw.trim().toLowerCase() : "";
@@ -15467,6 +15371,113 @@ async function loadKnowledgeBaseDocumentText(deps, kbIdRaw, docIdRaw) {
 			content: chunk.content
 		}))
 	};
+}
+// src/host/console-kb.ts
+async function getKnowledgeBaseDetail(deps, kbIdRaw, limitRaw, pageRaw = 1, docPageRaw = 1, filters = {}) {
+	const descriptor = resolveDescriptor(deps, kbIdRaw);
+	const [docList, pageList] = await Promise.all([deps.index.listDocuments().catch(() => []), deps.wiki.listPages().catch(() => [])]);
+	const docsInKb = docList.filter((doc) => documentKnowledgeBaseId(doc) === descriptor.id);
+	const pagesInKb = pageList.map((page) => page).filter((page) => pageKnowledgeBaseId({
+		type: typeof page.type === "string" ? page.type : "other",
+		...typeof page.kbId === "string" ? { kbId: page.kbId } : {}
+	}) === descriptor.id);
+	const summaries = buildKnowledgeBaseSummaries(deps.descriptors(), { [descriptor.id]: docsInKb.length }, { [descriptor.id]: pagesInKb.length });
+	const summary = summaries.find((item) => item.id === descriptor.id) ?? summaries[0];
+	if (!summary) throw new ConsoleError(400, "unknown_kb");
+	const pagesAll = pagesInKb.map((page) => ({
+		pageId: clipText(page.pageId, 200),
+		title: clipText(page.title, 200) || clipText(page.pageId, 200),
+		type: asPageType(page.type),
+		summary: clipText(page.summary, 300),
+		updated: clipText(page.updated, 64),
+		sources: Array.isArray(page.sources) ? Math.min(page.sources.length, 9999) : 0
+	})).filter((page) => page.pageId !== "").sort((a, b) => a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.pageId.localeCompare(b.pageId));
+	const documentsAll = docsInKb.map((doc) => ({
+		docId: clipText(doc.docId, 200),
+		sourceName: clipText(doc.sourceName, 200) || "未命名文档",
+		chunkCount: Math.max(0, Math.floor(doc.chunkCount)),
+		importedAt: clipText(doc.importedAt, 64),
+		sourceType: normalizeDocumentSourceType(doc.sourceType)
+	})).filter((doc) => doc.docId !== "").sort((a, b) => a.importedAt < b.importedAt ? 1 : a.importedAt > b.importedAt ? -1 : a.docId.localeCompare(b.docId));
+	const filterPageType = filters.pageType?.trim() || void 0;
+	const filterDocType = filters.documentSourceType?.trim() || void 0;
+	const pagesByType = {};
+	for (const t of PAGE_TYPES$2) pagesByType[t] = 0;
+	for (const page of pagesAll) pagesByType[page.type] = (pagesByType[page.type] ?? 0) + 1;
+	const documentsBySourceType = {};
+	for (const t of DOCUMENT_SOURCE_TYPES) documentsBySourceType[t] = 0;
+	for (const doc of documentsAll) {
+		const key = doc.sourceType ?? "file";
+		documentsBySourceType[key] = (documentsBySourceType[key] ?? 0) + 1;
+	}
+	const filteredPages = filterPageType ? pagesAll.filter((page) => page.type === filterPageType) : pagesAll;
+	const filteredDocs = filterDocType ? documentsAll.filter((doc) => (doc.sourceType ?? "file") === filterDocType) : documentsAll;
+	const pageSlice = paginateSlice(filteredPages, limitRaw, pageRaw, {
+		limit: 20,
+		maxLimit: 50
+	});
+	const docSlice = paginateSlice(filteredDocs, limitRaw, docPageRaw, {
+		limit: 20,
+		maxLimit: 50
+	});
+	const configuredDefault = normalizeKnowledgeBaseId(deps.config.knowledgeBases.defaultWrite);
+	const scope = deps.config.knowledgeBases.recallScope ?? [];
+	const recallScopeAll = scope.length === 0;
+	let proposalCounts = {
+		pending: 0,
+		total: 0
+	};
+	if (deps.proposalStats) try {
+		const stats = await deps.proposalStats(descriptor.id);
+		proposalCounts = {
+			pending: Math.max(0, Math.floor(stats.pending)),
+			total: Math.max(0, Math.floor(stats.total))
+		};
+	} catch {}
+	return {
+		kb: summary,
+		isDefaultWrite: configuredDefault === descriptor.id,
+		inRecallScope: recallScopeAll || scope.includes(descriptor.id),
+		recallScopeAll,
+		pages: pageSlice.items,
+		documents: docSlice.items,
+		truncated: filteredPages.length > pageSlice.pagination.pageSize || filteredDocs.length > docSlice.pagination.pageSize,
+		pagination: {
+			pages: pageSlice.pagination,
+			documents: docSlice.pagination
+		},
+		classification: {
+			pagesByType,
+			documentsBySourceType
+		},
+		flow: {
+			documents: docsInKb.length,
+			chunks: docsInKb.reduce((sum, doc) => sum + Math.max(0, Math.floor(doc.chunkCount)), 0),
+			pages: pagesInKb.length,
+			pendingProposals: proposalCounts.pending,
+			totalProposals: proposalCounts.total
+		},
+		degraded: Array.from(new Set(deps.degraded()))
+	};
+}
+async function getKnowledgeBasePageDetail(deps, kbIdRaw, pageIdRaw) {
+	const descriptor = resolveDescriptor(deps, kbIdRaw);
+	const pageId = typeof pageIdRaw === "string" ? pageIdRaw.trim() : "";
+	if (!PAGE_ID_RE.test(pageId)) throw new ConsoleError(400, "invalid_page_id");
+	let raw;
+	try {
+		if (typeof deps.wiki.getPage === "function") raw = await deps.wiki.getPage(pageId);
+		else raw = (await deps.wiki.listPages()).find((item) => item !== null && typeof item === "object" && item.pageId === pageId);
+	} catch {
+		throw new ConsoleError(503, "unavailable");
+	}
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConsoleError(404, "page_not_found");
+	const page = raw;
+	if (pageKnowledgeBaseId({
+		type: typeof page.type === "string" ? page.type : "other",
+		...typeof page.kbId === "string" ? { kbId: page.kbId } : {}
+	}) !== descriptor.id) throw new ConsoleError(404, "page_not_found");
+	return projectPageDetail(page, descriptor.id, pageId, deps.degraded());
 }
 // src/host/console-study.ts
 const MAX_CONTEXT_CHARS = 8e3;
@@ -15699,11 +15710,12 @@ var ConsoleService = class {
 			descriptors: () => this.descriptors(),
 			index: this.deps.index,
 			wiki: this.deps.wiki,
-			degraded: () => this.deps.degraded()
+			degraded: () => this.deps.degraded(),
+			...this.deps.proposalStats ? { proposalStats: this.deps.proposalStats } : {}
 		};
 	}
-	async getKnowledgeBaseDetail(kbIdRaw, limitRaw, pageRaw = 1, docPageRaw = 1) {
-		return getKnowledgeBaseDetail(this.kbDeps(), kbIdRaw, limitRaw, pageRaw, docPageRaw);
+	async getKnowledgeBaseDetail(kbIdRaw, limitRaw, pageRaw = 1, docPageRaw = 1, filters = {}) {
+		return getKnowledgeBaseDetail(this.kbDeps(), kbIdRaw, limitRaw, pageRaw, docPageRaw, filters);
 	}
 	async getKnowledgeBasePageDetail(kbIdRaw, pageIdRaw) {
 		return getKnowledgeBasePageDetail(this.kbDeps(), kbIdRaw, pageIdRaw);
@@ -15835,231 +15847,6 @@ function validateMaintenanceRequest(raw) {
 		ok: true,
 		value: { action: raw.action }
 	};
-}
-// src/host/ops-service.ts
-const BODY_PREVIEW_CHARS = 12e3;
-const COMPILE_OVERVIEW_DOCS_MAX = 60;
-const COMPILE_RECENT_MAX = 5;
-function clipChars(text, max) {
-	const chars = Array.from(text);
-	if (chars.length <= max) return {
-		text,
-		truncated: false
-	};
-	return {
-		text: `${chars.slice(0, max).join("")}\n…`,
-		truncated: true
-	};
-}
-function safeLabel(raw, max = 120) {
-	return sanitizeInlineText(typeof raw === "string" ? raw : "", max);
-}
-function createOpsServices(deps) {
-	const knownKb = () => {
-		try {
-			const ids = deps.knownKbIds();
-			if (ids.length > 0) return ids;
-		} catch {}
-		return [
-			"general",
-			"project",
-			"experience"
-		];
-	};
-	const resolveKb = (raw) => {
-		if (raw === void 0 || raw.trim() === "") return normalizeKnowledgeBaseId(deps.defaultKbId()) ?? "general";
-		const normalized = normalizeKnowledgeBaseId(raw);
-		if (!normalized || !knownKb().includes(normalized)) throw new UiOpError("unknown_kb", "知识库不存在", "从知识库列表选择有效知识库", 400);
-		return normalized;
-	};
-	/**
-	* 提案归属知识库：与审批重放/工具列表共用 proposalKbId（patch.kbId 优先）口径；
-	* 磁盘损坏记录可能缺 patch，此时退回记录级 kbId，不因读取概览抛异常。
-	*/
-	const kbOfProposal = (p) => {
-		return p.patch ? proposalKbId(p) : p.kbId ?? "general";
-	};
-	const projectProposal = async (rec) => {
-		const nowMs = deps.now().getTime();
-		const expiresMs = Date.parse(rec.expiresAt);
-		const pending = rec.status === "pending";
-		const expired = rec.status === "expired" || pending && isProposalExpired(rec, nowMs);
-		const daysRemaining = pending && Number.isFinite(expiresMs) ? Math.max(0, Math.ceil((expiresMs - nowMs) / 864e5)) : 0;
-		const body = clipChars(cleanKnowledgeText(rec.patch.body).text, BODY_PREVIEW_CHARS);
-		let targetPageExists = false;
-		try {
-			targetPageExists = deps.pageExists ? await deps.pageExists(rec.targetPageId) : Boolean(await deps.wiki.getPage(rec.targetPageId));
-		} catch {
-			targetPageExists = false;
-		}
-		const patch = rec.patch;
-		const kbId = patch.kbId ?? rec.kbId;
-		return {
-			proposalId: rec.proposalId,
-			kind: rec.kind,
-			status: rec.status,
-			origin: rec.origin,
-			targetPageId: rec.targetPageId,
-			...kbId ? { kbId } : {},
-			summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(rec.summary).text).replace(/\s+/g, " "), 300, "…"),
-			createdAt: rec.createdAt,
-			expiresAt: rec.expiresAt,
-			expired,
-			daysRemaining,
-			baseSha256: rec.baseSha256,
-			sources: rec.sources.slice(0, 20).map((s) => s.slice(0, 160)),
-			targetPageExists,
-			patch: {
-				operation: patch.operation,
-				title: truncateSafe(sanitizeUntrusted(patch.title), 160, "…"),
-				type: patch.type,
-				summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(patch.summary).text), 300, "…"),
-				bodyPreview: body.text,
-				bodyTruncated: body.truncated,
-				tags: patch.tags.slice(0, 20).map((t) => t.slice(0, 80)),
-				aliases: patch.aliases.slice(0, 20).map((a) => a.slice(0, 80)),
-				sources: patch.sources.slice(0, 20).map((s) => s.slice(0, 160)),
-				...kbId ? { kbId } : {},
-				...patch.validFrom ? { validFrom: patch.validFrom.slice(0, 64) } : {},
-				...patch.validUntil ? { validUntil: patch.validUntil.slice(0, 64) } : {},
-				...patch.supersededBy ? { supersededBy: patch.supersededBy.slice(0, 64) } : {}
-			},
-			degraded: deps.degraded()
-		};
-	};
-	const compilePreview = async (input) => {
-		const kbId = resolveKb(input.kb);
-		let result;
-		if (input.docId) {
-			const doc = await deps.index.getDocument(input.docId);
-			if (!doc || documentKnowledgeBaseId(doc) !== kbId) throw new UiOpError("document_not_found", "证据文档不存在或不属于目标知识库", "刷新文档列表后重试", 404);
-			let chunkIds = input.chunkIds;
-			if (!chunkIds || chunkIds.length === 0) {
-				chunkIds = (await deps.index.listChunks(input.docId)).slice(0, 12).map((chunk) => chunk.chunkId);
-				if (chunkIds.length === 0) throw new UiOpError("chunk_not_found", "证据文档没有可用片段", "重新导入文档后再试", 404);
-			}
-			result = await deps.compiler.compileFromChunks({
-				docId: input.docId,
-				chunkIds,
-				wikiIndex: deps.index,
-				kbId,
-				preview: true,
-				...input.summary ? { summary: input.summary } : {},
-				...input.title ? { title: input.title } : {},
-				...input.type ? { type: input.type } : {},
-				...input.tags ? { tags: input.tags } : {},
-				...input.aliases ? { aliases: input.aliases } : {},
-				...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}
-			});
-		} else result = await deps.compiler.compile({
-			...input.summary ? { summary: input.summary } : {},
-			kbId,
-			preview: true,
-			...input.title ? { title: input.title } : {},
-			...input.type ? { type: input.type } : {},
-			...input.tags ? { tags: input.tags } : {},
-			...input.aliases ? { aliases: input.aliases } : {},
-			...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}
-		});
-		const rec = result.proposal;
-		let draft = null;
-		if (rec) {
-			const body = clipChars(cleanKnowledgeText(rec.patch.body).text, BODY_PREVIEW_CHARS);
-			draft = {
-				pageId: rec.targetPageId,
-				title: safeLabel(rec.patch.title, 120),
-				type: rec.patch.type,
-				summary: truncateSafe(sanitizeUntrusted(rec.patch.summary), 300, "…"),
-				bodyPreview: body.text,
-				bodyTruncated: body.truncated,
-				tags: rec.patch.tags.slice(0, 20),
-				aliases: rec.patch.aliases.slice(0, 20),
-				relatedPageIds: (result.relatedPageIds ?? []).slice(0, 10),
-				sources: rec.patch.sources.slice(0, 20)
-			};
-		}
-		return {
-			ok: result.ok,
-			draft,
-			errors: result.validation.errors.map((e) => ({
-				errorType: e.errorType,
-				pageId: e.pageId,
-				detail: truncateSafe(sanitizeUntrusted(String(e.detail ?? "")), 240, "…")
-			})),
-			degraded: [...result.degraded ? ["preview_degraded"] : [], ...deps.degraded()]
-		};
-	};
-	return {
-		async proposalDetail(proposalId) {
-			const id = proposalId.trim();
-			if (!PROPOSAL_ID_RE.test(id)) throw new UiOpError("invalid_proposal_id", "提案 ID 非法", "从提案列表选择条目后重试", 400);
-			const stored = await deps.proposals.get(id);
-			if (!stored) throw new UiOpError("proposal_not_found", "提案不存在或已过期清理", "刷新提案列表", 404);
-			const parsed = parseProposalRecord(stored, id);
-			if (!parsed.ok) throw new UiOpError("proposal_corrupt", `提案记录损坏，无法展示（${parsed.detail}）`, "删除损坏提案文件或重新生成提案", 400);
-			return projectProposal(parsed.record);
-		},
-		packs: () => deps.storage.packsSnapshot(),
-		async managePack(body) {
-			const parsed = validatePackActionRequest(body);
-			if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_pack_action", "知识包操作参数无效", "传入 action(enable/disable/reimport) 与合法 packId", 400);
-			return deps.storage.managePack(parsed.value.action, parsed.value.packId);
-		},
-		async compileOverview(kbRaw) {
-			const kbId = resolveKb(kbRaw);
-			const docs = (await deps.index.listDocuments()).filter((doc) => documentKnowledgeBaseId(doc) === kbId).map((doc) => ({
-				docId: doc.docId,
-				title: safeLabel(doc.sourceMeta?.pageTitle, 120) || safeLabel(doc.sourceName, 120) || doc.docId,
-				kbId,
-				sourceType: normalizeDocumentSourceType(doc.sourceType),
-				chunkCount: doc.chunkCount
-			})).sort((a, b) => a.title < b.title ? -1 : a.title > b.title ? 1 : a.docId < b.docId ? -1 : 1);
-			const recentProposals = (await deps.proposals.listAll()).filter((p) => p.origin === "compile" && kbOfProposal(p) === kbId).sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0).slice(0, COMPILE_RECENT_MAX).map((p) => ({
-				proposalId: p.proposalId,
-				targetPageId: p.targetPageId,
-				status: p.status,
-				summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(p.summary).text), 160, "…"),
-				createdAt: p.createdAt
-			}));
-			return {
-				kbId,
-				llmEnabled: Boolean(deps.llmEnabled()),
-				documents: docs.slice(0, COMPILE_OVERVIEW_DOCS_MAX),
-				truncated: docs.length > COMPILE_OVERVIEW_DOCS_MAX,
-				recentProposals,
-				errorBookOpen: deps.errorBook.openCount(),
-				degraded: deps.degraded()
-			};
-		},
-		async compilePreview(body) {
-			const parsed = validateCompilePreviewRequest(body);
-			if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_body", "编译预览请求无效", "提供 docId/summary 至少一项并检查字段长度与类型", 400);
-			return compilePreview(parsed.value);
-		},
-		...deps.maintenance ? {
-			maintenance: () => deps.maintenance.snapshot(),
-			async runMaintenance(body) {
-				const parsed = validateMaintenanceRequest(body);
-				if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_maintenance_action", "维护操作参数无效", "传入 action(rebuild/commit/sync/backup) 之一", 400);
-				return deps.maintenance.run(parsed.value.action);
-			}
-		} : {}
-	};
-}
-// src/host/ops-runtime.ts
-/**
-* 运行期运维服务装配：从运行时对象提取知识库描述器/默认库/LLM 开关后委派 createOpsServices。
-* 边界：不实现业务用例；不直写存储/Vault。
-* 质量属性：FR-58、FR-59、MNT-01。
-*/
-function createRuntimeOps(input) {
-	const { kbDescriptors, cfg, ...rest } = input;
-	return createOpsServices({
-		...rest,
-		knownKbIds: () => kbDescriptors().map((kb) => kb.id),
-		defaultKbId: () => cfg.knowledgeBases.defaultWrite,
-		llmEnabled: () => cfg.compilation.llm.enabled
-	});
 }
 // src/host/maintenance-service.ts
 /**
@@ -16304,6 +16091,596 @@ function createMaintenanceService(deps) {
 			return task;
 		}
 	};
+}
+// src/host/ops-proposal-projection.ts
+const BODY_PREVIEW_CHARS = 12e3;
+function clipChars(text, max) {
+	const chars = Array.from(text);
+	if (chars.length <= max) return {
+		text,
+		truncated: false
+	};
+	return {
+		text: `${chars.slice(0, max).join("")}\n…`,
+		truncated: true
+	};
+}
+async function projectProposal(ctx, rec) {
+	const nowMs = ctx.now().getTime();
+	const expiresMs = Date.parse(rec.expiresAt);
+	const pending = rec.status === "pending";
+	const expired = rec.status === "expired" || pending && isProposalExpired(rec, nowMs);
+	const daysRemaining = pending && Number.isFinite(expiresMs) ? Math.max(0, Math.ceil((expiresMs - nowMs) / 864e5)) : 0;
+	const body = clipChars(cleanKnowledgeText(rec.patch.body).text, BODY_PREVIEW_CHARS);
+	let targetPageExists = false;
+	try {
+		targetPageExists = ctx.pageExists ? await ctx.pageExists(rec.targetPageId) : Boolean(await ctx.wiki.getPage(rec.targetPageId));
+	} catch {
+		targetPageExists = false;
+	}
+	const patch = rec.patch;
+	const kbId = patch.kbId ?? rec.kbId;
+	return {
+		proposalId: rec.proposalId,
+		kind: rec.kind,
+		status: rec.status,
+		origin: rec.origin,
+		targetPageId: rec.targetPageId,
+		...kbId ? { kbId } : {},
+		summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(rec.summary).text).replace(/\s+/g, " "), 300, "…"),
+		createdAt: rec.createdAt,
+		expiresAt: rec.expiresAt,
+		expired,
+		daysRemaining,
+		baseSha256: rec.baseSha256,
+		sources: rec.sources.slice(0, 20).map((s) => s.slice(0, 160)),
+		targetPageExists,
+		patch: {
+			operation: patch.operation,
+			title: truncateSafe(sanitizeUntrusted(patch.title), 160, "…"),
+			type: patch.type,
+			summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(patch.summary).text), 300, "…"),
+			bodyPreview: body.text,
+			bodyTruncated: body.truncated,
+			tags: patch.tags.slice(0, 20).map((t) => t.slice(0, 80)),
+			aliases: patch.aliases.slice(0, 20).map((a) => a.slice(0, 80)),
+			sources: patch.sources.slice(0, 20).map((s) => s.slice(0, 160)),
+			...kbId ? { kbId } : {},
+			...patch.validFrom ? { validFrom: patch.validFrom.slice(0, 64) } : {},
+			...patch.validUntil ? { validUntil: patch.validUntil.slice(0, 64) } : {},
+			...patch.supersededBy ? { supersededBy: patch.supersededBy.slice(0, 64) } : {}
+		},
+		degraded: ctx.degraded()
+	};
+}
+// src/host/ops-service.ts
+const COMPILE_OVERVIEW_DOCS_MAX = 60;
+const COMPILE_RECENT_MAX = 5;
+function safeLabel(raw, max = 120) {
+	return sanitizeInlineText(typeof raw === "string" ? raw : "", max);
+}
+function createOpsServices(deps) {
+	const knownKb = () => {
+		try {
+			const ids = deps.knownKbIds();
+			if (ids.length > 0) return ids;
+		} catch {}
+		return [
+			"general",
+			"project",
+			"experience"
+		];
+	};
+	const resolveKb = (raw) => {
+		if (raw === void 0 || raw.trim() === "") return normalizeKnowledgeBaseId(deps.defaultKbId()) ?? "general";
+		const normalized = normalizeKnowledgeBaseId(raw);
+		if (!normalized || !knownKb().includes(normalized)) throw new UiOpError("unknown_kb", "知识库不存在", "从知识库列表选择有效知识库", 400);
+		return normalized;
+	};
+	/**
+	* 提案归属知识库：与审批重放/工具列表共用 proposalKbId（patch.kbId 优先）口径；
+	* 磁盘损坏记录可能缺 patch，此时退回记录级 kbId，不因读取概览抛异常。
+	*/
+	const kbOfProposal = (p) => {
+		return p.patch ? proposalKbId(p) : p.kbId ?? "general";
+	};
+	const compilePreview = async (input) => {
+		const kbId = resolveKb(input.kb);
+		let result;
+		if (input.docId) {
+			const doc = await deps.index.getDocument(input.docId);
+			if (!doc || documentKnowledgeBaseId(doc) !== kbId) throw new UiOpError("document_not_found", "证据文档不存在或不属于目标知识库", "刷新文档列表后重试", 404);
+			let chunkIds = input.chunkIds;
+			if (!chunkIds || chunkIds.length === 0) {
+				chunkIds = (await deps.index.listChunks(input.docId)).slice(0, 12).map((chunk) => chunk.chunkId);
+				if (chunkIds.length === 0) throw new UiOpError("chunk_not_found", "证据文档没有可用片段", "重新导入文档后再试", 404);
+			}
+			result = await deps.compiler.compileFromChunks({
+				docId: input.docId,
+				chunkIds,
+				wikiIndex: deps.index,
+				kbId,
+				preview: true,
+				...input.summary ? { summary: input.summary } : {},
+				...input.title ? { title: input.title } : {},
+				...input.type ? { type: input.type } : {},
+				...input.tags ? { tags: input.tags } : {},
+				...input.aliases ? { aliases: input.aliases } : {},
+				...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}
+			});
+		} else result = await deps.compiler.compile({
+			...input.summary ? { summary: input.summary } : {},
+			kbId,
+			preview: true,
+			...input.title ? { title: input.title } : {},
+			...input.type ? { type: input.type } : {},
+			...input.tags ? { tags: input.tags } : {},
+			...input.aliases ? { aliases: input.aliases } : {},
+			...input.relatedPageIds ? { relatedPageIds: input.relatedPageIds } : {}
+		});
+		const rec = result.proposal;
+		let draft = null;
+		if (rec) {
+			const body = clipChars(cleanKnowledgeText(rec.patch.body).text, 12e3);
+			draft = {
+				pageId: rec.targetPageId,
+				title: safeLabel(rec.patch.title, 120),
+				type: rec.patch.type,
+				summary: truncateSafe(sanitizeUntrusted(rec.patch.summary), 300, "…"),
+				bodyPreview: body.text,
+				bodyTruncated: body.truncated,
+				tags: rec.patch.tags.slice(0, 20),
+				aliases: rec.patch.aliases.slice(0, 20),
+				relatedPageIds: (result.relatedPageIds ?? []).slice(0, 10),
+				sources: rec.patch.sources.slice(0, 20)
+			};
+		}
+		return {
+			ok: result.ok,
+			draft,
+			errors: result.validation.errors.map((e) => ({
+				errorType: e.errorType,
+				pageId: e.pageId,
+				detail: truncateSafe(sanitizeUntrusted(String(e.detail ?? "")), 240, "…")
+			})),
+			degraded: [...result.degraded ? ["preview_degraded"] : [], ...deps.degraded()]
+		};
+	};
+	return {
+		async proposalDetail(proposalId) {
+			const id = proposalId.trim();
+			if (!PROPOSAL_ID_RE.test(id)) throw new UiOpError("invalid_proposal_id", "提案 ID 非法", "从提案列表选择条目后重试", 400);
+			const stored = await deps.proposals.get(id);
+			if (!stored) throw new UiOpError("proposal_not_found", "提案不存在或已过期清理", "刷新提案列表", 404);
+			const parsed = parseProposalRecord(stored, id);
+			if (!parsed.ok) throw new UiOpError("proposal_corrupt", `提案记录损坏，无法展示（${parsed.detail}）`, "删除损坏提案文件或重新生成提案", 400);
+			return projectProposal({
+				now: deps.now,
+				degraded: deps.degraded,
+				wiki: deps.wiki,
+				...deps.pageExists ? { pageExists: deps.pageExists } : {}
+			}, parsed.record);
+		},
+		packs: () => deps.storage.packsSnapshot(),
+		async managePack(body) {
+			const parsed = validatePackActionRequest(body);
+			if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_pack_action", "知识包操作参数无效", "传入 action(enable/disable/reimport) 与合法 packId", 400);
+			return deps.storage.managePack(parsed.value.action, parsed.value.packId);
+		},
+		async compileOverview(kbRaw, pageRaw, limitRaw) {
+			const kbId = resolveKb(kbRaw);
+			const docs = (await deps.index.listDocuments()).filter((doc) => documentKnowledgeBaseId(doc) === kbId).map((doc) => ({
+				docId: doc.docId,
+				title: safeLabel(doc.sourceMeta?.pageTitle, 120) || safeLabel(doc.sourceName, 120) || doc.docId,
+				kbId,
+				sourceType: normalizeDocumentSourceType(doc.sourceType),
+				chunkCount: doc.chunkCount
+			})).sort((a, b) => a.title < b.title ? -1 : a.title > b.title ? 1 : a.docId < b.docId ? -1 : 1);
+			const recentProposals = (await deps.proposals.listAll()).filter((p) => p.origin === "compile" && kbOfProposal(p) === kbId).sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0).slice(0, COMPILE_RECENT_MAX).map((p) => ({
+				proposalId: p.proposalId,
+				targetPageId: p.targetPageId,
+				status: p.status,
+				summary: truncateSafe(sanitizeUntrusted(cleanKnowledgeText(p.summary).text), 160, "…"),
+				createdAt: p.createdAt
+			}));
+			const docSlice = paginateSlice(docs, limitRaw ?? COMPILE_OVERVIEW_DOCS_MAX, pageRaw ?? 1, {
+				limit: COMPILE_OVERVIEW_DOCS_MAX,
+				maxLimit: COMPILE_OVERVIEW_DOCS_MAX
+			});
+			return {
+				kbId,
+				llmEnabled: Boolean(deps.llmEnabled()),
+				documents: docSlice.items,
+				truncated: docSlice.pagination.total > docSlice.items.length,
+				pagination: docSlice.pagination,
+				recentProposals,
+				errorBookOpen: deps.errorBook.openCount(),
+				degraded: deps.degraded()
+			};
+		},
+		async compilePreview(body) {
+			const parsed = validateCompilePreviewRequest(body);
+			if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_body", "编译预览请求无效", "提供 docId/summary 至少一项并检查字段长度与类型", 400);
+			return compilePreview(parsed.value);
+		},
+		...deps.maintenance ? {
+			maintenance: () => deps.maintenance.snapshot(),
+			async runMaintenance(body) {
+				const parsed = validateMaintenanceRequest(body);
+				if (!parsed.ok || !parsed.value) throw new UiOpError("invalid_maintenance_action", "维护操作参数无效", "传入 action(rebuild/commit/sync/backup) 之一", 400);
+				return deps.maintenance.run(parsed.value.action);
+			}
+		} : {}
+	};
+}
+// src/host/ops-runtime.ts
+/**
+* 运行期运维服务装配：从运行时对象提取知识库描述器/默认库/LLM 开关后委派 createOpsServices。
+* 边界：不实现业务用例；不直写存储/Vault。
+* 质量属性：FR-58、FR-59、MNT-01。
+*/
+function createRuntimeOps(input) {
+	const { kbDescriptors, cfg, ...rest } = input;
+	return createOpsServices({
+		...rest,
+		knownKbIds: () => kbDescriptors().map((kb) => kb.id),
+		defaultKbId: () => cfg.knowledgeBases.defaultWrite,
+		llmEnabled: () => cfg.compilation.llm.enabled
+	});
+}
+// src/engines/session-review-proposal.ts
+const MAX_RELATED_PAGES = 3;
+function safeInline(raw, maxChars) {
+	return sanitizeInlineText(cleanSessionExperienceText(raw, { maxChars: maxChars + 16 }).text, maxChars).replace(/^(#{1,6})\s*/, (m) => m.replaceAll("#", "＃")).replace(/\[\[/g, "[ [").replace(/\]\]/g, "] ]");
+}
+function sameApplies(a, b) {
+	return (a?.language ?? "") === (b?.language ?? "") && (a?.versionRange ?? "") === (b?.versionRange ?? "") && (a?.environment ?? "") === (b?.environment ?? "");
+}
+function suggestAction(candidate, pageId, existingPages, existingProposals) {
+	const originRef = `session_review:${candidate.candidateId}`;
+	const prior = existingProposals.find((p) => p.originRef === originRef && (p.status === "pending" || p.status === "committed"));
+	if (prior) return {
+		action: "IGNORE",
+		relatedPageIds: [prior.targetPageId],
+		detail: `同源提案 ${prior.proposalId} 已存在（${prior.status}）`,
+		dedupe: true,
+		dedupeReason: "duplicate_pending_or_committed"
+	};
+	const existing = existingPages.find((p) => p.pageId === pageId);
+	if (existing) {
+		const sources = candidate.evidenceSessionIds.map((id) => `session:${id}`);
+		if (existing.sources.length === sources.length && sources.every((src) => existing.sources.includes(src)) && sameApplies(existing.appliesTo, candidate.applicability)) return {
+			action: "IGNORE",
+			relatedPageIds: [existing.pageId],
+			detail: `页面 ${existing.pageId} 已存在且来源/适用性一致`,
+			dedupe: true,
+			dedupeReason: "already_covered"
+		};
+		return {
+			action: "UPDATE",
+			relatedPageIds: [],
+			detail: `已存在同 ID 页面 ${existing.pageId}，建议人工复核后更新`,
+			dedupe: false
+		};
+	}
+	const candidateTerms = reviewTerms(candidate.problem);
+	const similar = existingPages.filter((p) => !p.supersededBy && pageKnowledgeBaseId(p) === "experience" && p.pageId !== pageId && p.appliesTo?.language === candidate.applicability.language).map((p) => {
+		const terms = reviewTerms(`${p.title} ${p.summary}`);
+		let shared = 0;
+		for (const term of terms) if (candidateTerms.has(term)) shared += 1;
+		return {
+			pageId: p.pageId,
+			shared
+		};
+	}).filter((x) => x.shared >= 2).sort((a, b) => b.shared - a.shared || (a.pageId < b.pageId ? -1 : 1)).slice(0, MAX_RELATED_PAGES);
+	if (similar.length > 0) {
+		const ids = similar.map((s) => s.pageId);
+		return {
+			action: "MERGE",
+			relatedPageIds: ids,
+			detail: `与已有经验页 ${ids.join("、")} 主题相近，建议审核合并`,
+			dedupe: false
+		};
+	}
+	return {
+		action: "NEW",
+		relatedPageIds: [],
+		detail: "未发现同源或相近经验页",
+		dedupe: false
+	};
+}
+function buildBody(candidate, sources, relatedPageIds, suggestion) {
+	const problem = safeInline(candidate.problem, 260);
+	const solution = safeInline(candidate.solution, 520);
+	const app = candidate.applicability;
+	const appLines = [
+		`- language: ${app.language}`,
+		...app.versionRange ? [`- versionRange: ${app.versionRange}`] : [],
+		...app.environment ? [`- environment: ${app.environment}`] : []
+	];
+	const relatedLines = relatedPageIds.length > 0 ? relatedPageIds.map((id) => `- [[${id}]]`) : ["- 暂无相关页面"];
+	return [
+		"## Problem",
+		problem,
+		"",
+		"## Solution",
+		solution,
+		"",
+		"## Key Facts",
+		`- 问题：${safeInline(problem, 120)}`,
+		`- 方案：${safeInline(solution, 160)}`,
+		`- 置信度：${candidate.confidence}（基于 ${candidate.sessionCount} 个已结束会话的确定性交叉引用，相似度 ${candidate.similarity.toFixed(3)}）`,
+		`- 审核建议：${suggestion.action}（${suggestion.detail}）`,
+		`- 会话证据：${sources.join("、")}`,
+		"",
+		"## Applicability",
+		...appLines,
+		"",
+		"## Related Pages",
+		...relatedLines,
+		"",
+		"## Related Sources",
+		...sources.map((src) => `- ${src}`),
+		""
+	].join("\n");
+}
+/** 构建会话复盘提案草稿；返回顺序与输入候选一致（去重跳过由调用方按 dedupe 处理）。 */
+function buildSessionReviewProposals(input) {
+	const drafts = [];
+	for (const candidate of input.candidates) {
+		if (validateReviewCandidate(candidate)) continue;
+		const pageId = `exp-${candidate.candidateId}`;
+		const suggestion = suggestAction(candidate, pageId, input.existingPages, input.existingProposals);
+		const sources = candidate.evidenceSessionIds.map((id) => `session:${id}`);
+		const problem = safeInline(candidate.problem, 260);
+		const solution = safeInline(candidate.solution, 520);
+		if (!problem || !solution) continue;
+		const title = safeInline(`会话复盘：${problem}`, 72);
+		const body = buildBody({
+			...candidate,
+			problem,
+			solution
+		}, sources, suggestion.relatedPageIds, suggestion);
+		const tags = ["session-review", candidate.applicability.language].filter((tag, i, arr) => Boolean(tag) && arr.indexOf(tag) === i);
+		const summary = safeInline(`会话复盘（${candidate.confidence}，建议 ${suggestion.action}）：${problem}`, 200);
+		const proposal = {
+			proposalId: `p-${sha256Hex(`session_review|${candidate.candidateId}|${input.nowIso}`).slice(0, 16)}`,
+			kind: "page",
+			targetPageId: pageId,
+			baseSha256: null,
+			patch: {
+				operation: "create",
+				kbId: "experience",
+				title,
+				type: "concept",
+				aliases: [],
+				tags,
+				summary,
+				body,
+				sources,
+				appliesTo: candidate.applicability
+			},
+			sources,
+			summary,
+			origin: "session_review",
+			originRef: `session_review:${candidate.candidateId}`,
+			status: "pending",
+			createdAt: input.nowIso,
+			expiresAt: input.expiresAt,
+			kbId: "experience"
+		};
+		drafts.push({
+			candidate,
+			proposal,
+			suggestion: suggestion.action,
+			relatedPageIds: suggestion.relatedPageIds,
+			suggestionDetail: suggestion.detail,
+			dedupe: suggestion.dedupe,
+			...suggestion.dedupeReason ? { dedupeReason: suggestion.dedupeReason } : {}
+		});
+	}
+	return drafts;
+}
+// src/host/session-review-service.ts
+const MAX_EVENT_TEXT_CHARS = 1600;
+const MAX_REJECTED_OUTPUT = 20;
+function workspaceKey(dir) {
+	const normalized = path.resolve(dir.trim());
+	return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+function clampWindow(raw) {
+	if (raw === void 0 || !Number.isFinite(raw)) return 3;
+	return Math.max(2, Math.min(20, Math.floor(raw)));
+}
+function classifySession(record, scopeKey) {
+	if (!record || typeof record !== "object") return void 0;
+	const rec = record;
+	if (rec.live === true || rec.persisted === false) return void 0;
+	const id = rec.header?.id;
+	const createdAt = rec.header?.createdAt;
+	const origin = typeof rec.header?.origin === "string" ? rec.header.origin : "";
+	const depth = rec.header?.delegationDepth;
+	if (typeof id !== "string" || !id || typeof createdAt !== "number" || !Number.isFinite(createdAt)) return;
+	const originLower = origin.toLowerCase();
+	if (originLower === "subagent" || originLower === "side") return void 0;
+	if (typeof depth === "number" && Number.isFinite(depth) && depth > 0) return void 0;
+	const cwd = rec.header?.cwd;
+	if (scopeKey && typeof cwd === "string" && cwd.trim() !== "") {
+		if (workspaceKey(cwd) !== scopeKey) return "workspace_mismatch";
+	}
+	return {
+		id,
+		createdAt
+	};
+}
+function toEvents(docs) {
+	if (!Array.isArray(docs)) return [];
+	const rows = docs.filter((doc) => Boolean(doc && typeof doc === "object")).slice().sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0));
+	const events = [];
+	for (const doc of rows) {
+		const type = doc.type;
+		const role = type === "user/message" ? "user" : type === "assistant/message" ? "assistant" : null;
+		if (!role) continue;
+		const raw = typeof doc.text === "string" ? doc.text.trim() : "";
+		if (!raw) continue;
+		events.push({
+			role,
+			text: truncateSafe(raw, MAX_EVENT_TEXT_CHARS, "…")
+		});
+	}
+	return events.slice(-14);
+}
+/** 构造会话复盘服务；任何宿主能力缺失都转为显式 degraded 结果，不影响插件其余功能。 */
+function createSessionReviewService(deps) {
+	const { config, now, wiki, proposals, logger } = deps;
+	return { async generate(opts = {}) {
+		const sessionWindow = clampWindow(opts.sessionWindow);
+		const degradedReasons = ["deterministic_only"];
+		if (config.compilation.llm.enabled) degradedReasons.push("llm_unavailable");
+		const scopeKey = typeof opts.workspaceDir === "string" && opts.workspaceDir.trim() !== "" ? workspaceKey(opts.workspaceDir) : void 0;
+		const base = {
+			available: false,
+			degradedReasons,
+			sessionWindow,
+			workspaceScoped: scopeKey !== void 0,
+			sessionsExcludedByWorkspace: 0,
+			sessionsScanned: 0,
+			sessionsUsed: 0,
+			turnsConsidered: 0,
+			items: [],
+			skipped: [],
+			rejected: [],
+			rejectedTotal: 0
+		};
+		const service = getService(deps.ctx, "sessionQuery");
+		if (typeof service?.listSessions !== "function" || typeof service?.filterEvents !== "function") {
+			degradedReasons.push("host_session_query_missing");
+			return base;
+		}
+		base.available = true;
+		let rawSessions;
+		try {
+			rawSessions = await service.listSessions();
+		} catch (err) {
+			degradedReasons.push("session_list_failed");
+			logger?.warn?.(`anic-wiki: sessionQuery.listSessions 失败：${err instanceof Error ? err.message : String(err)}`);
+			return base;
+		}
+		if (!Array.isArray(rawSessions)) {
+			degradedReasons.push("session_list_invalid");
+			return base;
+		}
+		const eligible = [];
+		for (const record of rawSessions) {
+			const classified = classifySession(record, scopeKey);
+			if (classified === "workspace_mismatch") base.sessionsExcludedByWorkspace += 1;
+			else if (classified) eligible.push(classified);
+		}
+		eligible.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		base.sessionsScanned = eligible.length;
+		const selected = eligible.slice(0, sessionWindow);
+		const digests = [];
+		let readFailed = false;
+		for (const session of selected) {
+			let docs;
+			try {
+				docs = await service.filterEvents(session.id, [{
+					kind: "type",
+					values: ["user/message", "assistant/message"]
+				}, {
+					kind: "surface",
+					values: ["current"]
+				}]);
+			} catch {
+				readFailed = true;
+				continue;
+			}
+			const events = toEvents(docs);
+			if (events.length === 0) continue;
+			digests.push({
+				sessionIdHash: sha256Hex(`session:${session.id}`).slice(0, 16),
+				createdAt: session.createdAt,
+				events
+			});
+		}
+		if (readFailed) degradedReasons.push("session_read_failed");
+		base.sessionsUsed = digests.length;
+		if (digests.length < 2) {
+			degradedReasons.push("insufficient_sessions");
+			return base;
+		}
+		const built = buildReviewCandidates(digests, { maxCandidates: opts.maxCandidates ?? 3 });
+		base.turnsConsidered = built.turnsConsidered;
+		base.rejected = built.rejected.slice(0, MAX_REJECTED_OUTPUT);
+		base.rejectedTotal = built.rejected.length;
+		if (built.candidates.length === 0) {
+			degradedReasons.push("no_candidates");
+			return base;
+		}
+		let existingPages = [];
+		let existingProposals = [];
+		try {
+			existingPages = await wiki.listPages();
+		} catch {
+			degradedReasons.push("pages_unavailable");
+		}
+		try {
+			existingProposals = await proposals.listAll();
+		} catch {
+			degradedReasons.push("proposals_unavailable");
+		}
+		const nowDate = now();
+		const nowIso = nowDate.toISOString();
+		const expiresAt = proposalExpiresAt(nowDate, config.governance.proposalRetentionDays);
+		const drafts = buildSessionReviewProposals({
+			candidates: built.candidates,
+			existingPages,
+			existingProposals,
+			nowIso,
+			expiresAt
+		});
+		for (const draft of drafts) if (draft.dedupe) base.skipped.push({
+			candidateId: draft.candidate.candidateId,
+			pageId: draft.proposal.targetPageId,
+			suggestion: draft.suggestion,
+			reason: draft.dedupeReason ?? "duplicate",
+			detail: draft.suggestionDetail
+		});
+		else base.items.push({
+			candidate: draft.candidate,
+			proposal: draft.proposal,
+			suggestion: draft.suggestion,
+			relatedPageIds: draft.relatedPageIds,
+			suggestionDetail: draft.suggestionDetail
+		});
+		return base;
+	} };
+}
+// src/host/runtime-ops-wrapper.ts
+/**
+* 运行期运维/会话复盘装配（v0.14.0 从 runtime.ts 拆分）：
+* 组合默认维护服务、Ops 只读服务与会话复盘服务，避免 runtime 装配函数过长。
+*/
+function buildRuntimeOps(input) {
+	const { warn, maintenanceStorage, ...rest } = input;
+	return createRuntimeOps({
+		...rest,
+		maintenance: createMaintenanceService({
+			storage: maintenanceStorage,
+			now: input.now,
+			...warn ? { warn } : {}
+		})
+	});
+}
+function buildSessionReview(ctx, config, now, wiki, proposals, logger) {
+	return createSessionReviewService({
+		ctx,
+		config,
+		now,
+		wiki,
+		proposals,
+		logger
+	});
 }
 const MAX_HEALTH_ITEMS = 20;
 function safeIsoNow(now) {
@@ -20174,6 +20551,23 @@ function createWorkspaceResolver(guard, fallbackDir) {
 		}
 	};
 }
+// src/host/runtime-proposal-stats.ts
+function createProposalStats(proposals) {
+	return async (kbId) => {
+		const all = await proposals.listAll();
+		let pending = 0;
+		let total = 0;
+		for (const rec of all) {
+			if ((rec.patch ? proposalKbId(rec) : rec.kbId ?? "general") !== kbId) continue;
+			total += 1;
+			if (rec.status === "pending") pending += 1;
+		}
+		return {
+			pending,
+			total
+		};
+	};
+}
 // src/host/session-records.ts
 /**
 * 会话治理记录与宿主版本探测辅助。
@@ -20416,7 +20810,6 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			jobs
 		});
 		cleanupParts.worker = worker;
-		const uiState = () => runtimeUiState(probe, cfg);
 		const toolStats = {
 			registered: 0,
 			failed: 0
@@ -20430,7 +20823,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			wiki,
 			proposals,
 			recall,
-			ui: uiState,
+			ui: () => runtimeUiState(probe, cfg),
 			hostVersion: () => hostVersion(ctx),
 			tools: () => ({ ...toolStats }),
 			knowledgeBases: kbDescriptors,
@@ -20455,16 +20848,10 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			restartRequired: () => storage.pendingRestart(),
 			llm,
 			now,
-			logger
+			logger,
+			proposalStats: createProposalStats(proposals)
 		});
-		const sessionReview = createSessionReviewService({
-			ctx,
-			config: cfg,
-			now,
-			wiki,
-			proposals,
-			logger
-		});
+		const sessionReview = buildSessionReview(ctx, cfg, now, wiki, proposals, logger);
 		const runtime = {
 			version: PLUGIN_VERSION,
 			config: cfg,
@@ -20489,7 +20876,6 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			storage,
 			publishProposal
 		};
-		const saveRecord = options.saveSessionRecord ?? defaultSaveSessionRecord;
 		const session = new SessionIntegration({
 			version: PLUGIN_VERSION,
 			config: cfg,
@@ -20504,7 +20890,7 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			degraded: degradedNow,
 			vaultAvailable: () => wiki.kind === "fs",
 			proposalCount: () => proposals.pendingCount(),
-			saveSessionRecord: saveRecord
+			saveSessionRecord: options.saveSessionRecord ?? defaultSaveSessionRecord
 		});
 		cleanupParts.session = session;
 		sessionRef = session;
@@ -20522,25 +20908,30 @@ async function createRuntime(ctx, rawConfig, options = {}) {
 			knownKbIds: () => kbDescriptors().map((kb) => kb.id),
 			status,
 			maxSearchResults: () => cfg.ui.maxSearchResults,
-			recall,
+			recall: {
+				searchEvidence: (query, opts) => recall.searchEvidence(query, opts),
+				searchWiki: (query, opts) => recall.searchWiki(query, {
+					topK: opts.topK,
+					...opts.offset !== void 0 ? { offset: opts.offset } : {},
+					...opts.kbIds && opts.kbIds.length > 0 ? { kbIds: opts.kbIds } : {}
+				}),
+				listTraces: (limit, offset) => recall.listTraces(limit, offset)
+			},
 			proposals,
 			consoleService,
-			ops: createRuntimeOps({
+			ops: buildRuntimeOps({
 				index,
 				wiki,
 				proposals,
 				compiler,
 				errorBook,
 				storage,
-				maintenance: createMaintenanceService({
-					storage,
-					now,
-					warn: (m) => logger.warn?.(m)
-				}),
+				maintenanceStorage: storage,
 				kbDescriptors,
 				cfg,
 				now,
-				degraded: degradedNow
+				degraded: degradedNow,
+				...logger.warn ? { warn: (m) => logger.warn?.(m) } : {}
 			})
 		});
 		if (uiDisposer) disposers.push(uiDisposer);
