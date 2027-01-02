@@ -40,6 +40,14 @@ import type {
 
 export type UiFetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** 统一检索的显式适用性上下文（v0.20.0，FR-93）：仅作用于 Wiki 页面命中。 */
+export interface SearchContextFilters {
+  language?: string;
+  version?: string;
+  environment?: string;
+  asOf?: string;
+}
+
 export interface UiApi {
   status(signal?: AbortSignal): Promise<StatusDto>;
   search(
@@ -50,6 +58,7 @@ export interface UiApi {
     sourceType?: DocumentSourceType,
     page?: number,
     pageType?: string,
+    context?: SearchContextFilters,
   ): Promise<SearchResultDto>;
   recall(
     limit: number,

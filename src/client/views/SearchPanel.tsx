@@ -7,6 +7,7 @@ import { useState, type FormEvent } from "react";
 import styles from "../workbench.module.css";
 import chrome from "./chrome.module.css";
 import type { SearchResultDto } from "../../shared/dto";
+import type { SearchContextFilters as SearchContextValue } from "../api-types";
 import type { DocumentSourceType } from "../../shared/document-source";
 import { describeDocumentSource, documentSourceTypeLabel } from "../../shared/document-source";
 import { MAX_QUERY_CHARS } from "../../contracts/constants";
@@ -14,6 +15,7 @@ import { PAGE_TYPE_LABELS, type PageTypeDto } from "../../shared/page-types";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
 import { Icon } from "./Icon";
 import { Pager } from "./Pager";
+import { SearchContextFilters } from "./SearchContextFilters";
 import { SearchScopeFilters } from "./SearchScopeFilters";
 import { SearchWikiHits } from "./SearchWikiHits";
 import { copyToClipboard, highlightParts } from "./format";
@@ -39,6 +41,10 @@ export interface SearchPanelProps {
   /** Wiki 页面类型筛选（v0.19.0；旧 Host 可缺省）。 */
   pageTypeFilter?: string;
   onPageTypeFilterChange?: (pageType: string) => void;
+  /** 显式适用性上下文（v0.20.0 FR-93：语言/版本/环境/时点；旧 Host 可缺省）。 */
+  contextFilters?: SearchContextValue;
+  onContextFiltersChange?: (next: SearchContextValue) => void;
+  onContextClear?: () => void;
   /** 定位到知识库阅读器中的对应文档片段（v0.8.0；旧 Host 结果缺 kbId 或知识库不可用时隐藏入口）。 */
   onOpenSource?: (kbId: string, docId: string, chunkId: number) => void;
   /** 打开 Wiki 页面命中（v0.14.0 统一检索：页面命中直达知识库阅读器）。 */
@@ -75,6 +81,9 @@ export function SearchPanel(props: SearchPanelProps) {
     onSourceTypeFilterChange,
     pageTypeFilter = "all",
     onPageTypeFilterChange,
+    contextFilters = {},
+    onContextFiltersChange,
+    onContextClear,
     onOpenSource,
     onOpenPage,
     onPageChange,
@@ -109,6 +118,12 @@ export function SearchPanel(props: SearchPanelProps) {
       : null;
   const wikiItems = !loading && result?.wikiItems ? result.wikiItems : [];
   const wikiEnabled = result?.wikiItems !== undefined;
+  const appliedContext = [
+    result?.wikiQueryContext?.language ? `语言 ${result.wikiQueryContext.language}` : "",
+    result?.wikiQueryContext?.version ? `版本 ${result.wikiQueryContext.version}` : "",
+    result?.wikiQueryContext?.environment ? `环境 ${result.wikiQueryContext.environment}` : "",
+    result?.wikiAsOf ? `时点 ${result.wikiAsOf}` : "",
+  ].filter(Boolean);
   const emptyCurrentPage = Boolean(
     result?.pagination?.hasPrev && result.items.length === 0 && wikiItems.length === 0,
   );
@@ -164,6 +179,13 @@ export function SearchPanel(props: SearchPanelProps) {
           pageTypeFilter={pageTypeFilter}
           {...(onPageTypeFilterChange ? { onPageTypeFilterChange } : {})}
         />
+        {onContextFiltersChange ? (
+          <SearchContextFilters
+            value={contextFilters}
+            onChange={onContextFiltersChange}
+            {...(onContextClear ? { onClear: onContextClear } : {})}
+          />
+        ) : null}
         <select
           className={styles.select}
           aria-label="结果上限"
@@ -306,6 +328,11 @@ export function SearchPanel(props: SearchPanelProps) {
             onChange={onPageChange}
           />
         </>
+      ) : null}
+      {!loading && result && appliedContext.length > 0 && wikiItems.length === 0 ? (
+        <div className={styles.subtle}>
+          查询上下文：{appliedContext.join(" · ")}（仅作用于 Wiki 页面命中）
+        </div>
       ) : null}
       {!loading && result?.truncated && !result.pagination ? (
         <div className={styles.subtle}>仅显示前 {currentResult?.items.length ?? 0} 条结果。</div>

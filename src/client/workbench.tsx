@@ -6,13 +6,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import styles from "./workbench.module.css";
 import type { WorkbenchSurface } from "./views/WorkbenchChrome";
-import {
-  ProposalsPanel,
-  RecallPanel,
-  SearchPanel,
-  StatusPanel,
-  type ErrorInfo,
-} from "./views/panels";
+import { ProposalsPanel, RecallPanel, StatusPanel, type ErrorInfo } from "./views/panels";
+import { SearchTab } from "./views/SearchTab";
 import { KnowledgeBasePanel } from "./views/KnowledgeBasePanel";
 import { HealthPanel } from "./views/HealthPanel";
 import { CompilePanel } from "./views/CompilePanel";
@@ -219,30 +214,7 @@ export function Workbench(props: WorkbenchProps = {}) {
           />
         ) : null}
         {wb.tab === "search" ? (
-          <SearchPanel
-            idPrefix={idPrefix}
-            query={wb.query}
-            onQueryChange={wb.setQuery}
-            limit={wb.searchLimit}
-            maxResults={wb.maxResults}
-            onLimitChange={wb.changeSearchLimit}
-            onSubmit={wb.runSearch}
-            loading={wb.searchLoading}
-            result={wb.searchResult}
-            explainQuery={wb.lastQuery}
-            err={wb.searchErr}
-            onRetry={wb.retrySearch}
-            kbFilter={wb.kbFilter}
-            kbOptions={kbOptions}
-            onKbFilterChange={wb.changeKbFilter}
-            sourceTypeFilter={wb.sourceTypeFilter}
-            onSourceTypeFilterChange={wb.changeSourceTypeFilter}
-            pageTypeFilter={wb.pageTypeFilter}
-            onPageTypeFilterChange={wb.changePageTypeFilter}
-            onOpenSource={wb.openDocumentInKb}
-            onOpenPage={wb.openPageInKb}
-            onPageChange={wb.changeSearchPage}
-          />
+          <SearchTab wb={wb} idPrefix={idPrefix} kbOptions={kbOptions} />
         ) : null}
         {wb.tab === "recall" ? (
           <RecallPanel

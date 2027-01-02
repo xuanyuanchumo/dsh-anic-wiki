@@ -56,7 +56,7 @@ import {
 } from "./api-query";
 
 export { UiApiError } from "./api-errors";
-export type { UiApi, UiFetcher } from "./api-types";
+export type { SearchContextFilters, UiApi, UiFetcher } from "./api-types";
 
 export function resolveUiPrefix(): string {
   const g = globalThis as Record<string, unknown>;
@@ -194,10 +194,10 @@ export function createUiApi(prefix: string = resolveUiPrefix(), fetcher?: UiFetc
   return {
     prefix: safePrefix,
     status: (signal) => get("status", {}, isStatusDto, signal),
-    search: (query, limit, signal, kb, sourceType, page, pageType) =>
+    search: (query, limit, signal, kb, sourceType, page, pageType, context) =>
       get(
         "search",
-        searchQueryParams(query, limit, kb, sourceType, page, pageType),
+        searchQueryParams(query, limit, kb, sourceType, page, pageType, context),
         isSearchResultDto,
         signal,
       ),
