@@ -136,12 +136,14 @@ describe("round15 UI API query parameters and guards", () => {
     const kb = await api.kb("general", 5, undefined, 2, 3, {
       pageType: "concept",
       documentSourceType: "web",
+      keyword: "预算 规则",
     });
     expect(kb.classification?.pagesByType.concept).toBe(1);
     expect(urls[3]).toContain("page=2");
     expect(urls[3]).toContain("docPage=3");
     expect(urls[3]).toContain("pageType=concept");
     expect(urls[3]).toContain("docType=web");
+    expect(new URL(urls[3] ?? "", "http://localhost").searchParams.get("q")).toBe("预算 规则");
 
     const compile = await api.compileOverview("general", undefined, 2, 20);
     expect(compile.pagination?.page).toBe(2);

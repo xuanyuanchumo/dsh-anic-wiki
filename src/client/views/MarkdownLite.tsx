@@ -1,11 +1,12 @@
 /**
  * 轻量安全 Markdown 渲染：标题/段落/列表/代码块/引用/分隔线/行内代码/粗体/HTTP(S) 链接/引用锚点。
  * 边界：完全使用 React 文本节点渲染，不使用 innerHTML；原始 HTML 一律按纯文本展示；拒绝非 http(s) 链接；
- * 引用锚点 [kb:docId#chunkId] 仅在提供 onCitationClick 时渲染为按钮，否则保持纯文本。
- * 质量属性：FR-39、FR-55、SEC-03、SEC-06、RD-04、MNT-01。
+ * 引用锚点 [kb:docId#chunkId] 与 Wiki 内链 [[pageId|别名]] 仅在提供对应回调时渲染为按钮，否则保持纯文本。
+ * 质量属性：FR-39、FR-55、FR-86、SEC-03、SEC-06、RD-04、MNT-01。
  */
 import { Fragment, type ReactNode } from "react";
 import kbReader from "./kb-reader.module.css";
+import { WIKI_LINK_INLINE_SOURCE, parseWikiLinkToken } from "../../shared/wiki-links";
 
 export interface OutlineItem {
   id: string;
@@ -14,14 +15,20 @@ export interface OutlineItem {
 }
 
 export type CitationClickHandler = (docId: string, chunkId: number) => void;
+export type WikiLinkClickHandler = (pageId: string) => void;
 
 const CITATION_TOKEN_RE = /^\[kb:([a-f0-9]{16})#(\d{1,9})\]$/;
+const INLINE_TOKEN_RE = new RegExp(
+  `(\`[^\`]+\`|\\*\\*[^*]+\\*\\*|\\[[^\\]]+\\]\\((https?:\\/\\/[^\\s)]+)\\)|\\[kb:[a-f0-9]{16}#\\d{1,9}\\]|${WIKI_LINK_INLINE_SOURCE})`,
+  "g",
+);
 
 function headingText(raw: string): string {
   return raw
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[\[[^\]]+\]\]/g, (token) => parseWikiLinkToken(token)?.label ?? token)
     .trim();
 }
 
@@ -58,10 +65,10 @@ function renderInline(
   text: string,
   keyPrefix: string,
   onCitationClick?: CitationClickHandler,
+  onWikiLinkClick?: WikiLinkClickHandler,
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern =
-    /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\((https?:\/\/[^\s)]+)\)|\[kb:[a-f0-9]{16}#\d{1,9}\])/g;
+  const pattern = new RegExp(INLINE_TOKEN_RE.source, "g");
   let last = 0;
   let match: RegExpExecArray | null;
   let index = 0;
@@ -97,6 +104,24 @@ function renderInline(
         );
       } else {
         nodes.push(token);
+      }
+    } else if (token.startsWith("[[")) {
+      const wiki = parseWikiLinkToken(token);
+      if (wiki && onWikiLinkClick) {
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            className={kbReader.mdWikiLink}
+            title={`打开 Wiki 页面 ${wiki.pageId}`}
+            aria-label={`打开 Wiki 页面 ${wiki.label}`}
+            onClick={() => onWikiLinkClick(wiki.pageId)}
+          >
+            {wiki.label}
+          </button>,
+        );
+      } else {
+        nodes.push(wiki?.label ?? token);
       }
     } else {
       const label = match[1] ?? "链接";
@@ -218,8 +243,9 @@ export function MarkdownLite(props: {
   text: string;
   idPrefix?: string;
   onCitationClick?: CitationClickHandler;
+  onWikiLinkClick?: WikiLinkClickHandler;
 }) {
-  const { text, idPrefix = "kb-md", onCitationClick } = props;
+  const { text, idPrefix = "kb-md", onCitationClick, onWikiLinkClick } = props;
   const blocks = parseBlocks(text);
   return (
     <div className={kbReader.markdown}>
@@ -227,7 +253,7 @@ export function MarkdownLite(props: {
         const key = `${idPrefix}-b${index}`;
         if (block.kind === "heading") {
           const id = `${idPrefix}-h${block.headingIndex ?? 0}`;
-          const content = renderInline(block.lines[0] ?? "", key, onCitationClick);
+          const content = renderInline(block.lines[0] ?? "", key, onCitationClick, onWikiLinkClick);
           const level = block.level ?? 1;
           if (level === 1)
             return (
@@ -253,7 +279,7 @@ export function MarkdownLite(props: {
               {block.lines.map((line, lineIndex) => (
                 <Fragment key={`${key}-l${lineIndex}`}>
                   {lineIndex > 0 ? <br /> : null}
-                  {renderInline(line, `${key}-l${lineIndex}`, onCitationClick)}
+                  {renderInline(line, `${key}-l${lineIndex}`, onCitationClick, onWikiLinkClick)}
                 </Fragment>
               ))}
             </p>
@@ -265,7 +291,7 @@ export function MarkdownLite(props: {
             <ListTag key={key} className={kbReader.mdList}>
               {block.lines.map((line, lineIndex) => (
                 <li key={`${key}-li${lineIndex}`}>
-                  {renderInline(line, `${key}-li${lineIndex}`, onCitationClick)}
+                  {renderInline(line, `${key}-li${lineIndex}`, onCitationClick, onWikiLinkClick)}
                 </li>
               ))}
             </ListTag>
@@ -283,7 +309,7 @@ export function MarkdownLite(props: {
             <blockquote key={key} className={kbReader.mdQuote}>
               {block.lines.map((line, lineIndex) => (
                 <p key={`${key}-q${lineIndex}`}>
-                  {renderInline(line, `${key}-q${lineIndex}`, onCitationClick)}
+                  {renderInline(line, `${key}-q${lineIndex}`, onCitationClick, onWikiLinkClick)}
                 </p>
               ))}
             </blockquote>

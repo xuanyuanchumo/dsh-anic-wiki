@@ -36,7 +36,7 @@ export function SearchWikiHits(props: SearchWikiHitsProps) {
             onOpenPage !== undefined &&
             (kbOptions.length === 0 || kbOptions.some((kb) => kb.id === pageKb));
           return (
-            <li key={page.pageId} className={styles.item}>
+            <li key={`${pageKb ?? "unknown"}|${page.pageId}`} className={styles.item}>
               <div className={styles.itemHead}>
                 <span className={flow.itemTitle}>{page.title}</span>
                 <span className={styles.itemActions}>

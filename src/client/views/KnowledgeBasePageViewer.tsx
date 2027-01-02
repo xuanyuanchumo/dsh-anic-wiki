@@ -1,7 +1,7 @@
 /**
  * 知识库学习/审阅页面阅读器：安全 Markdown、目录大纲、阅读统计、上下页导航与宿主模型学习辅助。
  * 边界：仅渲染只读 DTO；不提供内容写入、审批或删除按钮；模型调用仅在显式点击后由上层触发。
- * 质量属性：FR-29、FR-39、FR-41、SEC-06、RD-04、MNT-01。
+ * 质量属性：FR-29、FR-39、FR-41、FR-86、SEC-06、RD-04、MNT-01。
  */
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
@@ -212,6 +212,39 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
               ) : null}
             </div>
           ) : null}
+          {detail.backlinks !== undefined ? (
+            <div className={kbPanel.pageMetaGroups} aria-label="反向链接">
+              <div className={kbPanel.pageMetaRow}>
+                <span className={kbPanel.pageMetaLabel}>反向链接</span>
+                {detail.backlinks.length === 0 ? (
+                  <span className={styles.subtle}>暂无同库页面引用本页。</span>
+                ) : onOpenPage ? (
+                  <span className={panel.badgeRow}>
+                    {detail.backlinks.map((item) => (
+                      <button
+                        key={`backlink-${item.pageId}`}
+                        type="button"
+                        className={kbReader.sourceCite}
+                        title={`打开引用页面 ${item.title}`}
+                        aria-label={`反向链接：${item.title}`}
+                        onClick={() => onOpenPage(item.pageId)}
+                      >
+                        {item.title}
+                      </button>
+                    ))}
+                  </span>
+                ) : (
+                  <span className={panel.badgeRow}>
+                    {detail.backlinks.map((item) => (
+                      <span key={`backlink-${item.pageId}`} className={panel.badgeMuted}>
+                        {item.title}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : null}
           {appliesChips.length > 0 || lifecycleChips.length > 0 ? (
             <div className={kbPanel.pageMetaGroups}>
               {appliesChips.length > 0 ? (
@@ -269,6 +302,7 @@ export function KnowledgeBasePageViewer(props: KnowledgeBasePageViewerProps) {
                   text={body}
                   idPrefix="kb-md"
                   {...(onOpenCitation ? { onCitationClick: onOpenCitation } : {})}
+                  {...(onOpenPage ? { onWikiLinkClick: onOpenPage } : {})}
                 />
               ) : (
                 <div className={styles.empty}>（空页面）</div>

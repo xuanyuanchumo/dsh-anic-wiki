@@ -11,6 +11,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 暂无未发布变更。
 
+## [0.15.0] - 2027-01-02
+
+### Added
+
+- 2027-01-02 第十六轮全方面审计与 v0.15.0 迭代（Wiki 双向引用导航、清单统一关键词过滤与错误恢复，FR-86/FR-87，分支 `feature/ANIC-77-round16-bidirectional-links-list-filter`）：
+  - **Wiki 内链与双向引用（FR-86）**：新增共享 `src/shared/wiki-links.ts`（`WIKI_LINK_PAGE_ID_RE`、`WIKI_LINK_LABEL_MAX_CHARS=80`、`WIKI_LINK_TOKEN_SOURCE`、非捕获 `WIKI_LINK_INLINE_SOURCE`、`parseWikiLinkToken`、`extractWikiLinkPageIds` 忽略围栏/行内代码）与 `src/shared/document-page-links.ts`（`sourceRefersToDocument`/`pageReferencesDocument` 支持 `docId#chunk`、`docId@hash`、旧 `{docId}` 对象与相对路径后缀，`isValidWikiPageId`）；`KnowledgeBaseRelatedPageDto { pageId; title; type }` 加入 `kb-dto.ts` 并由 `dto.ts` 重导出。
+  - **页面反链与文档关联页面**：`GET /kb/page` 响应新增可选 `backlinks?: KnowledgeBaseRelatedPageDto[]`（同库页面正文 `[[pageId]]` 入链，排除自引用/代码，按 pageId 排序上限 20，`listPages` 失败 fail-soft 空数组）；`GET /kb/document` 响应新增可选 `relatedPages?: KnowledgeBaseRelatedPageDto[]`（同库页面 `sources` 匹配该文档锚点/相对路径/旧对象来源，上限 20，仅白名单字段不泄漏 `sourcePath`）；逻辑拆入 `src/host/console-kb-links.ts`。
+  - **前端阅读器导航**：`MarkdownLite` 新增 `onWikiLinkClick`（合法内链才渲染 `.mdWikiLink` 按钮，无回调保持别名/目标纯文本，标题大纲显示别名；拒绝非白名单 pageId/HTML/外链协议注入）；`KnowledgeBasePageViewer` 渲染反向链接、透传页面正文内链与 `onOpenPage`；`KnowledgeBaseDocumentViewer` 新增 `onOpenPage`，渲染关联页面并把片段内链接通；`KnowledgeBasePanel` 向两阅读器透传 `onOpenPage`。
+  - **清单统一关键词过滤（FR-87）**：新增共享 `src/shared/kb-list-filter.ts`（`KB_LIST_QUERY_MAX_CHARS=120`、`normalizeKbListKeyword` 空白压缩/码点截断、`matchesKbListKeyword` 空白分词 AND 不区分大小写子串）；`GET /kb` 新增 `q` 参数（超长 120 码点 400 `invalid_filter`，空白视为无过滤），`KnowledgeBaseDetailFilters.keyword` 经 `kbDetailQueryParams` 编码为 `q`；Host 先叠加 `pageType/docType` 与关键词过滤，再独立分页页面/文档清单，`pagination.*.total` 与 `truncated` 基于过滤后结果，`classification`/`flow` 仍基于全量；页面匹配 pageId/title/summary/type/中文类型，文档匹配 docId/sourceName/sourceType/中文来源标签。
+  - **动态化/配置化与旧 Host 兼容**：不新增配置字段，复用 query 参数与分页元数据；`KnowledgeBaseListFilter.tsx` 仅在 `active.pagination` 存在且提供回调时渲染（表单输入 `aria-label="筛选知识库清单"`、`maxLength=120`、筛选/清除/当前过滤提示，旧 Host 自动隐藏）；`use-kb-detail` 新增 `kbKeyword`/`changeKbKeyword`，切库/回退/重置清空关键词，全部加载/翻页/分类切换/上限/重试/刷新透传；`use-workbench.ts#refreshAll` 同步；`backlinks`/`relatedPages` 缺省时阅读器隐藏区块。
+  - **错误恢复与稳定性**：`ensureKb`/`openKbPage` 在同一选中库详情为空且无在途请求时（包括此前 `kbErr` 非空）清错重试，避免跨视图跳转被旧错误态锁死；`SearchWikiHits` key 改为 `${pageKb ?? "unknown"}|${page.pageId}` 避免跨库同 ID 重复。
+  - **结构拆分与 UI/UX（≤350 行）**：从 `KnowledgeBasePanel.tsx` 拆出 `KnowledgeBaseOverview.tsx`（详情标题/操作/指标卡），新增 `flow.module.css` 的 `.listFilterInput/.listFilterHint`（焦点环、响应式、可换行不横向溢出）与 `kb-reader.module.css` 的 `.mdWikiLink`；Host 拆出 `console-kb-links.ts`，共享拆出 3 个纯函数模块。
+  - **回归测试**：新增 `tests/unit/round16-kb-links.test.ts`（9 项）与 `tests/client/round16-links-filter.test.tsx`（6 项），更新 `tests/unit/kb-page-detail.test.ts` 兼容断言与 `tests/client/round15-api.test.ts` `q` 参数编码断言。
+  - **文档与版本**：版本升至 `0.15.0`（package/dsh-plugin/src/version.ts/CHANGELOG），新增 ADR-017，SRS 新增 FR-86/FR-87，验收新增 UC-42/UC-43，追溯矩阵 §20，数学模型 §23，核心算法 §10.24，数据与存储设计 §28，宿主契约 §32，开发指南 §28，测试计划 §21.16，宿主冒烟记录 §2.50，发布记录与发布检查清单 §19，README/文档中心/doc-manifest 同步（40 manifest / 39 markdown）。
+
+  - **验证基线（最终实测）**：`pnpm run verify` **18/18 道门禁全绿**；测试 **148 文件通过 + 2 跳过（150 文件）/ 718 项通过 + 2 跳过（720 项）**；覆盖率 All files Stmts 93.8% / Branch 83.8% / Funcs 97.49% / Lines 96.37%；`check-docs` 40 manifest / 39 markdown、`check-trace` FR-01..FR-87、`check-boundaries` 296 源文件、`check-size` 499 文件、`verify-eol` 620 文本文件；`dist/host.js` 794,270 B（gzip 238.57 kB，SHA-256 `9bcb36fc2d0c19074e3527780558ec32980fa40df23ca978f71b7359a86413a3`）、`dist/host.d.ts` 848 B、`dist/client.js` 293,846 B（gzip 73,805 B / raw 89.7% / gzip 90.1%，预算 327,680 / 81,920 B 内；`check-build` 提示接近 90% 告警线）；构建产物沙箱探针 **26/26**、隔离真实 DSH `0.4.0-rc.2` 探针 **47/47**、无头 Chrome 真机探针 **47/47**（宿主冒烟记录 §2.50）。说明：fixture `createdBy` 升至 `dsh-anic-wiki@0.15.0` 后 `rebuild-index` 基线刷新为 `09a226fd6484624451de577a8bcc3b062836f4a8af43a4dbd0a2b5b9451c1e69`（30 fixture 文件），刷新本地 `.anic-wiki/index-baseline.json` 后复跑 18/18 全绿。
+  - **发布闭环**：待功能分支 PR 合入 `main` 并发布 `v0.15.0` 后回填（PR、合入提交、CI run、tag、Release 资产哈希、隔离直装、回滚）。
+
+### Changed
+
+- 暂无其它变更。
+
 ## [0.14.0] - 2027-01-02
 
 ### Added

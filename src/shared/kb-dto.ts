@@ -3,6 +3,7 @@
  * 由 `dto.ts` 重导出，避免 `dto.ts` 超过单文件行数门禁并保持类型单一来源。
  */
 import type { DocumentSourceType } from "../contracts/ports";
+import type { PageTypeDto } from "./page-types";
 
 /** 分页切片元数据：page 为 1 起始页码，totalPages 至少为 1。 */
 export interface SlicePaginationDto {
@@ -61,6 +62,13 @@ export interface KnowledgeBaseStudyResultDto {
   historyUsed?: number;
 }
 
+/** 跨实体导航用的页面摘要（v0.15.0）：文档被引用页面/页面被引用页面共用，仅白名单元数据。 */
+export interface KnowledgeBaseRelatedPageDto {
+  pageId: string;
+  title: string;
+  type: PageTypeDto;
+}
+
 export interface KnowledgeBaseDocumentChunkDto {
   chunkId: number;
   ordinal: number;
@@ -84,4 +92,6 @@ export interface KnowledgeBaseDocumentDetailDto {
   degraded: string[];
   /** v0.8.0 起按 chunkId 定位命中时回显的目标片段；未传 chunkId 的请求缺省（旧 Host 同样缺省）。 */
   focusChunkId?: number;
+  /** 引用此文档的同库页面（v0.15.0，FR-86，最多 20 条）；旧 Host 缺省时客户端隐藏该区块。 */
+  relatedPages?: KnowledgeBaseRelatedPageDto[];
 }

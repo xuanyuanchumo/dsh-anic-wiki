@@ -1,11 +1,10 @@
 /**
  * 知识库页面：知识库选择器 + 当前库详情（概况、分页页面/文档清单）+ 学习/审阅阅读器。
  * 边界：仅渲染 StatusDto / 只读 DTO；不发起请求；不展示 sourcePath 等本地路径；模型调用仅透传显式动作。
- * 质量属性：FR-29、FR-31、FR-39、FR-40、FR-41、RD-04、MNT-01。
+ * 质量属性：FR-29、FR-31、FR-39、FR-40、FR-41、FR-86、FR-87、RD-04、MNT-01。
  */
 import styles from "../workbench.module.css";
 import panel from "./console-panel.module.css";
-import chrome from "./chrome.module.css";
 import type {
   KnowledgeBaseDetailDto,
   KnowledgeBaseDocumentDetailDto,
@@ -15,16 +14,14 @@ import type {
   KnowledgeBaseSummaryDto,
   StatusDto,
 } from "../../shared/dto";
-import {
-  KNOWLEDGE_BASE_KIND_LABELS,
-  defaultKnowledgeBaseSummaries,
-} from "../../shared/knowledge-bases";
+import { defaultKnowledgeBaseSummaries } from "../../shared/knowledge-bases";
 import { ErrorBox, type ErrorInfo } from "./ErrorBox";
-import { Icon } from "./Icon";
 import { KnowledgeBaseLists } from "./KnowledgeBaseLists";
 import { KnowledgeBaseDocumentViewer } from "./KnowledgeBaseDocumentViewer";
 import { KnowledgeBasePageViewer } from "./KnowledgeBasePageViewer";
 import { KnowledgeBaseHero } from "./KnowledgeBaseHero";
+import { KnowledgeBaseListFilter } from "./KnowledgeBaseListFilter";
+import { KnowledgeBaseOverview } from "./KnowledgeBaseOverview";
 import { KnowledgeBaseSelector } from "./KnowledgeBaseSelector";
 import { KnowledgeBaseFlow, KnowledgeClassificationFilters } from "./KnowledgeBaseFlow";
 
@@ -74,6 +71,9 @@ export interface KnowledgeBasePanelProps {
   docType?: string;
   onPageTypeChange?: (pageType: string) => void;
   onDocTypeChange?: (docType: string) => void;
+  /** 清单关键词（v0.15.0）：统一过滤页面/文档清单，空串不过滤；旧 Host 无分页元数据时隐藏输入。 */
+  keyword?: string;
+  onKeywordChange?: (keyword: string) => void;
   /** 知识流转阶段入口（v0.14.0）：跳转召回/编译/提案视图并带入当前知识库。 */
   onOpenRecall?: (kbId: string) => void;
   onOpenCompile?: (kbId: string) => void;
@@ -124,6 +124,8 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
     docType = "all",
     onPageTypeChange,
     onDocTypeChange,
+    keyword = "",
+    onKeywordChange,
     onOpenRecall,
     onOpenCompile,
     onOpenProposals,
@@ -200,69 +202,11 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
 
       {active ? (
         <section className={panel.detail} aria-label={`${active.kb.label}详情`}>
-          <div className={panel.detailHead}>
-            <div className={panel.detailTitleBlock}>
-              <div className={panel.detailTitleRow}>
-                <h3 className={panel.detailTitle}>{active.kb.label}</h3>
-                <span className={panel.badge}>{KNOWLEDGE_BASE_KIND_LABELS[active.kb.kind]}</span>
-                <span className={panel.codeChip}>{active.kb.id}</span>
-                {active.isDefaultWrite ? <span className={panel.badgeStrong}>默认写入</span> : null}
-                {active.inRecallScope ? (
-                  <span className={panel.badge}>
-                    召回范围 · {active.recallScopeAll ? "全部知识库" : "已收窄"}
-                  </span>
-                ) : (
-                  <span className={panel.badgeMuted}>不在逐轮召回范围</span>
-                )}
-              </div>
-              <p className={panel.detailDesc}>{active.kb.description || "暂无用途说明。"}</p>
-            </div>
-            <div className={panel.detailActions}>
-              <button
-                type="button"
-                className={chrome.buttonPrimary}
-                onClick={() => onSearchKb(active.kb.id)}
-              >
-                <Icon name="search" size={13} />
-                <span>在检索中筛选</span>
-              </button>
-              {onOpenSettings ? (
-                <button type="button" className={chrome.button} onClick={onOpenSettings}>
-                  <Icon name="settings" size={13} />
-                  <span>调整知识库配置</span>
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          <div className={panel.statGrid}>
-            <div className={panel.statCard}>
-              <span className={panel.statLabel}>文档</span>
-              <strong className={panel.statValue}>{active.kb.documents}</strong>
-              <span className={panel.statHint}>已导入到该知识库</span>
-            </div>
-            <div className={panel.statCard}>
-              <span className={panel.statLabel}>页面</span>
-              <strong className={panel.statValue}>{active.kb.pages}</strong>
-              <span className={panel.statHint}>已编译的 Wiki 页面</span>
-            </div>
-            <div className={panel.statCard}>
-              <span className={panel.statLabel}>自动捕获</span>
-              <strong className={panel.statValue}>
-                {active.kb.captureMode === "proposal" ? "提案式" : "仅手动"}
-              </strong>
-              <span className={panel.statHint}>
-                {active.kb.builtin ? "内置知识库" : "自定义扩展"}
-              </span>
-            </div>
-            <div className={panel.statCard}>
-              <span className={panel.statLabel}>检索范围</span>
-              <strong className={panel.statValue}>
-                {active.inRecallScope ? (active.recallScopeAll ? "全部" : "已纳入") : "未纳入"}
-              </strong>
-              <span className={panel.statHint}>逐轮自动召回默认范围</span>
-            </div>
-          </div>
+          <KnowledgeBaseOverview
+            active={active}
+            onSearchKb={onSearchKb}
+            {...(onOpenSettings ? { onOpenSettings } : {})}
+          />
 
           <KnowledgeBaseFlow
             active={active}
@@ -278,6 +222,11 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
             docType={docType}
             {...(onPageTypeChange ? { onPageTypeChange } : {})}
             {...(onDocTypeChange ? { onDocTypeChange } : {})}
+          />
+          <KnowledgeBaseListFilter
+            active={active}
+            keyword={keyword}
+            {...(onKeywordChange ? { onKeywordChange } : {})}
           />
           <KnowledgeBaseLists
             active={active}
@@ -301,6 +250,7 @@ export function KnowledgeBasePanel(props: KnowledgeBasePanelProps) {
               prevDoc={prevDoc ? { docId: prevDoc.docId, sourceName: prevDoc.sourceName } : null}
               nextDoc={nextDoc ? { docId: nextDoc.docId, sourceName: nextDoc.sourceName } : null}
               {...(onOpenDocument ? { onOpenDocument } : {})}
+              {...(onOpenPage ? { onOpenPage } : {})}
               {...(onCloseDocument ? { onClose: onCloseDocument } : {})}
               {...(onRetryDocument ? { onRetry: onRetryDocument } : {})}
               {...(onDocChunkPageChange ? { onChunkPageChange: onDocChunkPageChange } : {})}

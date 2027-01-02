@@ -12,6 +12,7 @@ import { ConsoleError } from "./console-error";
 import { clampInt, paginateSlice } from "./console-kb-paging";
 import { resolveDescriptor, type ConsoleKbDeps } from "./console-kb-context";
 import { clipBody, clipText, MAX_NAME_CHARS, MAX_TITLE_CHARS } from "./console-page";
+import { loadDocumentRelatedPages } from "./console-kb-links";
 
 const MAX_DOC_CHUNK_CHARS = 6000;
 const MAX_FOCUS_CHUNK_ID = 999_999_999;
@@ -100,6 +101,13 @@ export async function getKnowledgeBaseDocumentDetail(
   const totalChars = chunksAll.reduce((sum, chunk) => sum + Array.from(chunk.content).length, 0);
   const sourceType: DocumentSourceType = normalizeDocumentSourceType(doc.sourceType);
   const chunks: KnowledgeBaseDocumentChunkDto[] = slice.items;
+  const relatedPages = await loadDocumentRelatedPages(
+    deps,
+    descriptor.id,
+    docId,
+    doc.sourcePath,
+    doc.sourceName,
+  );
   return {
     kbId: descriptor.id,
     docId,
@@ -116,6 +124,7 @@ export async function getKnowledgeBaseDocumentDetail(
     chunks,
     pagination: slice.pagination,
     degraded: Array.from(new Set(deps.degraded())),
+    relatedPages,
     ...(focusChunkIdRaw !== undefined ? { focusChunkId: focusChunkIdRaw as number } : {}),
   };
 }

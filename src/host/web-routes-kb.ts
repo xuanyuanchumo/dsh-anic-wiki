@@ -14,6 +14,7 @@ import type {
 import { BUILTIN_KNOWLEDGE_BASES, normalizeKnowledgeBaseId } from "../shared/knowledge-bases";
 import { DOCUMENT_SOURCE_TYPES } from "../shared/document-source";
 import { PAGE_TYPE_SET } from "../shared/page-types";
+import { KB_LIST_QUERY_MAX_CHARS, normalizeKbListKeyword } from "../shared/kb-list-filter";
 import { parseIntParam } from "../shared/ui-api";
 
 const DOCUMENT_SOURCE_TYPE_SET: ReadonlySet<string> = new Set(DOCUMENT_SOURCE_TYPES);
@@ -153,6 +154,11 @@ export async function handleKbReadRoute(ctx: KbRouteContext): Promise<void> {
     const docPage = parseIntParam(url.searchParams.get("docPage"), 1, 9999);
     const pageType = (url.searchParams.get("pageType") ?? "").trim();
     const documentSourceType = (url.searchParams.get("docType") ?? "").trim();
+    const rawKeyword = (url.searchParams.get("q") ?? "").trim();
+    if (Array.from(rawKeyword).length > KB_LIST_QUERY_MAX_CHARS) {
+      sendJson(res, 400, { error: "invalid_filter" }, headOnly);
+      return;
+    }
     if (pageType && !PAGE_TYPE_SET.has(pageType)) {
       sendJson(res, 400, { error: "invalid_filter" }, headOnly);
       return;
@@ -161,10 +167,12 @@ export async function handleKbReadRoute(ctx: KbRouteContext): Promise<void> {
       sendJson(res, 400, { error: "invalid_filter" }, headOnly);
       return;
     }
-    if (pageType || documentSourceType) {
+    const keyword = normalizeKbListKeyword(rawKeyword);
+    if (pageType || documentSourceType || keyword) {
       const filters: KnowledgeBaseDetailFilters = {
         ...(pageType ? { pageType } : {}),
         ...(documentSourceType ? { documentSourceType } : {}),
+        ...(keyword ? { keyword } : {}),
       };
       sendJson(res, 200, await services.kb(parsedKb.kb, limit, page, docPage, filters), headOnly);
       return;

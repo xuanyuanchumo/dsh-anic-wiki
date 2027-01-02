@@ -190,7 +190,8 @@
   text-align: left;
 }
 .mdCite:focus-visible,
-.sourceCite:focus-visible {
+.sourceCite:focus-visible,
+.mdWikiLink:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid
     var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #0969da));
   outline-offset: 1px;
@@ -304,4 +305,20 @@ button.studyCitation:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid
     var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #0969da));
   outline-offset: 1px;
+}
+
+.mdWikiLink {
+  display: inline;
+  margin: 0;
+  padding: 1px 5px;
+  border: 0.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 5px;
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  color: var(--dsw-alias-state-business-primary, #0969da);
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
 }

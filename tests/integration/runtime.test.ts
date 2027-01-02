@@ -334,7 +334,7 @@ describe("runtime integration", () => {
     });
     expect(rStatus.status).toBe(200);
     expect(rStatus.headers["cache-control"]).toBe("no-store");
-    expect(JSON.parse(rStatus.body).version).toBe("0.14.0");
+    expect(JSON.parse(rStatus.body).version).toBe("0.15.0");
     const rMaint = await callRoute(route, {
       method: "GET",
       url: "/api/anic-wiki/maintenance",
@@ -407,7 +407,7 @@ describe("runtime integration", () => {
     const statusCmd = state.commands.get("awiki-status")!;
     const statusRes = await statusCmd.handler({});
     expect(statusRes.kind).toBe("success");
-    expect(statusRes.text).toContain("anic-wiki 0.14.0");
+    expect(statusRes.text).toContain("anic-wiki 0.15.0");
     const reindexCmd = state.commands.get("awiki-reindex")!;
     expect((await reindexCmd.handler({})).kind).toBe("success");
 

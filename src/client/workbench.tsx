@@ -201,6 +201,8 @@ export function Workbench(props: WorkbenchProps = {}) {
             docType={wb.kbDocType}
             onPageTypeChange={wb.changeKbPageType}
             onDocTypeChange={wb.changeKbDocType}
+            keyword={wb.kbKeyword}
+            onKeywordChange={wb.changeKbKeyword}
             onOpenRecall={(kbId) => {
               onTabChange("recall", "programmatic");
               wb.setRecallKbFilter(kbId);
